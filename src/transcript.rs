@@ -10,6 +10,7 @@ use std::ops::Range;
 use serde_json::Value;
 
 use crate::dialog::Dialog;
+use crate::narration::assistant_block_text;
 use crate::questions::QuestionsRequest;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -271,8 +272,11 @@ impl Transcript {
             .map(Vec::as_slice)
             .unwrap_or_default()
         {
+            if let Some(text) = assistant_block_text(block) {
+                rows.push(Row::Text(text.to_owned()));
+                continue;
+            }
             match str_field(block, "type") {
-                "text" => rows.push(Row::Text(str_field(block, "text").to_owned())),
                 "thinking" => {
                     let thinking = str_field(block, "thinking").trim();
                     if !thinking.is_empty() {
@@ -455,6 +459,24 @@ mod tests {
 
     fn assistant(content: Value) -> Value {
         json!({"role": "assistant", "content": content})
+    }
+
+    #[test]
+    fn narration_thinking_loads_as_assistant_text() {
+        let mut t = Transcript::default();
+        let narration = crate::narration::test_signature("narration");
+        let thinking = crate::narration::test_signature("thinking");
+        t.load_messages(&[json!({"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "Check the tests.", "thinkingSignature": thinking},
+            {"type": "thinking", "thinking": "Both bugs are fixed.", "thinkingSignature": narration},
+        ]})]);
+        assert_eq!(
+            t.rows(),
+            &[
+                Row::Thinking("Check the tests.".into()),
+                Row::Text("Both bugs are fixed.".into())
+            ]
+        );
     }
 
     #[test]

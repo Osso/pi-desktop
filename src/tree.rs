@@ -183,8 +183,7 @@ fn content_text(content: &Value) -> String {
         Value::String(text) => text.clone(),
         Value::Array(parts) => parts
             .iter()
-            .filter(|part| part["type"] == "text")
-            .filter_map(|part| part["text"].as_str())
+            .filter_map(crate::narration::assistant_block_text)
             .collect(),
         _ => String::new(),
     };

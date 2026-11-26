@@ -4,6 +4,7 @@ mod bench;
 mod commands;
 mod dialog;
 mod footer;
+mod narration;
 mod pi;
 mod picker;
 mod questions;
