@@ -78,6 +78,9 @@ impl ChatView {
             }
             "fork" if argument.is_empty() => self.send(json!({"type": "get_fork_messages"}), cx),
             "tree" if argument.is_empty() => self.send(json!({"type": "get_tree"}), cx),
+            "settings" if argument.is_empty() => {
+                self.send(json!({"type": "get_state", "id": "settings"}), cx)
+            }
             _ => return false,
         }
         true
@@ -104,15 +107,6 @@ impl ChatView {
                 self.list_sessions_filtered(scope, filter, cx);
             }
         }
-    }
-
-    fn request_export(&mut self, path: &str, cx: &mut Context<Self>) {
-        let request = if path.is_empty() {
-            json!({"type": "export_html"})
-        } else {
-            json!({"type": "export_html", "outputPath": path})
-        };
-        self.send(request, cx);
     }
 
     /// Send `switch_session` or `new_session`. pi tears the running turn
@@ -247,7 +241,9 @@ impl ChatView {
             "navigate_tree" => self.handle_tree_navigation(data, cx),
             "clear_queue" => self.restore_queued_messages(data),
             "fork" => self.handle_fork_response(data, cx),
-            "switch_session" | "new_session" | "clone" => self.reload_session(cx),
+            "switch_session" | "new_session" | "clone" => {
+                self.handle_session_change_response(data, cx)
+            }
             _ => self.handle_command_response(command, data, cx),
         }
     }
@@ -342,8 +338,16 @@ impl ChatView {
     fn handle_fork_response(&mut self, data: &Value, cx: &mut Context<Self>) {
         if data["cancelled"] == true {
             self.notice("Session change cancelled by an extension".into(), false, cx);
+            return;
+        }
+        self.restore_to_composer(data["text"].as_str().unwrap_or_default().to_owned());
+        self.reload_session(cx);
+    }
+
+    fn handle_session_change_response(&mut self, data: &Value, cx: &mut Context<Self>) {
+        if data["cancelled"] == true {
+            self.notice("Session change cancelled by an extension".into(), false, cx);
         } else {
-            self.restore_to_composer(data["text"].as_str().unwrap_or_default().to_owned());
             self.reload_session(cx);
         }
     }
@@ -351,9 +355,6 @@ impl ChatView {
     fn handle_command_response(&mut self, command: &str, data: &Value, cx: &mut Context<Self>) {
         match command {
             "abort_branch_summary" => {}
-            "switch_session" | "new_session" | "clone" if data["cancelled"] == true => {
-                self.notice("Session change cancelled by an extension".into(), false, cx);
-            }
             "set_steering_mode"
             | "set_follow_up_mode"
             | "set_auto_compaction"
@@ -615,27 +616,6 @@ impl ChatView {
     }
 }
 
-fn is_rpc_gap(command: &str) -> bool {
-    [
-        "scoped-models",
-        "import",
-        "share",
-        "cd",
-        "unname",
-        "tools",
-        "extensions",
-        "changelog",
-        "hotkeys",
-        "trust",
-        "login",
-        "logout",
-        "continue",
-        "reload",
-        "settings",
-    ]
-    .contains(&command)
-}
-
 fn is_picker_response(command: &str) -> bool {
     [
         "get_available_models",
@@ -652,12 +632,7 @@ fn is_picker_response(command: &str) -> bool {
         "navigate_tree",
         "abort_branch_summary",
         "clone",
-        "compact",
-        "export_html",
-        "get_last_assistant_text",
-        "get_session_stats",
         "get_state",
-        "set_session_name",
         "set_steering_mode",
         "set_follow_up_mode",
         "set_auto_compaction",
