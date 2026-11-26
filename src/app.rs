@@ -13,7 +13,6 @@ mod sidebar;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
-use gpui_kit::base::Selectable as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
@@ -394,11 +393,15 @@ impl ChatView {
         let questions = form.request.questions.iter().enumerate().map(|(qi, q)| {
             let options = q.options.iter().enumerate().map(|(oi, option)| {
                 let label = option.label.clone();
-                Button::new(("question-option", qi * 16 + oi))
+                let button = Button::new(("question-option", qi * 16 + oi))
                     .label(option.label.clone())
-                    .outline()
-                    .selected(form.is_selected(qi, &option.label))
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose(qi, &label, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose(qi, &label, cx)));
+                // The outline variant draws `selected` like hover: a picked
+                // option is a filled button with a check instead.
+                match form.is_selected(qi, &option.label) {
+                    true => button.primary().icon(IconName::Check),
+                    false => button.outline(),
+                }
             });
             let descriptions = q
                 .options
