@@ -23,16 +23,21 @@ pub(super) enum PickerState {
     Open(PickerPanel),
 }
 
-actions!(pi_desktop, [CycleThinking, ToggleSessionScope]);
+actions!(
+    pi_desktop,
+    [CycleThinking, ToggleSessionScope, QueueFollowUp]
+);
 
 /// Key contexts: deeper than gpui-kit's `Root`, whose Tab/Shift+Tab move focus.
 pub const CHAT_CONTEXT: &str = "PiChat";
 const PICKER_CONTEXT: &str = "PiPicker";
 
-/// Shift+Tab cycles thinking levels; Tab in a session picker switches its scope.
+/// Shift+Tab cycles thinking levels; Tab in a session picker switches its
+/// scope; Alt+Enter queues a follow-up (`app/composer.rs`).
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("shift-tab", CycleThinking, Some(CHAT_CONTEXT)),
+        KeyBinding::new("alt-enter", QueueFollowUp, Some(CHAT_CONTEXT)),
         KeyBinding::new("tab", ToggleSessionScope, Some(PICKER_CONTEXT)),
     ]);
 }

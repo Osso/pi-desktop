@@ -1,0 +1,123 @@
+//! Slash commands for completion: pi's `get_commands` (extension commands,
+//! prompt templates, skills) plus the client's built-ins.
+
+use serde_json::Value;
+
+/// Client-side commands (see `app/picker.rs`).
+const BUILTINS: [(&str, &str); 3] = [
+    ("model", "Pick a model"),
+    ("resume", "Resume a session (`/resume all`: all projects)"),
+    ("new", "Start a new session"),
+];
+
+/// Suggestions shown at once.
+pub const MAX_SUGGESTIONS: usize = 6;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Command {
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug)]
+pub struct Commands {
+    list: Vec<Command>,
+}
+
+impl Default for Commands {
+    fn default() -> Self {
+        let mut commands = Self { list: Vec::new() };
+        commands.load(&[]);
+        commands
+    }
+}
+
+impl Commands {
+    /// Replace pi's commands with a `get_commands` response's `data.commands`.
+    pub fn load(&mut self, commands: &[Value]) {
+        let builtins = BUILTINS.iter().map(|(name, description)| Command {
+            name: (*name).to_owned(),
+            description: (*description).to_owned(),
+        });
+        let from_pi = commands.iter().filter_map(|c| {
+            Some(Command {
+                name: c["name"].as_str()?.to_owned(),
+                description: c["description"].as_str().unwrap_or_default().to_owned(),
+            })
+        });
+        self.list = builtins.chain(from_pi).collect();
+        self.list.sort_by(|a, b| a.name.cmp(&b.name));
+        self.list.dedup_by(|a, b| a.name == b.name);
+    }
+
+    /// Commands for a composer text `/partial` (no space yet): name prefix
+    /// matches first, then names containing it.
+    pub fn suggestions(&self, text: &str) -> Vec<&Command> {
+        let Some(partial) = text.strip_prefix('/') else {
+            return Vec::new();
+        };
+        if partial.contains(char::is_whitespace) {
+            return Vec::new();
+        }
+        let prefix = self.list.iter().filter(|c| c.name.starts_with(partial));
+        let inner = self
+            .list
+            .iter()
+            .filter(|c| !c.name.starts_with(partial) && c.name.contains(partial));
+        prefix.chain(inner).take(MAX_SUGGESTIONS).collect()
+    }
+
+    /// The completed text for Enter on a partial command; `None` sends the
+    /// text as is (not a command, or already a full command name).
+    pub fn complete(&self, text: &str) -> Option<String> {
+        let partial = text.strip_prefix('/')?;
+        if self.list.iter().any(|c| c.name == partial) {
+            return None;
+        }
+        let best = self.suggestions(text).into_iter().next()?;
+        Some(format!("/{} ", best.name))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn commands() -> Commands {
+        let mut commands = Commands::default();
+        commands.load(&[
+            json!({"name": "goal", "description": "Set a goal", "source": "extension"}),
+            json!({"name": "skill:brave-search", "source": "skill"}),
+            json!({"name": "loop", "description": "Recurring prompt", "source": "extension"}),
+        ]);
+        commands
+    }
+
+    #[test]
+    fn suggestions_rank_prefix_matches_before_inner_matches() {
+        let commands = commands();
+        let names = |text| -> Vec<String> {
+            commands
+                .suggestions(text)
+                .iter()
+                .map(|c| c.name.clone())
+                .collect()
+        };
+        assert_eq!(names("/mo"), ["model"]);
+        assert_eq!(names("/o"), ["goal", "loop", "model"]);
+        assert_eq!(names("/l"), ["loop", "goal", "model", "skill:brave-search"]);
+        assert_eq!(names("/se"), ["skill:brave-search"]);
+        assert!(names("/goal set x").is_empty(), "arguments end completion");
+        assert!(names("hello").is_empty());
+    }
+
+    #[test]
+    fn enter_completes_a_partial_command_but_sends_a_full_one() {
+        let commands = commands();
+        assert_eq!(commands.complete("/lo").as_deref(), Some("/loop "));
+        assert_eq!(commands.complete("/loop"), None);
+        assert_eq!(commands.complete("/zzz"), None);
+        assert_eq!(commands.complete("plain text"), None);
+    }
+}

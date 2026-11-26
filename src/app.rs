@@ -1,6 +1,7 @@
 //! The chat window: agents sidebar, transcript scroller over a composer.
 
 mod agents;
+mod composer;
 mod dialog;
 mod footer;
 pub mod picker;
@@ -19,6 +20,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::agents::Agents;
+use crate::commands::Commands;
 use crate::footer::Footer;
 use crate::pi::{Incoming, Pi};
 use crate::questions::QuestionsForm;
@@ -33,6 +35,9 @@ pub struct ChatView {
     main: Transcript,
     agents: Agents,
     footer: Footer,
+    /// Slash commands for completion.
+    commands: Commands,
+    queue: composer::Queue,
     /// Git branch of the working directory, refreshed when a run settles.
     branch: Option<String>,
     /// The child agent shown instead of the main session.
@@ -63,8 +68,11 @@ impl ChatView {
         });
         let subscription =
             cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { shift: false, .. } = event {
-                    this.submit(window, cx);
+                match event {
+                    InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
+                    // Re-render the command suggestions.
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
                 }
             });
         input.update(cx, |input, cx| input.focus(window, cx));
@@ -73,6 +81,8 @@ impl ChatView {
             main: Transcript::default(),
             agents: Agents::default(),
             footer: Footer::default(),
+            commands: Commands::default(),
+            queue: composer::Queue::default(),
             branch: None,
             child: None,
             markdown: Vec::new(),
@@ -90,6 +100,7 @@ impl ChatView {
                 view.listen(events, cx);
                 view.send(json!({"type": "get_messages"}), cx);
                 view.send(json!({"type": "get_agents"}), cx);
+                view.send(json!({"type": "get_commands"}), cx);
                 view.refresh_footer(cx);
             }
             Err(err) => view.notice(format!("{err:#}"), true, cx),
@@ -120,6 +131,7 @@ impl ChatView {
                     if self.on_footer_event(&event, cx)
                         || self.on_agent_event(&event, cx)
                         || self.on_picker_event(&event, cx)
+                        || self.on_composer_event(&event)
                     {
                         continue;
                     }
@@ -205,7 +217,7 @@ impl ChatView {
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_owned();
-        if text.is_empty() {
+        if text.is_empty() || self.complete_command(window, cx) {
             return;
         }
         self.input
@@ -488,6 +500,9 @@ impl Render for ChatView {
             .size_full()
             .key_context(picker::CHAT_CONTEXT)
             .on_action(cx.listener(Self::cycle_thinking))
+            .on_action(cx.listener(|this, _: &picker::QueueFollowUp, window, cx| {
+                this.submit_follow_up(window, cx)
+            }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 // Esc aborts the running turn, as in the TUI.
                 if event.keystroke.key == "escape" && this.main.is_running() {
@@ -520,6 +535,7 @@ impl Render for ChatView {
                     .children(questions)
                     .children(dialog)
                     .children(picker)
+                    .children(self.render_above_composer(cx))
                     .child(self.render_composer(cx))
                     .child(self.render_footer(cx)),
             )

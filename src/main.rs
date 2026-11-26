@@ -1,6 +1,7 @@
 mod agents;
 mod app;
 mod bench;
+mod commands;
 mod dialog;
 mod footer;
 mod pi;

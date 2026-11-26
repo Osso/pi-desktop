@@ -1,0 +1,123 @@
+//! Above the composer: slash-command suggestions and the pending steering and
+//! follow-up queue. Alt+Enter queues a follow-up, as in the TUI.
+
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use super::ChatView;
+
+/// Messages pi holds until the agent can take them (`queue_update`).
+#[derive(Debug, Default)]
+pub(super) struct Queue {
+    steering: Vec<String>,
+    follow_up: Vec<String>,
+}
+
+impl ChatView {
+    /// `queue_update` and the `get_commands` response; false for other events.
+    pub(super) fn on_composer_event(&mut self, event: &Value) -> bool {
+        let texts = |key: &str| -> Vec<String> {
+            event[key]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|t| t.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        match (event["type"].as_str(), event["command"].as_str()) {
+            (Some("queue_update"), _) => {
+                self.queue = Queue {
+                    steering: texts("steering"),
+                    follow_up: texts("followUp"),
+                };
+                true
+            }
+            (Some("response"), Some("get_commands")) if event["success"] == true => {
+                let commands = event["data"]["commands"].as_array().map(Vec::as_slice);
+                self.commands.load(commands.unwrap_or_default());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Alt+Enter: queue the composer text until the agent finishes.
+    pub(super) fn submit_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value().trim().to_owned();
+        if text.is_empty() || self.child.is_some() {
+            return;
+        }
+        self.input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.send(
+            json!({"type": "prompt", "message": text, "streamingBehavior": "followUp"}),
+            cx,
+        );
+    }
+
+    /// Enter on a partial `/command` completes it instead of sending; true when it did.
+    pub(super) fn complete_command(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let text = self.input.read(cx).value().trim().to_owned();
+        let Some(completed) = self.commands.complete(&text) else {
+            return false;
+        };
+        self.input
+            .update(cx, |input, cx| input.set_value(completed, window, cx));
+        true
+    }
+
+    pub(super) fn render_above_composer(&self, cx: &App) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let text = self.input.read(cx).value();
+        let suggestions = self.commands.suggestions(text.trim());
+        let queued = self
+            .queue
+            .steering
+            .iter()
+            .map(|t| ("steer", t))
+            .chain(self.queue.follow_up.iter().map(|t| ("follow-up", t)));
+        let lines: Vec<AnyElement> = suggestions
+            .iter()
+            .map(|c| {
+                h_flex()
+                    .gap_3()
+                    .child(div().flex_none().child(format!("/{}", c.name)))
+                    .child(
+                        div()
+                            .text_color(theme.muted_foreground)
+                            .truncate()
+                            .child(c.description.clone()),
+                    )
+                    .into_any_element()
+            })
+            .chain(queued.map(|(kind, text)| {
+                div()
+                    .text_color(theme.muted_foreground)
+                    .truncate()
+                    .child(format!(
+                        "{kind}: {}",
+                        text.lines().next().unwrap_or_default()
+                    ))
+                    .into_any_element()
+            }))
+            .collect();
+        if lines.is_empty() {
+            return None;
+        }
+        Some(
+            v_flex()
+                .px_3()
+                .pt_2()
+                .gap_1()
+                .text_sm()
+                .border_t_1()
+                .border_color(theme.border)
+                .children(lines)
+                .into_any_element(),
+        )
+    }
+}
