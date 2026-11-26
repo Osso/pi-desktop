@@ -29,8 +29,9 @@ cargo run --release --no-default-features   # upstream GPUI instead of GPUI Fast
 - `/fork` picks an earlier user message, forks the session there and puts that message in the composer.
 - `/tree` shows the session tree (the TUI's default filter, with branch gutters) and moves to the picked entry, optionally summarizing the abandoned branch (Esc stops the summary); a picked user message returns to the composer. Branch and compaction summaries show in the transcript.
 - Ctrl+V with an image on the clipboard saves it to a temp file and shows it as an attachment chip above the text (× removes it); sending puts the paths in the message, as the TUI does. The files are removed when the app quits.
-- Typing `/` lists matching slash commands (pi's extension commands, prompt templates, skills, and the built-ins `/model`, `/resume`, `/new`, `/fork`, `/tree`); Enter on a partial name completes it.
-- Ctrl+L or `/model` opens the model picker; Ctrl+P cycles models; Shift+Tab cycles thinking levels. Like the TUI, these save the default model and thinking level to settings.
+- Typing `/` lists matching slash commands from extensions, prompt templates, skills, and pi's built-ins; Enter on a partial name completes it. Commands supplied by extensions, templates, and skills run through RPC `prompt`.
+- Ctrl+L or `/model` opens the model picker; `/model <query>` filters it. Ctrl+P cycles models; Shift+Tab cycles thinking levels; Ctrl+O expands or collapses tool output; Ctrl+T expands or collapses thinking blocks. `/resume <query>` filters this project's sessions, and `/resume all <query>` filters all projects.
+- `@<query>` shows fuzzy file matches under the working directory and excludes gitignored files. Enter completes the best match.
 - `/resume` lists this project's sessions (Tab: all projects; `/resume all` starts there), type to filter, Enter switches; `/new` starts a new session.
 - Alt+1–9 shows an agent slot (the active agent pinned to that slot, else the Nth active agent), Alt+0 the main session, as in the TUI. Clicking an agent in the sidebar does the same. With an agent shown, Enter or Steer steers that agent.
 - Extension dialogs (tool approval, `/approvals`, `/sandbox`, extension `select`/`confirm`/`input`/`editor`) open a panel above the composer: ↑/↓ or 1–9 pick an option, Enter answers, Esc cancels, y/n answer a confirmation, Ctrl+Enter submits an editor.
@@ -44,5 +45,9 @@ Milestone 2 and TUI gaps, need the pi fork's RPC additions (`list_sessions` for 
 - Agents sidebar: list and lifecycle from `get_agents`/`agent_updated`, a child agent's transcript from `get_agent_messages` (reloaded on each update of that agent), steering with `steer_agent`. Without a Supervisor (`--no-supervisor`) the sidebar stays hidden and a notice explains why.
 - Extension dialogs, which carry tool approval and the RPC `/approvals` and `/sandbox` selectors.
 - Status bar as in the TUI footer: cwd (git branch), cost and context usage, running agents, extension status lines (goal, mission, bwrap, multi-agent). The model and thinking level show in the composer. `/goal`, `/loop`, `/approvals`, `/sandbox` and other slash commands run through `prompt`; their output arrives as notices and status lines.
+
+Client-side built-ins currently handled: `/model`, `/resume`, `/new`, `/fork`, `/tree`, `/clone`, `/compact`, `/export`, `/copy`, `/session`, `/name`, `/agents`, `/settings`, and `/quit`. `/settings` covers steering/follow-up mode, automatic compaction, auto-retry, and thinking level.
+
+Other built-ins need more client work or RPC support: `/scoped-models`, `/import`, `/share`, `/cd`, `/unname`, `/tools`, `/extensions`, `/changelog`, `/hotkeys`, `/trust`, `/login`, `/logout`, `/continue`, and `/reload`. The settings view does not yet offer theme selection. Key gaps include reverse model cycling, composer history navigation, and the external editor shortcut.
 
 Not yet: `/tree` compaction-summary editing.
