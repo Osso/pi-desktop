@@ -183,6 +183,37 @@ pub fn session_time(session: &Value) -> String {
     modified.get(..16).unwrap_or(modified).replace('T', " ")
 }
 
+/// How long ago `modified` (ISO 8601, UTC) was, relative to `now` (Unix
+/// seconds): "now", "5m", "3h", "2d", then the date.
+pub fn session_age(session: &Value, now: i64) -> String {
+    let modified = session["modified"].as_str().unwrap_or_default();
+    let Some(then) = unix_seconds(modified) else {
+        return session_time(session);
+    };
+    match now - then {
+        age if age < 60 => "now".into(),
+        age if age < 3_600 => format!("{}m", age / 60),
+        age if age < 86_400 => format!("{}h", age / 3_600),
+        age if age < 7 * 86_400 => format!("{}d", age / 86_400),
+        _ => modified.get(..10).unwrap_or(modified).to_owned(),
+    }
+}
+
+/// Unix seconds of a `YYYY-MM-DDTHH:MM:SS…` UTC time.
+fn unix_seconds(iso: &str) -> Option<i64> {
+    let field = |range: std::ops::Range<usize>| iso.get(range)?.parse::<i64>().ok();
+    let (y, m, d) = (field(0..4)?, field(5..7)?, field(8..10)?);
+    let (hh, mm, ss) = (field(11..13)?, field(14..16)?, field(17..19)?);
+    // Days from 1970-01-01 to the civil date (Howard Hinnant's algorithm).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hh * 3_600 + mm * 60 + ss)
+}
+
 /// Session entries from a `list_sessions` response, named sessions first as in the TUI.
 pub fn session_items(sessions: &[Value], current_path: Option<&str>) -> Vec<PickerItem> {
     let mut items: Vec<(bool, PickerItem)> = sessions
@@ -253,6 +284,23 @@ mod tests {
         picker.set_query("focus on the failing test");
         assert_eq!(picker.query(), "focus on the failing test");
         assert_eq!(picker.chosen().unwrap().command["entryId"], "e");
+    }
+
+    #[test]
+    fn session_age_is_relative_then_a_date() {
+        let at = |modified: &str| json!({"modified": modified});
+        // 2026-11-26T20:00:00Z
+        let now = 1_795_723_200;
+        assert_eq!(unix_seconds("1970-01-01T00:00:00.000Z"), Some(0));
+        assert_eq!(unix_seconds("2026-11-26T20:00:00.000Z"), Some(now));
+        assert_eq!(session_age(&at("2026-11-26T19:59:30.000Z"), now), "now");
+        assert_eq!(session_age(&at("2026-11-26T19:15:00.000Z"), now), "45m");
+        assert_eq!(session_age(&at("2026-11-26T15:00:00.000Z"), now), "5h");
+        assert_eq!(session_age(&at("2026-11-24T20:00:00.000Z"), now), "2d");
+        assert_eq!(
+            session_age(&at("2026-10-01T08:00:00.000Z"), now),
+            "2026-10-01"
+        );
     }
 
     #[test]

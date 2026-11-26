@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::ChatView;
 use super::agents::sidebar_item;
-use crate::picker::{session_label, session_time};
+use crate::picker::{session_age, session_label};
 
 const SIDEBAR_WIDTH: f32 = 260.;
 /// Request id of the sidebar's `list_sessions`, so its response does not open the picker.
@@ -69,6 +69,12 @@ impl ChatView {
     }
 }
 
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
+}
+
 fn section_title(title: &'static str, cx: &App) -> Div {
     div()
         .px_2()
@@ -84,7 +90,7 @@ fn render_session(session: &Value, is_current: bool, ix: usize, cx: &App) -> Sta
     let theme = cx.theme();
     let detail = format!(
         "{} · {} msgs",
-        session_time(session),
+        session_age(session, unix_now()),
         session["messageCount"]
     );
     sidebar_item(("session", ix), is_current, cx)
