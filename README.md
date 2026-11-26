@@ -22,6 +22,7 @@ cargo run --release --no-default-features   # upstream GPUI instead of GPUI Fast
 - Alt+Enter queues a follow-up, delivered when the agent finishes; pending steering and follow-ups show above the composer. Alt+Up moves them back into the composer.
 - `/fork` picks an earlier user message, forks the session there and puts that message in the composer.
 - `/tree` shows the session tree (the TUI's default filter, with branch gutters) and moves to the picked entry, optionally summarizing the abandoned branch (Esc stops the summary); a picked user message returns to the composer. Branch and compaction summaries show in the transcript.
+- Ctrl+V with an image on the clipboard saves it to a temp file and puts the path in the composer, as in the TUI; the files are removed when the app quits.
 - Typing `/` lists matching slash commands (pi's extension commands, prompt templates, skills, and the built-ins `/model`, `/resume`, `/new`, `/fork`, `/tree`); Enter on a partial name completes it.
 - Ctrl+L or `/model` opens the model picker; Ctrl+P cycles models; Shift+Tab cycles thinking levels. Like the TUI, these save the default model and thinking level to settings.
 - `/resume` lists this project's sessions (Tab: all projects; `/resume all` starts there), type to filter, Enter switches; `/new` starts a new session.
@@ -38,4 +39,4 @@ Milestone 2 and TUI gaps, need the pi fork's RPC additions (`list_sessions` for 
 - Extension dialogs, which carry tool approval and the RPC `/approvals` and `/sandbox` selectors.
 - Footer as in the TUI: cwd (git branch), cost and context usage, model and thinking level, running agents, extension status lines (goal, mission, bwrap, multi-agent). `/goal`, `/loop`, `/approvals`, `/sandbox` and other slash commands run through `prompt`; their output arrives as notices and status lines.
 
-Not yet: visual polish pass (design tokens, sidebar for sessions, code highlighting); image paste.
+Not yet: visual polish pass (design tokens, sidebar for sessions, code highlighting).

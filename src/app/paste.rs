@@ -1,4 +1,4 @@
-//! Ctrl+V with an image on the clipboard: as in the TUI, the image goes to a
+//! Paste (Ctrl+V) with an image on the clipboard: as in the TUI, the image goes to a
 //! temp file and its path goes into the composer for the agent to read.
 
 use std::path::{Path, PathBuf};
@@ -8,14 +8,14 @@ use gpui_kit::*;
 
 use super::ChatView;
 
-/// Temp files of pasted images, removed when the app exits.
+/// Temp files of pasted images, removed when the app quits ([`ChatView::new`]).
 #[derive(Default)]
 pub(super) struct PastedImages(Vec<PathBuf>);
 
-impl Drop for PastedImages {
-    fn drop(&mut self) {
-        for path in &self.0 {
-            if let Err(error) = std::fs::remove_file(path) {
+impl PastedImages {
+    pub(super) fn remove_all(&mut self) {
+        for path in self.0.drain(..) {
+            if let Err(error) = std::fs::remove_file(&path) {
                 log::warn!("could not remove pasted image {}: {error}", path.display());
             }
         }
@@ -73,7 +73,7 @@ mod tests {
     use super::{PastedImages, save_pasted_image};
 
     #[test]
-    fn pasted_images_are_saved_with_their_extension_and_removed_on_drop() {
+    fn pasted_images_are_saved_with_their_extension_and_removed_together() {
         let dir = std::env::temp_dir();
         let first = save_pasted_image(&dir, "png", b"\x89PNG one").unwrap();
         let second = save_pasted_image(&dir, "jpg", b"jpeg two").unwrap();
@@ -81,7 +81,7 @@ mod tests {
         assert_eq!(first.extension().unwrap(), "png");
         assert_eq!(std::fs::read(&second).unwrap(), b"jpeg two");
 
-        drop(PastedImages(vec![first.clone(), second.clone()]));
+        PastedImages(vec![first.clone(), second.clone()]).remove_all();
         assert!(!first.exists() && !second.exists());
     }
 }

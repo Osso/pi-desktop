@@ -12,7 +12,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Paste, Textarea, TextareaState};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -82,6 +82,11 @@ impl ChatView {
                 }
             });
         input.update(cx, |input, cx| input.focus(window, cx));
+        cx.on_app_quit(|this: &mut Self, _| {
+            this.pasted_images.remove_all();
+            async {}
+        })
+        .detach();
         let mut view = Self {
             pi: None,
             main: Transcript::default(),
@@ -470,14 +475,9 @@ impl ChatView {
             .items_end()
             .border_t_1()
             .border_color(cx.theme().border)
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let m = &event.keystroke.modifiers;
-                if event.keystroke.key == "v"
-                    && m.control
-                    && !m.shift
-                    && !m.alt
-                    && this.paste_image(window, cx)
-                {
+            // Ctrl+V reaches the composer as the input's Paste action; a clipboard image becomes a file path.
+            .capture_action(cx.listener(|this, _: &Paste, window, cx| {
+                if this.paste_image(window, cx) {
                     cx.stop_propagation();
                 }
             }))
