@@ -9,7 +9,7 @@
 //! the session list between this project and all projects.
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -215,6 +215,7 @@ impl ChatView {
     /// After a session switch: reload the transcript, agents and footer.
     fn reload_session(&mut self, cx: &mut Context<Self>) {
         self.select_main(cx);
+        self.collapse_thinking();
         self.send(json!({"type": "get_messages"}), cx);
         self.send(json!({"type": "get_agents"}), cx);
         self.refresh_footer(cx);
@@ -371,8 +372,9 @@ impl ChatView {
             .map(|(ix, item)| {
                 div()
                     .px_2()
-                    .py_1()
+                    .py_1p5()
                     .rounded_md()
+                    .text_sm()
                     .when(ix == selected, |el| {
                         el.bg(theme.accent).text_color(theme.accent_foreground)
                     })
@@ -391,27 +393,29 @@ impl ChatView {
                     )
             });
         let count = format!("{} of {}", filtered.len().min(selected + 1), filtered.len());
+        let keys = match panel.picker.kind {
+            PickerKind::Session(_) => "↑↓ move  ·  Enter open  ·  Tab all projects  ·  Esc close",
+            _ => "↑↓ move  ·  Enter pick  ·  Esc close",
+        };
         Some(
-            v_flex()
+            super::header::panel(cx)
                 .key_context(PICKER_CONTEXT)
                 .on_action(cx.listener(Self::toggle_session_scope))
                 .capture_key_down(cx.listener(Self::on_picker_key))
-                .gap_2()
-                .p_3()
-                .border_t_1()
-                .border_color(theme.border)
-                .bg(theme.secondary)
                 .child(
                     div()
+                        .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(panel.picker.title()),
                 )
                 .child(Input::new(&panel.filter))
-                .child(v_flex().gap_1().children(rows))
+                .child(v_flex().gap_px().children(rows))
                 .child(
-                    div()
+                    h_flex()
+                        .justify_between()
                         .text_xs()
                         .text_color(theme.muted_foreground)
+                        .child(keys)
                         .child(count),
                 )
                 .into_any_element(),

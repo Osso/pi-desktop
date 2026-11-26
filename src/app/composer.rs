@@ -1,7 +1,7 @@
 //! Above the composer: slash-command suggestions and the pending steering and
 //! follow-up queue. Alt+Enter queues a follow-up, as in the TUI.
 
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -127,7 +127,13 @@ impl ChatView {
             .map(|c| {
                 h_flex()
                     .gap_3()
-                    .child(div().flex_none().child(format!("/{}", c.name)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_family(theme.mono_font_family.clone())
+                            .text_color(theme.foreground)
+                            .child(format!("/{}", c.name)),
+                    )
                     .child(
                         div()
                             .text_color(theme.muted_foreground)
@@ -151,13 +157,10 @@ impl ChatView {
             return None;
         }
         Some(
-            v_flex()
-                .px_3()
-                .pt_2()
+            super::header::panel(cx)
+                .py_2()
                 .gap_1()
                 .text_sm()
-                .border_t_1()
-                .border_color(theme.border)
                 .children(lines)
                 .into_any_element(),
         )

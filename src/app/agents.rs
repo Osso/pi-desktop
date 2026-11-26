@@ -109,6 +109,7 @@ impl ChatView {
         if id.as_deref() == self.child.as_ref().map(|c| c.id.as_str()) {
             return;
         }
+        self.collapse_thinking();
         self.child = id.map(|id| ChildView {
             id,
             transcript: Transcript::default(),
@@ -206,13 +207,17 @@ pub(super) fn sidebar_item(id: impl Into<ElementId>, selected: bool, cx: &App) -
     let theme = cx.theme();
     v_flex()
         .id(id)
+        .gap_0p5()
         .px_2()
-        .py_1()
+        .py_1p5()
         .rounded_md()
         .cursor_pointer()
         .text_sm()
-        .when(selected, |el| el.bg(theme.sidebar_accent))
-        .hover(|el| el.bg(theme.sidebar_accent))
+        .when(selected, |el| {
+            el.bg(theme.sidebar_accent)
+                .text_color(theme.sidebar_accent_foreground)
+        })
+        .when(!selected, |el| el.hover(|el| el.bg(theme.list_hover)))
 }
 
 fn render_agent(agent: &Agent, depth: usize, selected: bool, ix: usize, cx: &App) -> Stateful<Div> {

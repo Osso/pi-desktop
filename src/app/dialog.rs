@@ -164,14 +164,10 @@ impl ChatView {
         };
         let confirm = matches!(panel.dialog.kind, DialogKind::Confirm { .. });
         Some(
-            v_flex()
+            super::header::panel(cx)
                 .track_focus(&panel.focus)
                 .capture_key_down(cx.listener(Self::on_dialog_key))
                 .gap_3()
-                .p_3()
-                .border_t_1()
-                .border_color(theme.border)
-                .bg(theme.secondary)
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)

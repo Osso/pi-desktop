@@ -170,11 +170,18 @@ pub fn fork_items(messages: &[Value]) -> Vec<PickerItem> {
         .collect()
 }
 
-/// A `list_sessions` entry's name, else the first line of its first message.
+/// pi's `firstMessage` for a session without messages.
+const NO_MESSAGES: &str = "(no messages)";
+
+/// A `list_sessions` entry's name, else the first line of its first
+/// message; "New session" when it has neither.
 pub fn session_label(session: &Value) -> String {
     let first = session["firstMessage"].as_str().unwrap_or_default();
     let text = session["name"].as_str().unwrap_or(first);
-    text.lines().next().unwrap_or_default().to_owned()
+    match text.lines().map(str::trim).find(|line| !line.is_empty()) {
+        Some(line) if line != NO_MESSAGES => line.to_owned(),
+        _ => "New session".to_owned(),
+    }
 }
 
 /// A `list_sessions` entry's last change as `YYYY-MM-DD HH:MM` (UTC).
@@ -284,6 +291,23 @@ mod tests {
         picker.set_query("focus on the failing test");
         assert_eq!(picker.query(), "focus on the failing test");
         assert_eq!(picker.chosen().unwrap().command["entryId"], "e");
+    }
+
+    #[test]
+    fn session_label_prefers_name_then_first_line() {
+        assert_eq!(
+            session_label(&json!({"name": "Refactor", "firstMessage": "fix it"})),
+            "Refactor"
+        );
+        assert_eq!(
+            session_label(&json!({"firstMessage": "\nfix the sidebar\nthen test"})),
+            "fix the sidebar"
+        );
+        assert_eq!(
+            session_label(&json!({"firstMessage": "(no messages)"})),
+            "New session"
+        );
+        assert_eq!(session_label(&json!({})), "New session");
     }
 
     #[test]

@@ -1,7 +1,8 @@
-//! The footer under the composer: cwd (branch), cost and context usage,
-//! model, running agents and extension status lines (goal, mission, ...).
+//! The status bar along the window's bottom edge: cwd (branch), cost and
+//! context usage, running agents and extension status lines (goal, mission, ...).
+//! The model shows in the composer.
 
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -62,23 +63,25 @@ impl ChatView {
         } else {
             format!("{place}  ·  {left}")
         };
-        v_flex()
+        let statuses = self.footer.status_lines().join("  ·  ");
+        h_flex()
+            .flex_none()
+            .h(px(26.))
             .px_3()
-            .pb_1p5()
+            .gap_4()
+            .justify_between()
+            .border_t_1()
+            .border_color(theme.status_bar_border)
+            .bg(theme.status_bar)
             .text_xs()
             .text_color(theme.muted_foreground)
             .child(
-                h_flex()
-                    .justify_between()
-                    .gap_4()
-                    .child(div().min_w_0().truncate().child(left))
-                    .child(div().flex_none().child(self.footer.model())),
+                div()
+                    .flex_none()
+                    .max_w(relative(0.5))
+                    .truncate()
+                    .child(left),
             )
-            .children(
-                self.footer
-                    .status_lines()
-                    .into_iter()
-                    .map(|line| div().truncate().child(line)),
-            )
+            .child(div().min_w_0().truncate().child(statuses))
     }
 }

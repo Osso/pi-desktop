@@ -4,6 +4,7 @@ mod agents;
 mod composer;
 mod dialog;
 mod footer;
+mod header;
 mod paste;
 pub mod picker;
 mod rows;
@@ -17,7 +18,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Paste, Textarea, TextareaState};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::TextViewState;
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -45,8 +46,8 @@ pub struct ChatView {
     pasted_images: paste::PastedImages,
     /// This project's sessions (`list_sessions`), newest first, for the sidebar.
     sessions: Vec<Value>,
-    /// Tool calls (by id) whose output the user expanded.
-    expanded_tools: std::collections::HashSet<String>,
+    /// Expanded rows: tool calls by id, thinking blocks as `thinking:<row>`.
+    expanded: std::collections::HashSet<String>,
     /// Ctrl+B hides the sidebar.
     sidebar_hidden: bool,
     /// Git branch of the working directory, refreshed when a run settles.
@@ -75,7 +76,7 @@ impl ChatView {
             TextareaState::new(window, cx)
                 .auto_grow(1, 12)
                 .submit_on_enter(true)
-                .placeholder("Message pi  ·  Enter sends, Shift+Enter adds a line")
+                .placeholder("Message pi")
         });
         let subscription =
             cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
@@ -103,7 +104,7 @@ impl ChatView {
             summarizing: false,
             pasted_images: paste::PastedImages::default(),
             sessions: Vec::new(),
-            expanded_tools: Default::default(),
+            expanded: Default::default(),
             sidebar_hidden: false,
             branch: None,
             child: None,
@@ -425,12 +426,8 @@ impl ChatView {
         });
         let complete = form.is_complete();
         Some(
-            v_flex()
+            header::panel(cx)
                 .gap_3()
-                .p_3()
-                .border_t_1()
-                .border_color(theme.border)
-                .bg(theme.secondary)
                 .children(questions)
                 .child(
                     h_flex()
@@ -459,41 +456,79 @@ impl ChatView {
         self.send(json!({"type": "abort"}), cx);
     }
 
-    fn render_composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The composer card: the text field over a toolbar with the model
+    /// (click: model picker) and the Send, Stop or Steer button.
+    fn render_composer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
         let running = self.main.is_running();
+        let empty = self.input.read(cx).value().trim().is_empty();
         let action = if let Some(agent) = self.shown_agent() {
             Button::new("steer-agent")
                 .label("Steer")
                 .primary()
-                .disabled(!agent.is_active())
+                .disabled(!agent.is_active() || empty)
                 .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
-        } else if running {
+        } else if running && empty {
             Button::new("abort")
-                .label("Stop")
+                .icon(IconName::Square)
                 .danger()
+                .tooltip("Stop (Esc)")
                 .on_click(cx.listener(|this, _, _, cx| this.abort(cx)))
         } else {
             Button::new("send")
-                .label("Send")
+                .icon(IconName::ArrowUp)
                 .primary()
+                .disabled(empty)
+                .tooltip(if running {
+                    "Steer (Enter)"
+                } else {
+                    "Send (Enter)"
+                })
                 .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
         };
-        // As tall as a one-line composer; bottom-aligned, it stays on the last line as the composer grows.
-        let action = action.h(px(COMPOSER_LINE_HEIGHT));
-        h_flex()
-            .gap_2()
-            .p_3()
-            .items_end()
-            .border_t_1()
-            .border_color(cx.theme().border)
+        let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
+        let model = self.footer.model();
+        v_flex()
+            .rounded_xl()
+            .border_1()
+            .border_color(if focused { theme.ring } else { theme.input })
+            .bg(theme.secondary)
+            .shadow_sm()
             // Ctrl+V reaches the composer as the input's Paste action; a clipboard image becomes a file path.
             .capture_action(cx.listener(|this, _: &Paste, window, cx| {
                 if this.paste_image(window, cx) {
                     cx.stop_propagation();
                 }
             }))
-            .child(div().flex_1().child(Textarea::new(&self.input)))
-            .child(action)
+            .child(
+                div()
+                    .px_1()
+                    .pt_1p5()
+                    .child(Textarea::new(&self.input).appearance(false)),
+            )
+            .child(
+                h_flex()
+                    .px_2()
+                    .pb_2()
+                    .gap_2()
+                    .justify_between()
+                    .child(
+                        div()
+                            .id("composer-model")
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .cursor_pointer()
+                            .hover(|el| el.bg(theme.list_hover).text_color(theme.foreground))
+                            .child(model)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.send(json!({"type": "get_available_models"}), cx)
+                            })),
+                    )
+                    .child(action.small()),
+            )
     }
 }
 
@@ -503,9 +538,6 @@ struct QuestionsPanel {
     inputs: Vec<Entity<InputState>>,
     _subscriptions: Vec<Subscription>,
 }
-
-/// Border-box height of the one-line composer (measured: 36 px).
-const COMPOSER_LINE_HEIGHT: f32 = 36.;
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -520,7 +552,7 @@ impl Render for ChatView {
         let markdown = self.markdown.clone();
         let row_cx = rows::RowContext {
             view: cx.entity().downgrade(),
-            expanded: self.expanded_tools.clone(),
+            expanded: self.expanded.clone(),
         };
         let timeline = MessageScroller::new(
             "transcript",
@@ -531,11 +563,30 @@ impl Render for ChatView {
             },
         )
         .with_bottom_fade(cx.theme().background)
-        .with_row_style(StyleRefinement::default().pb_2())
+        .with_row_style(StyleRefinement::default().px_6().pb_0())
         .flex_1()
         .min_h_0();
+        let transcript = if self.shown().rows().is_empty() && self.child.is_none() {
+            self.render_empty_state(cx).into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_h_0()
+                .pt_2()
+                .flex()
+                .flex_col()
+                .child(timeline)
+                .into_any_element()
+        };
         let sidebar = (!self.sidebar_hidden).then(|| self.render_sidebar(cx));
-        h_flex()
+        let bottom = v_flex()
+            .gap_2()
+            .children(questions)
+            .children(dialog)
+            .children(picker)
+            .children(self.render_above_composer(cx))
+            .child(self.render_composer(window, cx));
+        v_flex()
             .size_full()
             .key_context(picker::CHAT_CONTEXT)
             .on_action(cx.listener(Self::cycle_thinking))
@@ -543,10 +594,9 @@ impl Render for ChatView {
                 this.submit_follow_up(window, cx)
             }))
             .on_action(cx.listener(|this, _: &picker::Dequeue, _, cx| this.dequeue(cx)))
-            .on_action(cx.listener(|this, _: &picker::ToggleSidebar, _, cx| {
-                this.sidebar_hidden = !this.sidebar_hidden;
-                cx.notify();
-            }))
+            .on_action(
+                cx.listener(|this, _: &picker::ToggleSidebar, _, cx| this.toggle_sidebar(cx)),
+            )
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 // Esc aborts the branch summary or the running turn, as in the TUI.
                 if event.keystroke.key == "escape" && this.summarizing {
@@ -563,28 +613,22 @@ impl Render for ChatView {
             }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .children(sidebar)
             .child(
-                v_flex()
+                h_flex()
                     .flex_1()
-                    .min_w_0()
-                    .h_full()
+                    .min_h_0()
+                    .w_full()
+                    .children(sidebar)
                     .child(
-                        div()
+                        v_flex()
                             .flex_1()
-                            .min_h_0()
-                            .px_4()
-                            .pt_3()
-                            .flex()
-                            .flex_col()
-                            .child(timeline),
-                    )
-                    .children(questions)
-                    .children(dialog)
-                    .children(picker)
-                    .children(self.render_above_composer(cx))
-                    .child(self.render_composer(cx))
-                    .child(self.render_footer(cx)),
+                            .min_w_0()
+                            .h_full()
+                            .child(self.render_header(cx))
+                            .child(transcript)
+                            .child(div().px_6().pb_4().child(rows::column(bottom))),
+                    ),
             )
+            .child(self.render_footer(cx))
     }
 }

@@ -21,7 +21,9 @@ fn main() {
         eprintln!("pi-desktop: {err:#}");
         std::process::exit(2);
     });
-    gpui_kit::application().run(move |cx| {
+    // Assets: the component icons (Lucide) the UI draws.
+    let app = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
+    app.run(move |cx| {
         gpui_kit::init(cx);
         if let Err(err) = theme::apply(cx) {
             eprintln!("pi-desktop: theme: {err:#}");
