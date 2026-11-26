@@ -90,12 +90,13 @@ impl ChatView {
 
     /// Alt+Enter: queue the composer text until the agent finishes.
     pub(super) fn submit_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value().trim().to_owned();
-        if text.is_empty() || self.child.is_some() {
+        let typed = self.input.read(cx).value().trim().to_owned();
+        if (typed.is_empty() && self.attachments.is_empty()) || self.child.is_some() {
             return;
         }
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
+        let text = super::paste::with_attachments(&typed, &std::mem::take(&mut self.attachments));
         self.send(
             json!({"type": "prompt", "message": text, "streamingBehavior": "followUp"}),
             cx,

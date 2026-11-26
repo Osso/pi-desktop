@@ -1,8 +1,7 @@
-//! The agents sidebar: pick the main session or a child agent, read its
-//! transcript, and steer it.
+//! Child agents: pick the main session or a child agent (sidebar, Alt+0-9),
+//! read its transcript, and steer it. The sidebar lists them (`app/sidebar.rs`).
 
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -105,7 +104,7 @@ impl ChatView {
     }
 
     /// Show agent `id`'s transcript, or the main one for `None`.
-    fn select_agent(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn select_agent(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if id.as_deref() == self.child.as_ref().map(|c| c.id.as_str()) {
             return;
         }
@@ -177,40 +176,8 @@ impl ChatView {
         )
     }
 
-    /// Sidebar rows for the main session and its agents; None without agents.
-    pub(super) fn render_agents(&self, cx: &mut Context<Self>) -> Option<Vec<AnyElement>> {
-        if self.agents.list().is_empty() {
-            return None;
-        }
-        let selected = self.child.as_ref().map(|c| c.id.as_str());
-        let main = sidebar_item("agent-main", selected.is_none(), cx)
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Main session"),
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.select_agent(None, cx)));
-        let agents = self.agents.list().iter().enumerate().map(|(ix, agent)| {
-            let id = agent.id.clone();
-            render_agent(
-                agent,
-                self.depth(agent),
-                selected == Some(agent.id.as_str()),
-                ix,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.select_agent(Some(id.clone()), cx)))
-            .into_any_element()
-        });
-        Some(
-            std::iter::once(main.into_any_element())
-                .chain(agents)
-                .collect(),
-        )
-    }
-
     /// Nesting level of `agent` under other listed agents.
-    fn depth(&self, agent: &Agent) -> usize {
+    pub(super) fn depth(&self, agent: &Agent) -> usize {
         let mut depth = 0;
         let mut parent = agent.parent_id.as_deref();
         while let Some(found) = parent.and_then(|id| self.agents.get(id)) {
@@ -226,60 +193,4 @@ impl ChatView {
 
 fn messages_request_id(agent_id: &str) -> String {
     format!("agent-messages:{agent_id}")
-}
-
-pub(super) fn sidebar_item(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
-    let theme = cx.theme();
-    v_flex()
-        .id(id)
-        .gap_0p5()
-        .px_2()
-        .py_1p5()
-        .rounded_md()
-        .cursor_pointer()
-        .text_sm()
-        .when(selected, |el| {
-            el.bg(theme.sidebar_accent)
-                .text_color(theme.sidebar_accent_foreground)
-        })
-        .when(!selected, |el| el.hover(|el| el.bg(theme.list_hover)))
-}
-
-fn render_agent(agent: &Agent, depth: usize, selected: bool, ix: usize, cx: &App) -> Stateful<Div> {
-    let theme = cx.theme();
-    let (mark, color) = match agent.lifecycle.as_str() {
-        "completed" => (IconName::Check, theme.success),
-        "failed" => (IconName::CircleX, theme.danger),
-        "aborted" => (IconName::CircleX, theme.muted_foreground),
-        "waiting_for_input" => (IconName::CircleAlert, theme.warning),
-        _ => (IconName::LoaderCircle, theme.warning),
-    };
-    sidebar_item(("agent", ix), selected, cx)
-        .pl(px(8. + 12. * depth as f32))
-        .child(
-            h_flex()
-                .gap_2()
-                .child(Icon::new(mark).small().text_color(color))
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .truncate()
-                        .child(agent.name.clone()),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(agent.agent_type.clone()),
-                ),
-        )
-        .when(!agent.activity.is_empty(), |el| {
-            el.child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .truncate()
-                    .child(agent.activity.clone()),
-            )
-        })
 }

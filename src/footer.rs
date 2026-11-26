@@ -1,6 +1,6 @@
 //! Footer data, as in the TUI's default footer: cwd and git branch, cost and
-//! context usage (`get_session_stats`), model and thinking level
-//! (`get_state`), and extension statuses (`setStatus`: goal, mission, ...).
+//! context usage (`get_session_stats`), model, thinking level and queue
+//! settings (`get_state`), and extension statuses (`setStatus`: goal, mission, ...).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -16,6 +16,12 @@ pub struct Footer {
     model: Option<String>,
     session_file: Option<String>,
     thinking: Option<String>,
+    /// Thinking levels the model offers, lowest first.
+    thinking_levels: Vec<String>,
+    /// `get_state` queue and compaction settings, for the settings panel.
+    steering_mode: Option<String>,
+    follow_up_mode: Option<String>,
+    auto_compaction: Option<bool>,
     cost: f64,
     /// Context percent (unknown right after compaction) and window size.
     context: Option<(Option<f64>, u64)>,
@@ -47,6 +53,10 @@ impl Footer {
                 self.model = data["model"]["id"].as_str().map(str::to_owned);
                 self.thinking = data["thinkingLevel"].as_str().map(str::to_owned);
                 self.session_file = data["sessionFile"].as_str().map(str::to_owned);
+                self.thinking_levels = thinking_levels(&data["model"]);
+                self.steering_mode = data["steeringMode"].as_str().map(str::to_owned);
+                self.follow_up_mode = data["followUpMode"].as_str().map(str::to_owned);
+                self.auto_compaction = data["autoCompactionEnabled"].as_bool();
                 true
             }
             (Some("response"), _, Some("get_session_stats")) => {
@@ -102,14 +112,59 @@ impl Footer {
         self.session_file.as_deref()
     }
 
-    /// Model id and thinking level, e.g. `claude-opus-5 · high`.
-    pub fn model(&self) -> String {
-        match (&self.model, &self.thinking) {
-            (Some(model), Some(thinking)) if thinking != "off" => format!("{model} · {thinking}"),
-            (Some(model), _) => model.clone(),
-            (None, _) => String::new(),
-        }
+    /// Context window usage in percent, when known.
+    pub fn context_percent(&self) -> Option<f64> {
+        self.context.and_then(|(percent, _)| percent)
     }
+
+    pub fn thinking(&self) -> Option<&str> {
+        self.thinking.as_deref()
+    }
+
+    pub fn thinking_levels(&self) -> &[String] {
+        &self.thinking_levels
+    }
+
+    pub fn steering_mode(&self) -> Option<&str> {
+        self.steering_mode.as_deref()
+    }
+
+    pub fn follow_up_mode(&self) -> Option<&str> {
+        self.follow_up_mode.as_deref()
+    }
+
+    pub fn auto_compaction(&self) -> Option<bool> {
+        self.auto_compaction
+    }
+}
+
+/// pi's thinking levels in order (`EXTENDED_THINKING_LEVELS` in `packages/ai`).
+const THINKING_LEVELS: [&str; 8] = [
+    "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+];
+
+/// The levels `model` supports, as pi's `getSupportedThinkingLevels`: only
+/// "off" without reasoning; a level mapped to null is unsupported, and
+/// xhigh/max/ultra need an explicit mapping.
+fn thinking_levels(model: &Value) -> Vec<String> {
+    if model.is_null() {
+        return Vec::new();
+    }
+    if model["reasoning"] != true {
+        return vec!["off".to_owned()];
+    }
+    let map = &model["thinkingLevelMap"];
+    THINKING_LEVELS
+        .iter()
+        .filter(|level| {
+            let mapped = map.get(**level);
+            match **level {
+                "xhigh" | "max" | "ultra" => mapped.is_some_and(|m| !m.is_null()),
+                _ => !mapped.is_some_and(Value::is_null),
+            }
+        })
+        .map(|level| (*level).to_owned())
+        .collect()
 }
 
 /// One line, no control characters or ANSI styling.
@@ -207,11 +262,30 @@ mod tests {
         footer.apply(&json!({"type": "response", "command": "get_state", "success": true,
             "data": {"model": {"id": "claude-opus-5", "provider": "proxy"}, "thinkingLevel": "high"}}));
         assert_eq!(footer.stats(), "cost $0.46  ctx 30.0%/200k");
-        assert_eq!(footer.model(), "claude-opus-5 · high");
+        assert_eq!(footer.model_id(), Some("claude-opus-5"));
+        assert_eq!(footer.thinking(), Some("high"));
         footer.apply(&json!({"type": "response", "command": "get_session_stats", "success": true,
             "data": {"cost": 0, "contextUsage": {"tokens": null, "contextWindow": 1048576, "percent": null}}}));
         assert_eq!(footer.stats(), "ctx ?/1.0M");
         assert!(!footer.apply(&json!({"type": "response", "command": "prompt"})));
+    }
+
+    #[test]
+    fn thinking_levels_follow_the_model_map() {
+        let state = |model: Value| {
+            json!({"type": "response", "command": "get_state", "success": true,
+            "data": {"model": model, "thinkingLevel": "high", "steeringMode": "all", "autoCompactionEnabled": true}})
+        };
+        let mut footer = Footer::default();
+        footer.apply(&state(json!({"id": "m", "reasoning": true, "thinkingLevelMap": {"minimal": null, "xhigh": "xhigh"}})));
+        assert_eq!(
+            footer.thinking_levels(),
+            ["off", "low", "medium", "high", "xhigh"]
+        );
+        assert_eq!(footer.steering_mode(), Some("all"));
+        assert_eq!(footer.auto_compaction(), Some(true));
+        footer.apply(&state(json!({"id": "m", "reasoning": false})));
+        assert_eq!(footer.thinking_levels(), ["off"]);
     }
 
     #[test]

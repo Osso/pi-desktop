@@ -1,38 +1,20 @@
-//! The bar above the transcript (sidebar toggle, session or agent title), the
-//! empty-session placeholder, and the card style of the panels above the composer.
+//! The bar above the transcript, as T3 Code's `ChatHeader.tsx`: sidebar
+//! toggle, session or agent title, project badge, and the diff panel toggle;
+//! also the empty-session placeholder and the card style of the panels above
+//! the composer.
 
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
 use crate::picker::session_label;
 
-/// Height of the transcript header and the sidebar header, so their borders line up.
-pub(super) const HEADER_HEIGHT: f32 = 44.;
-/// Below this window width the sidebar is hidden unless opened explicitly.
-const NARROW_WINDOW: f32 = 900.;
-
-/// The user's sidebar choices for wide and for narrow windows.
-#[derive(Default)]
-pub(super) struct SidebarState {
-    hidden_wide: bool,
-    shown_narrow: bool,
-}
-
-impl SidebarState {
-    pub(super) fn is_shown(&self, window_width: Pixels) -> bool {
-        match is_narrow(window_width) {
-            true => self.shown_narrow,
-            false => !self.hidden_wide,
-        }
-    }
-}
-
-fn is_narrow(window_width: Pixels) -> bool {
-    window_width < px(NARROW_WINDOW)
-}
+/// Height of the transcript, sidebar and diff panel headers (T3 Code's 52 px), so their borders line up.
+pub(super) const HEADER_HEIGHT: f32 = 52.;
 
 impl ChatView {
     /// The current session's label from the sidebar list.
@@ -53,10 +35,15 @@ impl ChatView {
             None => self.session_title(),
         };
         let detail = agent.map(|a| format!("{} agent · {}", a.agent_type, a.lifecycle));
+        let project = std::env::current_dir()
+            .ok()
+            .and_then(|dir| dir.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let diff_open = self.diff.open;
         h_flex()
             .h(px(HEADER_HEIGHT))
             .flex_none()
-            .px_2()
+            .pl_3()
+            .pr_5()
             .gap_2()
             .border_b_1()
             .border_color(theme.border)
@@ -69,41 +56,56 @@ impl ChatView {
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx))),
             )
             .child(
-                div()
+                h_flex()
+                    .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
+                    .gap_3()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(title),
+                    )
+                    .when_some(detail, |el, detail| {
+                        el.child(
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(detail),
+                        )
+                    })
+                    .when_some(project.filter(|_| agent.is_none()), |el, project| {
+                        el.child(badge(project, cx))
+                    }),
             )
-            .when_some(detail, |el, detail| {
+            .when(agent.is_some(), |el| {
                 el.child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(detail),
-                )
-                .child(div().flex_1())
-                .child(
                     Button::new("show-main")
                         .label("Main session")
-                        .ghost()
-                        .small()
+                        .outline()
+                        .xsmall()
                         .tooltip("Alt+0")
                         .on_click(cx.listener(|this, _, _, cx| this.select_main(cx))),
                 )
             })
+            .child(
+                Button::new("toggle-diff")
+                    .icon(Icon::new(Lucide::Diff).size(px(12.)))
+                    .outline()
+                    .xsmall()
+                    .selected(diff_open)
+                    .tooltip("Toggle diff panel")
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_diff_panel(cx))),
+            )
     }
 
-    /// Toggles the sidebar for the current window size: wide and narrow
-    /// windows keep separate choices, so a narrow window starts without it.
+    /// Toggles the sidebar for the current window size (see [`super::sidebar::SidebarState`]).
     pub(super) fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let sidebar = &mut self.sidebar;
-        match is_narrow(window.viewport_size().width) {
-            true => sidebar.shown_narrow = !sidebar.shown_narrow,
-            false => sidebar.hidden_wide = !sidebar.hidden_wide,
-        }
+        self.sidebar.toggle(window.viewport_size().width);
         cx.notify();
     }
 
@@ -162,6 +164,25 @@ impl ChatView {
     }
 }
 
+/// An outline badge (`Badge variant="outline"`): the project name in the header.
+fn badge(text: String, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex_none()
+        .max_w(px(220.))
+        .truncate()
+        .h(px(20.))
+        .px(px(6.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(theme.input)
+        .text_xs()
+        .line_height(px(18.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.foreground)
+        .child(text)
+}
+
 /// A floating card above the composer: pickers, dialogs, questions, suggestions.
 pub(super) fn panel(cx: &App) -> Div {
     let theme = cx.theme();
@@ -173,21 +194,4 @@ pub(super) fn panel(cx: &App) -> Div {
         .border_color(theme.border)
         .bg(theme.popover)
         .shadow_md()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::SidebarState;
-    use gpui_kit::px;
-
-    #[test]
-    fn sidebar_hides_on_narrow_windows_and_keeps_each_choice() {
-        let mut sidebar = SidebarState::default();
-        assert!(sidebar.is_shown(px(1280.)));
-        assert!(!sidebar.is_shown(px(700.)));
-        sidebar.shown_narrow = true;
-        sidebar.hidden_wide = true;
-        assert!(sidebar.is_shown(px(700.)));
-        assert!(!sidebar.is_shown(px(1280.)));
-    }
 }

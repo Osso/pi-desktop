@@ -34,7 +34,8 @@ actions!(
         ToggleSessionScope,
         QueueFollowUp,
         Dequeue,
-        ToggleSidebar
+        ToggleSidebar,
+        ToggleDiff
     ]
 );
 
@@ -44,13 +45,14 @@ const PICKER_CONTEXT: &str = "PiPicker";
 
 /// Shift+Tab cycles thinking levels; Tab in a session picker switches its
 /// scope; Alt+Enter queues a follow-up, Alt+Up restores the queue (`app/composer.rs`);
-/// Ctrl+B hides or shows the sidebar.
+/// Ctrl+B hides or shows the sidebar; Ctrl+D the diff panel (T3 Code's `diff.toggle`).
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("shift-tab", CycleThinking, Some(CHAT_CONTEXT)),
         KeyBinding::new("alt-enter", QueueFollowUp, Some(CHAT_CONTEXT)),
         KeyBinding::new("alt-up", Dequeue, Some(CHAT_CONTEXT)),
         KeyBinding::new("ctrl-b", ToggleSidebar, Some(CHAT_CONTEXT)),
+        KeyBinding::new("ctrl-d", ToggleDiff, Some(CHAT_CONTEXT)),
         KeyBinding::new("tab", ToggleSessionScope, Some(PICKER_CONTEXT)),
     ]);
 }
@@ -93,7 +95,7 @@ impl ChatView {
     }
 
     /// The request id tells the response which scope it lists.
-    fn list_sessions(&mut self, scope: SessionScope, cx: &mut Context<Self>) {
+    pub(super) fn list_sessions(&mut self, scope: SessionScope, cx: &mut Context<Self>) {
         let id = format!("sessions-{}", scope.as_str());
         self.send(
             json!({"type": "list_sessions", "scope": scope.as_str(), "id": id}),

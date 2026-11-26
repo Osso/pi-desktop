@@ -1,45 +1,47 @@
-//! Transcript rows in a centered reading column: user messages as cards,
-//! markdown replies, collapsible thinking, tool-call cards whose output
-//! expands on click, and notices.
+//! Transcript rows in the reading column, after T3 Code's timeline
+//! (`MessagesTimeline.tsx`): user messages as right-aligned bubbles, markdown
+//! replies, and the work log, where consecutive tool calls and thinking blocks
+//! share one card (`crate::worklog`). An entry expands on click into its tool's
+//! details (`app/tools.rs`); a running command shows its output tail.
 
 use std::collections::HashSet;
+use std::ops::Range;
+use std::path::PathBuf;
 
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
-use crate::transcript::{Row, Splice, ToolInput, ToolRow, ToolStatus};
+use super::tools;
+use crate::theme::tokens;
+use crate::transcript::{Row, Splice, ToolRow, ToolStatus};
+use crate::worklog::{self, Slot, Tone};
 
-/// Max width of the transcript and composer column, for readable line lengths.
-pub(super) const COLUMN_WIDTH: f32 = 760.;
-/// Output lines shown for a failed tool call.
-const TOOL_OUTPUT_TAIL_LINES: usize = 12;
-/// Input and output lines shown for an expanded tool call.
-const TOOL_EXPANDED_LINES: usize = 400;
-/// Output lines shown while a tool call runs.
-const RUNNING_OUTPUT_LINES: usize = 3;
+/// Max width of the transcript column (T3 Code's `max-w-3xl`).
+pub(super) const COLUMN_WIDTH: f32 = 768.;
+/// Space below each timeline row (`pb-4`).
+const ROW_GAP: f32 = 16.;
+/// Radius of a work group card (`rounded-xl`).
+const GROUP_RADIUS: f32 = 14.;
 
 impl ChatView {
-    /// Thinking blocks are keyed by row: forget them when other rows are shown.
+    /// Expansion keys hold row indices: forget them when other rows are shown.
     pub(super) fn collapse_thinking(&mut self) {
-        self.expanded.retain(|key| !key.starts_with("thinking:"));
+        self.expanded
+            .retain(|key| !key.starts_with("thinking:") && !key.starts_with("group:"));
     }
 
-    /// Expand or collapse row `ix` (a tool call's output or a thinking block).
-    fn toggle_expanded(&mut self, ix: usize, key: &str, cx: &mut Context<Self>) {
+    /// Expand or collapse `key` (a tool call, thinking block or work group)
+    /// and re-measure the rows it shows in.
+    fn toggle_expanded(&mut self, rows: Range<usize>, key: &str, cx: &mut Context<Self>) {
         if !self.expanded.remove(key) {
             self.expanded.insert(key.to_owned());
         }
-        // Re-measure the row.
-        self.sync_rows(
-            vec![Splice {
-                range: ix..ix + 1,
-                count: 1,
-            }],
-            cx,
-        );
+        let count = rows.len();
+        self.sync_rows(vec![Splice { range: rows, count }], cx);
         cx.notify();
     }
 }
@@ -48,17 +50,41 @@ impl ChatView {
 pub(super) struct RowContext {
     pub view: WeakEntity<ChatView>,
     pub expanded: HashSet<String>,
+    pub slots: Vec<Option<Slot>>,
+    pub cwd: PathBuf,
+    pub now_ms: u64,
+    /// The diff panel's side-by-side mode, shared by edit details.
+    pub split_diff: bool,
 }
 
-/// `content` centered in the reading column.
+impl RowContext {
+    /// Click handler toggling `key` and re-measuring `rows`.
+    fn toggle(
+        &self,
+        rows: Range<usize>,
+        key: String,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let view = self.view.clone();
+        move |_, _, cx| {
+            let rows = rows.clone();
+            if let Err(err) = view.update(cx, |this, cx| this.toggle_expanded(rows, &key, cx)) {
+                log::warn!("toggle {key}: {err}");
+            }
+        }
+    }
+}
+
+/// `content` centered in a column at most `width` wide.
+pub(super) fn column_of(width: f32, content: impl IntoElement) -> Div {
+    h_flex()
+        .w_full()
+        .justify_center()
+        .child(div().w_full().max_w(px(width)).min_w_0().child(content))
+}
+
+/// `content` centered in the transcript column.
 pub(super) fn column(content: impl IntoElement) -> Div {
-    h_flex().w_full().justify_center().child(
-        div()
-            .w_full()
-            .max_w(px(COLUMN_WIDTH))
-            .min_w_0()
-            .child(content),
-    )
+    column_of(COLUMN_WIDTH, content)
 }
 
 pub(super) fn render_row(
@@ -68,35 +94,20 @@ pub(super) fn render_row(
     rcx: &RowContext,
     cx: &App,
 ) -> AnyElement {
-    let theme = cx.theme();
-    // Space below each row; a user message also opens a new turn above it.
-    let (content, bottom) = match row {
-        Row::User(text) => (
-            div()
-                .when(ix > 0, |el| el.pt_5())
-                .child(
-                    div()
-                        .px_4()
-                        .py_2p5()
-                        .rounded(px(10.))
-                        .bg(theme.secondary)
-                        .border_1()
-                        .border_color(theme.border)
-                        .child(markdown_or_plain(text, markdown)),
-                )
-                .into_any_element(),
-            px(12.),
-        ),
-        Row::Text(text) => (markdown_or_plain(text, markdown), px(12.)),
-        Row::Thinking(text) => (render_thinking(ix, text, rcx, cx), px(8.)),
-        // The turn's end is visible from the composer; its card only took space.
-        Row::Tool(tool) if tool.name == "end_turn" && tool.status != ToolStatus::Error => {
-            return div().into_any_element();
-        }
-        Row::Tool(tool) => (render_tool(ix, tool, rcx, cx), px(6.)),
-        Row::Notice { text, error } => (render_notice(text, *error, cx), px(8.)),
+    if let Some(Some(slot)) = rcx.slots.get(ix) {
+        return render_work_row(ix, row, slot, rcx, cx);
+    }
+    let content = match row {
+        Row::User(text) => render_user(markdown_or_plain(text, markdown), cx),
+        Row::Text(text) => div()
+            .px_1()
+            .child(markdown_or_plain(text, markdown))
+            .into_any_element(),
+        Row::Notice { text, error } => render_notice(text, *error, cx),
+        // Work entries outside a group: a successful end_turn shows nothing.
+        Row::Tool(_) | Row::Thinking(_) => return div().into_any_element(),
     };
-    column(content).pb(bottom).into_any_element()
+    column(content).pb(px(ROW_GAP)).into_any_element()
 }
 
 /// Markdown messages render from their cached state, which exists once the
@@ -108,283 +119,268 @@ fn markdown_or_plain(text: &str, markdown: Option<&Entity<TextViewState>>) -> An
     }
 }
 
+/// A user message (markdown, as in the TUI): a right-aligned bubble, its
+/// bottom-right corner tucked in.
+fn render_user(content: AnyElement, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .justify_end()
+        .child(
+            div()
+                .max_w(relative(0.8))
+                .px_4()
+                .py_3()
+                .rounded_tl(px(18.))
+                .rounded_tr(px(18.))
+                .rounded_bl(px(18.))
+                .rounded_br(px(6.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.secondary)
+                .text_sm()
+                .line_height(px(22.75))
+                .child(content),
+        )
+        .into_any_element()
+}
+
 fn render_notice(text: &str, error: bool, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (icon, color) = if error {
-        (IconName::CircleAlert, theme.danger)
+        (IconName::CircleAlert, theme.danger_foreground)
     } else {
         (IconName::Info, theme.muted_foreground)
     };
     h_flex()
         .items_start()
         .gap_2()
-        .text_sm()
+        .px_1()
+        .text_xs()
         .text_color(color)
         .when(error, |el| {
             el.px_3()
                 .py_2()
-                .rounded_md()
+                .rounded_lg()
                 .bg(theme.danger.opacity(0.08))
                 .border_1()
-                .border_color(theme.danger.opacity(0.3))
+                .border_color(theme.danger.opacity(0.24))
         })
-        .child(div().pt(px(2.)).child(Icon::new(icon).small()))
+        .child(div().pt(px(2.)).child(Icon::new(icon).xsmall()))
         .child(div().min_w_0().child(text.to_owned()))
         .into_any_element()
 }
 
-/// "Thinking" and its first line; click shows the whole text.
-fn render_thinking(ix: usize, text: &str, rcx: &RowContext, cx: &App) -> AnyElement {
+/// One row of a work group card: the card's top (with the group label) on the
+/// first row, its bottom on the last, and the entry unless the group hides it.
+fn render_work_row(ix: usize, row: &Row, slot: &Slot, rcx: &RowContext, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let key = format!("thinking:{ix}");
-    let expanded = rcx.expanded.contains(&key);
-    let preview = text
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .to_owned();
-    let view = rcx.view.clone();
-    v_flex()
-        .gap_1p5()
-        .text_sm()
-        .text_color(theme.muted_foreground)
-        .child(
-            h_flex()
-                .id(("thinking", ix))
-                .gap_1p5()
-                .cursor_pointer()
-                .hover(|el| el.text_color(theme.foreground))
-                .on_click(move |_, _, cx| {
-                    if let Err(err) = view.update(cx, |this, cx| this.toggle_expanded(ix, &key, cx))
-                    {
-                        log::warn!("toggle thinking: {err}");
-                    }
-                })
-                .child(Icon::new(chevron(expanded)).xsmall())
-                .child(
-                    div()
-                        .flex_none()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child("Thinking"),
-                )
-                .when(!expanded, |el| {
-                    el.child(div().min_w_0().truncate().italic().child(preview))
-                }),
-        )
-        .when(expanded, |el| {
+    let group_key = format!("group:{}", slot.group.start);
+    let group_expanded = rcx.expanded.contains(&group_key);
+    let hidden = slot.is_hidden(group_expanded);
+    let card = v_flex()
+        .px_2()
+        .bg(theme.group_box.opacity(0.25))
+        .border_color(theme.border.opacity(0.45))
+        .border_l_1()
+        .border_r_1()
+        .when(slot.is_first(), |el| {
+            el.border_t_1()
+                .rounded_tl(px(GROUP_RADIUS))
+                .rounded_tr(px(GROUP_RADIUS))
+                .pt(px(6.))
+        })
+        .when(slot.is_last(), |el| {
+            el.border_b_1()
+                .rounded_bl(px(GROUP_RADIUS))
+                .rounded_br(px(GROUP_RADIUS))
+                .pb(px(6.))
+        })
+        .when(slot.is_first() && slot.shows_header(), |el| {
+            el.child(render_group_header(
+                slot,
+                group_expanded,
+                group_key,
+                rcx,
+                cx,
+            ))
+        })
+        .when(!hidden, |el| {
             el.child(
                 div()
-                    .ml(px(5.))
-                    .pl_3()
-                    .border_l_2()
-                    .border_color(theme.border)
-                    .italic()
-                    .child(text.to_owned()),
+                    .when(!slot.is_last(), |el| el.pb(px(2.)))
+                    .child(render_entry(ix, row, rcx, cx)),
+            )
+        });
+    column(card)
+        .when(slot.is_last(), |el| el.pb(px(ROW_GAP)))
+        .into_any_element()
+}
+
+/// "TOOL CALLS (8)" and, for long groups, "SHOW 2 MORE" / "SHOW LESS".
+fn render_group_header(
+    slot: &Slot,
+    expanded: bool,
+    key: String,
+    rcx: &RowContext,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let label_color = theme.muted_foreground.opacity(0.55);
+    let hidden = slot.len().saturating_sub(worklog::MAX_VISIBLE_ENTRIES);
+    h_flex()
+        .mb(px(6.))
+        .px(px(2.))
+        .justify_between()
+        .text_size(px(9.))
+        .text_color(label_color)
+        .child(slot.label().to_uppercase())
+        .when(slot.has_overflow(), |el| {
+            let label = if expanded {
+                "SHOW LESS".to_owned()
+            } else {
+                format!("SHOW {hidden} MORE")
+            };
+            el.child(
+                div()
+                    .id(("group-more", slot.group.start))
+                    .cursor_pointer()
+                    .hover(|el| el.text_color(theme.foreground.opacity(0.75)))
+                    .on_click(rcx.toggle(slot.group.clone(), key))
+                    .child(label),
             )
         })
         .into_any_element()
 }
 
-fn chevron(expanded: bool) -> IconName {
-    if expanded {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
+/// The icon T3 Code gives an activity of this kind.
+fn entry_icon(tool: &ToolRow) -> Lucide {
+    if tool.status == ToolStatus::Error {
+        return Lucide::CircleAlert;
+    }
+    match tool.name.as_str() {
+        "bash" => Lucide::Terminal,
+        "read" => Lucide::Eye,
+        "edit" | "write" => Lucide::SquarePen,
+        "web_search" => Lucide::Globe,
+        "grep" | "find" | "ls" | "outline" | "symbol" | "references" => Lucide::Search,
+        "ask_questions" => Lucide::MessageCircle,
+        name if name.contains("agent") => Lucide::Hammer,
+        _ => Lucide::Zap,
     }
 }
 
-fn tool_icon(name: &str) -> IconName {
-    match name {
-        "bash" => IconName::SquareTerminal,
-        "read" => IconName::FileText,
-        "edit" | "write" => IconName::File,
-        "ls" => IconName::FolderOpen,
-        "grep" | "find" | "outline" | "symbol" | "references" => IconName::Search,
-        "web_search" => IconName::Globe,
-        name if name.contains("agent") => IconName::Bot,
-        _ => IconName::Asterisk,
-    }
-}
-
-/// A tool call as a card: icon, name, argument summary and status. The
-/// output tail shows while it runs or when it failed; a click on the header
-/// expands the full input (code, diff, arguments) and output.
-fn render_tool(ix: usize, tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
+/// One work log line: icon, "Heading - preview", facts and a chevron; its
+/// details below while expanded (and a running command's output tail).
+fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let line_count = tool.output.trim_end().lines().count();
-    let expanded = rcx.expanded.contains(&tool.id);
-    let expandable = line_count > 0 || tool.input != ToolInput::None;
-    let shown_lines = match tool.status {
-        _ if expanded => TOOL_EXPANDED_LINES,
-        ToolStatus::Error => TOOL_OUTPUT_TAIL_LINES,
-        ToolStatus::Running => RUNNING_OUTPUT_LINES,
-        _ => 0,
+    let (icon, heading, preview, meta, key, error) = match row {
+        Row::Thinking(text) => {
+            let first = text.lines().map(str::trim).find(|l| !l.is_empty());
+            (
+                Lucide::Bot,
+                "Thinking".to_owned(),
+                first.unwrap_or_default().to_owned(),
+                Vec::new(),
+                format!("thinking:{ix}"),
+                false,
+            )
+        }
+        Row::Tool(tool) => (
+            entry_icon(tool),
+            worklog::heading(tool),
+            worklog::preview(tool, &rcx.cwd),
+            worklog::meta(tool, rcx.now_ms),
+            tool.id.clone(),
+            tool.status == ToolStatus::Error,
+        ),
+        _ => return div().into_any_element(),
     };
-    let status = match tool.status {
-        ToolStatus::Pending => Icon::new(IconName::Loader).text_color(theme.muted_foreground),
-        ToolStatus::Running => Icon::new(IconName::LoaderCircle).text_color(theme.warning),
-        ToolStatus::Done => Icon::new(IconName::Check).text_color(theme.success),
-        ToolStatus::Error => Icon::new(IconName::CircleX).text_color(theme.danger),
-    };
-    let hint = match line_count {
-        0 => String::new(),
-        1 => "1 line".to_owned(),
-        n => format!("{n} lines"),
-    };
-    let border = if tool.status == ToolStatus::Error {
-        theme.danger.opacity(0.4)
+    let expanded = rcx.expanded.contains(&key);
+    let running = matches!(row, Row::Tool(t) if t.status == ToolStatus::Running);
+    let text_color = if error {
+        tokens::error()
     } else {
-        theme.border
+        theme.muted_foreground.opacity(0.7)
     };
-    let view = rcx.view.clone();
-    let id = tool.id.clone();
-    let header = h_flex()
-        .id(("tool", ix))
+    let icon_color = if running {
+        tokens::working()
+    } else {
+        theme.foreground.opacity(0.92)
+    };
+    let is_command = matches!(row, Row::Tool(t) if t.name == "bash");
+    let line = h_flex()
+        .id(("work-entry", ix))
         .gap_2()
-        .px_3()
-        .py_1p5()
-        .when(expandable, |el| {
-            el.cursor_pointer()
-                .hover(|el| el.bg(theme.list_hover))
-                .on_click(move |_, _, cx| {
-                    if let Err(err) = view.update(cx, |this, cx| this.toggle_expanded(ix, &id, cx))
-                    {
-                        log::warn!("toggle tool output: {err}");
-                    }
-                })
-        })
-        .child(
-            Icon::new(tool_icon(&tool.name))
-                .small()
-                .text_color(theme.muted_foreground),
-        )
+        .px_1()
+        .py_1()
+        .rounded_lg()
+        .cursor_pointer()
+        .hover(|el| el.bg(theme.accent))
+        .on_click(rcx.toggle(ix..ix + 1, key))
         .child(
             div()
+                .size(px(20.))
                 .flex_none()
-                .font_weight(FontWeight::MEDIUM)
-                .child(tool.name.clone()),
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(icon).size(px(12.)).text_color(icon_color)),
         )
         .child(
-            div()
+            h_flex()
                 .flex_1()
                 .min_w_0()
-                .font_family(theme.mono_font_family.clone())
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .truncate()
-                .child(tool.summary.clone()),
+                .overflow_hidden()
+                .text_size(px(if is_command { 12. } else { 11. }))
+                .line_height(px(20.))
+                .child(div().flex_none().text_color(text_color).child(heading))
+                .when(!preview.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(if error {
+                                tokens::error()
+                            } else {
+                                theme.muted_foreground.opacity(0.55)
+                            })
+                            .child(format!(" - {preview}")),
+                    )
+                }),
         )
         .child(
             h_flex()
                 .flex_none()
-                .gap_2()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(hint)
-                .child(status.small())
-                .when(expandable, |el| {
-                    el.child(Icon::new(chevron(expanded)).xsmall())
-                }),
+                .gap_1p5()
+                .text_size(px(10.))
+                .children(meta.into_iter().map(|(text, tone)| {
+                    let color = match tone {
+                        Tone::Muted => theme.muted_foreground.opacity(0.55),
+                        Tone::Added => theme.success_foreground,
+                        Tone::Removed => theme.danger_foreground,
+                        Tone::Error => tokens::error(),
+                    };
+                    div().text_color(color).child(text)
+                }))
+                .child(
+                    Icon::new(if expanded {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .size(px(12.))
+                    .text_color(theme.muted_foreground.opacity(0.45)),
+                ),
         );
-    let section = || {
-        div()
-            .px_3()
-            .py_2()
-            .border_t_1()
-            .border_color(border)
-            .font_family(theme.mono_font_family.clone())
-            .text_xs()
-    };
-    let input = match &tool.input {
-        _ if !expanded => None,
-        ToolInput::None => None,
-        ToolInput::Code(code) => Some(
-            section()
-                .text_color(theme.foreground)
-                .child(head_lines(code, TOOL_EXPANDED_LINES)),
-        ),
-        ToolInput::Diff(diff) => Some(section().child(render_diff(diff, cx))),
+    let details = match row {
+        Row::Thinking(text) if expanded => Some(tools::render_thinking(text, cx)),
+        Row::Tool(tool) if expanded || (running && tool.name == "bash") => {
+            Some(tools::render_details(tool, expanded, rcx, cx))
+        }
+        _ => None,
     };
     v_flex()
-        .text_sm()
-        .rounded_md()
-        .border_1()
-        .border_color(border)
-        .overflow_hidden()
-        .child(header)
-        .children(input)
-        .when(shown_lines > 0 && line_count > 0, |el| {
-            el.child(
-                section()
-                    .bg(theme.secondary)
-                    .text_color(theme.muted_foreground)
-                    .child(output_tail(&tool.output, shown_lines)),
-            )
-        })
+        .child(line)
+        .children(details.map(|d| div().pl(px(28.)).pr_1().pt_1().pb_1p5().child(d)))
         .into_any_element()
-}
-
-/// pi's edit diff: added lines green, removed lines red, context muted.
-fn render_diff(diff: &str, cx: &App) -> Div {
-    let theme = cx.theme();
-    v_flex().children(diff.lines().take(TOOL_EXPANDED_LINES).map(|line| {
-        let (color, bg) = match line.chars().next() {
-            Some('+') => (theme.success, Some(theme.success.opacity(0.1))),
-            Some('-') => (theme.danger, Some(theme.danger.opacity(0.1))),
-            _ => (theme.muted_foreground, None),
-        };
-        div()
-            .text_color(color)
-            .when_some(bg, |el, bg| el.bg(bg))
-            .child(line.to_owned())
-    }))
-}
-
-/// The first `keep` lines of `text`, with a count of the hidden ones.
-fn head_lines(text: &str, keep: usize) -> String {
-    let lines: Vec<&str> = text.trim_end().lines().collect();
-    match lines.len().checked_sub(keep) {
-        Some(hidden) if hidden > 0 => {
-            format!("{}\n… {hidden} more lines", lines[..keep].join("\n"))
-        }
-        _ => lines.join("\n"),
-    }
-}
-
-/// The last `keep` lines of tool output, with a count of the hidden ones.
-fn output_tail(output: &str, keep: usize) -> String {
-    let lines: Vec<&str> = output.trim_end().lines().collect();
-    let hidden = lines.len().saturating_sub(keep);
-    let tail = lines[hidden..].join("\n");
-    if hidden == 0 {
-        tail
-    } else {
-        format!("… {hidden} more lines\n{tail}")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{head_lines, output_tail};
-
-    #[test]
-    fn output_tail_keeps_last_lines_and_counts_hidden() {
-        let output = (1..=15)
-            .map(|n| n.to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert_eq!(
-            output_tail(&output, 12),
-            "… 3 more lines\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15"
-        );
-        assert_eq!(output_tail(&output, 3), "… 12 more lines\n13\n14\n15");
-        assert_eq!(output_tail("a\nb\n", 12), "a\nb");
-    }
-
-    #[test]
-    fn head_lines_keeps_first_lines_and_counts_hidden() {
-        assert_eq!(head_lines("a\nb\nc\nd\n", 2), "a\nb\n… 2 more lines");
-        assert_eq!(head_lines("a\nb\n", 2), "a\nb");
-    }
 }

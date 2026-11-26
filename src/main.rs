@@ -1,8 +1,10 @@
 mod agents;
 mod app;
+mod assets;
 mod bench;
 mod commands;
 mod dialog;
+mod diff;
 mod footer;
 mod narration;
 mod pi;
@@ -12,6 +14,7 @@ mod theme;
 mod transcript;
 mod tree;
 mod workflows;
+mod worklog;
 
 use gpui_kit::*;
 
@@ -23,8 +26,7 @@ fn main() {
         eprintln!("pi-desktop: {err:#}");
         std::process::exit(2);
     });
-    // Assets: the component icons (Lucide) the UI draws.
-    let app = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
+    let app = gpui_kit::application().with_assets(assets::AppAssets);
     app.run(move |cx| {
         gpui_kit::init(cx);
         if let Err(err) = theme::apply(cx) {
