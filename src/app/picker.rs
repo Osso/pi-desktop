@@ -36,7 +36,8 @@ actions!(
         QueueFollowUp,
         Dequeue,
         ToggleSidebar,
-        ToggleDiff
+        ToggleDiff,
+        ExternalEditor
     ]
 );
 
@@ -46,7 +47,7 @@ const PICKER_CONTEXT: &str = "PiPicker";
 
 /// Shift+Tab cycles thinking levels; Tab in a session picker switches its
 /// scope; Alt+Enter queues a follow-up, Alt+Up restores the queue (`app/composer.rs`);
-/// Ctrl+B hides or shows the sidebar; Ctrl+D the diff panel (T3 Code's `diff.toggle`).
+/// Ctrl+B hides or shows the sidebar; Ctrl+D toggles the diff panel; Ctrl+G opens the editor.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("shift-tab", CycleThinking, Some(CHAT_CONTEXT)),
@@ -54,6 +55,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-up", Dequeue, Some(CHAT_CONTEXT)),
         KeyBinding::new("ctrl-b", ToggleSidebar, Some(CHAT_CONTEXT)),
         KeyBinding::new("ctrl-d", ToggleDiff, Some(CHAT_CONTEXT)),
+        KeyBinding::new("ctrl-g", ExternalEditor, Some(CHAT_CONTEXT)),
         KeyBinding::new("tab", ToggleSessionScope, Some(PICKER_CONTEXT)),
     ]);
 }
@@ -79,7 +81,9 @@ impl ChatView {
             "fork" if argument.is_empty() => self.send(json!({"type": "get_fork_messages"}), cx),
             "tree" if argument.is_empty() => self.send(json!({"type": "get_tree"}), cx),
             "settings" if argument.is_empty() => {
-                self.send(json!({"type": "get_state", "id": "settings"}), cx)
+                self.settings_open = true;
+                self.send(json!({"type": "get_state"}), cx);
+                cx.notify();
             }
             _ => return false,
         }
@@ -218,11 +222,7 @@ impl ChatView {
             self.summarizing = false;
         }
         let data = &event["data"];
-        if command == "get_state" && event["id"] == "settings" {
-            self.open_settings_picker(data);
-        } else {
-            self.dispatch_picker_response(command, event, data, cx);
-        }
+        self.dispatch_picker_response(command, event, data, cx);
         true
     }
 
@@ -244,7 +244,8 @@ impl ChatView {
             "switch_session" | "new_session" | "clone" => {
                 self.handle_session_change_response(data, cx)
             }
-            _ => self.handle_command_response(command, data, cx),
+            "abort_branch_summary" => {}
+            _ => self.send(json!({"type": "get_state"}), cx),
         }
     }
 
@@ -350,39 +351,6 @@ impl ChatView {
         } else {
             self.reload_session(cx);
         }
-    }
-
-    fn handle_command_response(&mut self, command: &str, data: &Value, cx: &mut Context<Self>) {
-        match command {
-            "abort_branch_summary" => {}
-            "set_steering_mode"
-            | "set_follow_up_mode"
-            | "set_auto_compaction"
-            | "set_auto_retry"
-            | "set_thinking_level" => {
-                self.run_builtin("/settings", cx);
-            }
-            _ => self.send(json!({"type": "get_state"}), cx),
-        }
-    }
-
-    fn copy_last_message(&mut self, data: &Value, cx: &mut Context<Self>) {
-        match data["text"].as_str().filter(|text| !text.is_empty()) {
-            Some(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
-                self.notice("Last agent message copied".into(), false, cx);
-            }
-            None => self.notice("No agent messages to copy yet".into(), true, cx),
-        }
-    }
-
-    fn open_settings_picker(&mut self, data: &Value) {
-        let items = settings_items(data);
-        self.picker = Some(PickerState::Pending(Picker::new(
-            PickerKind::Settings,
-            items,
-            None,
-        )));
     }
 
     /// After a session switch: reload the transcript, agents and footer.
@@ -633,98 +601,6 @@ fn is_picker_response(command: &str) -> bool {
         "abort_branch_summary",
         "clone",
         "get_state",
-        "set_steering_mode",
-        "set_follow_up_mode",
-        "set_auto_compaction",
-        "set_auto_retry",
-        "set_thinking_level",
     ]
     .contains(&command)
-}
-
-fn settings_items(data: &Value) -> Vec<PickerItem> {
-    let steering = data["steeringMode"].as_str().unwrap_or("all");
-    let follow_up = data["followUpMode"].as_str().unwrap_or("one-at-a-time");
-    let auto_compaction = data["autoCompactionEnabled"].as_bool().unwrap_or(true);
-    let mut items = vec![
-        setting_mode("Steering mode", "set_steering_mode", steering),
-        setting_mode("Follow-up mode", "set_follow_up_mode", follow_up),
-        PickerItem {
-            label: format!(
-                "Automatic compaction: {}",
-                if auto_compaction { "on" } else { "off" }
-            ),
-            detail: "Toggle automatic context compaction".into(),
-            command: json!({"type": "set_auto_compaction", "enabled": !auto_compaction}),
-        },
-        PickerItem {
-            label: "Auto-retry: enable".into(),
-            detail: "Turn on retries for transient errors".into(),
-            command: json!({"type": "set_auto_retry", "enabled": true}),
-        },
-        PickerItem {
-            label: "Auto-retry: disable".into(),
-            detail: "Turn off retries for transient errors".into(),
-            command: json!({"type": "set_auto_retry", "enabled": false}),
-        },
-    ];
-    items.extend(
-        [
-            "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
-        ]
-        .into_iter()
-        .map(|level| PickerItem {
-            label: format!("Thinking level: {level}"),
-            detail: "Set reasoning depth".into(),
-            command: json!({"type": "set_thinking_level", "level": level}),
-        }),
-    );
-    items
-}
-
-fn setting_mode(label: &str, command: &str, current: &str) -> PickerItem {
-    let next = if current == "all" {
-        "one-at-a-time"
-    } else {
-        "all"
-    };
-    PickerItem {
-        label: format!("{label}: {current}"),
-        detail: "Switch between all and one-at-a-time".into(),
-        command: json!({"type": command, "mode": next}),
-    }
-}
-
-#[cfg(test)]
-mod settings_tests {
-    use super::settings_items;
-    use serde_json::json;
-
-    #[test]
-    fn settings_choices_show_current_state_and_send_opposite_values() {
-        let items = settings_items(&json!({
-            "steeringMode": "all",
-            "followUpMode": "one-at-a-time",
-            "autoCompactionEnabled": true
-        }));
-        assert_eq!(items[0].label, "Steering mode: all");
-        assert_eq!(
-            items[0].command,
-            json!({"type": "set_steering_mode", "mode": "one-at-a-time"})
-        );
-        assert_eq!(items[1].label, "Follow-up mode: one-at-a-time");
-        assert_eq!(
-            items[1].command,
-            json!({"type": "set_follow_up_mode", "mode": "all"})
-        );
-        assert_eq!(items[2].label, "Automatic compaction: on");
-        assert_eq!(
-            items[2].command,
-            json!({"type": "set_auto_compaction", "enabled": false})
-        );
-        assert_eq!(
-            items.last().unwrap().command,
-            json!({"type": "set_thinking_level", "level": "ultra"})
-        );
-    }
 }

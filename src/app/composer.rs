@@ -1,6 +1,11 @@
 //! Above the composer: slash-command suggestions and the pending steering and
 //! follow-up queue. Alt+Enter queues a follow-up, as in the TUI.
 
+use std::process::Command;
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use futures::channel::oneshot;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
@@ -101,6 +106,115 @@ impl ChatView {
             json!({"type": "prompt", "message": text, "streamingBehavior": "followUp"}),
             cx,
         );
+    }
+
+    /// Run the configured external editor and restore its text to the composer.
+    pub(super) fn open_external_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = std::env::var("VISUAL")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                std::env::var("EDITOR")
+                    .ok()
+                    .filter(|value| !value.trim().is_empty())
+            });
+        let Some(editor) = editor else {
+            self.notice(
+                "Set VISUAL or EDITOR to use the external editor".into(),
+                true,
+                cx,
+            );
+            return;
+        };
+        let mut parts = editor.split_whitespace();
+        let Some(program) = parts.next() else {
+            self.notice(
+                "The configured external editor command is empty".into(),
+                true,
+                cx,
+            );
+            return;
+        };
+        let arguments = parts.map(str::to_owned).collect::<Vec<_>>();
+        let Some(path) = external_editor_file_path() else {
+            self.notice(
+                "Could not create an external editor file name".into(),
+                true,
+                cx,
+            );
+            return;
+        };
+        let initial = self.input.read(cx).value().to_string();
+        if let Err(error) = std::fs::write(&path, initial) {
+            self.notice(
+                format!("Could not write editor file {}: {error}", path.display()),
+                true,
+                cx,
+            );
+            return;
+        }
+
+        let (result_sender, result_receiver) = oneshot::channel();
+        let editor_file = path.clone();
+        let program = program.to_owned();
+        let spawn = thread::Builder::new()
+            .name("pi-external-editor".into())
+            .spawn(move || {
+                let result = Command::new(&program)
+                    .args(arguments)
+                    .arg(&editor_file)
+                    .status()
+                    .map_err(|error| {
+                        format!("Could not start external editor `{program}`: {error}")
+                    })
+                    .and_then(|status| {
+                        if !status.success() {
+                            return Err(format!("External editor exited with {status}"));
+                        }
+                        std::fs::read_to_string(&editor_file).map_err(|error| {
+                            format!(
+                                "Could not read editor file {}: {error}",
+                                editor_file.display()
+                            )
+                        })
+                    });
+                if let Err(error) = std::fs::remove_file(&editor_file) {
+                    log::warn!(
+                        "remove external editor file {}: {error}",
+                        editor_file.display()
+                    );
+                }
+                let _ = result_sender.send(result);
+            });
+        if let Err(error) = spawn {
+            let _ = std::fs::remove_file(&path);
+            self.notice(
+                format!("Could not start the external editor: {error}"),
+                true,
+                cx,
+            );
+            return;
+        }
+
+        let view = cx.entity();
+        let handle = window.window_handle();
+        cx.spawn(async move |cx| {
+            let Ok(result) = result_receiver.await else {
+                return;
+            };
+            if let Err(error) = handle.update(cx, |_, window, cx| {
+                let _ = view.update(cx, |this, cx| match result {
+                    Ok(text) => this.input.update(cx, |input, cx| {
+                        set_value_at_end(input, text, window, cx);
+                        input.focus(window, cx);
+                    }),
+                    Err(error) => this.notice(error, true, cx),
+                });
+            }) {
+                log::warn!("return external editor text to composer: {error}");
+            }
+        })
+        .detach();
     }
 
     /// Up/Down in an empty composer, or one showing a recalled prompt, step
@@ -235,6 +349,17 @@ impl ChatView {
                 .into_any_element(),
         )
     }
+}
+
+fn external_editor_file_path() -> Option<std::path::PathBuf> {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some(std::env::temp_dir().join(format!(
+        "pi-desktop-editor-{}-{timestamp}.md",
+        std::process::id()
+    )))
 }
 
 /// One Up (`older`) or Down step through `len` earlier prompts from

@@ -22,6 +22,7 @@ pub struct Footer {
     steering_mode: Option<String>,
     follow_up_mode: Option<String>,
     auto_compaction: Option<bool>,
+    auto_retry: Option<bool>,
     cost: f64,
     /// Context percent (unknown right after compaction) and window size.
     context: Option<(Option<f64>, u64)>,
@@ -57,6 +58,7 @@ impl Footer {
                 self.steering_mode = data["steeringMode"].as_str().map(str::to_owned);
                 self.follow_up_mode = data["followUpMode"].as_str().map(str::to_owned);
                 self.auto_compaction = data["autoCompactionEnabled"].as_bool();
+                self.auto_retry = data["autoRetryEnabled"].as_bool();
                 true
             }
             (Some("response"), _, Some("get_session_stats")) => {
@@ -135,6 +137,10 @@ impl Footer {
 
     pub fn auto_compaction(&self) -> Option<bool> {
         self.auto_compaction
+    }
+
+    pub fn auto_retry(&self) -> Option<bool> {
+        self.auto_retry
     }
 }
 
@@ -274,7 +280,7 @@ mod tests {
     fn thinking_levels_follow_the_model_map() {
         let state = |model: Value| {
             json!({"type": "response", "command": "get_state", "success": true,
-            "data": {"model": model, "thinkingLevel": "high", "steeringMode": "all", "autoCompactionEnabled": true}})
+            "data": {"model": model, "thinkingLevel": "high", "steeringMode": "all", "autoCompactionEnabled": true, "autoRetryEnabled": true}})
         };
         let mut footer = Footer::default();
         footer.apply(&state(json!({"id": "m", "reasoning": true, "thinkingLevelMap": {"minimal": null, "xhigh": "xhigh"}})));
@@ -284,6 +290,7 @@ mod tests {
         );
         assert_eq!(footer.steering_mode(), Some("all"));
         assert_eq!(footer.auto_compaction(), Some(true));
+        assert_eq!(footer.auto_retry(), Some(true));
         footer.apply(&state(json!({"id": "m", "reasoning": false})));
         assert_eq!(footer.thinking_levels(), ["off"]);
     }
