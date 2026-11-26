@@ -47,6 +47,8 @@ pub struct ChatView {
     sessions: Vec<Value>,
     /// Tool calls (by id) whose output the user expanded.
     expanded_tools: std::collections::HashSet<String>,
+    /// Ctrl+B hides the sidebar.
+    sidebar_hidden: bool,
     /// Git branch of the working directory, refreshed when a run settles.
     branch: Option<String>,
     /// The child agent shown instead of the main session.
@@ -102,6 +104,7 @@ impl ChatView {
             pasted_images: paste::PastedImages::default(),
             sessions: Vec::new(),
             expanded_tools: Default::default(),
+            sidebar_hidden: false,
             branch: None,
             child: None,
             markdown: Vec::new(),
@@ -531,7 +534,7 @@ impl Render for ChatView {
         .with_row_style(StyleRefinement::default().pb_2())
         .flex_1()
         .min_h_0();
-        let sidebar = self.render_sidebar(cx);
+        let sidebar = (!self.sidebar_hidden).then(|| self.render_sidebar(cx));
         h_flex()
             .size_full()
             .key_context(picker::CHAT_CONTEXT)
@@ -540,6 +543,10 @@ impl Render for ChatView {
                 this.submit_follow_up(window, cx)
             }))
             .on_action(cx.listener(|this, _: &picker::Dequeue, _, cx| this.dequeue(cx)))
+            .on_action(cx.listener(|this, _: &picker::ToggleSidebar, _, cx| {
+                this.sidebar_hidden = !this.sidebar_hidden;
+                cx.notify();
+            }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 // Esc aborts the branch summary or the running turn, as in the TUI.
                 if event.keystroke.key == "escape" && this.summarizing {
@@ -556,7 +563,7 @@ impl Render for ChatView {
             }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(sidebar)
+            .children(sidebar)
             .child(
                 v_flex()
                     .flex_1()

@@ -21,7 +21,7 @@ cargo run --release --no-default-features   # upstream GPUI instead of GPUI Fast
 - While a turn runs, Enter steers it (sent as `prompt` with `streamingBehavior: "steer"`, so pi decides); Esc or Stop aborts it.
 - Alt+Enter queues a follow-up, delivered when the agent finishes; pending steering and follow-ups show above the composer. Alt+Up moves them back into the composer.
 - Dark theme (`assets/theme.json`: One Dark palette, Inter, JetBrains Mono) and syntax-highlighted code blocks.
-- The left sidebar lists this project's sessions (click to switch) above the agents.
+- The left sidebar lists this project's sessions (click to switch) above the agents; Ctrl+B hides or shows it.
 - `/fork` picks an earlier user message, forks the session there and puts that message in the composer.
 - `/tree` shows the session tree (the TUI's default filter, with branch gutters) and moves to the picked entry, optionally summarizing the abandoned branch (Esc stops the summary); a picked user message returns to the composer. Branch and compaction summaries show in the transcript.
 - Ctrl+V with an image on the clipboard saves it to a temp file and puts the path in the composer, as in the TUI; the files are removed when the app quits.
