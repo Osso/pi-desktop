@@ -74,8 +74,20 @@ impl ChatView {
             "model" if argument.is_empty() => {
                 self.send(json!({"type": "get_available_models"}), cx)
             }
+            "model" => self.send(
+                json!({"type": "get_available_models", "id": format!("models-query:{argument}")}),
+                cx,
+            ),
             "resume" if argument.is_empty() => self.list_sessions(SessionScope::Cwd, cx),
             "resume" if argument == "all" => self.list_sessions(SessionScope::All, cx),
+            "resume" => {
+                let (scope, query) = argument
+                    .strip_prefix("all ")
+                    .map_or((SessionScope::Cwd, argument), |query| {
+                        (SessionScope::All, query)
+                    });
+                self.list_sessions_filtered(scope, query, cx);
+            }
             "new" if argument.is_empty() => {
                 self.replace_session(json!({"type": "new_session"}), cx)
             }
@@ -109,6 +121,14 @@ impl ChatView {
     /// The request id tells the response which scope it lists.
     pub(super) fn list_sessions(&mut self, scope: SessionScope, cx: &mut Context<Self>) {
         let id = format!("sessions-{}", scope.as_str());
+        self.send(
+            json!({"type": "list_sessions", "scope": scope.as_str(), "id": id}),
+            cx,
+        );
+    }
+
+    fn list_sessions_filtered(&mut self, scope: SessionScope, query: &str, cx: &mut Context<Self>) {
+        let id = format!("sessions-{}-query:{query}", scope.as_str());
         self.send(
             json!({"type": "list_sessions", "scope": scope.as_str(), "id": id}),
             cx,
@@ -274,21 +294,33 @@ impl ChatView {
                 let models = data["models"].as_array().map(Vec::as_slice);
                 let (items, current) =
                     model_items(models.unwrap_or_default(), self.footer.model_id());
-                let picker = Picker::new(PickerKind::Model, items, current);
+                let mut picker = Picker::new(PickerKind::Model, items, current);
+                if let Some(query) = event["id"]
+                    .as_str()
+                    .and_then(|id| id.strip_prefix("models-query:"))
+                {
+                    picker.set_query(query);
+                }
                 self.picker = Some(PickerState::Pending(picker));
             }
             "list_sessions" if event["id"] == super::sidebar::SESSIONS_REQUEST => {
                 self.sessions = data["sessions"].as_array().cloned().unwrap_or_default();
             }
             "list_sessions" => {
-                let scope = if event["id"] == "sessions-all" {
+                let request_id = event["id"].as_str().unwrap_or_default();
+                let scope = if request_id.starts_with("sessions-all") {
                     SessionScope::All
                 } else {
                     SessionScope::Cwd
                 };
+                let query = request_id
+                    .split_once("-query:")
+                    .map(|(_, query)| query)
+                    .unwrap_or_default();
                 let sessions = data["sessions"].as_array().map(Vec::as_slice);
                 let items = session_items(sessions.unwrap_or_default(), self.footer.session_file());
-                let picker = Picker::new(PickerKind::Session(scope), items, None);
+                let mut picker = Picker::new(PickerKind::Session(scope), items, None);
+                picker.set_query(query);
                 self.picker = Some(PickerState::Pending(picker));
             }
             "get_fork_messages" => {
@@ -382,7 +414,11 @@ impl ChatView {
             PickerKind::TreeInstructions => "Instructions for the summary",
             _ => "Filter",
         };
+        let query = picker.query().to_owned();
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        if !query.is_empty() {
+            filter.update(cx, |input, cx| input.set_value(query, window, cx));
+        }
         let subscription = cx.subscribe_in(
             &filter,
             window,
