@@ -388,31 +388,46 @@ impl ChatView {
             .take(VISIBLE_ROWS)
             .map(|(ix, item)| {
                 div()
+                    .id(("picker-row", ix))
                     .px_2()
                     .py_1p5()
                     .rounded_md()
                     .text_sm()
+                    .cursor_pointer()
                     .when(ix == selected, |el| {
                         el.bg(theme.accent).text_color(theme.accent_foreground)
                     })
+                    .when(ix != selected, |el| {
+                        el.hover(|el| el.bg(theme.accent.opacity(0.5)))
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(PickerState::Open(panel)) = this.picker.as_mut() {
+                            panel.picker.select(ix);
+                        }
+                        this.choose_picked(window, cx);
+                    }))
                     .child(
                         div()
                             .truncate()
                             .when(mono, |el| el.font_family(theme.mono_font_family.clone()))
                             .child(item.label.clone()),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .truncate()
-                            .child(item.detail.clone()),
-                    )
+                    .when(!item.detail.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .truncate()
+                                .child(item.detail.clone()),
+                        )
+                    })
             });
         let count = format!("{} of {}", filtered.len().min(selected + 1), filtered.len());
         let keys = match panel.picker.kind {
-            PickerKind::Session(_) => "↑↓ move  ·  Enter open  ·  Tab all projects  ·  Esc close",
-            _ => "↑↓ move  ·  Enter pick  ·  Esc close",
+            PickerKind::Session(_) => {
+                "↑↓ move  ·  Enter or click open  ·  Tab all projects  ·  Esc close"
+            }
+            _ => "↑↓ move  ·  Enter or click pick  ·  Esc close",
         };
         Some(
             super::header::panel(cx)

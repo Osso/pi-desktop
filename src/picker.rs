@@ -126,6 +126,13 @@ impl Picker {
         };
     }
 
+    /// Select the `ix`th filtered entry (a click), if it exists.
+    pub fn select(&mut self, ix: usize) {
+        if ix < self.filtered().len() {
+            self.selected = ix;
+        }
+    }
+
     pub fn chosen(&self) -> Option<&PickerItem> {
         self.filtered().get(self.selected).copied()
     }
