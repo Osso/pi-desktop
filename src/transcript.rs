@@ -451,10 +451,9 @@ fn format_coordination_message(text: &str) -> Option<String> {
             agent = Some(value.trim());
         } else if let Some(value) = line.strip_prefix("- host: ") {
             host = Some(value.split(" (reply with").next()?.trim());
-        } else if let Some(value) = line.strip_prefix("- session: ") {
-            session = Some(value.trim());
         } else {
-            return None;
+            let value = line.strip_prefix("- session: ")?;
+            session = Some(value.trim());
         }
     }
     let agent = agent?;
