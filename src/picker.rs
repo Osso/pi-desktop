@@ -40,6 +40,8 @@ pub enum PickerKind {
     },
     /// Whether to summarize the branch `/tree` leaves.
     TreeSummary,
+    /// Summary instructions typed into the filter input; nothing is filtered.
+    TreeInstructions,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +78,7 @@ impl Picker {
             PickerKind::Fork => "Fork from message",
             PickerKind::Tree { .. } => "Session tree",
             PickerKind::TreeSummary => "Summarize the abandoned branch?",
+            PickerKind::TreeInstructions => "Custom summarization instructions",
             PickerKind::Session(SessionScope::Cwd) => "Resume session (this project · Tab: all)",
             PickerKind::Session(SessionScope::All) => {
                 "Resume session (all projects · Tab: this project)"
@@ -85,6 +88,9 @@ impl Picker {
 
     /// Entries whose label or detail contain every word of the query, ignoring case.
     pub fn filtered(&self) -> Vec<&PickerItem> {
+        if self.kind == PickerKind::TreeInstructions {
+            return self.items.iter().collect();
+        }
         let query = self.query.to_lowercase();
         let words: Vec<&str> = query.split_whitespace().collect();
         self.items
@@ -94,6 +100,10 @@ impl Picker {
                 words.iter().all(|word| text.contains(word))
             })
             .collect()
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
     }
 
     pub fn set_query(&mut self, query: &str) {
@@ -223,6 +233,19 @@ mod tests {
         );
         picker.set_query("nothing matches");
         assert_eq!(picker.chosen(), None);
+    }
+
+    #[test]
+    fn instructions_picker_keeps_its_entry_while_text_is_typed() {
+        let item = PickerItem {
+            label: "Summarize with these instructions".into(),
+            detail: String::new(),
+            command: json!({"type": "navigate_tree", "entryId": "e", "customInstructions": ""}),
+        };
+        let mut picker = Picker::new(PickerKind::TreeInstructions, vec![item], None);
+        picker.set_query("focus on the failing test");
+        assert_eq!(picker.query(), "focus on the failing test");
+        assert_eq!(picker.chosen().unwrap().command["entryId"], "e");
     }
 
     #[test]

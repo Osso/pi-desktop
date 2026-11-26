@@ -16,7 +16,8 @@ use serde_json::{Value, json};
 
 use super::ChatView;
 use crate::picker::{
-    Picker, PickerKind, SessionScope, VISIBLE_ROWS, fork_items, model_items, session_items,
+    Picker, PickerItem, PickerKind, SessionScope, VISIBLE_ROWS, fork_items, model_items,
+    session_items,
 };
 use crate::tree::{summary_items, tree_items};
 
@@ -218,7 +219,11 @@ impl ChatView {
     }
 
     fn open_picker(&mut self, picker: Picker, window: &mut Window, cx: &mut Context<Self>) {
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter"));
+        let placeholder = match picker.kind {
+            PickerKind::TreeInstructions => "Instructions for the summary",
+            _ => "Filter",
+        };
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let subscription = cx.subscribe_in(
             &filter,
             window,
@@ -254,11 +259,25 @@ impl ChatView {
             return;
         };
         let kind = panel.picker.kind;
-        let Some(command) = panel.picker.chosen().map(|item| item.command.clone()) else {
+        let query = panel.picker.query().trim().to_owned();
+        let Some(mut command) = panel.picker.chosen().map(|item| item.command.clone()) else {
             return;
         };
         self.close_picker(window, cx);
         match kind {
+            PickerKind::TreeSummary if command.get("customInstructions").is_some() => {
+                let item = PickerItem {
+                    label: "Summarize with these instructions".into(),
+                    detail: "Type them above, then Enter".into(),
+                    command,
+                };
+                let picker = Picker::new(PickerKind::TreeInstructions, vec![item], None);
+                self.open_picker(picker, window, cx);
+            }
+            PickerKind::TreeInstructions => {
+                command["customInstructions"] = json!(query);
+                self.navigate_tree(command, cx);
+            }
             _ if command.is_null() => self.notice("Already at this point".into(), false, cx),
             PickerKind::Tree {
                 summary_prompt: true,

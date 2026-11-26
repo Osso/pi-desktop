@@ -83,16 +83,28 @@ pub fn tree_items(tree: &[Value], leaf_id: Option<&str>) -> (Vec<PickerItem>, Op
     (items, current)
 }
 
-/// The `/tree` follow-up choice for `entry_id`, as in the TUI.
+/// The `/tree` follow-up choice for `entry_id`, as in the TUI. The custom
+/// prompt entry's `customInstructions` is filled in by a further step.
 pub fn summary_items(entry_id: &str) -> Vec<PickerItem> {
-    [("No summary", false), ("Summarize", true)]
-        .into_iter()
-        .map(|(label, summarize)| PickerItem {
-            label: label.into(),
-            detail: String::new(),
-            command: json!({"type": "navigate_tree", "entryId": entry_id, "summarize": summarize}),
-        })
-        .collect()
+    let item = |label: &str, command: Value| PickerItem {
+        label: label.into(),
+        detail: String::new(),
+        command,
+    };
+    let navigate = json!({"type": "navigate_tree", "entryId": entry_id});
+    let with = |key: &str, value: Value| {
+        let mut command = navigate.clone();
+        command[key] = value;
+        command
+    };
+    vec![
+        item("No summary", with("summarize", json!(false))),
+        item("Summarize", with("summarize", json!(true))),
+        item(
+            "Summarize with custom prompt",
+            json!({"type": "navigate_tree", "entryId": entry_id, "summarize": true, "customInstructions": ""}),
+        ),
+    ]
 }
 
 /// The row text for an entry, or None when the default filter hides it.
