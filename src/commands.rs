@@ -114,8 +114,6 @@ impl Commands {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
     fn commands() -> Commands {
         Commands {
             list: [
@@ -145,7 +143,7 @@ mod tests {
                 .collect()
         };
         assert_eq!(names("/mo"), ["model"]);
-        assert_eq!(names("/o"), ["goal", "loop", "model"]);
+        assert_eq!(names("/o"), ["fork", "goal", "loop", "model"]);
         assert_eq!(names("/l"), ["loop", "goal", "model", "skill:brave-search"]);
         assert_eq!(names("/se"), ["skill:brave-search"]);
         assert!(names("/goal set x").is_empty(), "arguments end completion");
