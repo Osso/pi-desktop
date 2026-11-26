@@ -87,7 +87,12 @@ impl ChatView {
             return;
         };
         let key = event.keystroke.key.as_str();
-        let ctrl = event.keystroke.modifiers.control;
+        let m = &event.keystroke.modifiers;
+        let ctrl = m.control;
+        // Modified keys belong to text fields and app shortcuts, except Ctrl+Enter.
+        if m.alt || m.platform || m.function || (ctrl && key != "enter") {
+            return;
+        }
         match (&panel.dialog.kind, key) {
             (_, "escape") => self.cancel_dialog(window, cx),
             (DialogKind::Editor { .. }, "enter") if ctrl => self.answer_dialog(window, cx),
