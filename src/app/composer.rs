@@ -164,7 +164,7 @@ impl ChatView {
         let text = self.input.read(cx).value();
         // A trailing space ends completion: `/loop ` shows no suggestions.
         let suggestions = self.commands.suggestions(text.trim_start());
-        let file_suggestions = file_token(text)
+        let file_suggestions = file_token(&text)
             .and_then(|(_, token)| {
                 let query = token.strip_prefix('@')?;
                 if query.chars().count() < 2 {
