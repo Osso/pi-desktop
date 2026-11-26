@@ -20,8 +20,9 @@ cargo run --release --no-default-features   # upstream GPUI instead of GPUI Fast
 - Enter sends; Shift+Enter adds a line.
 - While a turn runs, Enter steers it (sent as `prompt` with `streamingBehavior: "steer"`, so pi decides); Esc or Stop aborts it.
 - Alt+Enter queues a follow-up, delivered when the agent finishes; pending steering and follow-ups show above the composer. Alt+Up moves them back into the composer.
-- Dark theme (`assets/theme.json`: One Dark palette, Inter, JetBrains Mono) and syntax-highlighted code blocks.
-- The left sidebar lists this project's sessions (click to switch) above the agents; Ctrl+B hides or shows it.
+- Dark theme (`assets/theme.json`: One Dark palette, Inter, JetBrains Mono), Lucide icons, and syntax-highlighted code blocks.
+- Layout: the transcript and composer share a centered 760 px column. User messages are cards, thinking is collapsed to its first line, and tool calls are cards (icon, arguments, line count, status) whose output expands on click. The header shows the session or agent title, and the composer shows the model (click: model picker) and the Send/Stop button.
+- The left sidebar lists this project's sessions (click to switch, + starts a new one) above the agents; Ctrl+B or the header button hides or shows it.
 - `/fork` picks an earlier user message, forks the session there and puts that message in the composer.
 - `/tree` shows the session tree (the TUI's default filter, with branch gutters) and moves to the picked entry, optionally summarizing the abandoned branch (Esc stops the summary); a picked user message returns to the composer. Branch and compaction summaries show in the transcript.
 - Ctrl+V with an image on the clipboard saves it to a temp file and puts the path in the composer, as in the TUI; the files are removed when the app quits.
@@ -39,6 +40,6 @@ Milestone 2 and TUI gaps, need the pi fork's RPC additions (`list_sessions` for 
 - `ask_questions` panel (`questions` extension UI method, `extension_ui_dismiss`).
 - Agents sidebar: list and lifecycle from `get_agents`/`agent_updated`, a child agent's transcript from `get_agent_messages` (reloaded on each update of that agent), steering with `steer_agent`. Without a Supervisor (`--no-supervisor`) the sidebar stays hidden and a notice explains why.
 - Extension dialogs, which carry tool approval and the RPC `/approvals` and `/sandbox` selectors.
-- Footer as in the TUI: cwd (git branch), cost and context usage, model and thinking level, running agents, extension status lines (goal, mission, bwrap, multi-agent). `/goal`, `/loop`, `/approvals`, `/sandbox` and other slash commands run through `prompt`; their output arrives as notices and status lines.
+- Status bar as in the TUI footer: cwd (git branch), cost and context usage, running agents, extension status lines (goal, mission, bwrap, multi-agent). The model and thinking level show in the composer. `/goal`, `/loop`, `/approvals`, `/sandbox` and other slash commands run through `prompt`; their output arrives as notices and status lines.
 
-Not yet: `/tree` compaction-summary editing; further polish rounds (density, status bar, tool cards).
+Not yet: `/tree` compaction-summary editing.
