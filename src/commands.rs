@@ -4,7 +4,8 @@
 use serde_json::Value;
 
 /// Client-side commands (see `app/picker.rs`).
-const BUILTINS: [(&str, &str); 3] = [
+const BUILTINS: [(&str, &str); 4] = [
+    ("fork", "Fork the session from an earlier message"),
     ("model", "Pick a model"),
     ("resume", "Resume a session (`/resume all`: all projects)"),
     ("new", "Start a new session"),
@@ -105,7 +106,7 @@ mod tests {
                 .collect()
         };
         assert_eq!(names("/mo"), ["model"]);
-        assert_eq!(names("/o"), ["goal", "loop", "model"]);
+        assert_eq!(names("/o"), ["fork", "goal", "loop", "model"]);
         assert_eq!(names("/l"), ["loop", "goal", "model", "skill:brave-search"]);
         assert_eq!(names("/se"), ["skill:brave-search"]);
         assert!(names("/goal set x").is_empty(), "arguments end completion");

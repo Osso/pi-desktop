@@ -15,7 +15,9 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
-use crate::picker::{Picker, PickerKind, SessionScope, VISIBLE_ROWS, model_items, session_items};
+use crate::picker::{
+    Picker, PickerKind, SessionScope, VISIBLE_ROWS, fork_items, model_items, session_items,
+};
 
 /// The open picker, or one that arrived with a response and opens at the next render.
 pub(super) enum PickerState {
@@ -25,7 +27,7 @@ pub(super) enum PickerState {
 
 actions!(
     pi_desktop,
-    [CycleThinking, ToggleSessionScope, QueueFollowUp]
+    [CycleThinking, ToggleSessionScope, QueueFollowUp, Dequeue]
 );
 
 /// Key contexts: deeper than gpui-kit's `Root`, whose Tab/Shift+Tab move focus.
@@ -33,11 +35,12 @@ pub const CHAT_CONTEXT: &str = "PiChat";
 const PICKER_CONTEXT: &str = "PiPicker";
 
 /// Shift+Tab cycles thinking levels; Tab in a session picker switches its
-/// scope; Alt+Enter queues a follow-up (`app/composer.rs`).
+/// scope; Alt+Enter queues a follow-up, Alt+Up restores the queue (`app/composer.rs`).
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("shift-tab", CycleThinking, Some(CHAT_CONTEXT)),
         KeyBinding::new("alt-enter", QueueFollowUp, Some(CHAT_CONTEXT)),
+        KeyBinding::new("alt-up", Dequeue, Some(CHAT_CONTEXT)),
         KeyBinding::new("tab", ToggleSessionScope, Some(PICKER_CONTEXT)),
     ]);
 }
@@ -56,6 +59,7 @@ impl ChatView {
             "/resume" => self.list_sessions(SessionScope::Cwd, cx),
             "/resume all" => self.list_sessions(SessionScope::All, cx),
             "/new" => self.send(json!({"type": "new_session"}), cx),
+            "/fork" => self.send(json!({"type": "get_fork_messages"}), cx),
             _ => return false,
         }
         true
@@ -97,6 +101,9 @@ impl ChatView {
                 | "cycle_thinking_level"
                 | "switch_session"
                 | "new_session"
+                | "get_fork_messages"
+                | "fork"
+                | "clear_queue"
         ) {
             return false;
         }
@@ -125,8 +132,31 @@ impl ChatView {
                 let picker = Picker::new(PickerKind::Session(scope), items, None);
                 self.picker = Some(PickerState::Pending(picker));
             }
-            "switch_session" | "new_session" if data["cancelled"] == true => {
+            "get_fork_messages" => {
+                let messages = data["messages"].as_array().map(Vec::as_slice);
+                let picker = Picker::new(
+                    PickerKind::Fork,
+                    fork_items(messages.unwrap_or_default()),
+                    None,
+                );
+                self.picker = Some(PickerState::Pending(picker));
+            }
+            "clear_queue" => {
+                let texts = data["steering"]
+                    .as_array()
+                    .into_iter()
+                    .chain(data["followUp"].as_array())
+                    .flatten();
+                let restored: Vec<&str> = texts.filter_map(Value::as_str).collect();
+                self.restore_to_composer(restored.join("\n\n"));
+            }
+            "switch_session" | "new_session" | "fork" if data["cancelled"] == true => {
                 self.notice("Session change cancelled by an extension".into(), false, cx);
+            }
+            "fork" => {
+                // As in the TUI, the forked-from message returns to the composer for editing.
+                self.restore_to_composer(data["text"].as_str().unwrap_or_default().to_owned());
+                self.reload_session(cx);
             }
             "switch_session" | "new_session" => self.reload_session(cx),
             _ => self.send(json!({"type": "get_state"}), cx),

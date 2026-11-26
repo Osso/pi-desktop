@@ -45,6 +45,36 @@ impl ChatView {
         }
     }
 
+    /// Alt+Up: move the pending queue back into the composer.
+    pub(super) fn dequeue(&mut self, cx: &mut Context<Self>) {
+        if !self.queue.steering.is_empty() || !self.queue.follow_up.is_empty() {
+            self.send(json!({"type": "clear_queue"}), cx);
+        }
+    }
+
+    /// Put `text` in front of the composer's text at the next render (needs the window).
+    pub(super) fn restore_to_composer(&mut self, text: String) {
+        if !text.is_empty() {
+            self.composer_restore = Some(text);
+        }
+    }
+
+    pub(super) fn apply_composer_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self.composer_restore.take() else {
+            return;
+        };
+        let current = self.input.read(cx).value().to_string();
+        let value = if current.trim().is_empty() {
+            text
+        } else {
+            format!("{text}\n\n{current}")
+        };
+        self.input.update(cx, |input, cx| {
+            input.set_value(value, window, cx);
+            input.focus(window, cx);
+        });
+    }
+
     /// Alt+Enter: queue the composer text until the agent finishes.
     pub(super) fn submit_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_owned();

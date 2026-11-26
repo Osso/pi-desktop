@@ -38,6 +38,8 @@ pub struct ChatView {
     /// Slash commands for completion.
     commands: Commands,
     queue: composer::Queue,
+    /// Text for the composer from `/fork` or Alt+Up, applied at the next render.
+    composer_restore: Option<String>,
     /// Git branch of the working directory, refreshed when a run settles.
     branch: Option<String>,
     /// The child agent shown instead of the main session.
@@ -83,6 +85,7 @@ impl ChatView {
             footer: Footer::default(),
             commands: Commands::default(),
             queue: composer::Queue::default(),
+            composer_restore: None,
             branch: None,
             child: None,
             markdown: Vec::new(),
@@ -478,6 +481,7 @@ impl Render for ChatView {
         self.sync_questions(window, cx);
         self.sync_dialog(window, cx);
         self.sync_picker(window, cx);
+        self.apply_composer_restore(window, cx);
         let questions = self.render_questions(cx);
         let dialog = self.render_dialog(cx);
         let picker = self.render_picker(cx);
@@ -503,6 +507,7 @@ impl Render for ChatView {
             .on_action(cx.listener(|this, _: &picker::QueueFollowUp, window, cx| {
                 this.submit_follow_up(window, cx)
             }))
+            .on_action(cx.listener(|this, _: &picker::Dequeue, _, cx| this.dequeue(cx)))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 // Esc aborts the running turn, as in the TUI.
                 if event.keystroke.key == "escape" && this.main.is_running() {

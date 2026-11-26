@@ -31,6 +31,8 @@ impl SessionScope {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickerKind {
     Model,
+    /// An earlier user message to fork the session from.
+    Fork,
     Session(SessionScope),
 }
 
@@ -65,6 +67,7 @@ impl Picker {
     pub fn title(&self) -> &'static str {
         match self.kind {
             PickerKind::Model => "Model",
+            PickerKind::Fork => "Fork from message",
             PickerKind::Session(SessionScope::Cwd) => "Resume session (this project · Tab: all)",
             PickerKind::Session(SessionScope::All) => {
                 "Resume session (all projects · Tab: this project)"
@@ -132,6 +135,23 @@ pub fn model_items(models: &[Value], current_id: Option<&str>) -> (Vec<PickerIte
     (items, current)
 }
 
+/// Fork points from a `get_fork_messages` response, newest first.
+pub fn fork_items(messages: &[Value]) -> Vec<PickerItem> {
+    messages
+        .iter()
+        .rev()
+        .filter_map(|message| {
+            let entry_id = message["entryId"].as_str()?;
+            let text = message["text"].as_str().unwrap_or_default();
+            Some(PickerItem {
+                label: text.lines().next().unwrap_or_default().to_owned(),
+                detail: String::new(),
+                command: serde_json::json!({"type": "fork", "entryId": entry_id}),
+            })
+        })
+        .collect()
+}
+
 /// Session entries from a `list_sessions` response, named sessions first as in the TUI.
 pub fn session_items(sessions: &[Value], current_path: Option<&str>) -> Vec<PickerItem> {
     let mut items: Vec<(bool, PickerItem)> = sessions
@@ -195,6 +215,25 @@ mod tests {
         );
         picker.set_query("nothing matches");
         assert_eq!(picker.chosen(), None);
+    }
+
+    #[test]
+    fn fork_picker_lists_user_messages_newest_first() {
+        let items = fork_items(&[
+            json!({"entryId": "a", "text": "first prompt\nmore"}),
+            json!({"entryId": "b", "text": "second prompt"}),
+        ]);
+        let rows: Vec<_> = items
+            .iter()
+            .map(|i| (i.label.as_str(), &i.command))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("second prompt", &json!({"type": "fork", "entryId": "b"})),
+                ("first prompt", &json!({"type": "fork", "entryId": "a"})),
+            ]
+        );
     }
 
     #[test]
