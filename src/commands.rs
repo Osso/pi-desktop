@@ -117,13 +117,21 @@ mod tests {
     use serde_json::json;
 
     fn commands() -> Commands {
-        let mut commands = Commands::default();
-        commands.load(&[
-            json!({"name": "goal", "description": "Set a goal", "source": "extension"}),
-            json!({"name": "skill:brave-search", "source": "skill"}),
-            json!({"name": "loop", "description": "Recurring prompt", "source": "extension"}),
-        ]);
-        commands
+        Commands {
+            list: [
+                ("fork", "Fork"),
+                ("goal", "Set a goal"),
+                ("loop", "Recurring prompt"),
+                ("model", "Pick a model"),
+                ("skill:brave-search", "Search"),
+            ]
+            .into_iter()
+            .map(|(name, description)| Command {
+                name: name.into(),
+                description: description.into(),
+            })
+            .collect(),
+        }
     }
 
     #[test]
@@ -136,10 +144,10 @@ mod tests {
                 .map(|c| c.name.clone())
                 .collect()
         };
-        assert_eq!(names("/mo")[0], "model");
-        assert!(names("/o").contains(&"goal".to_owned()));
-        assert!(names("/l").contains(&"loop".to_owned()));
-        assert!(names("/se").contains(&"skill:brave-search".to_owned()));
+        assert_eq!(names("/mo"), ["model"]);
+        assert_eq!(names("/o"), ["goal", "loop", "model"]);
+        assert_eq!(names("/l"), ["loop", "goal", "model", "skill:brave-search"]);
+        assert_eq!(names("/se"), ["skill:brave-search"]);
         assert!(names("/goal set x").is_empty(), "arguments end completion");
         assert!(names("hello").is_empty());
     }
