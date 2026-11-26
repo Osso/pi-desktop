@@ -60,9 +60,14 @@ impl ChatView {
 
     /// Put `text` in front of the composer's text at the next render (needs the window).
     pub(super) fn restore_to_composer(&mut self, text: String) {
-        if !text.is_empty() {
-            self.composer_restore = Some(text);
+        if text.is_empty() {
+            return;
         }
+        // A clear_queue and a navigate_tree response can both arrive before the next render.
+        self.composer_restore = Some(match self.composer_restore.take() {
+            Some(earlier) => format!("{earlier}\n\n{text}"),
+            None => text,
+        });
     }
 
     pub(super) fn apply_composer_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {

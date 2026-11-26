@@ -1,9 +1,15 @@
 //! `/tree`: picker rows for the session tree from a `get_tree` response,
 //! with the TUI's default filter (no settings entries, no tool-only replies).
 
+use std::collections::HashMap;
+
 use serde_json::{Value, json};
 
 use crate::picker::PickerItem;
+use crate::transcript::tool_summary;
+
+/// Tool calls by id, for labelling their results.
+type ToolCalls<'a> = HashMap<&'a str, &'a Value>;
 
 /// Entries the TUI's default tree filter hides; their children still show.
 const SETTINGS_ENTRIES: [&str; 5] = [
@@ -20,6 +26,8 @@ const SETTINGS_ENTRIES: [&str; 5] = [
 pub fn tree_items(tree: &[Value], leaf_id: Option<&str>) -> (Vec<PickerItem>, Option<usize>) {
     let mut items = Vec::new();
     let mut current = None;
+    // An assistant entry is visited before its tool results, which are its descendants.
+    let mut calls = ToolCalls::new();
     // (node, own gutter, gutter for its descendants); children are pushed in
     // reverse so the first is visited first.
     let mut stack: Vec<(&Value, String, String)> = tree
@@ -31,7 +39,15 @@ pub fn tree_items(tree: &[Value], leaf_id: Option<&str>) -> (Vec<PickerItem>, Op
         let entry = &node["entry"];
         let id = entry["id"].as_str().unwrap_or_default();
         let is_leaf = leaf_id == Some(id);
-        if let Some(text) = entry_text(entry, is_leaf) {
+        let parts = entry["message"]["content"].as_array().map(Vec::as_slice);
+        for part in parts.unwrap_or_default() {
+            if part["type"] == "toolCall"
+                && let Some(call_id) = part["id"].as_str()
+            {
+                calls.insert(call_id, part);
+            }
+        }
+        if let Some(text) = entry_text(entry, is_leaf, &calls) {
             if is_leaf {
                 current = Some(items.len());
             }
@@ -80,13 +96,13 @@ pub fn summary_items(entry_id: &str) -> Vec<PickerItem> {
 }
 
 /// The row text for an entry, or None when the default filter hides it.
-fn entry_text(entry: &Value, is_leaf: bool) -> Option<String> {
+fn entry_text(entry: &Value, is_leaf: bool, calls: &ToolCalls) -> Option<String> {
     let kind = entry["type"].as_str().unwrap_or_default();
     if SETTINGS_ENTRIES.contains(&kind) {
         return None;
     }
     let text = match kind {
-        "message" => message_text(&entry["message"], is_leaf)?,
+        "message" => message_text(&entry["message"], is_leaf, calls)?,
         "custom_message" => format!(
             "[{}]: {}",
             entry["customType"].as_str().unwrap_or_default(),
@@ -106,29 +122,41 @@ fn entry_text(entry: &Value, is_leaf: bool) -> Option<String> {
     Some(text)
 }
 
-fn message_text(message: &Value, is_leaf: bool) -> Option<String> {
+fn message_text(message: &Value, is_leaf: bool, calls: &ToolCalls) -> Option<String> {
     let text = content_text(&message["content"]);
     match message["role"].as_str().unwrap_or_default() {
         "user" => Some(format!("user: {text}")),
         "assistant" => {
             let stop = message["stopReason"].as_str().unwrap_or_default();
-            if !text.is_empty() {
-                Some(format!("assistant: {text}"))
-            } else if stop == "aborted" {
-                Some("assistant: (aborted)".into())
-            } else if let Some(error) = message["errorMessage"].as_str() {
-                Some(format!("assistant: {}", one_line(error)))
-            } else if is_leaf || !matches!(stop, "stop" | "toolUse") {
-                Some("assistant: (no content)".into())
-            } else {
+            let failed = !matches!(stop, "" | "stop" | "toolUse");
+            if text.is_empty() && !failed && !is_leaf {
                 // A reply that only called tools: its tool results show instead.
-                None
+                return None;
             }
+            let shown = if !text.is_empty() {
+                text
+            } else if stop == "aborted" {
+                "(aborted)".into()
+            } else if let Some(error) = message["errorMessage"].as_str() {
+                one_line(error)
+            } else {
+                "(no content)".into()
+            };
+            Some(format!("assistant: {shown}"))
         }
-        "toolResult" => Some(format!(
-            "[{}]",
-            message["toolName"].as_str().unwrap_or("tool")
-        )),
+        "toolResult" => {
+            let call = message["toolCallId"].as_str().and_then(|id| calls.get(id));
+            Some(match call {
+                Some(call) => {
+                    let name = call["name"].as_str().unwrap_or("tool");
+                    format!(
+                        "[{name}: {}]",
+                        one_line(&tool_summary(name, &call["arguments"]))
+                    )
+                }
+                None => format!("[{}]", message["toolName"].as_str().unwrap_or("tool")),
+            })
+        }
         "bashExecution" => Some(format!(
             "[bash]: {}",
             one_line(message["command"].as_str().unwrap_or_default())
@@ -172,10 +200,13 @@ mod tests {
         let tool_only = message(
             "a1",
             "assistant",
-            json!([{"type": "toolCall", "name": "bash"}]),
+            json!([{"type": "toolCall", "id": "c1", "name": "bash", "arguments": {"command": "cargo\n test"}}]),
         );
         let tool_result = json!({"type": "message", "id": "t1",
-            "message": {"role": "toolResult", "toolName": "bash", "content": []}});
+            "message": {"role": "toolResult", "toolCallId": "c1", "toolName": "bash", "content": []}});
+        // No stopReason and no text: hidden, as in the TUI.
+        let empty =
+            json!({"type": "message", "id": "e1", "message": {"role": "assistant", "content": []}});
         let tree = [node(
             message("u1", "user", json!("fix the\nbug")),
             vec![node(
@@ -196,12 +227,15 @@ mod tests {
                             node(
                                 json!({"type": "branch_summary", "id": "b1", "summary": "Tried X"}),
                                 vec![node(
-                                    message(
-                                        "u2",
-                                        "user",
-                                        json!([{"type": "text", "text": "retry"}]),
-                                    ),
-                                    vec![],
+                                    empty,
+                                    vec![node(
+                                        message(
+                                            "u2",
+                                            "user",
+                                            json!([{"type": "text", "text": "retry"}]),
+                                        ),
+                                        vec![],
+                                    )],
                                 )],
                             ),
                         ],
@@ -215,7 +249,7 @@ mod tests {
             labels,
             [
                 "user: fix the bug",
-                "[bash]",
+                "[bash: cargo test]",
                 "├─ assistant: Fixed.",
                 "└─ [branch summary]: Tried X",
                 "   user: retry",

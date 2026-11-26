@@ -39,4 +39,4 @@ Milestone 2 and TUI gaps, need the pi fork's RPC additions (`list_sessions` for 
 - Extension dialogs, which carry tool approval and the RPC `/approvals` and `/sandbox` selectors.
 - Footer as in the TUI: cwd (git branch), cost and context usage, model and thinking level, running agents, extension status lines (goal, mission, bwrap, multi-agent). `/goal`, `/loop`, `/approvals`, `/sandbox` and other slash commands run through `prompt`; their output arrives as notices and status lines.
 
-Not yet: visual polish pass (design tokens, sidebar for sessions, code highlighting).
+Not yet: `/tree` "Summarize with custom prompt" and compaction-summary editing; visual polish pass (design tokens, sidebar for sessions, code highlighting).

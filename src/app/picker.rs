@@ -162,7 +162,9 @@ impl ChatView {
                 }
             }
             "navigate_tree" if data["aborted"] == true => {
+                // As in the TUI, the tree opens again to pick another point.
                 self.notice("Branch summarization cancelled".into(), false, cx);
+                self.send(json!({"type": "get_tree"}), cx);
             }
             "navigate_tree" if data["cancelled"] == true => {
                 self.notice("Navigation cancelled by an extension".into(), false, cx);

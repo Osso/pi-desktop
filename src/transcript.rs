@@ -424,7 +424,7 @@ pub fn content_text(content: &Value) -> String {
 
 const SUMMARY_MAX_CHARS: usize = 200;
 
-fn tool_summary(name: &str, args: &Value) -> String {
+pub(crate) fn tool_summary(name: &str, args: &Value) -> String {
     let key = match name {
         "bash" => "command",
         "read" | "write" | "edit" | "ls" => "path",
