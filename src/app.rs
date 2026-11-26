@@ -10,6 +10,7 @@ pub mod picker;
 mod rows;
 mod scroll;
 mod sidebar;
+mod workflows;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -72,6 +73,7 @@ pub struct ChatView {
     dialog: Option<dialog::DialogPanel>,
     /// Form for the transcript's active `ask_questions` request.
     questions: Option<QuestionsPanel>,
+    workflows: crate::workflows::Workflows,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -122,6 +124,7 @@ impl ChatView {
             picker: None,
             dialog: None,
             questions: None,
+            workflows: crate::workflows::Workflows::default(),
             _subscriptions: vec![subscription],
         };
         match Pi::spawn(&pi_args) {
@@ -159,7 +162,8 @@ impl ChatView {
         for incoming in batch {
             match incoming {
                 Incoming::Event(event) => {
-                    if self.on_footer_event(&event, cx)
+                    if self.on_workflow_event(&event, cx)
+                        || self.on_footer_event(&event, cx)
                         || self.on_agent_event(&event, cx)
                         || self.on_picker_event(&event, cx)
                         || self.on_composer_event(&event)
@@ -596,6 +600,11 @@ impl Render for ChatView {
         let questions = self.render_questions(cx);
         let dialog = self.render_dialog(cx);
         let picker = self.render_picker(cx);
+        let goal = self.render_goal_panel(cx);
+        let agent_details = self.render_agent_details(cx);
+        let notifications = self.render_notifications(cx);
+        let widgets_above = self.render_widgets(crate::workflows::WidgetPlacement::AboveEditor, cx);
+        let widgets_below = self.render_widgets(crate::workflows::WidgetPlacement::BelowEditor, cx);
         let rows = self.shown().rows().to_vec();
         let markdown = self.markdown.clone();
         let heights = self.row_heights.clone();
@@ -650,8 +659,11 @@ impl Render for ChatView {
             .children(questions)
             .children(dialog)
             .children(picker)
+            .children(widgets_above)
+            .children(goal)
             .children(self.render_above_composer(cx))
-            .child(self.render_composer(window, cx));
+            .child(self.render_composer(window, cx))
+            .children(widgets_below);
         v_flex()
             .size_full()
             .key_context(picker::CHAT_CONTEXT)
@@ -691,6 +703,8 @@ impl Render for ChatView {
                             .min_w_0()
                             .h_full()
                             .child(self.render_header(cx))
+                            .children(agent_details)
+                            .children(notifications)
                             .child(transcript)
                             .child(div().px_6().pb_4().child(rows::column(bottom))),
                     ),

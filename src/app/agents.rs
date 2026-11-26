@@ -152,6 +152,31 @@ impl ChatView {
         self.agents.get(&self.child.as_ref()?.id)
     }
 
+    /// Compact details for the selected agent, including its model when known.
+    pub(super) fn render_agent_details(&self, cx: &App) -> Option<AnyElement> {
+        let agent = self.shown_agent()?;
+        let theme = cx.theme();
+        let model = agent.model.as_deref().unwrap_or("model unavailable");
+        let activity = if agent.activity.is_empty() {
+            agent.lifecycle.as_str()
+        } else {
+            agent.activity.as_str()
+        };
+        Some(
+            h_flex()
+                .gap_3()
+                .px_6()
+                .py_1()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(format!(
+                    "{} · {} · {} · {activity}",
+                    agent.name, agent.agent_type, model
+                ))
+                .into_any_element(),
+        )
+    }
+
     /// Sidebar rows for the main session and its agents; None without agents.
     pub(super) fn render_agents(&self, cx: &mut Context<Self>) -> Option<Vec<AnyElement>> {
         if self.agents.list().is_empty() {

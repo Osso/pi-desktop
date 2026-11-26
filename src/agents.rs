@@ -11,6 +11,8 @@ pub struct Agent {
     pub lifecycle: String,
     /// What the agent is doing now, else what it did last.
     pub activity: String,
+    /// Provider and model id from the agent snapshot, when available.
+    pub model: Option<String>,
     /// Pinned agent slot (Alt+N).
     slot: Option<u64>,
     revision: u64,
@@ -27,6 +29,12 @@ impl Agent {
             agent_type: text("agentType"),
             lifecycle: text("lifecycle"),
             activity: activity(snapshot),
+            model: snapshot["model"]["modelId"].as_str().map(|model_id| {
+                match snapshot["model"]["providerId"].as_str() {
+                    Some(provider) => format!("{provider}/{model_id}"),
+                    None => model_id.to_owned(),
+                }
+            }),
             slot: snapshot["slot"]["index"].as_u64(),
             revision: snapshot["revision"].as_u64().unwrap_or(0),
         })
@@ -159,6 +167,7 @@ mod tests {
             ]
         );
         assert_eq!(agents.get("agent_2").unwrap().name, "agent_2-name");
+        assert_eq!(agents.get("agent_2").unwrap().model, None);
     }
 
     #[test]
@@ -181,6 +190,21 @@ mod tests {
         assert_eq!(target(3), Some("pinned"));
         assert_eq!(target(4), None);
         assert_eq!(target(0), None);
+    }
+
+    #[test]
+    fn agent_snapshot_model_is_preserved() {
+        let mut agents = Agents::default();
+        agents.update(&snapshot(
+            "agent_3",
+            1,
+            "running",
+            json!({"model": {"providerId": "anthropic", "modelId": "claude-opus"}}),
+        ));
+        assert_eq!(
+            agents.get("agent_3").unwrap().model.as_deref(),
+            Some("anthropic/claude-opus")
+        );
     }
 
     #[test]
