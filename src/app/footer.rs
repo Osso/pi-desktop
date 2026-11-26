@@ -12,6 +12,9 @@ use crate::footer::git_branch;
 impl ChatView {
     /// Update footer data from `event`; true when the event is footer-only.
     pub(super) fn on_footer_event(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
+        if event["command"] == "get_state" && event["id"] == "settings" {
+            return false;
+        }
         if self.footer.apply(event) {
             return true;
         }
