@@ -2,6 +2,7 @@ mod agents;
 mod app;
 mod bench;
 mod dialog;
+mod footer;
 mod pi;
 mod questions;
 mod transcript;

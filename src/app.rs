@@ -2,6 +2,7 @@
 
 mod agents;
 mod dialog;
+mod footer;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -17,6 +18,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::agents::Agents;
+use crate::footer::Footer;
 use crate::pi::{Incoming, Pi};
 use crate::questions::QuestionsForm;
 use crate::transcript::{Row, Splice, ToolRow, ToolStatus, Transcript};
@@ -29,6 +31,9 @@ pub struct ChatView {
     /// The main session's transcript.
     main: Transcript,
     agents: Agents,
+    footer: Footer,
+    /// Git branch of the working directory, refreshed when a run settles.
+    branch: Option<String>,
     /// The child agent shown instead of the main session.
     child: Option<agents::ChildView>,
     /// Markdown state for each `Row::Text`, parallel to the shown transcript's rows.
@@ -64,6 +69,8 @@ impl ChatView {
             pi: None,
             main: Transcript::default(),
             agents: Agents::default(),
+            footer: Footer::default(),
+            branch: None,
             child: None,
             markdown: Vec::new(),
             scroller,
@@ -79,6 +86,7 @@ impl ChatView {
                 view.listen(events, cx);
                 view.send(json!({"type": "get_messages"}), cx);
                 view.send(json!({"type": "get_agents"}), cx);
+                view.refresh_footer(cx);
             }
             Err(err) => view.notice(format!("{err:#}"), true, cx),
         }
@@ -105,7 +113,7 @@ impl ChatView {
         for incoming in batch {
             match incoming {
                 Incoming::Event(event) => {
-                    if self.on_agent_event(&event, cx) {
+                    if self.on_footer_event(&event, cx) || self.on_agent_event(&event, cx) {
                         continue;
                     }
                     let splices = self.main.apply(&event);
@@ -494,7 +502,8 @@ impl Render for ChatView {
                     )
                     .children(questions)
                     .children(dialog)
-                    .child(self.render_composer(cx)),
+                    .child(self.render_composer(cx))
+                    .child(self.render_footer(cx)),
             )
     }
 }

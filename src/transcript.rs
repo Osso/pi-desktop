@@ -227,7 +227,15 @@ impl Transcript {
                 ),
                 false,
             ),
-            "" | "bashExecution" => Vec::new(),
+            "custom" if end && message["display"].as_bool() == Some(true) => self.push_notice(
+                format!(
+                    "[{}] {}",
+                    str_field(message, "customType"),
+                    content_text(&message["content"])
+                ),
+                false,
+            ),
+            "" | "bashExecution" | "custom" => Vec::new(),
             other if end => self.push_notice(format!("[{other} message]"), false),
             _ => Vec::new(),
         }
@@ -582,6 +590,20 @@ mod tests {
         assert_eq!(t.active_dialog().map(|d| d.id.as_str()), Some("r3"));
         t.close_dialog("r3");
         assert_eq!(t.active_dialog(), None);
+    }
+
+    #[test]
+    fn displayed_custom_messages_show_their_type_and_text() {
+        let mut t = Transcript::default();
+        let custom = |display: bool| json!({"type": "message_end", "message": {"role": "custom", "customType": "loop", "content": "check CI", "display": display}});
+        feed(&mut t, &[custom(true), custom(false)]);
+        assert_eq!(
+            t.rows(),
+            &[Row::Notice {
+                text: "[loop] check CI".into(),
+                error: false
+            }]
+        );
     }
 
     #[test]

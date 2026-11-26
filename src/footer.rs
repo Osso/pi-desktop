@@ -1,0 +1,223 @@
+//! Footer data, as in the TUI's default footer: cwd and git branch, cost and
+//! context usage (`get_session_stats`), model and thinking level
+//! (`get_state`), and extension statuses (`setStatus`: goal, mission, ...).
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde_json::Value;
+
+const GOAL_STATUS_KEY: &str = "goal";
+const MISSION_STATUS_KEY: &str = "mission";
+
+#[derive(Debug, Default)]
+pub struct Footer {
+    statuses: BTreeMap<String, String>,
+    model: Option<String>,
+    thinking: Option<String>,
+    cost: f64,
+    /// Context percent (unknown right after compaction) and window size.
+    context: Option<(Option<f64>, u64)>,
+}
+
+impl Footer {
+    /// Apply a `setStatus` request or a `get_state`/`get_session_stats`
+    /// response; true when the event was one of these.
+    pub fn apply(&mut self, event: &Value) -> bool {
+        match (
+            event["type"].as_str(),
+            event["method"].as_str(),
+            event["command"].as_str(),
+        ) {
+            (Some("extension_ui_request"), Some("setStatus"), _) => {
+                let key = event["statusKey"].as_str().unwrap_or_default().to_owned();
+                match event["statusText"]
+                    .as_str()
+                    .map(sanitize)
+                    .filter(|t| !t.is_empty())
+                {
+                    Some(text) => self.statuses.insert(key, text),
+                    None => self.statuses.remove(&key),
+                };
+                true
+            }
+            (Some("response"), _, Some("get_state")) => {
+                let data = &event["data"];
+                self.model = data["model"]["id"].as_str().map(str::to_owned);
+                self.thinking = data["thinkingLevel"].as_str().map(str::to_owned);
+                true
+            }
+            (Some("response"), _, Some("get_session_stats")) => {
+                let data = &event["data"];
+                self.cost = data["cost"].as_f64().unwrap_or(0.0);
+                let usage = &data["contextUsage"];
+                self.context = usage["contextWindow"]
+                    .as_u64()
+                    .map(|window| (usage["percent"].as_f64(), window));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Extension status lines: other statuses joined on one line, then mission, then goal.
+    pub fn status_lines(&self) -> Vec<String> {
+        let others: Vec<&str> = self
+            .statuses
+            .iter()
+            .filter(|(key, _)| *key != GOAL_STATUS_KEY && *key != MISSION_STATUS_KEY)
+            .map(|(_, text)| text.as_str())
+            .collect();
+        let others = (!others.is_empty()).then(|| others.join(" "));
+        [
+            others,
+            self.statuses.get(MISSION_STATUS_KEY).cloned(),
+            self.statuses.get(GOAL_STATUS_KEY).cloned(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    /// Cost and context usage, e.g. `cost $0.45  ctx 30.0%/200k`.
+    pub fn stats(&self) -> String {
+        let mut parts = Vec::new();
+        if self.cost > 0.0 {
+            parts.push(format!("cost ${:.2}", self.cost));
+        }
+        if let Some((percent, window)) = self.context {
+            let percent = percent.map_or("?".to_owned(), |p| format!("{p:.1}%"));
+            parts.push(format!("ctx {percent}/{}", format_tokens(window)));
+        }
+        parts.join("  ")
+    }
+
+    /// Model id and thinking level, e.g. `claude-opus-5 · high`.
+    pub fn model(&self) -> String {
+        match (&self.model, &self.thinking) {
+            (Some(model), Some(thinking)) if thinking != "off" => format!("{model} · {thinking}"),
+            (Some(model), _) => model.clone(),
+            (None, _) => String::new(),
+        }
+    }
+}
+
+/// One line, no control characters or ANSI styling.
+fn sanitize(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            // Skip a CSI sequence: ESC [ parameters final-letter.
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else if c.is_control() {
+            plain.push(' ');
+        } else {
+            plain.push(c);
+        }
+    }
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn format_tokens(tokens: u64) -> String {
+    match tokens {
+        0..1_000 => tokens.to_string(),
+        1_000..1_000_000 => format!("{}k", tokens / 1_000),
+        _ => format!("{:.1}M", tokens as f64 / 1_000_000.0),
+    }
+}
+
+/// The git branch checked out in `dir` or a parent; "detached" for a detached HEAD.
+pub fn git_branch(dir: &Path) -> Option<String> {
+    let dot_git = dir
+        .ancestors()
+        .map(|d| d.join(".git"))
+        .find(|p| p.exists())?;
+    let git_dir = if dot_git.is_file() {
+        // A worktree: `.git` holds `gitdir: <path>`.
+        let link = std::fs::read_to_string(&dot_git).ok()?;
+        let target = link.trim().strip_prefix("gitdir:")?.trim();
+        dot_git.parent()?.join(target)
+    } else {
+        dot_git
+    };
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    Some(match head.trim().strip_prefix("ref: refs/heads/") {
+        Some(branch) => branch.to_owned(),
+        None => "detached".to_owned(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn status(key: &str, text: Option<&str>) -> Value {
+        json!({"type": "extension_ui_request", "id": "s", "method": "setStatus", "statusKey": key, "statusText": text})
+    }
+
+    #[test]
+    fn statuses_follow_the_tui_order_and_clear() {
+        let mut footer = Footer::default();
+        for event in [
+            status("goal", Some("goal: ship it")),
+            status("zz", Some("\x1b[2mbwrap:\x1b[0m read-only")),
+            status("mission", Some("mission: replace\nthe TUI")),
+            status("effort", Some("multi-agent active")),
+        ] {
+            assert!(footer.apply(&event));
+        }
+        assert_eq!(
+            footer.status_lines(),
+            [
+                "multi-agent active bwrap: read-only",
+                "mission: replace the TUI",
+                "goal: ship it"
+            ]
+        );
+        footer.apply(&status("goal", None));
+        footer.apply(&status("effort", Some("  ")));
+        assert_eq!(
+            footer.status_lines(),
+            ["bwrap: read-only", "mission: replace the TUI"]
+        );
+    }
+
+    #[test]
+    fn stats_and_model_from_responses() {
+        let mut footer = Footer::default();
+        assert_eq!(footer.stats(), "");
+        footer.apply(&json!({"type": "response", "command": "get_session_stats", "success": true,
+            "data": {"cost": 0.4567, "contextUsage": {"tokens": 60000, "contextWindow": 200000, "percent": 30}}}));
+        footer.apply(&json!({"type": "response", "command": "get_state", "success": true,
+            "data": {"model": {"id": "claude-opus-5", "provider": "proxy"}, "thinkingLevel": "high"}}));
+        assert_eq!(footer.stats(), "cost $0.46  ctx 30.0%/200k");
+        assert_eq!(footer.model(), "claude-opus-5 · high");
+        footer.apply(&json!({"type": "response", "command": "get_session_stats", "success": true,
+            "data": {"cost": 0, "contextUsage": {"tokens": null, "contextWindow": 1048576, "percent": null}}}));
+        assert_eq!(footer.stats(), "ctx ?/1.0M");
+        assert!(!footer.apply(&json!({"type": "response", "command": "prompt"})));
+    }
+
+    #[test]
+    fn git_branch_reads_head_and_worktree_links() {
+        let root = std::env::temp_dir().join(format!("pidesk-git-{}", std::process::id()));
+        let main = root.join("main");
+        std::fs::create_dir_all(main.join(".git/worktrees/wt")).unwrap();
+        std::fs::create_dir_all(main.join("src")).unwrap();
+        std::fs::write(main.join(".git/HEAD"), "ref: refs/heads/master\n").unwrap();
+        std::fs::write(main.join(".git/worktrees/wt/HEAD"), "0123abcd\n").unwrap();
+        let wt = root.join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: ../main/.git/worktrees/wt\n").unwrap();
+
+        assert_eq!(git_branch(&main.join("src")).as_deref(), Some("master"));
+        assert_eq!(git_branch(&wt).as_deref(), Some("detached"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
