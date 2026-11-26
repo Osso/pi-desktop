@@ -159,9 +159,8 @@ impl ChatView {
             .rows()
             .iter()
             .enumerate()
-            .filter_map(|(ix, row)| {
-                matches!(row, crate::transcript::Row::Thinking(_)).then(|| format!("thinking:{ix}"))
-            })
+            .filter(|(_, row)| matches!(row, crate::transcript::Row::Thinking(_)))
+            .map(|(ix, _)| format!("thinking:{ix}"))
             .collect();
         let expand = ids.iter().any(|id| !self.expanded.contains(id));
         for id in ids {
