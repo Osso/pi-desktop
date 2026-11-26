@@ -18,7 +18,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Paste, Textarea, TextareaState};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::TextViewState;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -260,9 +260,11 @@ impl ChatView {
             .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
     }
 
-    /// Benchmark setup: follow the tail and, for streaming, open an assistant message.
+    /// Benchmark setup: follow the tail and, for streaming, start a run and
+    /// open an assistant message, as a live turn does.
     pub fn bench_prepare(&mut self, mode: crate::bench::Mode, cx: &mut Context<Self>) {
         if mode == crate::bench::Mode::Stream {
+            self.main.apply(&json!({"type": "agent_start"}));
             let splices = self.main.apply(&json!({
                 "type": "message_start",
                 "message": {"role": "assistant", "content": []},
@@ -471,6 +473,7 @@ impl ChatView {
         } else if running && empty {
             Button::new("abort")
                 .icon(IconName::Square)
+                .label("Stop")
                 .danger()
                 .tooltip("Stop (Esc)")
                 .on_click(cx.listener(|this, _, _, cx| this.abort(cx)))
@@ -487,7 +490,6 @@ impl ChatView {
                 .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
         };
         let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
-        let model = self.footer.model();
         v_flex()
             .rounded_xl()
             .border_1()
@@ -512,22 +514,40 @@ impl ChatView {
                     .pb_2()
                     .gap_2()
                     .justify_between()
-                    .child(
-                        div()
-                            .id("composer-model")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .cursor_pointer()
-                            .hover(|el| el.bg(theme.list_hover).text_color(theme.foreground))
-                            .child(model)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.send(json!({"type": "get_available_models"}), cx)
-                            })),
-                    )
+                    .child(h_flex().gap_2().child(self.render_model_button(cx)).when(
+                        running,
+                        |el| {
+                            el.child(
+                                h_flex()
+                                    .gap_1p5()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(Icon::new(IconName::LoaderCircle).xsmall())
+                                    .child("Working"),
+                            )
+                        },
+                    ))
                     .child(action.small()),
+            )
+    }
+
+    /// The model and thinking level; click opens the model picker (Ctrl+L).
+    fn render_model_button(&self, cx: &Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .id("composer-model")
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .cursor_pointer()
+            .hover(|el| el.bg(theme.list_hover).text_color(theme.foreground))
+            .child(self.footer.model())
+            .on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.send(json!({"type": "get_available_models"}), cx)
+                }),
             )
     }
 }

@@ -1,7 +1,7 @@
 //! The agents sidebar: pick the main session or a child agent, read its
 //! transcript, and steer it.
 
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -223,18 +223,18 @@ pub(super) fn sidebar_item(id: impl Into<ElementId>, selected: bool, cx: &App) -
 fn render_agent(agent: &Agent, depth: usize, selected: bool, ix: usize, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let (mark, color) = match agent.lifecycle.as_str() {
-        "completed" => ("●", theme.success),
-        "failed" => ("✕", theme.danger),
-        "aborted" => ("✕", theme.muted_foreground),
-        "waiting_for_input" => ("?", theme.warning),
-        _ => ("◐", theme.warning),
+        "completed" => (IconName::Check, theme.success),
+        "failed" => (IconName::CircleX, theme.danger),
+        "aborted" => (IconName::CircleX, theme.muted_foreground),
+        "waiting_for_input" => (IconName::CircleAlert, theme.warning),
+        _ => (IconName::LoaderCircle, theme.warning),
     };
     sidebar_item(("agent", ix), selected, cx)
         .pl(px(8. + 12. * depth as f32))
         .child(
             h_flex()
                 .gap_2()
-                .child(div().text_color(color).child(mark))
+                .child(Icon::new(mark).small().text_color(color))
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
