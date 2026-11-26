@@ -1,3 +1,4 @@
+mod agents;
 mod app;
 mod bench;
 mod pi;

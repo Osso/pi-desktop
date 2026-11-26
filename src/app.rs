@@ -1,4 +1,6 @@
-//! The chat window: transcript scroller over a composer.
+//! The chat window: agents sidebar, transcript scroller over a composer.
+
+mod agents;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -13,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
+use crate::agents::Agents;
 use crate::pi::{Incoming, Pi};
 use crate::questions::QuestionsForm;
 use crate::transcript::{Row, Splice, ToolRow, ToolStatus, Transcript};
@@ -22,8 +25,12 @@ const TOOL_OUTPUT_TAIL_LINES: usize = 12;
 
 pub struct ChatView {
     pi: Option<Pi>,
-    transcript: Transcript,
-    /// Markdown state for each `Row::Text`, parallel to the transcript rows.
+    /// The main session's transcript.
+    main: Transcript,
+    agents: Agents,
+    /// The child agent shown instead of the main session.
+    child: Option<agents::ChildView>,
+    /// Markdown state for each `Row::Text`, parallel to the shown transcript's rows.
     markdown: Vec<Option<Entity<TextViewState>>>,
     scroller: Entity<MessageScrollerState>,
     input: Entity<TextareaState>,
@@ -52,7 +59,9 @@ impl ChatView {
         input.update(cx, |input, cx| input.focus(window, cx));
         let mut view = Self {
             pi: None,
-            transcript: Transcript::default(),
+            main: Transcript::default(),
+            agents: Agents::default(),
+            child: None,
             markdown: Vec::new(),
             scroller,
             input,
@@ -65,6 +74,7 @@ impl ChatView {
                 view.pi = Some(pi);
                 view.listen(events, cx);
                 view.send(json!({"type": "get_messages"}), cx);
+                view.send(json!({"type": "get_agents"}), cx);
             }
             Err(err) => view.notice(format!("{err:#}"), true, cx),
         }
@@ -91,8 +101,13 @@ impl ChatView {
         for incoming in batch {
             match incoming {
                 Incoming::Event(event) => {
-                    let splices = self.transcript.apply(&event);
-                    self.sync_rows(splices, cx);
+                    if self.on_agent_event(&event, cx) {
+                        continue;
+                    }
+                    let splices = self.main.apply(&event);
+                    if self.child.is_none() {
+                        self.sync_rows(splices, cx);
+                    }
                 }
                 Incoming::Malformed { line, error } => self.notice(
                     format!("Unreadable line from pi ({error}): {line}"),
@@ -105,7 +120,7 @@ impl ChatView {
                 }
             }
         }
-        for dialog in self.transcript.take_dialogs() {
+        for dialog in self.main.take_dialogs() {
             self.send(
                 json!({"type": "extension_ui_response", "id": dialog.id, "cancelled": true}),
                 cx,
@@ -116,7 +131,7 @@ impl ChatView {
 
     fn notice(&mut self, text: String, error: bool, cx: &mut Context<Self>) {
         log::warn!("{text}");
-        let splices = self.transcript.push_notice(text, error);
+        let splices = self.shown_mut().push_notice(text, error);
         self.sync_rows(splices, cx);
     }
 
@@ -130,10 +145,25 @@ impl ChatView {
         }
     }
 
-    /// Mirror transcript splices into the markdown cache and the scroller.
+    fn shown(&self) -> &Transcript {
+        self.child
+            .as_ref()
+            .map_or(&self.main, |child| &child.transcript)
+    }
+
+    fn shown_mut(&mut self) -> &mut Transcript {
+        match self.child.as_mut() {
+            Some(child) => &mut child.transcript,
+            None => &mut self.main,
+        }
+    }
+
+    /// Mirror the shown transcript's splices into the markdown cache and the scroller.
     fn sync_rows(&mut self, splices: Vec<Splice>, cx: &mut Context<Self>) {
         for Splice { range, count } in splices {
-            let rows = &self.transcript.rows()[range.start..range.start + count];
+            // Borrow the fields directly: `shown()` would borrow all of `self`.
+            let shown = self.child.as_ref().map_or(&self.main, |c| &c.transcript);
+            let rows = &shown.rows()[range.start..range.start + count];
             let mut old = self
                 .markdown
                 .drain(range.clone())
@@ -167,12 +197,12 @@ impl ChatView {
         }
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        let kind = if self.transcript.is_running() {
-            "steer"
-        } else {
-            "prompt"
+        let command = match &self.child {
+            Some(child) => json!({"type": "steer_agent", "agentId": child.id, "message": text}),
+            None if self.main.is_running() => json!({"type": "steer", "message": text}),
+            None => json!({"type": "prompt", "message": text}),
         };
-        self.send(json!({"type": kind, "message": text}), cx);
+        self.send(command, cx);
         self.scroller
             .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
     }
@@ -180,7 +210,7 @@ impl ChatView {
     /// Benchmark setup: follow the tail and, for streaming, open an assistant message.
     pub fn bench_prepare(&mut self, mode: crate::bench::Mode, cx: &mut Context<Self>) {
         if mode == crate::bench::Mode::Stream {
-            let splices = self.transcript.apply(&json!({
+            let splices = self.main.apply(&json!({
                 "type": "message_start",
                 "message": {"role": "assistant", "content": []},
             }));
@@ -194,7 +224,7 @@ impl ChatView {
     /// Benchmark step: grow the open assistant message by `chunk`, as a `message_update` does.
     pub fn bench_stream(&mut self, chunk: &str, cx: &mut Context<Self>) {
         self.bench_text.push_str(chunk);
-        let splices = self.transcript.apply(&json!({
+        let splices = self.main.apply(&json!({
             "type": "message_update",
             "message": {"role": "assistant", "content": [{"type": "text", "text": self.bench_text}]},
         }));
@@ -203,12 +233,12 @@ impl ChatView {
     }
 
     pub fn bench_row_count(&self) -> usize {
-        self.transcript.rows().len()
+        self.main.rows().len()
     }
 
     /// Rebuild the questions panel when the active request changed.
     fn sync_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let active = self.transcript.active_questions();
+        let active = self.main.active_questions();
         if active.map(|r| &r.id) == self.questions.as_ref().map(|p| &p.form.request.id) {
             return;
         }
@@ -288,7 +318,7 @@ impl ChatView {
         } else {
             panel.form.cancel_response()
         };
-        self.transcript.close_questions(&panel.form.request.id);
+        self.main.close_questions(&panel.form.request.id);
         self.send(response, cx);
         cx.notify();
     }
@@ -378,8 +408,14 @@ impl ChatView {
     }
 
     fn render_composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let running = self.transcript.is_running();
-        let action = if running {
+        let running = self.main.is_running();
+        let action = if let Some(agent) = self.shown_agent() {
+            Button::new("steer-agent")
+                .label("Steer")
+                .primary()
+                .disabled(!agent.is_active())
+                .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
+        } else if running {
             Button::new("abort")
                 .label("Stop")
                 .danger()
@@ -412,7 +448,7 @@ impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_questions(window, cx);
         let questions = self.render_questions(cx);
-        let rows = self.transcript.rows().to_vec();
+        let rows = self.shown().rows().to_vec();
         let markdown = self.markdown.clone();
         let timeline = MessageScroller::new(
             "transcript",
@@ -426,29 +462,37 @@ impl Render for ChatView {
         .with_row_style(StyleRefinement::default().pb_2())
         .flex_1()
         .min_h_0();
-        v_flex()
+        let agents = self.render_agents(cx);
+        h_flex()
             .size_full()
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 // Esc aborts the running turn, as in the TUI.
-                if event.keystroke.key == "escape" && this.transcript.is_running() {
+                if event.keystroke.key == "escape" && this.main.is_running() {
                     this.abort(cx);
                     cx.stop_propagation();
                 }
             }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .children(agents)
             .child(
-                div()
+                v_flex()
                     .flex_1()
-                    .min_h_0()
-                    .px_4()
-                    .pt_3()
-                    .flex()
-                    .flex_col()
-                    .child(timeline),
+                    .min_w_0()
+                    .h_full()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .px_4()
+                            .pt_3()
+                            .flex()
+                            .flex_col()
+                            .child(timeline),
+                    )
+                    .children(questions)
+                    .child(self.render_composer(cx)),
             )
-            .children(questions)
-            .child(self.render_composer(cx))
     }
 }
 
