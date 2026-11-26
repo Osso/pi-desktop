@@ -85,6 +85,10 @@ impl ChatView {
         }
         true
     }
+            _ => return false,
+        }
+        true
+    }
 
     /// Send `switch_session` or `new_session`. pi tears the running turn
     /// down on a session change, so while it works this only explains how to
