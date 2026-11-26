@@ -8,6 +8,7 @@ mod header;
 mod paste;
 pub mod picker;
 mod rows;
+mod scroll;
 mod sidebar;
 
 use futures::StreamExt as _;
@@ -15,7 +16,10 @@ use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Paste, Textarea, TextareaState};
+use gpui_kit::component::input::{
+    IndentInline, Input, InputEvent, InputState, MovePageDown, MovePageUp, Paste, Textarea,
+    TextareaState,
+};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -57,6 +61,8 @@ pub struct ChatView {
     /// Markdown state for each `Row::Text`, parallel to the shown transcript's rows.
     markdown: Vec<Option<Entity<TextViewState>>>,
     scroller: Entity<MessageScrollerState>,
+    /// Painted row heights, for PageUp/PageDown.
+    row_heights: scroll::RowHeights,
     input: Entity<TextareaState>,
     /// Text of the synthetic message `PI_DESKTOP_BENCH=stream` grows.
     bench_text: String,
@@ -110,6 +116,7 @@ impl ChatView {
             child: None,
             markdown: Vec::new(),
             scroller,
+            row_heights: Default::default(),
             input,
             bench_text: String::new(),
             picker: None,
@@ -233,6 +240,7 @@ impl ChatView {
                 });
             }
             self.markdown.splice(range.start..range.start, new);
+            self.row_heights.forget_from(range.start);
             self.scroller.update(cx, |scroller, cx| {
                 scroller.splice(range, count, cx);
             });
@@ -502,6 +510,20 @@ impl ChatView {
                     cx.stop_propagation();
                 }
             }))
+            // PageUp/PageDown scroll the transcript; Tab completes a slash
+            // command and keeps focus in the composer.
+            .capture_action(cx.listener(|this, _: &MovePageUp, window, cx| {
+                this.scroll_page(-1., window, cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &MovePageDown, window, cx| {
+                this.scroll_page(1., window, cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                this.complete_command(window, cx);
+                cx.stop_propagation();
+            }))
             .child(
                 div()
                     .px_1()
@@ -576,6 +598,7 @@ impl Render for ChatView {
         let picker = self.render_picker(cx);
         let rows = self.shown().rows().to_vec();
         let markdown = self.markdown.clone();
+        let heights = self.row_heights.clone();
         let row_cx = rows::RowContext {
             view: cx.entity().downgrade(),
             expanded: self.expanded.clone(),
@@ -584,7 +607,21 @@ impl Render for ChatView {
             "transcript",
             self.scroller.clone(),
             move |ix, _, cx| match (rows.get(ix), markdown.get(ix)) {
-                (Some(row), Some(md)) => rows::render_row(ix, row, md.as_ref(), &row_cx, cx),
+                (Some(row), Some(md)) => {
+                    let heights = heights.clone();
+                    div()
+                        .relative()
+                        .child(rows::render_row(ix, row, md.as_ref(), &row_cx, cx))
+                        .child(
+                            canvas(
+                                move |bounds, _, _| heights.record(ix, bounds.size.height),
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                        .into_any_element()
+                }
                 _ => div().into_any_element(),
             },
         )

@@ -1,6 +1,7 @@
 //! Above the composer: slash-command suggestions and the pending steering and
 //! follow-up queue. Alt+Enter queues a follow-up, as in the TUI.
 
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -81,7 +82,7 @@ impl ChatView {
             format!("{text}\n\n{current}")
         };
         self.input.update(cx, |input, cx| {
-            input.set_value(value, window, cx);
+            set_value_at_end(input, value, window, cx);
             input.focus(window, cx);
         });
     }
@@ -106,8 +107,9 @@ impl ChatView {
         let Some(completed) = self.commands.complete(&text) else {
             return false;
         };
-        self.input
-            .update(cx, |input, cx| input.set_value(completed, window, cx));
+        self.input.update(cx, |input, cx| {
+            set_value_at_end(input, completed, window, cx)
+        });
         true
     }
 
@@ -165,4 +167,17 @@ impl ChatView {
                 .into_any_element(),
         )
     }
+}
+
+/// Replace the composer text with the caret after it: a multi-line
+/// `set_value` leaves the caret at the start, where typing would prepend.
+fn set_value_at_end(
+    input: &mut TextareaState,
+    value: String,
+    window: &mut Window,
+    cx: &mut Context<TextareaState>,
+) {
+    let end = value.len();
+    input.set_value(value, window, cx);
+    input.set_selected_range(end..end, cx);
 }

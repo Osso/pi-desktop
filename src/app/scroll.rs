@@ -1,0 +1,225 @@
+//! Keyboard scrolling of the transcript: PageUp/PageDown in the composer
+//! move it by a viewport page, so the composer keeps focus.
+//!
+//! The scroller only exposes item offsets, so rows record their painted
+//! height here; a page is converted into an item offset with those heights.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui_kit::{Context, ListOffset, Pixels, Window, px};
+
+use super::ChatView;
+
+/// Window height that is not transcript: header, composer and status bar.
+const NON_TRANSCRIPT_HEIGHT: f32 = 220.;
+/// Smallest page, for very short windows.
+const MIN_PAGE: f32 = 80.;
+
+/// Painted heights of transcript rows by index; rows never painted are absent.
+#[derive(Clone, Default)]
+pub(super) struct RowHeights(Rc<RefCell<HashMap<usize, Pixels>>>);
+
+impl RowHeights {
+    pub(super) fn record(&self, ix: usize, height: Pixels) {
+        self.0.borrow_mut().insert(ix, height);
+    }
+
+    /// Rows from `start` on moved or changed: forget their heights.
+    pub(super) fn forget_from(&self, start: usize) {
+        self.0.borrow_mut().retain(|ix, _| *ix < start);
+    }
+
+    fn get(&self, ix: usize) -> Option<Pixels> {
+        self.0.borrow().get(&ix).copied()
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum ScrollTarget {
+    Offset(ListOffset),
+    End,
+    /// Scrolling back reached row `row`, whose height is unknown, still
+    /// `deficit` short: show its top, then finish once it is measured.
+    Unmeasured {
+        row: usize,
+        deficit: Pixels,
+    },
+}
+
+/// Where the top of the viewport lands after scrolling `delta` from `top`.
+///
+/// Forward, unknown heights leave the offset past the row's end, which the
+/// list resolves when it lays out. Backward, a row of unknown height stops
+/// the walk with [`ScrollTarget::Unmeasured`].
+pub(super) fn scroll_target(
+    top: ListOffset,
+    delta: Pixels,
+    count: usize,
+    height: impl Fn(usize) -> Option<Pixels>,
+) -> ScrollTarget {
+    let mut ix = top.item_ix.min(count);
+    let mut offset = top.offset_in_item + delta;
+    while offset < px(0.) {
+        if ix == 0 {
+            offset = px(0.);
+            break;
+        }
+        ix -= 1;
+        match height(ix) {
+            Some(h) => offset += h,
+            None => {
+                return ScrollTarget::Unmeasured {
+                    row: ix,
+                    deficit: -offset,
+                };
+            }
+        }
+    }
+    while ix < count {
+        match height(ix) {
+            Some(h) if offset >= h => {
+                offset -= h;
+                ix += 1;
+            }
+            _ => break,
+        }
+    }
+    if ix >= count {
+        return ScrollTarget::End;
+    }
+    ScrollTarget::Offset(ListOffset {
+        item_ix: ix,
+        offset_in_item: offset,
+    })
+}
+
+/// Frames to wait for an unmeasured row to be painted.
+const MEASURE_ATTEMPTS: usize = 3;
+
+impl ChatView {
+    /// Scroll the transcript one page up (`direction` -1) or down (1).
+    pub(super) fn scroll_page(
+        &mut self,
+        direction: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let page = (window.viewport_size().height - px(NON_TRANSCRIPT_HEIGHT)).max(px(MIN_PAGE));
+        let top = self.scroller.read(cx).logical_scroll_top();
+        self.scroll_by(top, page * direction, window, cx);
+    }
+
+    fn scroll_by(
+        &mut self,
+        top: ListOffset,
+        delta: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let heights = self.row_heights.clone();
+        let count = self.scroller.read(cx).item_count();
+        let target = scroll_target(top, delta, count, |ix| heights.get(ix));
+        self.scroller.update(cx, |scroller, cx| match target {
+            ScrollTarget::Offset(offset) => {
+                scroller.scroll_to_offset(offset, cx);
+            }
+            ScrollTarget::End => scroller.scroll_to_end(cx),
+            ScrollTarget::Unmeasured { row, .. } => {
+                scroller.scroll_to_item(row, cx);
+            }
+        });
+        if let ScrollTarget::Unmeasured { row, deficit } = target {
+            self.finish_scroll(row, deficit, MEASURE_ATTEMPTS, window, cx);
+        }
+    }
+
+    /// Once row `row` (shown at the top) is painted, move up into it by
+    /// what was still missing.
+    fn finish_scroll(
+        &mut self,
+        row: usize,
+        deficit: Pixels,
+        attempts: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.on_next_frame(window, move |this, window, cx| {
+            match this.row_heights.get(row) {
+                Some(height) => {
+                    let top = ListOffset {
+                        item_ix: row,
+                        offset_in_item: px(0.),
+                    };
+                    this.scroll_by(top, height - deficit, window, cx);
+                }
+                None if attempts > 1 => this.finish_scroll(row, deficit, attempts - 1, window, cx),
+                None => log::warn!(
+                    "transcript row {row} was not measured; page scroll stops at its top"
+                ),
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ScrollTarget, scroll_target};
+    use gpui_kit::{ListOffset, Pixels, px};
+
+    fn at(item_ix: usize, offset: f32) -> ListOffset {
+        ListOffset {
+            item_ix,
+            offset_in_item: px(offset),
+        }
+    }
+
+    fn heights(known: &[f32]) -> impl Fn(usize) -> Option<Pixels> + '_ {
+        |ix| known.get(ix).copied().filter(|h| *h > 0.).map(px)
+    }
+
+    #[test]
+    fn page_down_crosses_rows_and_stops_at_the_end() {
+        let rows = [100., 300., 50., 400.];
+        assert_eq!(
+            scroll_target(at(0, 20.), px(500.), 4, heights(&rows)),
+            ScrollTarget::Offset(at(3, 70.))
+        );
+        assert_eq!(
+            scroll_target(at(2, 0.), px(500.), 4, heights(&rows)),
+            ScrollTarget::End
+        );
+        // An unmeasured row keeps the remaining distance as its offset.
+        assert_eq!(
+            scroll_target(at(0, 0.), px(500.), 4, heights(&[100., 0.])),
+            ScrollTarget::Offset(at(1, 400.))
+        );
+    }
+
+    #[test]
+    fn page_up_walks_back_through_measured_rows() {
+        let rows = [100., 300., 50., 400.];
+        assert_eq!(
+            scroll_target(at(3, 100.), px(-200.), 4, heights(&rows)),
+            ScrollTarget::Offset(at(1, 250.))
+        );
+        assert_eq!(
+            scroll_target(at(1, 10.), px(-500.), 4, heights(&rows)),
+            ScrollTarget::Offset(at(0, 0.))
+        );
+        // A row of unknown height stops the walk with the distance still to go.
+        assert_eq!(
+            scroll_target(at(3, 100.), px(-200.), 4, heights(&[100., 300., 0., 400.])),
+            ScrollTarget::Unmeasured {
+                row: 2,
+                deficit: px(100.)
+            }
+        );
+        // Once measured (50 px), the rest of the way continues from its top.
+        assert_eq!(
+            scroll_target(at(2, 0.), px(50. - 100.), 4, heights(&rows)),
+            ScrollTarget::Offset(at(1, 250.))
+        );
+    }
+}
