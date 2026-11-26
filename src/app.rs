@@ -177,6 +177,11 @@ impl ChatView {
                     let splices = self.main.apply(&event);
                     if self.child.is_none() {
                         self.sync_rows(splices, cx);
+                        // A loaded or reloaded session opens at its latest message.
+                        if event["command"] == "get_messages" {
+                            self.scroller
+                                .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+                        }
                     }
                 }
                 Incoming::Malformed { line, error } => self.notice(
