@@ -38,7 +38,10 @@ impl ChatView {
                 let is_current = current == Some(path.as_str());
                 render_session(session, is_current, ix, cx).when(!is_current, |el| {
                     el.on_click(cx.listener(move |this, _, _, cx| {
-                        this.send(json!({"type": "switch_session", "sessionPath": path}), cx);
+                        this.replace_session(
+                            json!({"type": "switch_session", "sessionPath": path}),
+                            cx,
+                        );
                     }))
                 })
             })
@@ -86,7 +89,7 @@ impl ChatView {
                             .small()
                             .tooltip("New session (/new)")
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.send(json!({"type": "new_session"}), cx)
+                                this.replace_session(json!({"type": "new_session"}), cx)
                             })),
                     ),
             )

@@ -68,12 +68,28 @@ impl ChatView {
             "/model" => self.send(json!({"type": "get_available_models"}), cx),
             "/resume" => self.list_sessions(SessionScope::Cwd, cx),
             "/resume all" => self.list_sessions(SessionScope::All, cx),
-            "/new" => self.send(json!({"type": "new_session"}), cx),
+            "/new" => self.replace_session(json!({"type": "new_session"}), cx),
             "/fork" => self.send(json!({"type": "get_fork_messages"}), cx),
             "/tree" => self.send(json!({"type": "get_tree"}), cx),
             _ => return false,
         }
         true
+    }
+
+    /// Send `switch_session` or `new_session`. pi tears the running turn
+    /// down on a session change, so while it works this only explains how to
+    /// stop it instead of dropping the run.
+    pub(super) fn replace_session(&mut self, command: Value, cx: &mut Context<Self>) {
+        if self.main.is_running() {
+            self.notice(
+                "pi is still working in this session. Stop it (Esc) before switching sessions."
+                    .into(),
+                true,
+                cx,
+            );
+            return;
+        }
+        self.send(command, cx);
     }
 
     /// The request id tells the response which scope it lists.
@@ -300,6 +316,7 @@ impl ChatView {
                 self.open_picker(picker, window, cx);
             }
             PickerKind::Tree { .. } | PickerKind::TreeSummary => self.navigate_tree(command, cx),
+            PickerKind::Session(_) => self.replace_session(command, cx),
             _ => self.send(command, cx),
         }
     }
