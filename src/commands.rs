@@ -3,13 +3,23 @@
 
 use serde_json::Value;
 
-/// Client-side commands (see `app/picker.rs`).
-const BUILTINS: [(&str, &str); 5] = [
+/// Client-side commands (see `app/picker.rs` and `app/builtins.rs`).
+const BUILTINS: [(&str, &str); 12] = [
     ("fork", "Fork the session from an earlier message"),
     ("tree", "Move to another point in the session tree"),
     ("model", "Pick a model"),
     ("resume", "Resume a session (`/resume all`: all projects)"),
     ("new", "Start a new session"),
+    ("clone", "Duplicate the session at the current position"),
+    (
+        "compact",
+        "Compact the session context (optional instructions)",
+    ),
+    ("name", "Set the session name"),
+    ("copy", "Copy the last reply to the clipboard"),
+    ("export", "Export the session to HTML (optional path)"),
+    ("session", "Show session file and usage"),
+    ("quit", "Quit pi-desktop"),
 ];
 
 /// Suggestions shown at once.
@@ -107,9 +117,15 @@ mod tests {
                 .collect()
         };
         assert_eq!(names("/mo"), ["model"]);
-        assert_eq!(names("/o"), ["fork", "goal", "loop", "model"]);
-        assert_eq!(names("/l"), ["loop", "goal", "model", "skill:brave-search"]);
-        assert_eq!(names("/se"), ["skill:brave-search"]);
+        assert_eq!(
+            names("/o"),
+            ["clone", "compact", "copy", "export", "fork", "goal"]
+        );
+        assert_eq!(
+            names("/l"),
+            ["loop", "clone", "goal", "model", "skill:brave-search"]
+        );
+        assert_eq!(names("/se"), ["session", "skill:brave-search"]);
         assert!(names("/goal set x").is_empty(), "arguments end completion");
         assert!(names("hello").is_empty());
     }

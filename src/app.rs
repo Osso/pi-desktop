@@ -1,6 +1,7 @@
 //! The chat window: agents sidebar, transcript scroller over a composer.
 
 mod agents;
+mod builtins;
 mod composer;
 mod dialog;
 mod footer;
@@ -165,6 +166,7 @@ impl ChatView {
                         || self.on_footer_event(&event, cx)
                         || self.on_agent_event(&event, cx)
                         || self.on_picker_event(&event, cx)
+                        || self.on_builtin_response(&event, cx)
                         || self.on_composer_event(&event)
                     {
                         continue;
@@ -277,7 +279,7 @@ impl ChatView {
         }
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        if self.run_builtin(&text, cx) {
+        if self.run_builtin(&text, cx) || self.run_tui_builtin(&text, cx) {
             return;
         }
         if self.child.is_none()

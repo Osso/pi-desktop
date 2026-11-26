@@ -130,6 +130,7 @@ impl ChatView {
                 | "new_session"
                 | "get_fork_messages"
                 | "fork"
+                | "clone"
                 | "clear_queue"
                 | "get_tree"
                 | "navigate_tree"
@@ -214,7 +215,7 @@ impl ChatView {
                 let restored: Vec<&str> = texts.filter_map(Value::as_str).collect();
                 self.restore_to_composer(restored.join("\n\n"));
             }
-            "switch_session" | "new_session" | "fork" if data["cancelled"] == true => {
+            "switch_session" | "new_session" | "fork" | "clone" if data["cancelled"] == true => {
                 self.notice("Session change cancelled by an extension".into(), false, cx);
             }
             "fork" => {
@@ -222,7 +223,7 @@ impl ChatView {
                 self.restore_to_composer(data["text"].as_str().unwrap_or_default().to_owned());
                 self.reload_session(cx);
             }
-            "switch_session" | "new_session" => self.reload_session(cx),
+            "switch_session" | "new_session" | "clone" => self.reload_session(cx),
             _ => self.send(json!({"type": "get_state"}), cx),
         }
         true
