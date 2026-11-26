@@ -206,26 +206,7 @@ impl Transcript {
     fn on_message(&mut self, message: &Value, end: bool) -> Vec<Splice> {
         match str_field(message, "role") {
             "assistant" => self.on_assistant(message, end),
-            "user" => {
-                // A streamed user message arrives as message_start then
-                // message_end; history loads only see the final message.
-                let streamed = std::mem::replace(&mut self.user_open, !end);
-                if end && streamed {
-                    return Vec::new();
-                }
-                let start = self.rows.len();
-                let text = content_text(&message["content"]);
-                let text = if message["inputSource"].as_str() == Some("extension") {
-                    format_coordination_message(&text).unwrap_or(text)
-                } else {
-                    text
-                };
-                self.rows.push(Row::User(text));
-                vec![Splice {
-                    range: start..start,
-                    count: 1,
-                }]
-            }
+            "user" => self.on_user_message(message, end),
             "toolResult" if end => {
                 let status = if message["isError"].as_bool() == Some(true) {
                     ToolStatus::Error
@@ -263,6 +244,27 @@ impl Transcript {
             other if end => self.push_notice(format!("[{other} message]"), false),
             _ => Vec::new(),
         }
+    }
+
+    fn on_user_message(&mut self, message: &Value, end: bool) -> Vec<Splice> {
+        // A streamed user message arrives as message_start then message_end;
+        // history loads only see the final message.
+        let streamed = std::mem::replace(&mut self.user_open, !end);
+        if end && streamed {
+            return Vec::new();
+        }
+        let start = self.rows.len();
+        let text = content_text(&message["content"]);
+        let text = if message["inputSource"].as_str() == Some("extension") {
+            format_coordination_message(&text).unwrap_or(text)
+        } else {
+            text
+        };
+        self.rows.push(Row::User(text));
+        vec![Splice {
+            range: start..start,
+            count: 1,
+        }]
     }
 
     fn on_assistant(&mut self, message: &Value, end: bool) -> Vec<Splice> {
