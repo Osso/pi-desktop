@@ -4,26 +4,46 @@
 use serde_json::Value;
 
 /// Client-side commands (see `app/picker.rs` and `app/builtins.rs`).
-const BUILTINS: [(&str, &str); 12] = [
-    ("fork", "Fork the session from an earlier message"),
-    ("tree", "Move to another point in the session tree"),
+const BUILTINS: [(&str, &str); 28] = [
+    ("settings", "Open settings menu"),
     ("model", "Pick a model"),
-    ("resume", "Resume a session (`/resume all`: all projects)"),
-    ("new", "Start a new session"),
-    ("clone", "Duplicate the session at the current position"),
-    (
-        "compact",
-        "Compact the session context (optional instructions)",
-    ),
+    ("scoped-models", "Choose models for cycling"),
+    ("export", "Export the session as HTML"),
+    ("import", "Import and resume a session"),
+    ("share", "Share the session as a secret gist"),
+    ("copy", "Copy the last agent message"),
+    ("cd", "Change the working directory"),
     ("name", "Set the session name"),
-    ("copy", "Copy the last reply to the clipboard"),
-    ("export", "Export the session to HTML (optional path)"),
-    ("session", "Show session file and usage"),
+    ("unname", "Remove the session name"),
+    ("session", "Show session information and stats"),
+    ("tools", "Show available tools"),
+    ("extensions", "Show loaded extensions"),
+    ("changelog", "Show changelog entries"),
+    ("hotkeys", "Show keyboard shortcuts"),
+    ("fork", "Fork from an earlier message"),
+    ("clone", "Clone the current session"),
+    ("tree", "Move to another point in the session tree"),
+    ("trust", "Save the project trust decision"),
+    ("login", "Configure provider authentication"),
+    ("logout", "Remove provider authentication"),
+    ("new", "Start a new session"),
+    ("continue", "Continue the current transcript"),
+    ("compact", "Compact the session context"),
+    ("resume", "Resume a session (`/resume all`: all projects)"),
+    ("agents", "Open the agent switcher"),
+    ("reload", "Reload pi resources and settings"),
     ("quit", "Quit pi-desktop"),
 ];
 
 /// Suggestions shown at once.
 pub const MAX_SUGGESTIONS: usize = 6;
+
+/// Split a built-in slash command from its arguments.
+pub fn parse_builtin(text: &str) -> Option<(&str, &str)> {
+    let body = text.strip_prefix('/')?;
+    let (name, arguments) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
+    (!name.is_empty()).then_some((name, arguments.trim()))
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Command {
@@ -94,16 +114,22 @@ impl Commands {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
     fn commands() -> Commands {
-        let mut commands = Commands::default();
-        commands.load(&[
-            json!({"name": "goal", "description": "Set a goal", "source": "extension"}),
-            json!({"name": "skill:brave-search", "source": "skill"}),
-            json!({"name": "loop", "description": "Recurring prompt", "source": "extension"}),
-        ]);
-        commands
+        Commands {
+            list: [
+                ("fork", "Fork"),
+                ("goal", "Set a goal"),
+                ("loop", "Recurring prompt"),
+                ("model", "Pick a model"),
+                ("skill:brave-search", "Search"),
+            ]
+            .into_iter()
+            .map(|(name, description)| Command {
+                name: name.into(),
+                description: description.into(),
+            })
+            .collect(),
+        }
     }
 
     #[test]
@@ -117,17 +143,65 @@ mod tests {
                 .collect()
         };
         assert_eq!(names("/mo"), ["model"]);
-        assert_eq!(
-            names("/o"),
-            ["clone", "compact", "copy", "export", "fork", "goal"]
-        );
-        assert_eq!(
-            names("/l"),
-            ["loop", "clone", "goal", "model", "skill:brave-search"]
-        );
-        assert_eq!(names("/se"), ["session", "skill:brave-search"]);
+        assert_eq!(names("/o"), ["fork", "goal", "loop", "model"]);
+        assert_eq!(names("/l"), ["loop", "goal", "model", "skill:brave-search"]);
+        assert_eq!(names("/se"), ["skill:brave-search"]);
         assert!(names("/goal set x").is_empty(), "arguments end completion");
         assert!(names("hello").is_empty());
+    }
+
+    #[test]
+    fn all_tui_builtins_are_available_for_completion() {
+        let commands = Commands::default();
+        let names: Vec<_> = commands
+            .list
+            .iter()
+            .map(|command| command.name.as_str())
+            .collect();
+        for name in [
+            "settings",
+            "model",
+            "scoped-models",
+            "export",
+            "import",
+            "share",
+            "copy",
+            "cd",
+            "name",
+            "unname",
+            "session",
+            "tools",
+            "extensions",
+            "changelog",
+            "hotkeys",
+            "fork",
+            "clone",
+            "tree",
+            "trust",
+            "login",
+            "logout",
+            "new",
+            "continue",
+            "compact",
+            "resume",
+            "agents",
+            "reload",
+            "quit",
+        ] {
+            assert!(names.contains(&name), "missing /{name}");
+        }
+    }
+
+    #[test]
+    fn builtin_parser_preserves_arguments_and_accepts_any_separator_whitespace() {
+        assert_eq!(
+            parse_builtin("/export\t/tmp/a.html"),
+            Some(("export", "/tmp/a.html"))
+        );
+        assert_eq!(parse_builtin("/resume all"), Some(("resume", "all")));
+        assert_eq!(parse_builtin("/model"), Some(("model", "")));
+        assert_eq!(parse_builtin("/"), None);
+        assert_eq!(parse_builtin("hello"), None);
     }
 
     #[test]

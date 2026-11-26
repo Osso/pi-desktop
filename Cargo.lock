@@ -5071,6 +5071,7 @@ dependencies = [
  "env_logger",
  "futures",
  "gpui-kit",
+ "ignore",
  "log",
  "serde_json",
 ]

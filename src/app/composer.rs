@@ -1,6 +1,11 @@
 //! Above the composer: slash-command suggestions and the pending steering and
 //! follow-up queue. Alt+Enter queues a follow-up, as in the TUI.
 
+use std::process::Command;
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use futures::channel::oneshot;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
@@ -103,6 +108,73 @@ impl ChatView {
         );
     }
 
+    /// Run the configured external editor and restore its text to the composer.
+    pub(super) fn open_external_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (program, arguments) = match configured_editor() {
+            Ok(command) => command,
+            Err(error) => {
+                self.notice(error, true, cx);
+                return;
+            }
+        };
+        let initial = self.input.read(cx).value().to_string();
+        let path = match write_external_editor_file(&initial) {
+            Ok(path) => path,
+            Err(error) => {
+                self.notice(error, true, cx);
+                return;
+            }
+        };
+        let (sender, receiver) = oneshot::channel();
+        let editor_file = path.clone();
+        let spawn = thread::Builder::new()
+            .name("pi-external-editor".into())
+            .spawn(move || {
+                let result = run_external_editor(&program, arguments, &editor_file);
+                if let Err(error) = std::fs::remove_file(&editor_file) {
+                    log::warn!(
+                        "remove external editor file {}: {error}",
+                        editor_file.display()
+                    );
+                }
+                let _ = sender.send(result);
+            });
+        if let Err(error) = spawn {
+            if let Err(remove_error) = std::fs::remove_file(&path) {
+                log::warn!(
+                    "remove external editor file {}: {remove_error}",
+                    path.display()
+                );
+            }
+            self.notice(
+                format!("Could not start the external editor: {error}"),
+                true,
+                cx,
+            );
+            return;
+        }
+
+        let view = cx.entity();
+        let handle = window.window_handle();
+        cx.spawn(async move |_, cx| {
+            let Ok(result) = receiver.await else {
+                return;
+            };
+            if let Err(error) = handle.update(cx, |_, window, cx| {
+                view.update(cx, |this, cx| match result {
+                    Ok(text) => this.input.update(cx, |input, cx| {
+                        set_value_at_end(input, text, window, cx);
+                        input.focus(window, cx);
+                    }),
+                    Err(error) => this.notice(error, true, cx),
+                });
+            }) {
+                log::warn!("return external editor text to composer: {error}");
+            }
+        })
+        .detach();
+    }
+
     /// Up/Down in an empty composer, or one showing a recalled prompt, step
     /// through this session's earlier prompts, as in the TUI; true when handled.
     pub(super) fn recall_prompt(
@@ -140,7 +212,17 @@ impl ChatView {
     /// Enter on a partial `/command` completes it instead of sending; true when it did.
     pub(super) fn complete_command(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let text = self.input.read(cx).value().trim().to_owned();
-        let Some(completed) = self.commands.complete(&text) else {
+        let completed = self.commands.complete(&text).or_else(|| {
+            let (start, token) = file_token(&text)?;
+            let query = token.strip_prefix('@')?;
+            if query.chars().count() < 2 {
+                return None;
+            }
+            let cwd = std::env::current_dir().ok()?;
+            let path = crate::files::search(&cwd, query, 1).into_iter().next()?;
+            Some(format!("{}@{} ", &text[..start], path))
+        });
+        let Some(completed) = completed else {
             return false;
         };
         self.input.update(cx, |input, cx| {
@@ -154,6 +236,16 @@ impl ChatView {
         let text = self.input.read(cx).value();
         // A trailing space ends completion: `/loop ` shows no suggestions.
         let suggestions = self.commands.suggestions(text.trim_start());
+        let file_suggestions = file_token(&text)
+            .and_then(|(_, token)| {
+                let query = token.strip_prefix('@')?;
+                if query.chars().count() < 2 {
+                    return None;
+                }
+                let cwd = std::env::current_dir().ok()?;
+                Some(crate::files::search(&cwd, query, 6))
+            })
+            .unwrap_or_default();
         let queued = self
             .queue
             .steering
@@ -190,6 +282,18 @@ impl ChatView {
                     ))
                     .into_any_element()
             }))
+            .chain(file_suggestions.iter().map(|path| {
+                h_flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .font_family(theme.mono_font_family.clone())
+                            .text_color(theme.foreground)
+                            .child(format!("@{path}")),
+                    )
+                    .child(div().text_color(theme.muted_foreground).child("file"))
+                    .into_any_element()
+            }))
             .collect();
         if lines.is_empty() {
             return None;
@@ -203,6 +307,59 @@ impl ChatView {
                 .into_any_element(),
         )
     }
+}
+
+fn configured_editor() -> Result<(String, Vec<String>), String> {
+    let editor = std::env::var("VISUAL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            std::env::var("EDITOR")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        })
+        .ok_or_else(|| "Set VISUAL or EDITOR to use the external editor".to_owned())?;
+    let mut parts = editor.split_whitespace();
+    let program = parts
+        .next()
+        .ok_or_else(|| "The configured external editor command is empty".to_owned())?;
+    Ok((program.to_owned(), parts.map(str::to_owned).collect()))
+}
+
+fn write_external_editor_file(text: &str) -> Result<std::path::PathBuf, String> {
+    let path = external_editor_file_path()
+        .ok_or_else(|| "Could not create an external editor file name".to_owned())?;
+    std::fs::write(&path, text)
+        .map_err(|error| format!("Could not write editor file {}: {error}", path.display()))?;
+    Ok(path)
+}
+
+fn run_external_editor(
+    program: &str,
+    arguments: Vec<String>,
+    path: &std::path::Path,
+) -> Result<String, String> {
+    let status = Command::new(program)
+        .args(arguments)
+        .arg(path)
+        .status()
+        .map_err(|error| format!("Could not start external editor `{program}`: {error}"))?;
+    if !status.success() {
+        return Err(format!("External editor exited with {status}"));
+    }
+    std::fs::read_to_string(path)
+        .map_err(|error| format!("Could not read editor file {}: {error}", path.display()))
+}
+
+fn external_editor_file_path() -> Option<std::path::PathBuf> {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some(std::env::temp_dir().join(format!(
+        "pi-desktop-editor-{}-{timestamp}.md",
+        std::process::id()
+    )))
 }
 
 /// One Up (`older`) or Down step through `len` earlier prompts from
@@ -231,9 +388,20 @@ fn set_value_at_end(
     input.set_selected_range(end..end, cx);
 }
 
+/// Return the final whitespace-delimited composer token and its byte offset.
+fn file_token(text: &str) -> Option<(usize, &str)> {
+    let start = text
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| ch.is_whitespace())
+        .map_or(0, |(index, ch)| index + ch.len_utf8());
+    let token = &text[start..];
+    token.starts_with('@').then_some((start, token))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::history_step;
+    use super::{file_token, history_step};
 
     #[test]
     fn up_and_down_walk_prompt_history_and_return_to_an_empty_composer() {
@@ -244,5 +412,14 @@ mod tests {
         assert_eq!(history_step(3, Some(2), false), Some(None));
         assert_eq!(history_step(3, None, false), None);
         assert_eq!(history_step(0, None, true), None);
+    }
+
+    #[test]
+    fn finds_an_at_file_token_after_existing_text() {
+        assert_eq!(
+            file_token("please read @src/main.rs"),
+            Some((12, "@src/main.rs"))
+        );
+        assert_eq!(file_token("no file token"), None);
     }
 }

@@ -15,6 +15,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
+use crate::commands::parse_builtin;
 use crate::picker::{
     Picker, PickerItem, PickerKind, SessionScope, VISIBLE_ROWS, fork_items, model_items,
     session_items,
@@ -35,7 +36,8 @@ actions!(
         QueueFollowUp,
         Dequeue,
         ToggleSidebar,
-        ToggleDiff
+        ToggleDiff,
+        ExternalEditor
     ]
 );
 
@@ -45,7 +47,7 @@ const PICKER_CONTEXT: &str = "PiPicker";
 
 /// Shift+Tab cycles thinking levels; Tab in a session picker switches its
 /// scope; Alt+Enter queues a follow-up, Alt+Up restores the queue (`app/composer.rs`);
-/// Ctrl+B hides or shows the sidebar; Ctrl+D the diff panel (T3 Code's `diff.toggle`).
+/// Ctrl+B hides or shows the sidebar; Ctrl+D toggles the diff panel; Ctrl+G opens the editor.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("shift-tab", CycleThinking, Some(CHAT_CONTEXT)),
@@ -53,6 +55,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-up", Dequeue, Some(CHAT_CONTEXT)),
         KeyBinding::new("ctrl-b", ToggleSidebar, Some(CHAT_CONTEXT)),
         KeyBinding::new("ctrl-d", ToggleDiff, Some(CHAT_CONTEXT)),
+        KeyBinding::new("ctrl-g", ExternalEditor, Some(CHAT_CONTEXT)),
         KeyBinding::new("tab", ToggleSessionScope, Some(PICKER_CONTEXT)),
     ]);
 }
@@ -64,18 +67,50 @@ pub(super) struct PickerPanel {
 }
 
 impl ChatView {
-    /// Run a client-side command typed in the composer; false for anything else.
+    /// Run session/model commands handled by this picker.
     pub(super) fn run_builtin(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        match text {
-            "/model" => self.send(json!({"type": "get_available_models"}), cx),
-            "/resume" => self.list_sessions(SessionScope::Cwd, cx),
-            "/resume all" => self.list_sessions(SessionScope::All, cx),
-            "/new" => self.replace_session(json!({"type": "new_session"}), cx),
-            "/fork" => self.send(json!({"type": "get_fork_messages"}), cx),
-            "/tree" => self.send(json!({"type": "get_tree"}), cx),
+        let Some((command, argument)) = parse_builtin(text) else {
+            return false;
+        };
+        match command {
+            "model" => self.request_model_picker(argument, cx),
+            "resume" => self.request_session_picker(argument, cx),
+            "new" if argument.is_empty() => {
+                self.replace_session(json!({"type": "new_session"}), cx)
+            }
+            "fork" if argument.is_empty() => self.send(json!({"type": "get_fork_messages"}), cx),
+            "tree" if argument.is_empty() => self.send(json!({"type": "get_tree"}), cx),
+            "settings" if argument.is_empty() => {
+                self.settings_open = true;
+                self.send(json!({"type": "get_state"}), cx);
+                cx.notify();
+            }
             _ => return false,
         }
         true
+    }
+
+    fn request_model_picker(&mut self, query: &str, cx: &mut Context<Self>) {
+        let mut request = json!({"type": "get_available_models"});
+        if !query.is_empty() {
+            request["id"] = json!(format!("models-query:{query}"));
+        }
+        self.send(request, cx);
+    }
+
+    fn request_session_picker(&mut self, query: &str, cx: &mut Context<Self>) {
+        match query {
+            "" => self.list_sessions(SessionScope::Cwd, cx),
+            "all" => self.list_sessions(SessionScope::All, cx),
+            query => {
+                let (scope, filter) = query
+                    .strip_prefix("all ")
+                    .map_or((SessionScope::Cwd, query), |filter| {
+                        (SessionScope::All, filter)
+                    });
+                self.list_sessions_filtered(scope, filter, cx);
+            }
+        }
     }
 
     /// Send `switch_session` or `new_session`. pi tears the running turn
@@ -103,16 +138,70 @@ impl ChatView {
         );
     }
 
+    fn list_sessions_filtered(&mut self, scope: SessionScope, query: &str, cx: &mut Context<Self>) {
+        let id = format!("sessions-{}-query:{query}", scope.as_str());
+        self.send(
+            json!({"type": "list_sessions", "scope": scope.as_str(), "id": id}),
+            cx,
+        );
+    }
+
     /// Window shortcuts for models and thinking; true when handled.
     pub(super) fn on_model_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
         let m = &keystroke.modifiers;
-        let command = match keystroke.key.as_str() {
-            "l" if m.control && !m.shift && !m.alt => "get_available_models",
-            "p" if m.control && !m.shift && !m.alt => "cycle_model",
+        match keystroke.key.as_str() {
+            "l" if m.control && !m.shift && !m.alt => {
+                self.send(json!({"type": "get_available_models"}), cx);
+            }
+            "p" if m.control && !m.shift && !m.alt => {
+                self.send(json!({"type": "cycle_model"}), cx);
+            }
+            "o" if m.control && !m.shift && !m.alt => self.toggle_all_tools(cx),
+            "t" if m.control && !m.shift && !m.alt => self.toggle_all_thinking(cx),
             _ => return false,
-        };
-        self.send(json!({"type": command}), cx);
+        }
         true
+    }
+
+    fn toggle_all_tools(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<_> = self
+            .shown()
+            .rows()
+            .iter()
+            .filter_map(|row| match row {
+                crate::transcript::Row::Tool(tool) => Some(tool.id.clone()),
+                _ => None,
+            })
+            .collect();
+        let expand = ids.iter().any(|id| !self.expanded.contains(id));
+        for id in ids {
+            if expand {
+                self.expanded.insert(id);
+            } else {
+                self.expanded.remove(&id);
+            }
+        }
+        cx.notify();
+    }
+
+    fn toggle_all_thinking(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<_> = self
+            .shown()
+            .rows()
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| matches!(row, crate::transcript::Row::Thinking(_)))
+            .map(|(ix, _)| format!("thinking:{ix}"))
+            .collect();
+        let expand = ids.iter().any(|id| !self.expanded.contains(id));
+        for id in ids {
+            if expand {
+                self.expanded.insert(id);
+            } else {
+                self.expanded.remove(&id);
+            }
+        }
+        cx.notify();
     }
 
     /// Responses to picker and session commands; false for other events.
@@ -121,114 +210,153 @@ impl ChatView {
             return false;
         }
         let command = event["command"].as_str().unwrap_or_default();
-        if !matches!(
-            command,
-            "get_available_models"
-                | "list_sessions"
-                | "set_model"
-                | "cycle_model"
-                | "cycle_thinking_level"
-                | "switch_session"
-                | "new_session"
-                | "get_fork_messages"
-                | "fork"
-                | "clone"
-                | "clear_queue"
-                | "get_tree"
-                | "navigate_tree"
-                | "abort_branch_summary"
-        ) {
+        if !is_picker_response(command) {
             return false;
-        }
-        if command == "navigate_tree" {
-            self.summarizing = false;
         }
         if event["success"] != true {
             let error = event["error"].as_str().unwrap_or("unknown error");
             self.notice(format!("{command} failed: {error}"), true, cx);
             return true;
         }
+        if command == "set_auto_retry" {
+            self.footer
+                .set_auto_retry(event["id"] == "settings-auto-retry-on");
+            cx.notify();
+            return true;
+        }
+        if command == "navigate_tree" {
+            self.summarizing = false;
+        }
         let data = &event["data"];
+        self.dispatch_picker_response(command, event, data, cx);
+        true
+    }
+
+    fn dispatch_picker_response(
+        &mut self,
+        command: &str,
+        event: &Value,
+        data: &Value,
+        cx: &mut Context<Self>,
+    ) {
         match command {
-            "get_available_models" => {
-                let models = data["models"].as_array().map(Vec::as_slice);
-                let (items, current) =
-                    model_items(models.unwrap_or_default(), self.footer.model_id());
-                let picker = Picker::new(PickerKind::Model, items, current);
-                self.picker = Some(PickerState::Pending(picker));
-            }
-            "list_sessions" if event["id"] == super::sidebar::SESSIONS_REQUEST => {
-                self.sessions = data["sessions"].as_array().cloned().unwrap_or_default();
-            }
-            "list_sessions" => {
-                let scope = if event["id"] == "sessions-all" {
-                    SessionScope::All
-                } else {
-                    SessionScope::Cwd
-                };
-                let sessions = data["sessions"].as_array().map(Vec::as_slice);
-                let items = session_items(sessions.unwrap_or_default(), self.footer.session_file());
-                let picker = Picker::new(PickerKind::Session(scope), items, None);
-                self.picker = Some(PickerState::Pending(picker));
-            }
-            "get_fork_messages" => {
-                let messages = data["messages"].as_array().map(Vec::as_slice);
-                let picker = Picker::new(
-                    PickerKind::Fork,
-                    fork_items(messages.unwrap_or_default()),
-                    None,
-                );
-                self.picker = Some(PickerState::Pending(picker));
-            }
-            "get_tree" => {
-                let tree = data["tree"].as_array().map(Vec::as_slice);
-                let (items, current) =
-                    tree_items(tree.unwrap_or_default(), data["leafId"].as_str());
-                if items.is_empty() {
-                    self.notice("No entries in session".into(), false, cx);
-                } else {
-                    let summary_prompt = data["branchSummarySkipPrompt"] != true;
-                    let picker = Picker::new(PickerKind::Tree { summary_prompt }, items, current);
-                    self.picker = Some(PickerState::Pending(picker));
-                }
-            }
-            "navigate_tree" if data["aborted"] == true => {
-                // As in the TUI, the tree opens again to pick another point.
-                self.notice("Branch summarization cancelled".into(), false, cx);
-                self.send(json!({"type": "get_tree"}), cx);
-            }
-            "navigate_tree" if data["cancelled"] == true => {
-                self.notice("Navigation cancelled by an extension".into(), false, cx);
-            }
-            "navigate_tree" => {
-                // As in the TUI, a picked user message returns to the composer for editing.
-                self.restore_to_composer(
-                    data["editorText"].as_str().unwrap_or_default().to_owned(),
-                );
-                self.reload_session(cx);
+            "get_available_models" => self.open_model_picker(event, data),
+            "list_sessions" => self.open_session_picker(event, data),
+            "get_fork_messages" => self.open_fork_picker(data),
+            "get_tree" => self.open_tree_picker(data, cx),
+            "navigate_tree" => self.handle_tree_navigation(data, cx),
+            "clear_queue" => self.restore_queued_messages(data),
+            "fork" => self.handle_fork_response(data, cx),
+            "switch_session" | "new_session" | "clone" => {
+                self.handle_session_change_response(data, cx)
             }
             "abort_branch_summary" => {}
-            "clear_queue" => {
-                let texts = data["steering"]
-                    .as_array()
-                    .into_iter()
-                    .chain(data["followUp"].as_array())
-                    .flatten();
-                let restored: Vec<&str> = texts.filter_map(Value::as_str).collect();
-                self.restore_to_composer(restored.join("\n\n"));
-            }
-            "switch_session" | "new_session" | "fork" | "clone" if data["cancelled"] == true => {
-                self.notice("Session change cancelled by an extension".into(), false, cx);
-            }
-            "fork" => {
-                // As in the TUI, the forked-from message returns to the composer for editing.
-                self.restore_to_composer(data["text"].as_str().unwrap_or_default().to_owned());
-                self.reload_session(cx);
-            }
-            "switch_session" | "new_session" | "clone" => self.reload_session(cx),
             _ => self.send(json!({"type": "get_state"}), cx),
         }
-        true
+    }
+
+    fn open_model_picker(&mut self, event: &Value, data: &Value) {
+        let models = data["models"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let (items, current) = model_items(models, self.footer.model_id());
+        let mut picker = Picker::new(PickerKind::Model, items, current);
+        if let Some(query) = event["id"]
+            .as_str()
+            .and_then(|id| id.strip_prefix("models-query:"))
+        {
+            picker.set_query(query);
+        }
+        self.picker = Some(PickerState::Pending(picker));
+    }
+
+    fn open_session_picker(&mut self, event: &Value, data: &Value) {
+        if event["id"] == super::sidebar::SESSIONS_REQUEST {
+            self.sessions = data["sessions"].as_array().cloned().unwrap_or_default();
+            return;
+        }
+        let request_id = event["id"].as_str().unwrap_or_default();
+        let scope = if request_id.starts_with("sessions-all") {
+            SessionScope::All
+        } else {
+            SessionScope::Cwd
+        };
+        let query = request_id
+            .split_once("-query:")
+            .map(|(_, query)| query)
+            .unwrap_or_default();
+        let sessions = data["sessions"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let items = session_items(sessions, self.footer.session_file());
+        let mut picker = Picker::new(PickerKind::Session(scope), items, None);
+        picker.set_query(query);
+        self.picker = Some(PickerState::Pending(picker));
+    }
+
+    fn open_fork_picker(&mut self, data: &Value) {
+        let messages = data["messages"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let picker = Picker::new(PickerKind::Fork, fork_items(messages), None);
+        self.picker = Some(PickerState::Pending(picker));
+    }
+
+    fn open_tree_picker(&mut self, data: &Value, cx: &mut Context<Self>) {
+        let tree = data["tree"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let (items, current) = tree_items(tree, data["leafId"].as_str());
+        if items.is_empty() {
+            self.notice("No entries in session".into(), false, cx);
+            return;
+        }
+        let summary_prompt = data["branchSummarySkipPrompt"] != true;
+        let picker = Picker::new(PickerKind::Tree { summary_prompt }, items, current);
+        self.picker = Some(PickerState::Pending(picker));
+    }
+
+    fn handle_tree_navigation(&mut self, data: &Value, cx: &mut Context<Self>) {
+        if data["aborted"] == true {
+            self.notice("Branch summarization cancelled".into(), false, cx);
+            self.send(json!({"type": "get_tree"}), cx);
+        } else if data["cancelled"] == true {
+            self.notice("Navigation cancelled by an extension".into(), false, cx);
+        } else {
+            self.restore_to_composer(data["editorText"].as_str().unwrap_or_default().to_owned());
+            self.reload_session(cx);
+        }
+    }
+
+    fn restore_queued_messages(&mut self, data: &Value) {
+        let texts = data["steering"]
+            .as_array()
+            .into_iter()
+            .chain(data["followUp"].as_array())
+            .flatten();
+        let restored: Vec<&str> = texts.filter_map(Value::as_str).collect();
+        self.restore_to_composer(restored.join("\n\n"));
+    }
+
+    fn handle_fork_response(&mut self, data: &Value, cx: &mut Context<Self>) {
+        if data["cancelled"] == true {
+            self.notice("Session change cancelled by an extension".into(), false, cx);
+            return;
+        }
+        self.restore_to_composer(data["text"].as_str().unwrap_or_default().to_owned());
+        self.reload_session(cx);
+    }
+
+    fn handle_session_change_response(&mut self, data: &Value, cx: &mut Context<Self>) {
+        if data["cancelled"] == true {
+            self.notice("Session change cancelled by an extension".into(), false, cx);
+        } else {
+            self.reload_session(cx);
+        }
     }
 
     /// After a session switch: reload the transcript, agents and footer.
@@ -255,7 +383,11 @@ impl ChatView {
             PickerKind::TreeInstructions => "Instructions for the summary",
             _ => "Filter",
         };
+        let query = picker.query().to_owned();
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        if !query.is_empty() {
+            filter.update(cx, |input, cx| input.set_value(query, window, cx));
+        }
         let subscription = cx.subscribe_in(
             &filter,
             window,
@@ -456,4 +588,26 @@ impl ChatView {
                 .into_any_element(),
         )
     }
+}
+
+fn is_picker_response(command: &str) -> bool {
+    [
+        "get_available_models",
+        "list_sessions",
+        "set_model",
+        "cycle_model",
+        "cycle_thinking_level",
+        "switch_session",
+        "new_session",
+        "get_fork_messages",
+        "fork",
+        "clear_queue",
+        "get_tree",
+        "navigate_tree",
+        "abort_branch_summary",
+        "clone",
+        "get_state",
+        "set_auto_retry",
+    ]
+    .contains(&command)
 }

@@ -1,9 +1,10 @@
 //! The settings panel the sidebar's Settings entry opens above the composer:
-//! the session settings pi's RPC can change (thinking level, how steering
-//! and follow-up messages are delivered, auto-compaction).
+//! RPC-controlled queue, retry, compaction and thinking settings, plus bundled themes.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Sizable as _, Theme, ThemeMode, ThemeRegistry, h_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -14,9 +15,42 @@ const QUEUE_MODES: [(&str, &str); 2] = [("all", "All at once"), ("one-at-a-time"
 
 impl ChatView {
     /// Send a settings command, then reload the state the panel shows.
-    fn change_setting(&mut self, command: Value, cx: &mut Context<Self>) {
+    fn change_setting(&mut self, mut command: Value, cx: &mut Context<Self>) {
+        if command["type"] == "set_auto_retry" {
+            let Some(enabled) = command["enabled"].as_bool() else {
+                self.notice(
+                    "The auto-retry choice has no enabled value".into(),
+                    true,
+                    cx,
+                );
+                return;
+            };
+            command["id"] = json!(format!(
+                "settings-auto-retry-{}",
+                if enabled { "on" } else { "off" }
+            ));
+            self.send(command, cx);
+            return;
+        }
+        if command["type"] == "select_theme" {
+            self.select_theme(command["name"].as_str().unwrap_or_default(), cx);
+            return;
+        }
         self.send(command, cx);
         self.send(json!({"type": "get_state"}), cx);
+    }
+
+    fn select_theme(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(theme) = ThemeRegistry::global(cx).themes().get(name).cloned() else {
+            self.notice(format!("Theme {name:?} is not bundled"), true, cx);
+            return;
+        };
+        let mode = theme.mode;
+        match mode {
+            ThemeMode::Light => Theme::global_mut(cx).light_theme = theme,
+            ThemeMode::Dark => Theme::global_mut(cx).dark_theme = theme,
+        }
+        Theme::change(mode, None, cx);
     }
 
     pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -61,18 +95,28 @@ impl ChatView {
         let steering = queue("set_steering_mode", self.footer.steering_mode());
         let follow_up = queue("set_follow_up_mode", self.footer.follow_up_mode());
         let compaction = self.footer.auto_compaction();
-        let toggles: Vec<Choice> = [(true, "On"), (false, "Off")]
+        let compaction_choices = boolean_choices("set_auto_compaction", compaction);
+        let auto_retry_choices = boolean_choices("set_auto_retry", self.footer.auto_retry());
+        let current_theme = Theme::global(cx);
+        let current_theme_name = match current_theme.mode {
+            ThemeMode::Light => current_theme.light_theme.name.clone(),
+            ThemeMode::Dark => current_theme.dark_theme.name.clone(),
+        };
+        let theme_choices = ThemeRegistry::global(cx)
+            .sorted_themes()
             .into_iter()
-            .map(|(enabled, label)| Choice {
-                label: label.into(),
-                selected: compaction == Some(enabled),
-                command: json!({"type": "set_auto_compaction", "enabled": enabled}),
+            .map(|theme| Choice {
+                label: theme.name.clone(),
+                selected: theme.name == current_theme_name,
+                command: json!({"type": "select_theme", "name": theme.name.as_ref()}),
             })
             .collect();
         let thinking = self.segmented("setting-thinking", levels, cx);
         let steering = self.segmented("setting-steering", steering, cx);
         let follow_up = self.segmented("setting-follow-up", follow_up, cx);
-        let toggles = self.segmented("setting-compaction", toggles, cx);
+        let toggles = self.segmented("setting-compaction", compaction_choices, cx);
+        let auto_retry = self.segmented("setting-auto-retry", auto_retry_choices, cx);
+        let theme = self.segmented("setting-theme", theme_choices, cx);
         Some(
             super::header::panel(cx)
                 .gap_2p5()
@@ -100,6 +144,8 @@ impl ChatView {
                 .child(row("Steering messages", steering))
                 .child(row("Follow-up messages", follow_up))
                 .child(row("Auto-compaction", toggles))
+                .child(row("Auto-retry", auto_retry))
+                .child(row("Theme", theme))
                 .into_any_element(),
         )
     }
@@ -161,4 +207,15 @@ struct Choice {
     label: SharedString,
     selected: bool,
     command: Value,
+}
+
+fn boolean_choices(command: &str, current: Option<bool>) -> Vec<Choice> {
+    [(true, "On"), (false, "Off")]
+        .into_iter()
+        .map(|(enabled, label)| Choice {
+            label: label.into(),
+            selected: current == Some(enabled),
+            command: json!({"type": command, "enabled": enabled}),
+        })
+        .collect()
 }

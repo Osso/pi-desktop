@@ -17,6 +17,7 @@ use gpui_kit::*;
 use serde_json::json;
 
 use super::ChatView;
+use super::picker::ExternalEditor;
 use crate::theme::tokens;
 
 /// Max width of the composer (T3 Code's `max-w-208`).
@@ -125,6 +126,9 @@ impl ChatView {
             })
             .bg(theme.group_box)
             // Ctrl+V reaches the composer as the input's Paste action; a clipboard image becomes an attachment.
+            .on_action(cx.listener(|this, _: &ExternalEditor, window, cx| {
+                this.open_external_editor(window, cx);
+            }))
             .capture_action(cx.listener(|this, _: &Paste, _, cx| {
                 if this.paste_image(cx) {
                     cx.stop_propagation();
