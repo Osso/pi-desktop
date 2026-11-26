@@ -48,63 +48,71 @@ impl Workflows {
             return false;
         }
         match event["method"].as_str() {
-            Some("setStatus") => {
-                let status = event["statusText"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|text| !text.is_empty())
-                    .map(str::to_owned);
-                match event["statusKey"].as_str().unwrap_or_default() {
-                    "goal" => self.goal = status,
-                    "mission" => self.mission = status,
-                    _ => return false,
-                }
-                true
-            }
-            Some("setWidget") => {
-                let key = event["widgetKey"].as_str().unwrap_or_default();
-                if key.is_empty() {
-                    return true;
-                }
-                if event["widgetLines"].is_null() {
-                    self.widgets.remove(key);
-                } else if let Some(lines) = event["widgetLines"].as_array() {
-                    let lines = lines
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect();
-                    let placement = match event["widgetPlacement"].as_str() {
-                        Some("belowEditor") => WidgetPlacement::BelowEditor,
-                        _ => WidgetPlacement::AboveEditor,
-                    };
-                    self.widgets.insert(
-                        key.to_owned(),
-                        Widget {
-                            key: key.to_owned(),
-                            lines,
-                            placement,
-                        },
-                    );
-                }
-                true
-            }
+            Some("setStatus") => self.apply_status(event),
+            Some("setWidget") => self.apply_widget(event),
             Some("notify") => {
-                let kind = match event["notifyType"].as_str() {
-                    Some("warning") => NotificationKind::Warning,
-                    Some("error") => NotificationKind::Error,
-                    _ => NotificationKind::Info,
-                };
-                self.next_notification_id += 1;
-                self.notifications.push(Notification {
-                    id: self.next_notification_id,
-                    message: event["message"].as_str().unwrap_or_default().to_owned(),
-                    kind,
-                });
+                self.push_notification(event);
                 true
             }
             _ => false,
         }
+    }
+
+    fn apply_status(&mut self, event: &Value) -> bool {
+        let status = event["statusText"]
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned);
+        match event["statusKey"].as_str().unwrap_or_default() {
+            "goal" => self.goal = status,
+            "mission" => self.mission = status,
+            _ => return false,
+        }
+        true
+    }
+
+    fn apply_widget(&mut self, event: &Value) -> bool {
+        let key = event["widgetKey"].as_str().unwrap_or_default();
+        if key.is_empty() {
+            return true;
+        }
+        if event["widgetLines"].is_null() {
+            self.widgets.remove(key);
+        } else if let Some(lines) = event["widgetLines"].as_array() {
+            let lines = lines
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            let placement = match event["widgetPlacement"].as_str() {
+                Some("belowEditor") => WidgetPlacement::BelowEditor,
+                _ => WidgetPlacement::AboveEditor,
+            };
+            self.widgets.insert(
+                key.to_owned(),
+                Widget {
+                    key: key.to_owned(),
+                    lines,
+                    placement,
+                },
+            );
+        }
+        true
+    }
+
+    fn push_notification(&mut self, event: &Value) {
+        let kind = match event["notifyType"].as_str() {
+            Some("warning") => NotificationKind::Warning,
+            Some("error") => NotificationKind::Error,
+            _ => NotificationKind::Info,
+        };
+        self.next_notification_id += 1;
+        self.notifications.push(Notification {
+            id: self.next_notification_id,
+            message: event["message"].as_str().unwrap_or_default().to_owned(),
+            kind,
+        });
     }
 
     pub fn goal(&self) -> Option<&str> {
