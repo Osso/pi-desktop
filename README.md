@@ -19,11 +19,14 @@ cargo run --release --no-default-features   # upstream GPUI instead of GPUI Fast
 
 - Enter sends; Shift+Enter adds a line.
 - While a turn runs, Enter steers it; Esc or Stop aborts it.
+- Alt+1–9 shows an agent slot (the active agent pinned to that slot, else the Nth active agent), Alt+0 the main session, as in the TUI. Clicking an agent in the sidebar does the same. With an agent shown, Enter or Steer steers that agent.
 - `ask_questions` opens a panel above the composer: pick options or type in the text field, Enter or Answer sends, Cancel cancels. It closes by itself when pi withdraws the questions (abort, Supervisor answer).
 
 ## Status
 
 Milestone 1: transcript (user, streamed markdown, thinking, tool calls with output tail), prompt, steer, abort, history load via `get_messages`.
-Milestone 2 (in progress): `ask_questions` over RPC (needs the pi fork with the `questions` extension UI method).
+Milestone 2 (in progress), needs the pi fork's RPC additions:
+- `ask_questions` panel (`questions` extension UI method, `extension_ui_dismiss`).
+- Agents sidebar: list and lifecycle from `get_agents`/`agent_updated`, a child agent's transcript from `get_agent_messages` (reloaded on each update of that agent), steering with `steer_agent`. Without a Supervisor (`--no-supervisor`) the sidebar stays hidden and a notice explains why.
 Extension dialogs (`select`, `confirm`, `input`, `editor`) are cancelled and shown as an error row.
-Not yet: agent switcher, child transcripts, approval/sandbox selectors, goals, loop, Supervisor.
+Not yet: approval/sandbox selectors, goals, loop, footer status.
