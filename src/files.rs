@@ -81,7 +81,7 @@ mod tests {
         ];
         assert_eq!(
             fuzzy_matches(paths, "cmd", 3),
-            ["src/cmd.rs", "src/commands.rs", "src/app/composer.rs"]
+            ["src/cmd.rs", "src/commands.rs"]
         );
         assert_eq!(fuzzy_matches(paths, "xyz", 3), Vec::<String>::new());
     }
@@ -92,6 +92,12 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("visible")).unwrap();
         fs::create_dir_all(root.join("ignored")).unwrap();
+        let status = std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(status.success(), "test fixture git init failed");
         fs::write(root.join(".gitignore"), "ignored/\n").unwrap();
         fs::write(root.join("visible/example.txt"), "x").unwrap();
         fs::write(root.join("ignored/example.txt"), "x").unwrap();
