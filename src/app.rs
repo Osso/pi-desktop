@@ -708,6 +708,9 @@ impl Render for ChatView {
             .on_action(cx.listener(|this, _: &picker::ToggleSidebar, window, cx| {
                 this.toggle_sidebar(window, cx)
             }))
+            .on_action(
+                cx.listener(|this, _: &picker::ToggleDiff, _, cx| this.toggle_diff_panel(cx)),
+            )
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 // Esc aborts the branch summary or the running turn, as in the TUI.
                 if event.keystroke.key == "escape" && this.summarizing {
