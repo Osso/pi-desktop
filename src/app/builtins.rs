@@ -131,7 +131,7 @@ pub(super) fn parse_builtin(text: &str) -> Option<Builtin> {
 fn hotkeys_text() -> String {
     let lines = HOTKEYS
         .iter()
-        .map(|(keys, what)| format!("{keys:<18} {what}"));
+        .map(|(keys, what)| format!("  {keys} — {what}"));
     std::iter::once("Keyboard shortcuts".to_owned())
         .chain(lines)
         .collect::<Vec<_>>()
@@ -170,7 +170,8 @@ fn tool_list(data: &Value) -> String {
         .flatten()
         .map(|t| {
             let description = t["description"].as_str().unwrap_or_default();
-            let first = description.lines().next().unwrap_or_default();
+            let line = description.lines().next().unwrap_or_default();
+            let first = line.split_once(". ").map_or(line, |(sentence, _)| sentence);
             format!("  {} — {first}", t["name"].as_str().unwrap_or("?"))
         })
         .collect();
@@ -388,7 +389,7 @@ mod tests {
     fn info_responses_render_as_readable_lists() {
         assert_eq!(
             tool_list(&json!({"tools": [
-                {"name": "bash", "description": "Run a command\nMore detail"},
+                {"name": "bash", "description": "Run a command. Output is truncated\nMore detail"},
                 {"name": "read", "description": "Read a file"}
             ]})),
             "Active tools (2)\n  bash — Run a command\n  read — Read a file"
