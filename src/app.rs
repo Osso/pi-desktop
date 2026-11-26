@@ -24,6 +24,8 @@ pub struct ChatView {
     markdown: Vec<Option<Entity<TextViewState>>>,
     scroller: Entity<MessageScrollerState>,
     input: Entity<TextareaState>,
+    /// Text of the synthetic message `PI_DESKTOP_BENCH=stream` grows.
+    bench_text: String,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -49,6 +51,7 @@ impl ChatView {
             markdown: Vec::new(),
             scroller,
             input,
+            bench_text: String::new(),
             _subscriptions: vec![subscription],
         };
         match Pi::spawn(&pi_args) {
@@ -166,6 +169,35 @@ impl ChatView {
         self.send(json!({"type": kind, "message": text}), cx);
         self.scroller
             .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+    }
+
+    /// Benchmark setup: follow the tail and, for streaming, open an assistant message.
+    pub fn bench_prepare(&mut self, mode: crate::bench::Mode, cx: &mut Context<Self>) {
+        if mode == crate::bench::Mode::Stream {
+            let splices = self.transcript.apply(&json!({
+                "type": "message_start",
+                "message": {"role": "assistant", "content": []},
+            }));
+            self.sync_rows(splices, cx);
+        }
+        self.scroller
+            .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+        cx.notify();
+    }
+
+    /// Benchmark step: grow the open assistant message by `chunk`, as a `message_update` does.
+    pub fn bench_stream(&mut self, chunk: &str, cx: &mut Context<Self>) {
+        self.bench_text.push_str(chunk);
+        let splices = self.transcript.apply(&json!({
+            "type": "message_update",
+            "message": {"role": "assistant", "content": [{"type": "text", "text": self.bench_text}]},
+        }));
+        self.sync_rows(splices, cx);
+        cx.notify();
+    }
+
+    pub fn bench_row_count(&self) -> usize {
+        self.transcript.rows().len()
     }
 
     fn abort(&mut self, cx: &mut Context<Self>) {

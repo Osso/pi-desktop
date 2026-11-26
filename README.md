@@ -6,8 +6,12 @@ Native desktop client for our pi fork, built on [gpui-kit](https://crates.io/cra
 
 ```sh
 cargo run --release -- [pi args]      # e.g. --continue, --session <id>, --no-session
-cargo run --release --features fast   # GPUI Fast instead of upstream GPUI
+cargo run --release --no-default-features   # upstream GPUI instead of GPUI Fast
 ```
+
+## Frame benchmark
+
+`PI_DESKTOP_BENCH=scroll` (wheel up then down, 40 px per frame) or `PI_DESKTOP_BENCH=stream` (grow one markdown message per frame) measures inside the real window and prints one `PI_DESKTOP_BENCH {json}` line to stderr, then quits. `PI_DESKTOP_BENCH_FRAMES` sets the frame count (default 600). Use a long session, e.g. `-- --session <path>`.
 
 `pi` must be on `PATH`. The working directory is the project pi works in.
 

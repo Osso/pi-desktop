@@ -4,7 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-# GPUI Fast (retained mode, scroll layers) instead of upstream GPUI.
+# GPUI Fast (retained layout, scroll tiles) is the default; build with
+# --no-default-features for upstream GPUI.
+default = ["fast"]
 fast = ["gpui-kit/gpui-fast"]
 
 [dependencies]

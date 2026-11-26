@@ -1,4 +1,5 @@
 mod app;
+mod bench;
 mod pi;
 mod transcript;
 
@@ -8,6 +9,10 @@ fn main() {
     env_logger::init();
     // Arguments pass through to `pi --mode rpc` (e.g. `--continue`, `--session <id>`).
     let pi_args: Vec<String> = std::env::args().skip(1).collect();
+    let bench = bench::Mode::from_env().unwrap_or_else(|err| {
+        eprintln!("pi-desktop: {err:#}");
+        std::process::exit(2);
+    });
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
         cx.on_window_closed(|cx, _| {
@@ -25,7 +30,11 @@ fn main() {
             ..Default::default()
         };
         if let Err(err) = gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| app::ChatView::new(pi_args, window, cx))
+            let view = cx.new(|cx| app::ChatView::new(pi_args, window, cx));
+            if let Some(mode) = bench {
+                bench::start(mode, view.clone(), window, cx);
+            }
+            view
         }) {
             eprintln!("pi-desktop: open window: {err:#}");
             std::process::exit(1);
