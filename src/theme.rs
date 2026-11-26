@@ -39,6 +39,29 @@ pub fn apply(cx: &mut App) -> Result<()> {
     Ok(())
 }
 
+/// Base text sizes (`assets/theme.json`); the rem size follows `font_size`,
+/// so zooming it scales all rem-based text.
+const FONT_SIZE: f32 = 16.;
+const MONO_FONT_SIZE: f32 = 14.;
+
+/// The zoomed base text size: `steps` of 1 px from the default, within 12–24 px.
+pub fn zoomed_size(current: f32, steps: i32) -> f32 {
+    if steps == 0 {
+        return FONT_SIZE;
+    }
+    (current + steps as f32).clamp(12., 24.)
+}
+
+/// Ctrl+= / Ctrl+- / Ctrl+0: change the base text size by `steps` (0 resets).
+pub fn zoom(steps: i32, cx: &mut App) {
+    let theme = Theme::global_mut(cx);
+    let size = zoomed_size(theme.font_size.into(), steps);
+    theme.font_size = gpui_kit::px(size);
+    theme.mono_font_size = gpui_kit::px(size - (FONT_SIZE - MONO_FONT_SIZE));
+    log::debug!("zoom: base text {size} px");
+    cx.refresh_windows();
+}
+
 /// T3 Code colors outside gpui-kit's theme slots (Tailwind v4 values, dark variants).
 pub mod tokens {
     use gpui_kit::{Hsla, rgba};
@@ -71,7 +94,15 @@ pub mod tokens {
 
 #[cfg(test)]
 mod tests {
-    use super::{THEME_JSON, THEME_NAME};
+    use super::{FONT_SIZE, MONO_FONT_SIZE, THEME_JSON, THEME_NAME, zoomed_size};
+
+    #[test]
+    fn zoom_steps_by_a_pixel_within_bounds_and_resets() {
+        assert_eq!(zoomed_size(16., 1), 17.);
+        assert_eq!(zoomed_size(12., -1), 12.);
+        assert_eq!(zoomed_size(24., 1), 24.);
+        assert_eq!(zoomed_size(20., 0), FONT_SIZE);
+    }
 
     #[test]
     fn theme_file_defines_the_dark_theme_with_t3_tokens() {
@@ -81,6 +112,8 @@ mod tests {
         assert_eq!(theme["mode"], "dark");
         assert_eq!(theme["font.family"], "DM Sans");
         assert_eq!(theme["mono_font.family"], "Liberation Mono");
+        assert_eq!(theme["font.size"], FONT_SIZE as f64);
+        assert_eq!(theme["mono_font.size"], MONO_FONT_SIZE as f64);
         // T3 Code dark: neutral-950 mixed 95% with white, neutral-100, white 6% borders.
         assert_eq!(theme["colors"]["background"], "#161616");
         assert_eq!(theme["colors"]["foreground"], "#f5f5f5");

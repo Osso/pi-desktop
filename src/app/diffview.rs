@@ -164,7 +164,7 @@ pub(super) fn render_lines(
     body.w_full()
         .py_1()
         .font_family(theme.mono_font_family.clone())
-        .text_size(px(11.))
+        .text_size(rems(0.8125))
         .line_height(px(18.))
         .into_any_element()
 }
@@ -230,7 +230,7 @@ impl ChatView {
                 .gap_1p5()
                 .rounded_md()
                 .border_1()
-                .text_size(px(10.))
+                .text_size(rems(0.75))
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
                 .map(|el| {
@@ -446,7 +446,7 @@ impl ChatView {
                     .when(edits > 1, |el| {
                         el.child(
                             div()
-                                .text_size(px(10.))
+                                .text_size(rems(0.75))
                                 .text_color(theme.muted_foreground)
                                 .child(format!("{edits} edits")),
                         )
@@ -475,7 +475,7 @@ impl ChatView {
                                     .border_t_1()
                                     .border_color(theme.border)
                                     .bg(theme.foreground.opacity(0.03))
-                                    .text_size(px(10.))
+                                    .text_size(rems(0.75))
                                     .text_color(theme.muted_foreground)
                                     .child(format!("Edit {}", ix + 1)),
                             )

@@ -185,7 +185,7 @@ impl ChatView {
                     .child(
                         div()
                             .ml_1()
-                            .text_size(px(15.))
+                            .text_size(rems(1.))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.foreground)
                             .child("pi"),
@@ -220,7 +220,7 @@ impl ChatView {
                                 div()
                                     .mb_1()
                                     .pl_2()
-                                    .text_size(px(10.))
+                                    .text_size(rems(0.75))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.muted_foreground.opacity(0.6))
                                     .child("PROJECTS"),
@@ -351,7 +351,7 @@ impl ChatView {
                     .flex()
                     .items_center()
                     .rounded_md()
-                    .text_size(px(10.))
+                    .text_size(rems(0.75))
                     .text_color(theme.muted_foreground.opacity(0.6))
                     .cursor_pointer()
                     .hover(|el| {
@@ -375,7 +375,7 @@ impl ChatView {
                     .px_2()
                     .flex()
                     .items_center()
-                    .text_size(px(10.))
+                    .text_size(rems(0.75))
                     .text_color(theme.muted_foreground.opacity(0.6))
                     .child("No threads yet")
                     .into_any_element(),
@@ -511,7 +511,7 @@ fn thread_row(
         .child(
             div()
                 .flex_none()
-                .text_size(px(10.))
+                .text_size(rems(0.75))
                 .text_color(if active {
                     theme.foreground.opacity(0.72)
                 } else {
@@ -539,7 +539,7 @@ fn status_label(status: Status) -> AnyElement {
     h_flex()
         .flex_none()
         .gap_1()
-        .text_size(px(10.))
+        .text_size(rems(0.75))
         .text_color(status.color)
         .child(dot)
         .child(status.label)

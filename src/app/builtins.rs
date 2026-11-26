@@ -21,6 +21,10 @@ const HOTKEYS: &[(&str, &str)] = &[
     ("Ctrl+B", "Show or hide the sidebar"),
     ("Ctrl+D", "Show or hide the diff panel"),
     ("Ctrl+G", "Edit the prompt in $EDITOR"),
+    (
+        "Ctrl+= / Ctrl+- / Ctrl+0",
+        "Larger / smaller / default text",
+    ),
     ("Ctrl+V", "Paste text or an image"),
     ("Tab (pickers)", "Switch session scope"),
 ];

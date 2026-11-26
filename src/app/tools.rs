@@ -34,7 +34,7 @@ fn detail_box(cx: &App) -> Div {
         .border_color(theme.border.opacity(0.55))
         .bg(theme.background.opacity(0.75))
         .font_family(theme.mono_font_family.clone())
-        .text_size(px(11.))
+        .text_size(rems(0.8125))
         .line_height(px(16.))
 }
 
@@ -57,7 +57,7 @@ fn footer(items: Vec<(String, Hsla)>, cx: &App) -> Option<Div> {
             .py_1()
             .border_t_1()
             .border_color(theme.border.opacity(0.55))
-            .text_size(px(10.))
+            .text_size(rems(0.75))
             .children(
                 items
                     .into_iter()
@@ -336,7 +336,7 @@ fn render_questions(tool: &ToolRow, cx: &App) -> AnyElement {
                 .when_some(q["header"].as_str(), |el, header| {
                     el.child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(rems(0.75))
                             .text_color(theme.muted_foreground)
                             .child(header.to_owned()),
                     )

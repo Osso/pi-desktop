@@ -94,7 +94,7 @@ impl ChatView {
                 .pl(px(6.))
                 .pb_1()
                 .gap_2()
-                .text_size(px(11.))
+                .text_size(rems(0.8125))
                 .text_color(theme.muted_foreground.opacity(0.7))
                 .child(h_flex().gap(px(3.)).children(dots))
                 .child(format!(
@@ -326,7 +326,7 @@ impl ChatView {
                     .when_some(self.context_label(), |el, label| {
                         el.child(
                             div()
-                                .text_size(px(10.))
+                                .text_size(rems(0.75))
                                 .text_color(cx.theme().muted_foreground.opacity(0.6))
                                 .child(label),
                         )

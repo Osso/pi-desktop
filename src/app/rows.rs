@@ -231,7 +231,7 @@ fn render_group_header(
         .mb(px(6.))
         .px(px(2.))
         .justify_between()
-        .text_size(px(9.))
+        .text_size(rems(0.6875))
         .text_color(label_color)
         .child(slot.label().to_uppercase())
         .when(slot.has_overflow(), |el| {
@@ -352,7 +352,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
             h_flex()
                 .flex_none()
                 .gap_1p5()
-                .text_size(px(10.))
+                .text_size(rems(0.75))
                 .children(meta.into_iter().map(|(text, tone)| {
                     let color = match tone {
                         Tone::Muted => theme.muted_foreground.opacity(0.55),

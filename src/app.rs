@@ -713,6 +713,9 @@ impl Render for ChatView {
                 this.submit_follow_up(window, cx)
             }))
             .on_action(cx.listener(|this, _: &picker::Dequeue, _, cx| this.dequeue(cx)))
+            .on_action(|_: &picker::ZoomIn, _, cx| crate::theme::zoom(1, cx))
+            .on_action(|_: &picker::ZoomOut, _, cx| crate::theme::zoom(-1, cx))
+            .on_action(|_: &picker::ZoomReset, _, cx| crate::theme::zoom(0, cx))
             .on_action(cx.listener(|this, _: &picker::ToggleSidebar, window, cx| {
                 this.toggle_sidebar(window, cx)
             }))
