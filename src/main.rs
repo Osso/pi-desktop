@@ -7,6 +7,7 @@ mod footer;
 mod pi;
 mod picker;
 mod questions;
+mod theme;
 mod transcript;
 mod tree;
 
@@ -22,6 +23,10 @@ fn main() {
     });
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
+        if let Err(err) = theme::apply(cx) {
+            eprintln!("pi-desktop: theme: {err:#}");
+            std::process::exit(1);
+        }
         app::picker::bind_keys(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
