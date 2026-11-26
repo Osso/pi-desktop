@@ -206,20 +206,7 @@ impl Transcript {
     fn on_message(&mut self, message: &Value, end: bool) -> Vec<Splice> {
         match str_field(message, "role") {
             "assistant" => self.on_assistant(message, end),
-            "user" => {
-                // A streamed user message arrives as message_start then
-                // message_end; history loads only see the final message.
-                let streamed = std::mem::replace(&mut self.user_open, !end);
-                if end && streamed {
-                    return Vec::new();
-                }
-                let start = self.rows.len();
-                self.rows.push(Row::User(content_text(&message["content"])));
-                vec![Splice {
-                    range: start..start,
-                    count: 1,
-                }]
-            }
+            "user" => self.on_user_message(message, end),
             "toolResult" if end => {
                 let status = if message["isError"].as_bool() == Some(true) {
                     ToolStatus::Error
@@ -257,6 +244,27 @@ impl Transcript {
             other if end => self.push_notice(format!("[{other} message]"), false),
             _ => Vec::new(),
         }
+    }
+
+    fn on_user_message(&mut self, message: &Value, end: bool) -> Vec<Splice> {
+        // A streamed user message arrives as message_start then message_end;
+        // history loads only see the final message.
+        let streamed = std::mem::replace(&mut self.user_open, !end);
+        if end && streamed {
+            return Vec::new();
+        }
+        let start = self.rows.len();
+        let text = content_text(&message["content"]);
+        let text = if message["inputSource"].as_str() == Some("extension") {
+            format_coordination_message(&text).unwrap_or(text)
+        } else {
+            text
+        };
+        self.rows.push(Row::User(text));
+        vec![Splice {
+            range: start..start,
+            count: 1,
+        }]
     }
 
     fn on_assistant(&mut self, message: &Value, end: bool) -> Vec<Splice> {
@@ -429,6 +437,37 @@ impl Transcript {
 
 fn str_field<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
+}
+
+/// Parse an extension mailbox envelope and retain its sender metadata in the transcript.
+fn format_coordination_message(text: &str) -> Option<String> {
+    let (header, body) = text.split_once("\n\nMessage:\n")?;
+    let mut lines = header.lines();
+    if lines.next()? != "From:" {
+        return None;
+    }
+    let mut agent = None;
+    let mut host = None;
+    let mut session = None;
+    for line in lines {
+        if let Some(value) = line.strip_prefix("- agent: ") {
+            agent = Some(value.trim());
+        } else if let Some(value) = line.strip_prefix("- host: ") {
+            host = Some(value.split(" (reply with").next()?.trim());
+        } else {
+            let value = line.strip_prefix("- session: ")?;
+            session = Some(value.trim());
+        }
+    }
+    let agent = agent?;
+    let mut sender = agent.to_owned();
+    if let Some(host) = host {
+        sender.push_str(&format!(" @ {host}"));
+    }
+    if let Some(session) = session {
+        sender.push_str(&format!(" / {session}"));
+    }
+    Some(format!("From {sender}:\n{}", body.trim_end()))
 }
 
 /// Text of a message `content`: a string or an array of content blocks.
@@ -613,6 +652,22 @@ mod tests {
         );
         assert_eq!(tool_rows(&t)[0].input, ToolInput::Diff("-1 a\n+1 b".into()));
         assert_eq!(tool_rows(&t)[0].status, ToolStatus::Done);
+    }
+
+    #[test]
+    fn extension_mailbox_messages_keep_sender_host_and_body() {
+        let mut transcript = Transcript::default();
+        transcript.load_messages(&[json!({
+            "role": "user",
+            "inputSource": "extension",
+            "content": "From:\n- host: aso (reply with toHost and toSessionId)\n- session: session-4\n- agent: agent_2\n\nMessage:\nPlease review this change."
+        })]);
+        assert_eq!(
+            transcript.rows(),
+            &[Row::User(
+                "From agent_2 @ aso / session-4:\nPlease review this change.".into()
+            )]
+        );
     }
 
     #[test]

@@ -11,6 +11,7 @@ mod questions;
 mod theme;
 mod transcript;
 mod tree;
+mod workflows;
 
 use gpui_kit::*;
 
