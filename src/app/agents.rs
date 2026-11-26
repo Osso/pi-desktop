@@ -126,6 +126,26 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Alt+0 shows the main session, Alt+1-9 an agent slot, as in the TUI.
+    pub(super) fn select_slot(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let m = &keystroke.modifiers;
+        if !m.alt || m.control || m.platform || m.shift {
+            return false;
+        }
+        let Ok(slot) = keystroke.key.parse::<u64>() else {
+            return false;
+        };
+        let target = match slot {
+            0 => None,
+            n => match self.agents.slot_target(n) {
+                Some(agent) => Some(agent.id.clone()),
+                None => return false,
+            },
+        };
+        self.select_agent(target, cx);
+        true
+    }
+
     /// The shown child agent, if it is one.
     pub(super) fn shown_agent(&self) -> Option<&Agent> {
         self.agents.get(&self.child.as_ref()?.id)

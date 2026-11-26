@@ -470,6 +470,8 @@ impl Render for ChatView {
                 if event.keystroke.key == "escape" && this.main.is_running() {
                     this.abort(cx);
                     cx.stop_propagation();
+                } else if this.select_slot(&event.keystroke, cx) {
+                    cx.stop_propagation();
                 }
             }))
             .bg(cx.theme().background)

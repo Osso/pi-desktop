@@ -11,6 +11,8 @@ pub struct Agent {
     pub lifecycle: String,
     /// What the agent is doing now, else what it did last.
     pub activity: String,
+    /// Pinned agent slot (Alt+N).
+    slot: Option<u64>,
     revision: u64,
 }
 
@@ -25,6 +27,7 @@ impl Agent {
             agent_type: text("agentType"),
             lifecycle: text("lifecycle"),
             activity: activity(snapshot),
+            slot: snapshot["slot"]["index"].as_u64(),
             revision: snapshot["revision"].as_u64().unwrap_or(0),
         })
     }
@@ -70,6 +73,16 @@ impl Agents {
 
     pub fn get(&self, id: &str) -> Option<&Agent> {
         self.list.iter().find(|a| a.id == id)
+    }
+
+    /// The agent for slot key Alt+`slot` (1-9), as in the TUI: the active agent
+    /// pinned to that slot, else the slot-th active agent.
+    pub fn slot_target(&self, slot: u64) -> Option<&Agent> {
+        let mut active = self.list.iter().filter(|a| a.is_active());
+        active
+            .clone()
+            .find(|a| a.slot == Some(slot))
+            .or_else(|| active.nth(usize::try_from(slot).ok()?.checked_sub(1)?))
     }
 
     /// Replace the list with a `get_agents` response's `data.agents`.
@@ -146,6 +159,28 @@ mod tests {
             ]
         );
         assert_eq!(agents.get("agent_2").unwrap().name, "agent_2-name");
+    }
+
+    #[test]
+    fn slot_keys_pick_pinned_then_nth_active_agent() {
+        let mut agents = Agents::default();
+        agents.load(&[
+            snapshot("done", 1, "completed", json!({})),
+            snapshot("a", 1, "running", json!({})),
+            snapshot("b", 1, "running", json!({})),
+            snapshot(
+                "pinned",
+                1,
+                "waiting_for_input",
+                json!({"slot": {"index": 1, "pinned": true}}),
+            ),
+        ]);
+        let target = |n| agents.slot_target(n).map(|a| a.id.as_str());
+        assert_eq!(target(1), Some("pinned"));
+        assert_eq!(target(2), Some("b"));
+        assert_eq!(target(3), Some("pinned"));
+        assert_eq!(target(4), None);
+        assert_eq!(target(0), None);
     }
 
     #[test]
