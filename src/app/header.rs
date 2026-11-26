@@ -11,6 +11,28 @@ use crate::picker::session_label;
 
 /// Height of the transcript header and the sidebar header, so their borders line up.
 pub(super) const HEADER_HEIGHT: f32 = 44.;
+/// Below this window width the sidebar is hidden unless opened explicitly.
+const NARROW_WINDOW: f32 = 900.;
+
+/// The user's sidebar choices for wide and for narrow windows.
+#[derive(Default)]
+pub(super) struct SidebarState {
+    hidden_wide: bool,
+    shown_narrow: bool,
+}
+
+impl SidebarState {
+    pub(super) fn is_shown(&self, window_width: Pixels) -> bool {
+        match is_narrow(window_width) {
+            true => self.shown_narrow,
+            false => !self.hidden_wide,
+        }
+    }
+}
+
+fn is_narrow(window_width: Pixels) -> bool {
+    window_width < px(NARROW_WINDOW)
+}
 
 impl ChatView {
     /// The current session's label from the sidebar list.
@@ -44,7 +66,7 @@ impl ChatView {
                     .ghost()
                     .small()
                     .tooltip("Toggle sidebar (Ctrl+B)")
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx))),
             )
             .child(
                 div()
@@ -74,8 +96,14 @@ impl ChatView {
             })
     }
 
-    pub(super) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_hidden = !self.sidebar_hidden;
+    /// Toggles the sidebar for the current window size: wide and narrow
+    /// windows keep separate choices, so a narrow window starts without it.
+    pub(super) fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let sidebar = &mut self.sidebar;
+        match is_narrow(window.viewport_size().width) {
+            true => sidebar.shown_narrow = !sidebar.shown_narrow,
+            false => sidebar.hidden_wide = !sidebar.hidden_wide,
+        }
         cx.notify();
     }
 
@@ -145,4 +173,21 @@ pub(super) fn panel(cx: &App) -> Div {
         .border_color(theme.border)
         .bg(theme.popover)
         .shadow_md()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SidebarState;
+    use gpui_kit::px;
+
+    #[test]
+    fn sidebar_hides_on_narrow_windows_and_keeps_each_choice() {
+        let mut sidebar = SidebarState::default();
+        assert!(sidebar.is_shown(px(1280.)));
+        assert!(!sidebar.is_shown(px(700.)));
+        sidebar.shown_narrow = true;
+        sidebar.hidden_wide = true;
+        assert!(sidebar.is_shown(px(700.)));
+        assert!(!sidebar.is_shown(px(1280.)));
+    }
 }

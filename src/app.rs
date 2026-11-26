@@ -49,7 +49,7 @@ pub struct ChatView {
     /// Expanded rows: tool calls by id, thinking blocks as `thinking:<row>`.
     expanded: std::collections::HashSet<String>,
     /// Ctrl+B hides the sidebar.
-    sidebar_hidden: bool,
+    sidebar: header::SidebarState,
     /// Git branch of the working directory, refreshed when a run settles.
     branch: Option<String>,
     /// The child agent shown instead of the main session.
@@ -105,7 +105,7 @@ impl ChatView {
             pasted_images: paste::PastedImages::default(),
             sessions: Vec::new(),
             expanded: Default::default(),
-            sidebar_hidden: false,
+            sidebar: Default::default(),
             branch: None,
             child: None,
             markdown: Vec::new(),
@@ -514,20 +514,24 @@ impl ChatView {
                     .pb_2()
                     .gap_2()
                     .justify_between()
-                    .child(h_flex().gap_2().child(self.render_model_button(cx)).when(
-                        running,
-                        |el| {
-                            el.child(
-                                h_flex()
-                                    .gap_1p5()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(Icon::new(IconName::LoaderCircle).xsmall())
-                                    .child("Working"),
-                            )
-                        },
-                    ))
-                    .child(action.small()),
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap_2()
+                            .child(self.render_model_button(cx))
+                            .when(running, |el| {
+                                el.child(
+                                    h_flex()
+                                        .flex_none()
+                                        .gap_1p5()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child(Icon::new(IconName::LoaderCircle).xsmall())
+                                        .child("Working"),
+                                )
+                            }),
+                    )
+                    .child(div().flex_none().child(action.small())),
             )
     }
 
@@ -536,6 +540,8 @@ impl ChatView {
         let theme = cx.theme();
         div()
             .id("composer-model")
+            .min_w_0()
+            .truncate()
             .px_2()
             .py_1()
             .rounded_md()
@@ -598,7 +604,10 @@ impl Render for ChatView {
                 .child(timeline)
                 .into_any_element()
         };
-        let sidebar = (!self.sidebar_hidden).then(|| self.render_sidebar(cx));
+        let sidebar = self
+            .sidebar
+            .is_shown(window.viewport_size().width)
+            .then(|| self.render_sidebar(cx));
         let bottom = v_flex()
             .gap_2()
             .children(questions)
@@ -614,9 +623,9 @@ impl Render for ChatView {
                 this.submit_follow_up(window, cx)
             }))
             .on_action(cx.listener(|this, _: &picker::Dequeue, _, cx| this.dequeue(cx)))
-            .on_action(
-                cx.listener(|this, _: &picker::ToggleSidebar, _, cx| this.toggle_sidebar(cx)),
-            )
+            .on_action(cx.listener(|this, _: &picker::ToggleSidebar, window, cx| {
+                this.toggle_sidebar(window, cx)
+            }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 // Esc aborts the branch summary or the running turn, as in the TUI.
                 if event.keystroke.key == "escape" && this.summarizing {
