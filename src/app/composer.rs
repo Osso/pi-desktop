@@ -110,84 +110,42 @@ impl ChatView {
 
     /// Run the configured external editor and restore its text to the composer.
     pub(super) fn open_external_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let editor = std::env::var("VISUAL")
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-            .or_else(|| {
-                std::env::var("EDITOR")
-                    .ok()
-                    .filter(|value| !value.trim().is_empty())
-            });
-        let Some(editor) = editor else {
-            self.notice(
-                "Set VISUAL or EDITOR to use the external editor".into(),
-                true,
-                cx,
-            );
-            return;
-        };
-        let mut parts = editor.split_whitespace();
-        let Some(program) = parts.next() else {
-            self.notice(
-                "The configured external editor command is empty".into(),
-                true,
-                cx,
-            );
-            return;
-        };
-        let arguments = parts.map(str::to_owned).collect::<Vec<_>>();
-        let Some(path) = external_editor_file_path() else {
-            self.notice(
-                "Could not create an external editor file name".into(),
-                true,
-                cx,
-            );
-            return;
+        let (program, arguments) = match configured_editor() {
+            Ok(command) => command,
+            Err(error) => {
+                self.notice(error, true, cx);
+                return;
+            }
         };
         let initial = self.input.read(cx).value().to_string();
-        if let Err(error) = std::fs::write(&path, initial) {
-            self.notice(
-                format!("Could not write editor file {}: {error}", path.display()),
-                true,
-                cx,
-            );
-            return;
-        }
-
-        let (result_sender, result_receiver) = oneshot::channel();
+        let path = match write_external_editor_file(&initial) {
+            Ok(path) => path,
+            Err(error) => {
+                self.notice(error, true, cx);
+                return;
+            }
+        };
+        let (sender, receiver) = oneshot::channel();
         let editor_file = path.clone();
-        let program = program.to_owned();
         let spawn = thread::Builder::new()
             .name("pi-external-editor".into())
             .spawn(move || {
-                let result = Command::new(&program)
-                    .args(arguments)
-                    .arg(&editor_file)
-                    .status()
-                    .map_err(|error| {
-                        format!("Could not start external editor `{program}`: {error}")
-                    })
-                    .and_then(|status| {
-                        if !status.success() {
-                            return Err(format!("External editor exited with {status}"));
-                        }
-                        std::fs::read_to_string(&editor_file).map_err(|error| {
-                            format!(
-                                "Could not read editor file {}: {error}",
-                                editor_file.display()
-                            )
-                        })
-                    });
+                let result = run_external_editor(&program, arguments, &editor_file);
                 if let Err(error) = std::fs::remove_file(&editor_file) {
                     log::warn!(
                         "remove external editor file {}: {error}",
                         editor_file.display()
                     );
                 }
-                let _ = result_sender.send(result);
+                let _ = sender.send(result);
             });
         if let Err(error) = spawn {
-            let _ = std::fs::remove_file(&path);
+            if let Err(remove_error) = std::fs::remove_file(&path) {
+                log::warn!(
+                    "remove external editor file {}: {remove_error}",
+                    path.display()
+                );
+            }
             self.notice(
                 format!("Could not start the external editor: {error}"),
                 true,
@@ -199,11 +157,11 @@ impl ChatView {
         let view = cx.entity();
         let handle = window.window_handle();
         cx.spawn(async move |_, cx| {
-            let Ok(result) = result_receiver.await else {
+            let Ok(result) = receiver.await else {
                 return;
             };
             if let Err(error) = handle.update(cx, |_, window, cx| {
-                let _ = view.update(cx, |this, cx| match result {
+                view.update(cx, |this, cx| match result {
                     Ok(text) => this.input.update(cx, |input, cx| {
                         set_value_at_end(input, text, window, cx);
                         input.focus(window, cx);
@@ -351,6 +309,48 @@ impl ChatView {
     }
 }
 
+fn configured_editor() -> Result<(String, Vec<String>), String> {
+    let editor = std::env::var("VISUAL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            std::env::var("EDITOR")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        })
+        .ok_or_else(|| "Set VISUAL or EDITOR to use the external editor".to_owned())?;
+    let mut parts = editor.split_whitespace();
+    let program = parts
+        .next()
+        .ok_or_else(|| "The configured external editor command is empty".to_owned())?;
+    Ok((program.to_owned(), parts.map(str::to_owned).collect()))
+}
+
+fn write_external_editor_file(text: &str) -> Result<std::path::PathBuf, String> {
+    let path = external_editor_file_path()
+        .ok_or_else(|| "Could not create an external editor file name".to_owned())?;
+    std::fs::write(&path, text)
+        .map_err(|error| format!("Could not write editor file {}: {error}", path.display()))?;
+    Ok(path)
+}
+
+fn run_external_editor(
+    program: &str,
+    arguments: Vec<String>,
+    path: &std::path::Path,
+) -> Result<String, String> {
+    let status = Command::new(program)
+        .args(arguments)
+        .arg(path)
+        .status()
+        .map_err(|error| format!("Could not start external editor `{program}`: {error}"))?;
+    if !status.success() {
+        return Err(format!("External editor exited with {status}"));
+    }
+    std::fs::read_to_string(path)
+        .map_err(|error| format!("Could not read editor file {}: {error}", path.display()))
+}
+
 fn external_editor_file_path() -> Option<std::path::PathBuf> {
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -388,6 +388,17 @@ fn set_value_at_end(
     input.set_selected_range(end..end, cx);
 }
 
+/// Return the final whitespace-delimited composer token and its byte offset.
+fn file_token(text: &str) -> Option<(usize, &str)> {
+    let start = text
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| ch.is_whitespace())
+        .map_or(0, |(index, ch)| index + ch.len_utf8());
+    let token = &text[start..];
+    token.starts_with('@').then_some((start, token))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{file_token, history_step};
@@ -411,15 +422,4 @@ mod tests {
         );
         assert_eq!(file_token("no file token"), None);
     }
-}
-
-/// Return the final whitespace-delimited composer token and its byte offset.
-fn file_token(text: &str) -> Option<(usize, &str)> {
-    let start = text
-        .char_indices()
-        .rev()
-        .find(|(_, ch)| ch.is_whitespace())
-        .map_or(0, |(index, ch)| index + ch.len_utf8());
-    let token = &text[start..];
-    token.starts_with('@').then_some((start, token))
 }
