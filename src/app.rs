@@ -203,10 +203,11 @@ impl ChatView {
         }
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
+        // pi decides between prompting and steering: the client's running
+        // flag lags behind a prompt that was just sent.
         let command = match &self.child {
             Some(child) => json!({"type": "steer_agent", "agentId": child.id, "message": text}),
-            None if self.main.is_running() => json!({"type": "steer", "message": text}),
-            None => json!({"type": "prompt", "message": text}),
+            None => json!({"type": "prompt", "message": text, "streamingBehavior": "steer"}),
         };
         self.send(command, cx);
         self.scroller

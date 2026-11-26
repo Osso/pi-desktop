@@ -18,7 +18,7 @@ cargo run --release --no-default-features   # upstream GPUI instead of GPUI Fast
 ## Keys
 
 - Enter sends; Shift+Enter adds a line.
-- While a turn runs, Enter steers it; Esc or Stop aborts it.
+- While a turn runs, Enter steers it (sent as `prompt` with `streamingBehavior: "steer"`, so pi decides); Esc or Stop aborts it.
 - Alt+1–9 shows an agent slot (the active agent pinned to that slot, else the Nth active agent), Alt+0 the main session, as in the TUI. Clicking an agent in the sidebar does the same. With an agent shown, Enter or Steer steers that agent.
 - Extension dialogs (tool approval, `/approvals`, `/sandbox`, extension `select`/`confirm`/`input`/`editor`) open a panel above the composer: ↑/↓ or 1–9 pick an option, Enter answers, Esc cancels, y/n answer a confirmation, Ctrl+Enter submits an editor.
 - `ask_questions` opens a panel above the composer: pick options or type in the text field, Enter or Answer sends, Cancel cancels. It closes by itself when pi withdraws the questions (abort, Supervisor answer).
@@ -30,4 +30,6 @@ Milestone 2 (in progress), needs the pi fork's RPC additions:
 - `ask_questions` panel (`questions` extension UI method, `extension_ui_dismiss`).
 - Agents sidebar: list and lifecycle from `get_agents`/`agent_updated`, a child agent's transcript from `get_agent_messages` (reloaded on each update of that agent), steering with `steer_agent`. Without a Supervisor (`--no-supervisor`) the sidebar stays hidden and a notice explains why.
 - Extension dialogs, which carry tool approval and the RPC `/approvals` and `/sandbox` selectors.
-Not yet: goals, loop, footer status.
+- Footer as in the TUI: cwd (git branch), cost and context usage, model and thinking level, running agents, extension status lines (goal, mission, bwrap, multi-agent). `/goal`, `/loop`, `/approvals`, `/sandbox` and other slash commands run through `prompt`; their output arrives as notices and status lines.
+
+Not yet: visual polish pass (design tokens, sidebar for sessions, code highlighting), model/session selectors.
