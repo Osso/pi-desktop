@@ -20,6 +20,8 @@ cargo run --release --no-default-features   # upstream GPUI instead of GPUI Fast
 - Enter sends; Shift+Enter adds a line.
 - While a turn runs, Enter steers it (sent as `prompt` with `streamingBehavior: "steer"`, so pi decides); Esc or Stop aborts it.
 - Alt+Enter queues a follow-up, delivered when the agent finishes; pending steering and follow-ups show above the composer. Alt+Up moves them back into the composer.
+- Dark theme (`assets/theme.json`: One Dark palette, Inter, JetBrains Mono) and syntax-highlighted code blocks.
+- The left sidebar lists this project's sessions (click to switch) above the agents.
 - `/fork` picks an earlier user message, forks the session there and puts that message in the composer.
 - `/tree` shows the session tree (the TUI's default filter, with branch gutters) and moves to the picked entry, optionally summarizing the abandoned branch (Esc stops the summary); a picked user message returns to the composer. Branch and compaction summaries show in the transcript.
 - Ctrl+V with an image on the clipboard saves it to a temp file and puts the path in the composer, as in the TUI; the files are removed when the app quits.
@@ -39,4 +41,4 @@ Milestone 2 and TUI gaps, need the pi fork's RPC additions (`list_sessions` for 
 - Extension dialogs, which carry tool approval and the RPC `/approvals` and `/sandbox` selectors.
 - Footer as in the TUI: cwd (git branch), cost and context usage, model and thinking level, running agents, extension status lines (goal, mission, bwrap, multi-agent). `/goal`, `/loop`, `/approvals`, `/sandbox` and other slash commands run through `prompt`; their output arrives as notices and status lines.
 
-Not yet: `/tree` compaction-summary editing; visual polish pass (design tokens, sidebar for sessions, code highlighting).
+Not yet: `/tree` compaction-summary editing; further polish rounds (density, status bar, tool cards).
