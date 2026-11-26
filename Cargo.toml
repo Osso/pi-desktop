@@ -1,0 +1,16 @@
+[package]
+name = "pi-desktop"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+# GPUI Fast (retained mode, scroll layers) instead of upstream GPUI.
+fast = ["gpui-kit/gpui-fast"]
+
+[dependencies]
+anyhow = "1.0.105"
+env_logger = "0.11.12"
+futures = "0.3.34"
+gpui-kit = "0.11"
+log = "0.4.35"
+serde_json = "1.0.154"

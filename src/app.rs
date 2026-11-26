@@ -1,0 +1,338 @@
+//! The chat window: transcript scroller over a composer.
+
+use futures::StreamExt as _;
+use futures::channel::mpsc::UnboundedReceiver;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
+use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use crate::pi::{Incoming, Pi};
+use crate::transcript::{Row, Splice, ToolRow, ToolStatus, Transcript};
+
+/// Lines of tool output shown under a tool row.
+const TOOL_OUTPUT_TAIL_LINES: usize = 12;
+
+pub struct ChatView {
+    pi: Option<Pi>,
+    transcript: Transcript,
+    /// Markdown state for each `Row::Text`, parallel to the transcript rows.
+    markdown: Vec<Option<Entity<TextViewState>>>,
+    scroller: Entity<MessageScrollerState>,
+    input: Entity<TextareaState>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl ChatView {
+    pub fn new(pi_args: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 12)
+                .submit_on_enter(true)
+                .placeholder("Message pi  ·  Enter sends, Shift+Enter adds a line")
+        });
+        let subscription =
+            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { shift: false, .. } = event {
+                    this.submit(window, cx);
+                }
+            });
+        input.update(cx, |input, cx| input.focus(window, cx));
+        let mut view = Self {
+            pi: None,
+            transcript: Transcript::default(),
+            markdown: Vec::new(),
+            scroller,
+            input,
+            _subscriptions: vec![subscription],
+        };
+        match Pi::spawn(&pi_args) {
+            Ok((pi, events)) => {
+                view.pi = Some(pi);
+                view.listen(events, cx);
+                view.send(json!({"type": "get_messages"}), cx);
+            }
+            Err(err) => view.notice(format!("{err:#}"), true, cx),
+        }
+        view
+    }
+
+    fn listen(&mut self, mut events: UnboundedReceiver<Incoming>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            while let Some(first) = events.next().await {
+                // Apply everything already queued in one update.
+                let mut batch = vec![first];
+                while let Ok(next) = events.try_recv() {
+                    batch.push(next);
+                }
+                if this.update(cx, |this, cx| this.receive(batch, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn receive(&mut self, batch: Vec<Incoming>, cx: &mut Context<Self>) {
+        for incoming in batch {
+            match incoming {
+                Incoming::Event(event) => {
+                    let splices = self.transcript.apply(&event);
+                    self.sync_rows(splices, cx);
+                }
+                Incoming::Malformed { line, error } => self.notice(
+                    format!("Unreadable line from pi ({error}): {line}"),
+                    true,
+                    cx,
+                ),
+                Incoming::Closed(reason) => {
+                    self.pi = None;
+                    self.notice(reason, true, cx);
+                }
+            }
+        }
+        for dialog in self.transcript.take_dialogs() {
+            self.send(
+                json!({"type": "extension_ui_response", "id": dialog.id, "cancelled": true}),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    fn notice(&mut self, text: String, error: bool, cx: &mut Context<Self>) {
+        log::warn!("{text}");
+        let splices = self.transcript.push_notice(text, error);
+        self.sync_rows(splices, cx);
+    }
+
+    fn send(&mut self, command: Value, cx: &mut Context<Self>) {
+        let Some(pi) = self.pi.as_mut() else {
+            self.notice("pi is not running".into(), true, cx);
+            return;
+        };
+        if let Err(err) = pi.send(&command) {
+            self.notice(format!("{err:#}"), true, cx);
+        }
+    }
+
+    /// Mirror transcript splices into the markdown cache and the scroller.
+    fn sync_rows(&mut self, splices: Vec<Splice>, cx: &mut Context<Self>) {
+        for Splice { range, count } in splices {
+            let rows = &self.transcript.rows()[range.start..range.start + count];
+            let mut old = self
+                .markdown
+                .drain(range.clone())
+                .collect::<Vec<_>>()
+                .into_iter();
+            let mut new = Vec::with_capacity(count);
+            for row in rows {
+                let reused = old.next().flatten();
+                new.push(match row {
+                    Row::Text(text) => Some(match reused {
+                        Some(state) => {
+                            state.update(cx, |state, cx| state.set_text(text, cx));
+                            state
+                        }
+                        None => cx.new(|cx| TextViewState::markdown(text, cx)),
+                    }),
+                    _ => None,
+                });
+            }
+            self.markdown.splice(range.start..range.start, new);
+            self.scroller.update(cx, |scroller, cx| {
+                scroller.splice(range, count, cx);
+            });
+        }
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        self.input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        let kind = if self.transcript.is_running() {
+            "steer"
+        } else {
+            "prompt"
+        };
+        self.send(json!({"type": kind, "message": text}), cx);
+        self.scroller
+            .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+    }
+
+    fn abort(&mut self, cx: &mut Context<Self>) {
+        self.send(json!({"type": "abort"}), cx);
+    }
+
+    fn render_composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let running = self.transcript.is_running();
+        let action = if running {
+            Button::new("abort")
+                .label("Stop")
+                .danger()
+                .on_click(cx.listener(|this, _, _, cx| this.abort(cx)))
+        } else {
+            Button::new("send")
+                .label("Send")
+                .primary()
+                .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
+        };
+        h_flex()
+            .gap_2()
+            .p_3()
+            .items_end()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(div().flex_1().child(Textarea::new(&self.input)))
+            .child(action)
+    }
+}
+
+impl Render for ChatView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.transcript.rows().to_vec();
+        let markdown = self.markdown.clone();
+        let timeline = MessageScroller::new(
+            "transcript",
+            self.scroller.clone(),
+            move |ix, _, cx| match (rows.get(ix), markdown.get(ix)) {
+                (Some(row), Some(md)) => render_row(row, md.as_ref(), cx),
+                _ => div().into_any_element(),
+            },
+        )
+        .with_bottom_fade(cx.theme().background)
+        .with_row_style(StyleRefinement::default().pb_2())
+        .flex_1()
+        .min_h_0();
+        v_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .px_4()
+                    .pt_3()
+                    .flex()
+                    .flex_col()
+                    .child(timeline),
+            )
+            .child(self.render_composer(cx))
+    }
+}
+
+fn render_row(row: &Row, markdown: Option<&Entity<TextViewState>>, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    match row {
+        Row::User(text) => div()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .bg(theme.secondary)
+            .child(text.clone())
+            .into_any_element(),
+        Row::Text(text) => match markdown {
+            Some(md) => TextView::new(md).selectable(true).into_any_element(),
+            None => div().child(text.clone()).into_any_element(),
+        },
+        Row::Thinking(text) => div()
+            .text_sm()
+            .italic()
+            .text_color(theme.muted_foreground)
+            .child(text.clone())
+            .into_any_element(),
+        Row::Tool(tool) => render_tool(tool, cx),
+        Row::Notice { text, error } => div()
+            .text_sm()
+            .text_color(if *error {
+                theme.danger
+            } else {
+                theme.muted_foreground
+            })
+            .child(text.clone())
+            .into_any_element(),
+    }
+}
+
+fn render_tool(tool: &ToolRow, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (mark, color) = match tool.status {
+        ToolStatus::Pending => ("○", theme.muted_foreground),
+        ToolStatus::Running => ("◐", theme.warning),
+        ToolStatus::Done => ("●", theme.success),
+        ToolStatus::Error => ("✕", theme.danger),
+    };
+    v_flex()
+        .gap_1()
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .text_sm()
+        .child(
+            h_flex()
+                .gap_2()
+                .child(div().text_color(color).child(mark))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tool.name.clone()),
+                )
+                .child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .truncate()
+                        .child(tool.summary.clone()),
+                ),
+        )
+        .when(!tool.output.is_empty(), |this| {
+            this.child(
+                div()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(output_tail(&tool.output)),
+            )
+        })
+        .into_any_element()
+}
+
+/// The last lines of tool output, with a count of the hidden ones.
+fn output_tail(output: &str) -> String {
+    let lines: Vec<&str> = output.trim_end().lines().collect();
+    let hidden = lines.len().saturating_sub(TOOL_OUTPUT_TAIL_LINES);
+    let tail = lines[hidden..].join("\n");
+    if hidden == 0 {
+        tail
+    } else {
+        format!("… {hidden} more lines\n{tail}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::output_tail;
+
+    #[test]
+    fn output_tail_keeps_last_lines_and_counts_hidden() {
+        let output = (1..=15)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            output_tail(&output),
+            "… 3 more lines\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15"
+        );
+        assert_eq!(output_tail("a\nb\n"), "a\nb");
+    }
+}

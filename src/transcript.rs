@@ -1,0 +1,602 @@
+//! Transcript model fed by pi RPC events (`pi --mode rpc`, see
+//! `packages/coding-agent/docs/rpc.md` in the pi fork).
+//!
+//! The model is pure: [`Transcript::apply`] takes one decoded stdout line and
+//! returns the row splices the view must mirror in its scroller.
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use serde_json::Value;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Row {
+    User(String),
+    Text(String),
+    Thinking(String),
+    Tool(ToolRow),
+    Notice { text: String, error: bool },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolRow {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+    pub output: String,
+    pub status: ToolStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolStatus {
+    Pending,
+    Running,
+    Done,
+    Error,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct ToolResult {
+    output: String,
+    status: Option<ToolStatus>,
+}
+
+/// Replace `range` of the previous rows with `count` rows of the current ones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Splice {
+    pub range: Range<usize>,
+    pub count: usize,
+}
+
+/// A request from pi that needs an `extension_ui_response`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dialog {
+    pub id: String,
+    pub method: String,
+    pub title: String,
+}
+
+#[derive(Debug, Default)]
+pub struct Transcript {
+    rows: Vec<Row>,
+    results: HashMap<String, ToolResult>,
+    /// Start row and row count of the assistant message being streamed.
+    open: Option<(usize, usize)>,
+    /// A user message_start was seen and its message_end is pending.
+    user_open: bool,
+    running: bool,
+    pending_dialogs: Vec<Dialog>,
+}
+
+impl Transcript {
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    /// True between `agent_start` and `agent_settled`.
+    pub fn is_running(&self) -> bool {
+        self.running
+    }
+
+    /// Dialog requests received since the last call; the caller must answer them.
+    pub fn take_dialogs(&mut self) -> Vec<Dialog> {
+        std::mem::take(&mut self.pending_dialogs)
+    }
+
+    pub fn push_notice(&mut self, text: impl Into<String>, error: bool) -> Vec<Splice> {
+        let start = self.rows.len();
+        self.rows.push(Row::Notice {
+            text: text.into(),
+            error,
+        });
+        vec![Splice {
+            range: start..start,
+            count: 1,
+        }]
+    }
+
+    /// Apply one JSON line from pi's stdout.
+    pub fn apply(&mut self, event: &Value) -> Vec<Splice> {
+        match str_field(event, "type") {
+            "agent_start" => {
+                self.running = true;
+                Vec::new()
+            }
+            "agent_settled" => {
+                self.running = false;
+                Vec::new()
+            }
+            "message_start" | "message_update" => self.on_message(&event["message"], false),
+            "message_end" => self.on_message(&event["message"], true),
+            "tool_execution_start" => self.set_tool_result(event, ToolStatus::Running, None),
+            "tool_execution_update" => {
+                self.set_tool_result(event, ToolStatus::Running, Some(&event["partialResult"]))
+            }
+            "tool_execution_end" => {
+                let status = if event["isError"].as_bool() == Some(true) {
+                    ToolStatus::Error
+                } else {
+                    ToolStatus::Done
+                };
+                self.set_tool_result(event, status, Some(&event["result"]))
+            }
+            "response" => self.on_response(event),
+            "auto_retry_start" => self.push_notice(
+                format!(
+                    "Retry {}/{} in {}s: {}",
+                    event["attempt"],
+                    event["maxAttempts"],
+                    event["delayMs"].as_u64().unwrap_or(0) / 1000,
+                    str_field(event, "errorMessage")
+                ),
+                true,
+            ),
+            "auto_retry_end" if event["success"].as_bool() == Some(false) => self.push_notice(
+                format!("Retries failed: {}", str_field(event, "finalError")),
+                true,
+            ),
+            "compaction_start" => self.push_notice(
+                format!("Compacting context ({})", str_field(event, "reason")),
+                false,
+            ),
+            "compaction_end" => self.on_compaction_end(event),
+            "extension_error" => self.push_notice(
+                format!(
+                    "Extension error in {} ({}): {}",
+                    str_field(event, "extensionPath"),
+                    str_field(event, "event"),
+                    str_field(event, "error")
+                ),
+                true,
+            ),
+            "extension_ui_request" => self.on_extension_ui(event),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Replace the transcript with the `get_messages` history.
+    pub fn load_messages(&mut self, messages: &[Value]) -> Vec<Splice> {
+        let old = self.rows.len();
+        self.rows.clear();
+        self.results.clear();
+        self.open = None;
+        self.user_open = false;
+        for message in messages {
+            self.on_message(message, true);
+        }
+        vec![Splice {
+            range: 0..old,
+            count: self.rows.len(),
+        }]
+    }
+
+    fn on_message(&mut self, message: &Value, end: bool) -> Vec<Splice> {
+        match str_field(message, "role") {
+            "assistant" => self.on_assistant(message, end),
+            "user" => {
+                // A streamed user message arrives as message_start then
+                // message_end; history loads only see the final message.
+                let streamed = std::mem::replace(&mut self.user_open, !end);
+                if end && streamed {
+                    return Vec::new();
+                }
+                let start = self.rows.len();
+                self.rows.push(Row::User(content_text(&message["content"])));
+                vec![Splice {
+                    range: start..start,
+                    count: 1,
+                }]
+            }
+            "toolResult" if end => {
+                let status = if message["isError"].as_bool() == Some(true) {
+                    ToolStatus::Error
+                } else {
+                    ToolStatus::Done
+                };
+                self.record_result(
+                    str_field(message, "toolCallId"),
+                    status,
+                    Some(&message["content"]),
+                )
+            }
+            "toolResult" => Vec::new(),
+            "bashExecution" if end => self.push_notice(
+                format!(
+                    "$ {}\n{}",
+                    str_field(message, "command"),
+                    str_field(message, "output")
+                ),
+                false,
+            ),
+            "" | "bashExecution" => Vec::new(),
+            other if end => self.push_notice(format!("[{other} message]"), false),
+            _ => Vec::new(),
+        }
+    }
+
+    fn on_assistant(&mut self, message: &Value, end: bool) -> Vec<Splice> {
+        let (start, old_len) = self.open.unwrap_or((self.rows.len(), 0));
+        let new_rows = self.assistant_rows(message);
+        let count = new_rows.len();
+        self.rows.splice(start..start + old_len, new_rows);
+        self.open = if end { None } else { Some((start, count)) };
+        if old_len == 0 && count == 0 {
+            return Vec::new();
+        }
+        vec![Splice {
+            range: start..start + old_len,
+            count,
+        }]
+    }
+
+    fn assistant_rows(&self, message: &Value) -> Vec<Row> {
+        let mut rows = Vec::new();
+        for block in message["content"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            match str_field(block, "type") {
+                "text" => rows.push(Row::Text(str_field(block, "text").to_owned())),
+                "thinking" => {
+                    let thinking = str_field(block, "thinking").trim();
+                    if !thinking.is_empty() {
+                        rows.push(Row::Thinking(thinking.to_owned()));
+                    }
+                }
+                "toolCall" => rows.push(Row::Tool(self.tool_row(block))),
+                _ => {}
+            }
+        }
+        if let Some(error) = message["errorMessage"].as_str() {
+            rows.push(Row::Notice {
+                text: error.to_owned(),
+                error: true,
+            });
+        }
+        rows
+    }
+
+    fn tool_row(&self, block: &Value) -> ToolRow {
+        let id = str_field(block, "id").to_owned();
+        let result = self.results.get(&id).cloned().unwrap_or_default();
+        let name = str_field(block, "name").to_owned();
+        ToolRow {
+            summary: tool_summary(&name, &block["arguments"]),
+            id,
+            name,
+            output: result.output,
+            status: result.status.unwrap_or(ToolStatus::Pending),
+        }
+    }
+
+    fn set_tool_result(
+        &mut self,
+        event: &Value,
+        status: ToolStatus,
+        result: Option<&Value>,
+    ) -> Vec<Splice> {
+        let content = result.map(|result| &result["content"]);
+        self.record_result(str_field(event, "toolCallId"), status, content)
+    }
+
+    fn record_result(
+        &mut self,
+        id: &str,
+        status: ToolStatus,
+        content: Option<&Value>,
+    ) -> Vec<Splice> {
+        let entry = self.results.entry(id.to_owned()).or_default();
+        entry.status = Some(status);
+        if let Some(content) = content {
+            entry.output = content_text(content);
+        }
+        let entry = entry.clone();
+        let Some(index) = self
+            .rows
+            .iter()
+            .rposition(|row| matches!(row, Row::Tool(tool) if tool.id == id))
+        else {
+            return Vec::new();
+        };
+        if let Row::Tool(tool) = &mut self.rows[index] {
+            tool.status = status;
+            tool.output = entry.output;
+        }
+        vec![Splice {
+            range: index..index + 1,
+            count: 1,
+        }]
+    }
+
+    fn on_response(&mut self, event: &Value) -> Vec<Splice> {
+        if event["success"].as_bool() != Some(false) {
+            if str_field(event, "command") == "get_messages" {
+                let messages = event["data"]["messages"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                return self.load_messages(messages);
+            }
+            return Vec::new();
+        }
+        self.push_notice(
+            format!(
+                "{} failed: {}",
+                str_field(event, "command"),
+                str_field(event, "error")
+            ),
+            true,
+        )
+    }
+
+    fn on_compaction_end(&mut self, event: &Value) -> Vec<Splice> {
+        if let Some(error) = event["errorMessage"].as_str() {
+            return self.push_notice(format!("Compaction failed: {error}"), true);
+        }
+        if event["aborted"].as_bool() == Some(true) {
+            return self.push_notice("Compaction aborted", true);
+        }
+        self.push_notice("Context compacted", false)
+    }
+
+    fn on_extension_ui(&mut self, event: &Value) -> Vec<Splice> {
+        let method = str_field(event, "method");
+        match method {
+            "select" | "confirm" | "input" | "editor" => {
+                let dialog = Dialog {
+                    id: str_field(event, "id").to_owned(),
+                    method: method.to_owned(),
+                    title: str_field(event, "title").to_owned(),
+                };
+                let text = format!(
+                    "Extension {method} dialog \"{}\" cancelled: not supported yet",
+                    dialog.title
+                );
+                self.pending_dialogs.push(dialog);
+                self.push_notice(text, true)
+            }
+            "notify" => {
+                let error = str_field(event, "notifyType") == "error";
+                self.push_notice(str_field(event, "message"), error)
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+fn str_field<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key].as_str().unwrap_or_default()
+}
+
+/// Text of a message `content`: a string or an array of content blocks.
+pub fn content_text(content: &Value) -> String {
+    if let Some(text) = content.as_str() {
+        return text.to_owned();
+    }
+    let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+    blocks
+        .iter()
+        .filter_map(|block| match str_field(block, "type") {
+            "text" => Some(str_field(block, "text").to_owned()),
+            "image" => Some("[image]".to_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+const SUMMARY_MAX_CHARS: usize = 200;
+
+fn tool_summary(name: &str, args: &Value) -> String {
+    let key = match name {
+        "bash" => "command",
+        "read" | "write" | "edit" | "ls" => "path",
+        "grep" | "find" => "pattern",
+        _ => "",
+    };
+    let summary = match args.get(key).and_then(Value::as_str) {
+        Some(value) => value.to_owned(),
+        None => args.to_string(),
+    };
+    match summary.char_indices().nth(SUMMARY_MAX_CHARS) {
+        Some((cut, _)) => format!("{}…", &summary[..cut]),
+        None => summary,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn feed(transcript: &mut Transcript, lines: &[Value]) -> Vec<Splice> {
+        lines
+            .iter()
+            .flat_map(|line| transcript.apply(line))
+            .collect()
+    }
+
+    fn assistant(content: Value) -> Value {
+        json!({"role": "assistant", "content": content})
+    }
+
+    #[test]
+    fn streaming_turn_with_tool_call_builds_rows_in_order() {
+        let mut t = Transcript::default();
+        let user = json!({"role": "user", "content": "list files"});
+        let call = json!({"type": "toolCall", "id": "call_1", "name": "bash", "arguments": {"command": "ls -la"}});
+        feed(
+            &mut t,
+            &[
+                json!({"type": "agent_start"}),
+                json!({"type": "message_start", "message": user}),
+                json!({"type": "message_end", "message": user}),
+                json!({"type": "message_start", "message": assistant(json!([]))}),
+                json!({"type": "message_update", "message": assistant(json!([{"type": "thinking", "thinking": "Need ls"}, {"type": "text", "text": "Let me"}]))}),
+                json!({"type": "message_end", "message": assistant(json!([{"type": "thinking", "thinking": "Need ls"}, {"type": "text", "text": "Let me look."}, call]))}),
+                json!({"type": "tool_execution_start", "toolCallId": "call_1", "toolName": "bash", "args": {"command": "ls -la"}}),
+                json!({"type": "tool_execution_update", "toolCallId": "call_1", "partialResult": {"content": [{"type": "text", "text": "total 4"}]}}),
+            ],
+        );
+        assert!(t.is_running());
+        let running_tool = ToolRow {
+            id: "call_1".into(),
+            name: "bash".into(),
+            summary: "ls -la".into(),
+            output: "total 4".into(),
+            status: ToolStatus::Running,
+        };
+        assert_eq!(
+            t.rows(),
+            &[
+                Row::User("list files".into()),
+                Row::Thinking("Need ls".into()),
+                Row::Text("Let me look.".into()),
+                Row::Tool(running_tool.clone()),
+            ]
+        );
+
+        let splices = feed(
+            &mut t,
+            &[
+                json!({"type": "tool_execution_end", "toolCallId": "call_1", "result": {"content": [{"type": "text", "text": "total 4\nsrc"}]}, "isError": false}),
+                json!({"type": "message_start", "message": {"role": "toolResult", "toolCallId": "call_1", "content": [{"type": "text", "text": "total 4\nsrc"}], "isError": false}}),
+                json!({"type": "message_start", "message": assistant(json!([]))}),
+                json!({"type": "message_end", "message": assistant(json!([{"type": "text", "text": "Done."}]))}),
+                json!({"type": "agent_end", "messages": []}),
+                json!({"type": "agent_settled", "aborted": false}),
+            ],
+        );
+        assert_eq!(
+            splices[0],
+            Splice {
+                range: 3..4,
+                count: 1
+            }
+        );
+        assert_eq!(
+            splices.last(),
+            Some(&Splice {
+                range: 4..4,
+                count: 1
+            })
+        );
+        assert!(!t.is_running());
+        assert_eq!(
+            t.rows()[3],
+            Row::Tool(ToolRow {
+                output: "total 4\nsrc".into(),
+                status: ToolStatus::Done,
+                ..running_tool
+            })
+        );
+        assert_eq!(t.rows()[4], Row::Text("Done.".into()));
+        assert_eq!(t.rows().len(), 5);
+    }
+
+    #[test]
+    fn streaming_update_replaces_the_open_message_rows() {
+        let mut t = Transcript::default();
+        t.apply(&json!({"type": "message_start", "message": assistant(json!([]))}));
+        let first = t.apply(&json!({"type": "message_update", "message": assistant(json!([{"type": "text", "text": "Hel"}]))}));
+        let second = t.apply(&json!({"type": "message_update", "message": assistant(json!([{"type": "text", "text": "Hello"}]))}));
+        assert_eq!(
+            first,
+            vec![Splice {
+                range: 0..0,
+                count: 1
+            }]
+        );
+        assert_eq!(
+            second,
+            vec![Splice {
+                range: 0..1,
+                count: 1
+            }]
+        );
+        assert_eq!(t.rows(), &[Row::Text("Hello".into())]);
+    }
+
+    #[test]
+    fn load_messages_pairs_tool_results_from_history() {
+        let mut t = Transcript::default();
+        t.push_notice("old", false);
+        let messages = json!([
+            {"role": "user", "content": [{"type": "text", "text": "read it"}, {"type": "image", "data": "x"}]},
+            assistant(json!([{"type": "toolCall", "id": "c9", "name": "read", "arguments": {"path": "/etc/hosts"}}])),
+            {"role": "toolResult", "toolCallId": "c9", "toolName": "read", "content": [{"type": "text", "text": "no such file"}], "isError": true},
+        ]);
+        let splices = t.apply(&json!({"type": "response", "command": "get_messages", "success": true, "data": {"messages": messages}}));
+        assert_eq!(
+            splices,
+            vec![Splice {
+                range: 0..1,
+                count: 2
+            }]
+        );
+        assert_eq!(t.rows()[0], Row::User("read it\n[image]".into()));
+        assert_eq!(
+            t.rows()[1],
+            Row::Tool(ToolRow {
+                id: "c9".into(),
+                name: "read".into(),
+                summary: "/etc/hosts".into(),
+                output: "no such file".into(),
+                status: ToolStatus::Error,
+            })
+        );
+    }
+
+    #[test]
+    fn dialog_requests_are_queued_for_cancellation_and_shown() {
+        let mut t = Transcript::default();
+        t.apply(&json!({"type": "extension_ui_request", "id": "r1", "method": "confirm", "title": "Run rm?", "message": "sure"}));
+        t.apply(&json!({"type": "extension_ui_request", "id": "r2", "method": "setStatus", "statusKey": "k", "statusText": "x"}));
+        assert_eq!(
+            t.take_dialogs(),
+            vec![Dialog {
+                id: "r1".into(),
+                method: "confirm".into(),
+                title: "Run rm?".into()
+            }]
+        );
+        assert!(t.take_dialogs().is_empty());
+        assert_eq!(
+            t.rows(),
+            &[Row::Notice {
+                text: "Extension confirm dialog \"Run rm?\" cancelled: not supported yet".into(),
+                error: true
+            }]
+        );
+    }
+
+    #[test]
+    fn failed_responses_and_assistant_errors_become_error_notices() {
+        let mut t = Transcript::default();
+        t.apply(&json!({"type": "response", "command": "prompt", "success": true}));
+        t.apply(&json!({"type": "response", "command": "steer", "success": false, "error": "not streaming"}));
+        t.apply(&json!({"type": "message_end", "message": {"role": "assistant", "content": [], "errorMessage": "429 rate limited"}}));
+        assert_eq!(
+            t.rows(),
+            &[
+                Row::Notice {
+                    text: "steer failed: not streaming".into(),
+                    error: true
+                },
+                Row::Notice {
+                    text: "429 rate limited".into(),
+                    error: true
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn long_tool_arguments_are_truncated_on_a_char_boundary() {
+        let summary = tool_summary("bash", &json!({"command": "é".repeat(250)}));
+        assert_eq!(summary.chars().count(), SUMMARY_MAX_CHARS + 1);
+        assert!(summary.ends_with('…'));
+        assert_eq!(tool_summary("custom", &json!({"a": 1})), "{\"a\":1}");
+    }
+}
