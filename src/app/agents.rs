@@ -103,6 +103,10 @@ impl ChatView {
         self.send(command, cx);
     }
 
+    pub(super) fn select_main(&mut self, cx: &mut Context<Self>) {
+        self.select_agent(None, cx);
+    }
+
     /// Show agent `id`'s transcript, or the main one for `None`.
     fn select_agent(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if id.as_deref() == self.child.as_ref().map(|c| c.id.as_str()) {

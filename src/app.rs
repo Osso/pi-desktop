@@ -3,6 +3,7 @@
 mod agents;
 mod dialog;
 mod footer;
+mod picker;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -42,6 +43,8 @@ pub struct ChatView {
     input: Entity<TextareaState>,
     /// Text of the synthetic message `PI_DESKTOP_BENCH=stream` grows.
     bench_text: String,
+    /// Model or session picker.
+    picker: Option<picker::PickerState>,
     /// Panel for the main session's active extension dialog.
     dialog: Option<dialog::DialogPanel>,
     /// Form for the transcript's active `ask_questions` request.
@@ -76,6 +79,7 @@ impl ChatView {
             scroller,
             input,
             bench_text: String::new(),
+            picker: None,
             dialog: None,
             questions: None,
             _subscriptions: vec![subscription],
@@ -113,7 +117,10 @@ impl ChatView {
         for incoming in batch {
             match incoming {
                 Incoming::Event(event) => {
-                    if self.on_footer_event(&event, cx) || self.on_agent_event(&event, cx) {
+                    if self.on_footer_event(&event, cx)
+                        || self.on_agent_event(&event, cx)
+                        || self.on_picker_event(&event, cx)
+                    {
                         continue;
                     }
                     let splices = self.main.apply(&event);
@@ -203,6 +210,9 @@ impl ChatView {
         }
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
+        if self.run_builtin(&text, cx) {
+            return;
+        }
         // pi decides between prompting and steering: the client's running
         // flag lags behind a prompt that was just sent.
         let command = match &self.child {
@@ -455,8 +465,10 @@ impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_questions(window, cx);
         self.sync_dialog(window, cx);
+        self.sync_picker(window, cx);
         let questions = self.render_questions(cx);
         let dialog = self.render_dialog(cx);
+        let picker = self.render_picker(cx);
         let rows = self.shown().rows().to_vec();
         let markdown = self.markdown.clone();
         let timeline = MessageScroller::new(
@@ -479,7 +491,9 @@ impl Render for ChatView {
                 if event.keystroke.key == "escape" && this.main.is_running() {
                     this.abort(cx);
                     cx.stop_propagation();
-                } else if this.select_slot(&event.keystroke, cx) {
+                } else if this.select_slot(&event.keystroke, cx)
+                    || this.on_model_key(&event.keystroke, cx)
+                {
                     cx.stop_propagation();
                 }
             }))
@@ -503,6 +517,7 @@ impl Render for ChatView {
                     )
                     .children(questions)
                     .children(dialog)
+                    .children(picker)
                     .child(self.render_composer(cx))
                     .child(self.render_footer(cx)),
             )

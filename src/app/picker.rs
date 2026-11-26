@@ -1,0 +1,251 @@
+//! Model and session pickers, model/thinking cycling and the client-side
+//! commands `/model`, `/resume [all]` and `/new` (TUI built-ins that pi's RPC
+//! prompt does not run).
+//!
+//! Keys: Ctrl+L models, Ctrl+P next model, Shift+Tab next thinking level.
+//! In a picker: type to filter, ↑/↓, Enter picks, Esc closes, Tab switches
+//! the session list between this project and all projects.
+
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use super::ChatView;
+use crate::picker::{Picker, PickerKind, SessionScope, VISIBLE_ROWS, model_items, session_items};
+
+/// The open picker, or one that arrived with a response and opens at the next render.
+pub(super) enum PickerState {
+    Pending(Picker),
+    Open(PickerPanel),
+}
+
+pub(super) struct PickerPanel {
+    picker: Picker,
+    filter: Entity<InputState>,
+    _subscription: Subscription,
+}
+
+impl ChatView {
+    /// Run a client-side command typed in the composer; false for anything else.
+    pub(super) fn run_builtin(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        match text {
+            "/model" => self.send(json!({"type": "get_available_models"}), cx),
+            "/resume" => self.list_sessions(SessionScope::Cwd, cx),
+            "/resume all" => self.list_sessions(SessionScope::All, cx),
+            "/new" => self.send(json!({"type": "new_session"}), cx),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The request id tells the response which scope it lists.
+    fn list_sessions(&mut self, scope: SessionScope, cx: &mut Context<Self>) {
+        let id = format!("sessions-{}", scope.as_str());
+        self.send(
+            json!({"type": "list_sessions", "scope": scope.as_str(), "id": id}),
+            cx,
+        );
+    }
+
+    /// Window shortcuts for models and thinking; true when handled.
+    pub(super) fn on_model_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let m = &keystroke.modifiers;
+        let command = match keystroke.key.as_str() {
+            "l" if m.control && !m.shift && !m.alt => "get_available_models",
+            "p" if m.control && !m.shift && !m.alt => "cycle_model",
+            "tab" if m.shift && !m.control && !m.alt => "cycle_thinking_level",
+            _ => return false,
+        };
+        self.send(json!({"type": command}), cx);
+        true
+    }
+
+    /// Responses to picker and session commands; false for other events.
+    pub(super) fn on_picker_event(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
+        if event["type"] != "response" {
+            return false;
+        }
+        let command = event["command"].as_str().unwrap_or_default();
+        if !matches!(
+            command,
+            "get_available_models"
+                | "list_sessions"
+                | "set_model"
+                | "cycle_model"
+                | "cycle_thinking_level"
+                | "switch_session"
+                | "new_session"
+        ) {
+            return false;
+        }
+        if event["success"] != true {
+            let error = event["error"].as_str().unwrap_or("unknown error");
+            self.notice(format!("{command} failed: {error}"), true, cx);
+            return true;
+        }
+        let data = &event["data"];
+        match command {
+            "get_available_models" => {
+                let models = data["models"].as_array().map(Vec::as_slice);
+                let (items, current) =
+                    model_items(models.unwrap_or_default(), self.footer.model_id());
+                let picker = Picker::new(PickerKind::Model, items, current);
+                self.picker = Some(PickerState::Pending(picker));
+            }
+            "list_sessions" => {
+                let scope = if event["id"] == "sessions-all" {
+                    SessionScope::All
+                } else {
+                    SessionScope::Cwd
+                };
+                let sessions = data["sessions"].as_array().map(Vec::as_slice);
+                let items = session_items(sessions.unwrap_or_default(), self.footer.session_file());
+                let picker = Picker::new(PickerKind::Session(scope), items, None);
+                self.picker = Some(PickerState::Pending(picker));
+            }
+            "switch_session" | "new_session" if data["cancelled"] == true => {
+                self.notice("Session change cancelled by an extension".into(), false, cx);
+            }
+            "switch_session" | "new_session" => self.reload_session(cx),
+            _ => self.send(json!({"type": "get_state"}), cx),
+        }
+        true
+    }
+
+    /// After a session switch: reload the transcript, agents and footer.
+    fn reload_session(&mut self, cx: &mut Context<Self>) {
+        self.select_main(cx);
+        self.send(json!({"type": "get_messages"}), cx);
+        self.send(json!({"type": "get_agents"}), cx);
+        self.refresh_footer(cx);
+    }
+
+    /// Open a picker that arrived with a response; needs the window for its filter input.
+    pub(super) fn sync_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(PickerState::Pending(_)) = self.picker
+            && let Some(PickerState::Pending(picker)) = self.picker.take()
+        {
+            self.open_picker(picker, window, cx);
+        }
+    }
+
+    fn open_picker(&mut self, picker: Picker, window: &mut Window, cx: &mut Context<Self>) {
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter"));
+        let subscription = cx.subscribe_in(
+            &filter,
+            window,
+            |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    let query = input.read(cx).value().to_string();
+                    if let Some(PickerState::Open(panel)) = this.picker.as_mut() {
+                        panel.picker.set_query(&query);
+                    }
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => this.choose_picked(window, cx),
+                _ => {}
+            },
+        );
+        filter.update(cx, |input, cx| input.focus(window, cx));
+        self.picker = Some(PickerState::Open(PickerPanel {
+            picker,
+            filter,
+            _subscription: subscription,
+        }));
+        cx.notify();
+    }
+
+    fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.picker = None;
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
+    fn choose_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(PickerState::Open(panel)) = self.picker.as_ref() else {
+            return;
+        };
+        let command = panel.picker.chosen().map(|item| item.command.clone());
+        if let Some(command) = command {
+            self.close_picker(window, cx);
+            self.send(command, cx);
+        }
+    }
+
+    fn on_picker_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(PickerState::Open(panel)) = self.picker.as_mut() else {
+            return;
+        };
+        match event.keystroke.key.as_str() {
+            "escape" => self.close_picker(window, cx),
+            "up" => panel.picker.move_selection(false),
+            "down" => panel.picker.move_selection(true),
+            "tab" => match panel.picker.kind {
+                PickerKind::Session(scope) => self.list_sessions(scope.toggled(), cx),
+                PickerKind::Model => return,
+            },
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    pub(super) fn render_picker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Some(PickerState::Open(panel)) = self.picker.as_ref() else {
+            return None;
+        };
+        let theme = cx.theme();
+        let filtered = panel.picker.filtered();
+        let selected = panel.picker.selected();
+        // Keep the selection inside the visible window of rows.
+        let first = selected.saturating_sub(VISIBLE_ROWS - 1);
+        let rows = filtered
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take(VISIBLE_ROWS)
+            .map(|(ix, item)| {
+                div()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .when(ix == selected, |el| {
+                        el.bg(theme.accent).text_color(theme.accent_foreground)
+                    })
+                    .child(div().truncate().child(item.label.clone()))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .truncate()
+                            .child(item.detail.clone()),
+                    )
+            });
+        let count = format!("{} of {}", filtered.len().min(selected + 1), filtered.len());
+        Some(
+            v_flex()
+                .capture_key_down(cx.listener(Self::on_picker_key))
+                .gap_2()
+                .p_3()
+                .border_t_1()
+                .border_color(theme.border)
+                .bg(theme.secondary)
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(panel.picker.title()),
+                )
+                .child(Input::new(&panel.filter))
+                .child(v_flex().gap_1().children(rows))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(count),
+                )
+                .into_any_element(),
+        )
+    }
+}

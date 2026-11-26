@@ -14,6 +14,7 @@ const MISSION_STATUS_KEY: &str = "mission";
 pub struct Footer {
     statuses: BTreeMap<String, String>,
     model: Option<String>,
+    session_file: Option<String>,
     thinking: Option<String>,
     cost: f64,
     /// Context percent (unknown right after compaction) and window size.
@@ -45,6 +46,7 @@ impl Footer {
                 let data = &event["data"];
                 self.model = data["model"]["id"].as_str().map(str::to_owned);
                 self.thinking = data["thinkingLevel"].as_str().map(str::to_owned);
+                self.session_file = data["sessionFile"].as_str().map(str::to_owned);
                 true
             }
             (Some("response"), _, Some("get_session_stats")) => {
@@ -90,6 +92,14 @@ impl Footer {
             parts.push(format!("ctx {percent}/{}", format_tokens(window)));
         }
         parts.join("  ")
+    }
+
+    pub fn model_id(&self) -> Option<&str> {
+        self.model.as_deref()
+    }
+
+    pub fn session_file(&self) -> Option<&str> {
+        self.session_file.as_deref()
     }
 
     /// Model id and thinking level, e.g. `claude-opus-5 · high`.

@@ -1,0 +1,228 @@
+//! A filterable list the user picks one entry from: models (`/model`,
+//! Ctrl+L) and sessions (`/resume`).
+
+use serde_json::Value;
+
+/// Rows shown at once; the filter narrows longer lists.
+pub const VISIBLE_ROWS: usize = 12;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionScope {
+    Cwd,
+    All,
+}
+
+impl SessionScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cwd => "cwd",
+            Self::All => "all",
+        }
+    }
+
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Cwd => Self::All,
+            Self::All => Self::Cwd,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickerKind {
+    Model,
+    Session(SessionScope),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PickerItem {
+    pub label: String,
+    pub detail: String,
+    /// The command that applies this entry.
+    pub command: Value,
+}
+
+#[derive(Debug)]
+pub struct Picker {
+    pub kind: PickerKind,
+    items: Vec<PickerItem>,
+    query: String,
+    /// Index into the filtered entries.
+    selected: usize,
+}
+
+impl Picker {
+    /// `current` is the index of the entry in use, selected first.
+    pub fn new(kind: PickerKind, items: Vec<PickerItem>, current: Option<usize>) -> Self {
+        Self {
+            kind,
+            items,
+            query: String::new(),
+            selected: current.unwrap_or(0),
+        }
+    }
+
+    pub fn title(&self) -> &'static str {
+        match self.kind {
+            PickerKind::Model => "Model",
+            PickerKind::Session(SessionScope::Cwd) => "Resume session (this project · Tab: all)",
+            PickerKind::Session(SessionScope::All) => {
+                "Resume session (all projects · Tab: this project)"
+            }
+        }
+    }
+
+    /// Entries whose label or detail contain every word of the query, ignoring case.
+    pub fn filtered(&self) -> Vec<&PickerItem> {
+        let query = self.query.to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        self.items
+            .iter()
+            .filter(|item| {
+                let text = format!("{} {}", item.label, item.detail).to_lowercase();
+                words.iter().all(|word| text.contains(word))
+            })
+            .collect()
+    }
+
+    pub fn set_query(&mut self, query: &str) {
+        if query != self.query {
+            self.query = query.to_owned();
+            self.selected = 0;
+        }
+    }
+
+    pub fn selected(&self) -> usize {
+        self.selected
+    }
+
+    pub fn move_selection(&mut self, down: bool) {
+        let last = self.filtered().len().saturating_sub(1);
+        self.selected = if down {
+            (self.selected + 1).min(last)
+        } else {
+            self.selected.saturating_sub(1)
+        };
+    }
+
+    pub fn chosen(&self) -> Option<&PickerItem> {
+        self.filtered().get(self.selected).copied()
+    }
+}
+
+/// Model entries from a `get_available_models` response; the current model first-selected.
+pub fn model_items(models: &[Value], current_id: Option<&str>) -> (Vec<PickerItem>, Option<usize>) {
+    let items: Vec<PickerItem> = models
+        .iter()
+        .filter_map(|model| {
+            let provider = model["provider"].as_str()?;
+            let id = model["id"].as_str()?;
+            Some(PickerItem {
+                label: format!("{provider}/{id}"),
+                detail: model["name"].as_str().unwrap_or_default().to_owned(),
+                command: serde_json::json!({"type": "set_model", "provider": provider, "modelId": id}),
+            })
+        })
+        .collect();
+    let current = current_id.and_then(|id| {
+        items
+            .iter()
+            .position(|item| item.command["modelId"].as_str() == Some(id))
+    });
+    (items, current)
+}
+
+/// Session entries from a `list_sessions` response, named sessions first as in the TUI.
+pub fn session_items(sessions: &[Value], current_path: Option<&str>) -> Vec<PickerItem> {
+    let mut items: Vec<(bool, PickerItem)> = sessions
+        .iter()
+        .filter(|session| session["path"].as_str() != current_path)
+        .filter_map(|session| {
+            let path = session["path"].as_str()?;
+            let name = session["name"].as_str();
+            let first = session["firstMessage"].as_str().unwrap_or_default();
+            let label = name
+                .unwrap_or(first)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            let modified = session["modified"].as_str().unwrap_or_default();
+            let date = modified.get(..16).unwrap_or(modified).replace('T', " ");
+            let cwd = session["cwd"].as_str().unwrap_or_default();
+            Some((
+                name.is_some(),
+                PickerItem {
+                    label,
+                    detail: format!("{date}  {} msgs  {cwd}", session["messageCount"]),
+                    command: serde_json::json!({"type": "switch_session", "sessionPath": path}),
+                },
+            ))
+        })
+        .collect();
+    items.sort_by_key(|(named, _)| !named);
+    items.into_iter().map(|(_, item)| item).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn model_picker_filters_by_words_and_selects_the_current_model() {
+        let models = [
+            json!({"provider": "proxy", "id": "claude-opus-5", "name": "Claude Opus 5"}),
+            json!({"provider": "openai-codex", "id": "gpt-6", "name": "GPT-6"}),
+            json!({"provider": "proxy", "id": "gpt-6-astra", "name": "GPT-6 Astra"}),
+        ];
+        let (items, current) = model_items(&models, Some("gpt-6"));
+        let mut picker = Picker::new(PickerKind::Model, items, current);
+        assert_eq!(picker.chosen().unwrap().label, "openai-codex/gpt-6");
+
+        picker.set_query("PROXY gpt");
+        let labels: Vec<_> = picker.filtered().iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["proxy/gpt-6-astra"]);
+        assert_eq!(
+            picker.chosen().unwrap().command,
+            json!({"type": "set_model", "provider": "proxy", "modelId": "gpt-6-astra"})
+        );
+        picker.move_selection(true);
+        assert_eq!(
+            picker.selected(),
+            0,
+            "selection stays inside the filtered list"
+        );
+        picker.set_query("nothing matches");
+        assert_eq!(picker.chosen(), None);
+    }
+
+    #[test]
+    fn session_picker_lists_named_sessions_first_and_skips_the_current_one() {
+        let session = |path: &str, name: Option<&str>| {
+            json!({"path": path, "id": path, "cwd": "/p", "name": name, "modified": "2026-11-26T10:00:00.000Z",
+                "messageCount": 3, "firstMessage": format!("first of {path}\nmore")})
+        };
+        let sessions = [
+            session("/s/new.jsonl", None),
+            session("/s/current.jsonl", Some("current")),
+            session("/s/old.jsonl", Some("Bug hunt")),
+        ];
+        let items = session_items(&sessions, Some("/s/current.jsonl"));
+        let rows: Vec<_> = items
+            .iter()
+            .map(|i| (i.label.as_str(), i.detail.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Bug hunt", "2026-11-26 10:00  3 msgs  /p"),
+                ("first of /s/new.jsonl", "2026-11-26 10:00  3 msgs  /p"),
+            ]
+        );
+        assert_eq!(
+            items[0].command,
+            json!({"type": "switch_session", "sessionPath": "/s/old.jsonl"})
+        );
+    }
+}
