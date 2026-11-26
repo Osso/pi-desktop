@@ -18,7 +18,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
-    IndentInline, Input, InputEvent, InputState, MovePageDown, MovePageUp, Paste,
+    IndentInline, Input, InputEvent, InputState, MoveDown, MovePageDown, MovePageUp, MoveUp, Paste,
     Textarea, TextareaState,
 };
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
@@ -62,6 +62,8 @@ pub struct ChatView {
     /// Markdown state for each `Row::Text`, parallel to the shown transcript's rows.
     markdown: Vec<Option<Entity<TextViewState>>>,
     scroller: Entity<MessageScrollerState>,
+    /// Index of the earlier prompt Up/Down recalled into the composer.
+    history: Option<usize>,
     /// Painted row heights, for PageUp/PageDown.
     row_heights: scroll::RowHeights,
     input: Entity<TextareaState>,
@@ -119,6 +121,7 @@ impl ChatView {
             markdown: Vec::new(),
             scroller,
             row_heights: Default::default(),
+            history: None,
             input,
             bench_text: String::new(),
             picker: None,
@@ -554,6 +557,16 @@ impl ChatView {
             .capture_action(cx.listener(|this, _: &MovePageDown, window, cx| {
                 this.scroll_page(1., window, cx);
                 cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                if this.recall_prompt(true, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                if this.recall_prompt(false, window, cx) {
+                    cx.stop_propagation();
+                }
             }))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
                 this.complete_command(window, cx);

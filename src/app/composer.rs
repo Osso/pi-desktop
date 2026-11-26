@@ -7,6 +7,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
+use crate::transcript::Row;
 
 /// Messages pi holds until the agent can take them (`queue_update`).
 #[derive(Debug, Default)]
@@ -101,6 +102,40 @@ impl ChatView {
         );
     }
 
+    /// Up/Down in an empty composer, or one showing a recalled prompt, step
+    /// through this session's earlier prompts, as in the TUI; true when handled.
+    pub(super) fn recall_prompt(
+        &mut self,
+        older: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let prompts: Vec<&String> = self
+            .main
+            .rows()
+            .iter()
+            .filter_map(|row| match row {
+                Row::User(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        let current = self.input.read(cx).value().to_string();
+        let browsing = self
+            .history
+            .filter(|ix| prompts.get(*ix).is_some_and(|text| **text == current));
+        if browsing.is_none() && !current.is_empty() {
+            return false;
+        }
+        let Some(step) = history_step(prompts.len(), browsing, older) else {
+            return false;
+        };
+        let text = step.map(|ix| prompts[ix].clone()).unwrap_or_default();
+        self.history = step;
+        self.input
+            .update(cx, |input, cx| set_value_at_end(input, text, window, cx));
+        true
+    }
+
     /// Enter on a partial `/command` completes it instead of sending; true when it did.
     pub(super) fn complete_command(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let text = self.input.read(cx).value().trim().to_owned();
@@ -169,6 +204,19 @@ impl ChatView {
     }
 }
 
+/// One Up (`older`) or Down step through `len` earlier prompts from
+/// `browsing`, the one shown now: `None` when the key is not for history,
+/// `Some(None)` to clear the composer, `Some(Some(ix))` to show prompt `ix`.
+fn history_step(len: usize, browsing: Option<usize>, older: bool) -> Option<Option<usize>> {
+    match (browsing, older) {
+        (None, true) => len.checked_sub(1).map(Some),
+        (None, false) => None,
+        (Some(ix), true) => Some(Some(ix.saturating_sub(1))),
+        (Some(ix), false) if ix + 1 < len => Some(Some(ix + 1)),
+        (Some(_), false) => Some(None),
+    }
+}
+
 /// Replace the composer text with the caret after it: a multi-line
 /// `set_value` leaves the caret at the start, where typing would prepend.
 fn set_value_at_end(
@@ -180,4 +228,20 @@ fn set_value_at_end(
     let end = value.len();
     input.set_value(value, window, cx);
     input.set_selected_range(end..end, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::history_step;
+
+    #[test]
+    fn up_and_down_walk_prompt_history_and_return_to_an_empty_composer() {
+        assert_eq!(history_step(3, None, true), Some(Some(2)));
+        assert_eq!(history_step(3, Some(2), true), Some(Some(1)));
+        assert_eq!(history_step(3, Some(0), true), Some(Some(0)));
+        assert_eq!(history_step(3, Some(1), false), Some(Some(2)));
+        assert_eq!(history_step(3, Some(2), false), Some(None));
+        assert_eq!(history_step(3, None, false), None);
+        assert_eq!(history_step(0, None, true), None);
+    }
 }
