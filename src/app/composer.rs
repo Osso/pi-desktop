@@ -198,7 +198,7 @@ impl ChatView {
 
         let view = cx.entity();
         let handle = window.window_handle();
-        cx.spawn(async move |cx| {
+        cx.spawn(async move |_, cx| {
             let Ok(result) = result_receiver.await else {
                 return;
             };
