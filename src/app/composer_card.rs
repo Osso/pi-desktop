@@ -249,7 +249,8 @@ impl ChatView {
                 .dropdown_caret(true)
                 .text_color(muted)
                 .tooltip("Thinking level (Shift+Tab)")
-                .dropdown_menu(move |menu, _, _| {
+                // Opens upward, as T3 Code's composer menus do, clear of the trigger.
+                .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
                     levels.iter().fold(menu, |menu, level| {
                         let view = view.clone();
                         let pick = level.clone();
