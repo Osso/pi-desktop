@@ -1,0 +1,427 @@
+//! Expanded work log entries: what the TUI's tool renderers show
+//! (`packages/coding-agent/src/core/tools/*.ts`), drawn in T3 Code's chip
+//! style. bash: command, output (the tail while running), exit code,
+//! elapsed time, truncation; read: path and range, content; edit: the diff
+//! from `details.diff`, else from the arguments; write: path and content;
+//! ask_questions: questions and answers; spawn_agent: agent, prompt and
+//! result; anything else: arguments and output.
+
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::diffview;
+use super::rows::RowContext;
+use crate::diff;
+use crate::theme::tokens;
+use crate::transcript::{ToolInput, ToolRow, ToolStatus};
+use crate::worklog;
+
+/// Output lines a running command shows (the TUI's `BASH_PREVIEW_LINES`).
+const RUNNING_LINES: usize = 5;
+/// Input, output, content or diff lines an expanded entry shows.
+const EXPANDED_LINES: usize = 400;
+
+/// The box details sit in (`rounded-md border border-border/55 bg-background/75`).
+fn detail_box(cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .w_full()
+        .overflow_hidden()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border.opacity(0.55))
+        .bg(theme.background.opacity(0.75))
+        .font_family(theme.mono_font_family.clone())
+        .text_size(px(11.))
+        .line_height(px(16.))
+}
+
+/// Preformatted lines in the detail box, `color` text.
+fn block(text: String, color: Hsla) -> Div {
+    div().px_2().py_1p5().text_color(color).child(text)
+}
+
+/// A strip of facts under a detail block: exit code, elapsed, truncation.
+fn footer(items: Vec<(String, Hsla)>, cx: &App) -> Option<Div> {
+    if items.is_empty() {
+        return None;
+    }
+    let theme = cx.theme();
+    Some(
+        h_flex()
+            .flex_wrap()
+            .gap_x_3()
+            .px_2()
+            .py_1()
+            .border_t_1()
+            .border_color(theme.border.opacity(0.55))
+            .text_size(px(10.))
+            .children(
+                items
+                    .into_iter()
+                    .map(|(text, color)| div().text_color(color).child(text)),
+            ),
+    )
+}
+
+/// The first `keep` lines, then a count of the rest.
+fn head(text: &str, keep: usize) -> String {
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    let mut shown = lines[..lines.len().min(keep)].join("\n");
+    if lines.len() > keep {
+        shown.push_str(&format!("\n… {} more lines", lines.len() - keep));
+    }
+    shown.replace('\t', "    ")
+}
+
+/// The last `keep` lines, after a count of the earlier ones.
+fn tail(text: &str, keep: usize) -> String {
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    let hidden = lines.len().saturating_sub(keep);
+    let shown = lines[hidden..].join("\n").replace('\t', "    ");
+    if hidden == 0 {
+        shown
+    } else {
+        format!("… {hidden} earlier lines\n{shown}")
+    }
+}
+
+pub(super) fn render_thinking(text: &str, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .pl_3()
+        .border_l_2()
+        .border_color(theme.border)
+        .text_xs()
+        .italic()
+        .text_color(theme.muted_foreground)
+        .child(text.to_owned())
+        .into_any_element()
+}
+
+pub(super) fn render_details(
+    tool: &ToolRow,
+    expanded: bool,
+    rcx: &RowContext,
+    cx: &App,
+) -> AnyElement {
+    match tool.name.as_str() {
+        "bash" => render_bash(tool, expanded, rcx, cx),
+        "read" => render_read(tool, rcx, cx),
+        "edit" => render_edit(tool, rcx, cx),
+        "write" => render_write(tool, rcx, cx),
+        "ask_questions" => render_questions(tool, cx),
+        "spawn_agent" => render_spawn(tool, cx),
+        _ => render_generic(tool, cx),
+    }
+}
+
+fn output_color(tool: &ToolRow, cx: &App) -> Hsla {
+    if tool.status == ToolStatus::Error {
+        tokens::error()
+    } else {
+        cx.theme().foreground.opacity(0.8)
+    }
+}
+
+fn render_bash(tool: &ToolRow, expanded: bool, rcx: &RowContext, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let command = tool.args["command"].as_str().unwrap_or_default();
+    let mut output = tool.output.trim_end().to_owned();
+    // The exit status reads better in the footer than at the end of the output.
+    if let Some(at) = output.rfind("\n\nCommand exited with code ") {
+        output.truncate(at);
+    }
+    let keep = if expanded {
+        EXPANDED_LINES
+    } else {
+        RUNNING_LINES
+    };
+    let mut facts = Vec::new();
+    if let Some(code) = worklog::exit_code(tool) {
+        let color = if code == 0 { muted } else { tokens::error() };
+        facts.push((format!("exit {code}"), color));
+    }
+    if let Some(ms) = worklog::elapsed_ms(tool, rcx.now_ms) {
+        facts.push((format!("Elapsed {}", worklog::format_elapsed(ms)), muted));
+    }
+    if let Some(timeout) = tool.args["timeout"].as_u64() {
+        facts.push((format!("timeout {timeout}s"), muted));
+    }
+    let details = &tool.details;
+    let truncation = &details["truncation"];
+    if truncation["truncated"] == true {
+        let text = match truncation["truncatedBy"].as_str() {
+            Some("lines") => format!(
+                "Truncated: showing {} of {} lines",
+                truncation["outputLines"], truncation["totalLines"]
+            ),
+            _ => format!("Truncated: {} lines shown", truncation["outputLines"]),
+        };
+        facts.push((text, theme.warning_foreground));
+    }
+    if let Some(path) = details["fullOutputPath"].as_str() {
+        facts.push((format!("Full output: {path}"), theme.warning_foreground));
+    }
+    detail_box(cx)
+        .child(block(format!("$ {command}"), theme.foreground.opacity(0.9)))
+        .when(!output.is_empty(), |el| {
+            el.child(
+                block(tail(&output, keep), output_color(tool, cx))
+                    .border_t_1()
+                    .border_color(theme.border.opacity(0.55)),
+            )
+        })
+        .children(footer(facts, cx))
+        .into_any_element()
+}
+
+fn render_read(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let path = worklog::relative_path(tool.args["path"].as_str().unwrap_or_default(), &rcx.cwd);
+    let mut facts = Vec::new();
+    if tool.details["truncation"]["truncated"] == true {
+        facts.push((
+            format!(
+                "Truncated: showing {} of {} lines",
+                tool.details["truncation"]["outputLines"], tool.details["truncation"]["totalLines"]
+            ),
+            theme.warning_foreground,
+        ));
+    }
+    detail_box(cx)
+        .child(block(
+            format!("{path}{}", worklog::read_range(&tool.args)),
+            theme.foreground.opacity(0.9),
+        ))
+        .when(!tool.output.trim().is_empty(), |el| {
+            el.child(
+                block(head(&tool.output, EXPANDED_LINES), output_color(tool, cx))
+                    .border_t_1()
+                    .border_color(theme.border.opacity(0.55)),
+            )
+        })
+        .children(footer(facts, cx))
+        .into_any_element()
+}
+
+fn render_edit(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let lines = worklog::edit_lines(tool);
+    let (added, removed) = diff::stats(&lines);
+    let path = worklog::relative_path(tool.args["path"].as_str().unwrap_or_default(), &rcx.cwd);
+    let applied = tool.details["diff"].is_string();
+    detail_box(cx)
+        .child(
+            h_flex()
+                .px_2()
+                .py_1()
+                .gap_2()
+                .border_b_1()
+                .border_color(theme.border.opacity(0.55))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme.foreground.opacity(0.9))
+                        .child(path),
+                )
+                .child(
+                    div()
+                        .text_color(theme.success_foreground)
+                        .child(format!("+{added}")),
+                )
+                .child(
+                    div()
+                        .text_color(theme.danger_foreground)
+                        .child(format!("−{removed}")),
+                ),
+        )
+        .child(diffview::render_lines(
+            &lines,
+            rcx.split_diff,
+            Some(EXPANDED_LINES),
+            cx,
+        ))
+        .when(tool.status == ToolStatus::Error, |el| {
+            el.child(block(head(&tool.output, 8), tokens::error()))
+        })
+        .when(!applied && tool.status != ToolStatus::Error, |el| {
+            el.children(footer(
+                vec![(
+                    "Proposed change (not applied yet)".into(),
+                    theme.muted_foreground,
+                )],
+                cx,
+            ))
+        })
+        .into_any_element()
+}
+
+fn render_write(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let content = tool.args["content"].as_str().unwrap_or_default();
+    let path = worklog::relative_path(tool.args["path"].as_str().unwrap_or_default(), &rcx.cwd);
+    let lines = diff::added_lines(content);
+    detail_box(cx)
+        .child(
+            h_flex()
+                .px_2()
+                .py_1()
+                .gap_2()
+                .border_b_1()
+                .border_color(theme.border.opacity(0.55))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme.foreground.opacity(0.9))
+                        .child(path),
+                )
+                .child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .child(worklog::plural(lines.len(), "line")),
+                ),
+        )
+        .child(diffview::render_lines(
+            &lines,
+            false,
+            Some(EXPANDED_LINES),
+            cx,
+        ))
+        .when(tool.status == ToolStatus::Error, |el| {
+            el.child(block(head(&tool.output, 8), tokens::error()))
+        })
+        .into_any_element()
+}
+
+fn render_questions(tool: &ToolRow, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let answers = &tool.details["answers"];
+    let cancelled = tool.details["cancelled"] == true;
+    let questions = tool.args["questions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let waiting = matches!(tool.status, ToolStatus::Pending | ToolStatus::Running);
+    let by = match tool.details["answeredBy"].as_str() {
+        Some("supervisor") => " (Supervisor)",
+        _ => "",
+    };
+    detail_box(cx)
+        .font_family(theme.font_family.clone())
+        .text_xs()
+        .line_height(px(18.))
+        .children(questions.iter().enumerate().map(|(ix, q)| {
+            let question = q["question"].as_str().unwrap_or_default();
+            let answer = answers[question].as_str();
+            let (answer, color) = match answer {
+                Some(answer) => (format!("→ {answer}{by}"), theme.foreground),
+                None if waiting => ("Waiting for an answer".to_owned(), tokens::awaiting_input()),
+                None if cancelled => ("Cancelled".to_owned(), theme.muted_foreground),
+                None => ("No answer".to_owned(), theme.muted_foreground),
+            };
+            v_flex()
+                .px_2()
+                .py_1p5()
+                .when(ix > 0, |el| {
+                    el.border_t_1().border_color(theme.border.opacity(0.55))
+                })
+                .when_some(q["header"].as_str(), |el, header| {
+                    el.child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(theme.muted_foreground)
+                            .child(header.to_owned()),
+                    )
+                })
+                .child(
+                    div()
+                        .text_color(theme.foreground.opacity(0.9))
+                        .child(question.to_owned()),
+                )
+                .child(div().text_color(color).child(answer))
+        }))
+        .into_any_element()
+}
+
+fn render_spawn(tool: &ToolRow, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let args = &tool.args;
+    let facts: Vec<String> = [
+        ("type", args["agentType"].as_str()),
+        ("context", args["context"].as_str()),
+        ("parent", args["parentId"].as_str()),
+    ]
+    .into_iter()
+    .filter_map(|(label, value)| value.map(|v| format!("{label} {v}")))
+    .collect();
+    let prompt = args["prompt"].as_str().unwrap_or_default();
+    detail_box(cx)
+        .when(!facts.is_empty(), |el| {
+            el.child(block(facts.join(" · "), theme.muted_foreground))
+        })
+        .child(
+            block(head(prompt, EXPANDED_LINES), theme.foreground.opacity(0.85))
+                .font_family(theme.font_family.clone())
+                .text_xs()
+                .line_height(px(18.))
+                .border_t_1()
+                .border_color(theme.border.opacity(0.55)),
+        )
+        .when(!tool.output.trim().is_empty(), |el| {
+            el.child(
+                block(head(&tool.output, EXPANDED_LINES), output_color(tool, cx))
+                    .border_t_1()
+                    .border_color(theme.border.opacity(0.55)),
+            )
+        })
+        .into_any_element()
+}
+
+/// The full input (`code` such as pyrun's, else the arguments as JSON), then the output.
+fn render_generic(tool: &ToolRow, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let input = match &tool.input {
+        ToolInput::Code(code) => code.as_str(),
+        ToolInput::None | ToolInput::Diff(_) => "",
+    };
+    detail_box(cx)
+        .when(!input.is_empty(), |el| {
+            el.child(block(
+                head(input, EXPANDED_LINES),
+                theme.foreground.opacity(0.85),
+            ))
+        })
+        .when(!tool.output.trim().is_empty(), |el| {
+            el.child(
+                block(head(&tool.output, EXPANDED_LINES), output_color(tool, cx))
+                    .when(!input.is_empty(), |el| {
+                        el.border_t_1().border_color(theme.border.opacity(0.55))
+                    }),
+            )
+        })
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{head, tail};
+
+    #[test]
+    fn head_and_tail_count_the_lines_left_out() {
+        let text = (1..=8)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(head(&text, 3), "1\n2\n3\n… 5 more lines");
+        assert_eq!(tail(&text, 3), "… 5 earlier lines\n6\n7\n8");
+        assert_eq!(tail("a\n\tb\n", 5), "a\n    b");
+    }
+}

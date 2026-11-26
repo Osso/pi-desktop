@@ -22,7 +22,7 @@ pub enum Row {
     Notice { text: String, error: bool },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ToolRow {
     pub id: String,
     pub name: String,
@@ -31,10 +31,18 @@ pub struct ToolRow {
     pub input: ToolInput,
     pub output: String,
     pub status: ToolStatus,
+    /// The call's arguments, as streamed so far.
+    pub args: Value,
+    /// The result's `details` (edit `diff`/`patch`, bash `truncation`, ...); null without one.
+    pub details: Value,
+    /// Execution start and end in Unix ms; history only knows the end.
+    pub started_at: Option<u64>,
+    pub finished_at: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum ToolInput {
+    #[default]
     None,
     /// Code, a command, file content or the arguments as JSON, in monospace.
     Code(String),
@@ -42,8 +50,9 @@ pub enum ToolInput {
     Diff(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ToolStatus {
+    #[default]
     Pending,
     Running,
     Done,
@@ -54,9 +63,13 @@ pub enum ToolStatus {
 struct ToolResult {
     output: String,
     status: Option<ToolStatus>,
-    /// `details.diff` of an `edit` result.
-    diff: Option<String>,
+    details: Value,
+    started_at: Option<u64>,
+    finished_at: Option<u64>,
 }
+
+/// Execution start and end of a tool call, Unix ms.
+type Timing = (Option<u64>, Option<u64>);
 
 /// Replace `range` of the previous rows with `count` rows of the current ones.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,13 +140,15 @@ impl Transcript {
 
     fn push_shell(&mut self, id: &str, command: &str) -> Vec<Splice> {
         let start = self.rows.len();
+        let args = serde_json::json!({ "command": command });
         self.rows.push(Row::Tool(ToolRow {
             id: id.to_owned(),
             name: "bash".to_owned(),
-            summary: tool_summary("bash", &serde_json::json!({ "command": command })),
+            summary: tool_summary("bash", &args),
             input: ToolInput::Code(command.to_owned()),
-            output: String::new(),
             status: ToolStatus::Running,
+            args,
+            ..Default::default()
         }));
         vec![Splice {
             range: start..start,
@@ -150,8 +165,11 @@ impl Transcript {
         } else {
             ToolStatus::Done
         };
-        let output = serde_json::json!({ "content": str_field(result, "output") });
-        self.record_result(id, status, Some(&output))
+        let output = serde_json::json!({
+            "content": str_field(result, "output"),
+            "details": {"exitCode": result["exitCode"]},
+        });
+        self.record_result(id, status, Some(&output), (None, None))
     }
 
     pub fn push_notice(&mut self, text: impl Into<String>, error: bool) -> Vec<Splice> {
@@ -257,7 +275,14 @@ impl Transcript {
                 } else {
                     ToolStatus::Done
                 };
-                self.record_result(str_field(message, "toolCallId"), status, Some(message))
+                // A history message knows when the result arrived, not when the call started.
+                let timing = (None, message["timestamp"].as_u64());
+                self.record_result(
+                    str_field(message, "toolCallId"),
+                    status,
+                    Some(message),
+                    timing,
+                )
             }
             "toolResult" => Vec::new(),
             "bashExecution" if end => {
@@ -363,14 +388,18 @@ impl Transcript {
         let args = &block["arguments"];
         ToolRow {
             summary: tool_summary(&name, args),
-            input: match result.diff {
-                Some(diff) => ToolInput::Diff(diff),
+            input: match result.details["diff"].as_str() {
+                Some(diff) => ToolInput::Diff(diff.to_owned()),
                 None => tool_input(&name, args),
             },
+            args: args.clone(),
             id,
             name,
             output: result.output,
             status: result.status.unwrap_or(ToolStatus::Pending),
+            details: result.details,
+            started_at: result.started_at,
+            finished_at: result.finished_at,
         }
     }
 
@@ -380,7 +409,8 @@ impl Transcript {
         status: ToolStatus,
         result: Option<&Value>,
     ) -> Vec<Splice> {
-        self.record_result(str_field(event, "toolCallId"), status, result)
+        let timing = (event["startedAt"].as_u64(), event["finishedAt"].as_u64());
+        self.record_result(str_field(event, "toolCallId"), status, result, timing)
     }
 
     /// `result` is a tool result (`content`, optional `details`): an
@@ -390,15 +420,18 @@ impl Transcript {
         id: &str,
         status: ToolStatus,
         result: Option<&Value>,
+        (started_at, finished_at): Timing,
     ) -> Vec<Splice> {
         let entry = self.results.entry(id.to_owned()).or_default();
         entry.status = Some(status);
         if let Some(result) = result {
             entry.output = content_text(&result["content"]);
-            if let Some(diff) = result["details"]["diff"].as_str() {
-                entry.diff = Some(diff.to_owned());
+            if !result["details"].is_null() {
+                entry.details = result["details"].clone();
             }
         }
+        entry.started_at = started_at.or(entry.started_at);
+        entry.finished_at = finished_at.or(entry.finished_at);
         let entry = entry.clone();
         let Some(index) = self
             .rows
@@ -410,9 +443,12 @@ impl Transcript {
         if let Row::Tool(tool) = &mut self.rows[index] {
             tool.status = status;
             tool.output = entry.output;
-            if let Some(diff) = entry.diff {
-                tool.input = ToolInput::Diff(diff);
+            if let Some(diff) = entry.details["diff"].as_str() {
+                tool.input = ToolInput::Diff(diff.to_owned());
             }
+            tool.details = entry.details;
+            tool.started_at = entry.started_at;
+            tool.finished_at = entry.finished_at;
         }
         vec![Splice {
             range: index..index + 1,
@@ -777,7 +813,7 @@ mod tests {
                 json!({"type": "message_start", "message": assistant(json!([]))}),
                 json!({"type": "message_update", "message": assistant(json!([{"type": "thinking", "thinking": "Need ls"}, {"type": "text", "text": "Let me"}]))}),
                 json!({"type": "message_end", "message": assistant(json!([{"type": "thinking", "thinking": "Need ls"}, {"type": "text", "text": "Let me look."}, call]))}),
-                json!({"type": "tool_execution_start", "toolCallId": "call_1", "toolName": "bash", "args": {"command": "ls -la"}}),
+                json!({"type": "tool_execution_start", "toolCallId": "call_1", "toolName": "bash", "args": {"command": "ls -la"}, "startedAt": 1000}),
                 json!({"type": "tool_execution_update", "toolCallId": "call_1", "partialResult": {"content": [{"type": "text", "text": "total 4"}]}}),
             ],
         );
@@ -789,6 +825,9 @@ mod tests {
             input: ToolInput::Code("ls -la".into()),
             output: "total 4".into(),
             status: ToolStatus::Running,
+            args: json!({"command": "ls -la"}),
+            started_at: Some(1000),
+            ..Default::default()
         };
         assert_eq!(
             t.rows(),
@@ -803,7 +842,7 @@ mod tests {
         let splices = feed(
             &mut t,
             &[
-                json!({"type": "tool_execution_end", "toolCallId": "call_1", "result": {"content": [{"type": "text", "text": "total 4\nsrc"}]}, "isError": false}),
+                json!({"type": "tool_execution_end", "toolCallId": "call_1", "result": {"content": [{"type": "text", "text": "total 4\nsrc"}], "details": {"fullOutputPath": "/tmp/out"}}, "isError": false, "startedAt": 1000, "finishedAt": 3500}),
                 json!({"type": "message_start", "message": {"role": "toolResult", "toolCallId": "call_1", "content": [{"type": "text", "text": "total 4\nsrc"}], "isError": false}}),
                 json!({"type": "message_start", "message": assistant(json!([]))}),
                 json!({"type": "message_end", "message": assistant(json!([{"type": "text", "text": "Done."}]))}),
@@ -831,6 +870,8 @@ mod tests {
             Row::Tool(ToolRow {
                 output: "total 4\nsrc".into(),
                 status: ToolStatus::Done,
+                details: json!({"fullOutputPath": "/tmp/out"}),
+                finished_at: Some(3500),
                 ..running_tool
             })
         );
@@ -868,7 +909,7 @@ mod tests {
         let messages = json!([
             {"role": "user", "content": [{"type": "text", "text": "read it"}, {"type": "image", "data": "x"}]},
             assistant(json!([{"type": "toolCall", "id": "c9", "name": "read", "arguments": {"path": "/etc/hosts"}}])),
-            {"role": "toolResult", "toolCallId": "c9", "toolName": "read", "content": [{"type": "text", "text": "no such file"}], "isError": true},
+            {"role": "toolResult", "toolCallId": "c9", "toolName": "read", "content": [{"type": "text", "text": "no such file"}], "details": {"truncation": null}, "isError": true, "timestamp": 7000},
         ]);
         let splices = t.apply(&json!({"type": "response", "command": "get_messages", "success": true, "data": {"messages": messages}}));
         assert_eq!(
@@ -888,6 +929,10 @@ mod tests {
                 input: ToolInput::None,
                 output: "no such file".into(),
                 status: ToolStatus::Error,
+                args: json!({"path": "/etc/hosts"}),
+                details: json!({"truncation": null}),
+                started_at: None,
+                finished_at: Some(7000),
             })
         );
     }

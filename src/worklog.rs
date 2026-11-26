@@ -1,0 +1,558 @@
+//! The work log, as T3 Code's timeline groups agent activity
+//! (`apps/web/src/components/chat/MessagesTimeline.tsx`): consecutive tool
+//! calls and thinking blocks form one group, which shows its last
+//! [`MAX_VISIBLE_ENTRIES`] entries until expanded. Each entry reads
+//! "Heading - preview"; [`meta`] adds what the TUI shows on the tool's card
+//! (elapsed time, exit code, diff stats, line counts).
+//!
+//! Also collects the files the session edited, for the diff panel.
+
+use std::ops::Range;
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::diff::{self, DiffLine};
+use crate::transcript::{Row, ToolRow, ToolStatus};
+
+/// Entries a collapsed group shows (T3 Code's `MAX_VISIBLE_WORK_LOG_ENTRIES`).
+pub const MAX_VISIBLE_ENTRIES: usize = 6;
+
+/// A row's place in its work group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Slot {
+    /// Rows of the whole group.
+    pub group: Range<usize>,
+    /// Position of this row in the group.
+    pub pos: usize,
+    /// Every entry is a tool call (T3 labels such groups "Tool calls").
+    pub only_tools: bool,
+}
+
+impl Slot {
+    pub fn len(&self) -> usize {
+        self.group.len()
+    }
+    pub fn is_first(&self) -> bool {
+        self.pos == 0
+    }
+    pub fn is_last(&self) -> bool {
+        self.pos + 1 == self.len()
+    }
+    pub fn has_overflow(&self) -> bool {
+        self.len() > MAX_VISIBLE_ENTRIES
+    }
+    /// The group's first row shows a label and the expand control.
+    pub fn shows_header(&self) -> bool {
+        self.has_overflow() || !self.only_tools
+    }
+    /// Collapsed groups hide all but their last entries.
+    pub fn is_hidden(&self, group_expanded: bool) -> bool {
+        !group_expanded && self.pos + MAX_VISIBLE_ENTRIES < self.len()
+    }
+    /// "Tool calls (8)" or "Work log (8)".
+    pub fn label(&self) -> String {
+        let kind = if self.only_tools {
+            "Tool calls"
+        } else {
+            "Work log"
+        };
+        format!("{kind} ({})", self.len())
+    }
+}
+
+/// True for rows that belong to the work log. An `end_turn` call that
+/// succeeded shows nothing (the composer shows the turn ended) and stays out.
+pub fn is_work_entry(row: &Row) -> bool {
+    match row {
+        Row::Thinking(_) => true,
+        Row::Tool(tool) => !is_hidden_tool(tool),
+        _ => false,
+    }
+}
+
+pub fn is_hidden_tool(tool: &ToolRow) -> bool {
+    tool.name == "end_turn" && tool.status != ToolStatus::Error
+}
+
+/// The work-group slot of every row; `None` for rows outside the work log.
+pub fn slots(rows: &[Row]) -> Vec<Option<Slot>> {
+    let mut slots = vec![None; rows.len()];
+    let mut ix = 0;
+    while ix < rows.len() {
+        if !is_work_entry(&rows[ix]) {
+            ix += 1;
+            continue;
+        }
+        let end = ix + rows[ix..].iter().take_while(|r| is_work_entry(r)).count();
+        let only_tools = rows[ix..end].iter().all(|r| matches!(r, Row::Tool(_)));
+        for (pos, slot) in slots[ix..end].iter_mut().enumerate() {
+            *slot = Some(Slot {
+                group: ix..end,
+                pos,
+                only_tools,
+            });
+        }
+        ix = end;
+    }
+    slots
+}
+
+/// The rows to re-render when `range` changed: it, widened to the work groups
+/// it touches and the row before it (whose group may have grown or ended).
+pub fn affected_range(rows: &[Row], range: Range<usize>) -> Range<usize> {
+    let slots = slots(rows);
+    let mut start = range.start.saturating_sub(1).min(rows.len());
+    let mut end = range.end.min(rows.len());
+    if let Some(Some(slot)) = slots.get(start) {
+        start = slot.group.start;
+    }
+    if end > 0
+        && let Some(Some(slot)) = slots.get(end - 1)
+    {
+        end = slot.group.end;
+    }
+    start..end.max(start)
+}
+
+/// The entry's heading, as T3 Code's past-tense activity labels.
+pub fn heading(tool: &ToolRow) -> String {
+    let running = matches!(tool.status, ToolStatus::Pending | ToolStatus::Running);
+    let label = match (tool.name.as_str(), running) {
+        ("bash", true) => "Running command",
+        ("bash", false) => "Ran command",
+        ("read", _) => "Read",
+        ("edit", true) => "Editing",
+        ("edit", false) => "Edited",
+        ("write", true) => "Writing",
+        ("write", false) => "Wrote",
+        ("grep", _) => "Searched",
+        ("find", _) => "Found files",
+        ("ls", _) => "Listed",
+        ("web_search", _) => "Searched the web",
+        ("ask_questions", true) => "Asking",
+        ("ask_questions", false) => "Asked",
+        ("spawn_agent", _) => "Spawned agent",
+        ("end_turn", _) => "Ended turn",
+        (name, _) => return capitalize(&name.replace('_', " ")),
+    };
+    label.to_owned()
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// The entry's preview: command, path with line range, question, agent, ...
+pub fn preview(tool: &ToolRow, cwd: &Path) -> String {
+    let args = &tool.args;
+    let path = || relative_path(str_arg(args, "path"), cwd);
+    match tool.name.as_str() {
+        "bash" => str_arg(args, "command")
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+        "read" => format!("{}{}", path(), read_range(args)),
+        "edit" | "write" | "ls" => path(),
+        "grep" => match args["path"].as_str() {
+            Some(dir) => format!(
+                "{} in {}",
+                str_arg(args, "pattern"),
+                relative_path(dir, cwd)
+            ),
+            None => str_arg(args, "pattern").to_owned(),
+        },
+        "find" => str_arg(args, "pattern").to_owned(),
+        "web_search" => str_arg(args, "query").to_owned(),
+        "ask_questions" => {
+            let questions = args["questions"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let first = questions
+                .first()
+                .map(|q| str_arg(q, "question"))
+                .unwrap_or_default();
+            match questions.len() {
+                0 | 1 => first.to_owned(),
+                n => format!("{first} (+{} more)", n - 1),
+            }
+        }
+        "spawn_agent" => {
+            let name = args["displayName"].as_str().unwrap_or("agent");
+            match args["agentType"].as_str() {
+                Some(kind) => format!("{name} · {kind}"),
+                None => name.to_owned(),
+            }
+        }
+        _ => tool.summary.clone(),
+    }
+}
+
+fn str_arg<'a>(args: &'a Value, key: &str) -> &'a str {
+    args[key].as_str().unwrap_or_default()
+}
+
+/// `:start-end` for a read's `offset`/`limit`, as the TUI's `formatReadLineRange`.
+pub fn read_range(args: &Value) -> String {
+    let number = |key: &str| args[key].as_u64().filter(|n| *n > 0);
+    let (offset, limit) = (number("offset"), number("limit"));
+    if args["offset"].is_null() && args["limit"].is_null() {
+        return String::new();
+    }
+    let start = offset.unwrap_or(1);
+    match limit {
+        Some(count) => format!(":{start}-{}", start + count - 1),
+        None => format!(":{start}"),
+    }
+}
+
+/// `path` relative to `cwd` when it lies inside it.
+pub fn relative_path(path: &str, cwd: &Path) -> String {
+    Path::new(path)
+        .strip_prefix(cwd)
+        .ok()
+        .filter(|rel| !rel.as_os_str().is_empty())
+        .map_or_else(|| path.to_owned(), |rel| rel.display().to_string())
+}
+
+/// Milliseconds the call ran: until it finished, or until `now` while running.
+pub fn elapsed_ms(tool: &ToolRow, now_ms: u64) -> Option<u64> {
+    let start = tool.started_at?;
+    let end = match tool.status {
+        ToolStatus::Running | ToolStatus::Pending => tool.finished_at.unwrap_or(now_ms),
+        _ => tool.finished_at?,
+    };
+    Some(end.saturating_sub(start))
+}
+
+/// `0.4s`, `12.5s`, `3m 5s`, `1h 2m`.
+pub fn format_elapsed(ms: u64) -> String {
+    let secs = ms / 1000;
+    match secs {
+        0..60 => format!("{:.1}s", ms as f64 / 1000.0),
+        60..3600 => format!("{}m {}s", secs / 60, secs % 60),
+        _ => format!("{}h {}m", secs / 3600, secs % 3600 / 60),
+    }
+}
+
+/// A bash call's exit code: a `!command`'s reported `exitCode`, else 0 when
+/// it succeeded or the code pi reported ("Command exited with code N");
+/// `None` while running or when unknown.
+pub fn exit_code(tool: &ToolRow) -> Option<i64> {
+    if let Some(code) = tool.details["exitCode"].as_i64() {
+        return Some(code);
+    }
+    match tool.status {
+        ToolStatus::Done => Some(0),
+        ToolStatus::Error => {
+            const MARK: &str = "Command exited with code ";
+            let at = tool.output.rfind(MARK)? + MARK.len();
+            let digits: String = tool.output[at..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '-')
+                .collect();
+            digits.parse().ok()
+        }
+        _ => None,
+    }
+}
+
+/// How a [`meta`] item is colored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Muted,
+    Added,
+    Removed,
+    Error,
+}
+
+/// The diff of an edit: pi's `details.diff` once applied, else the arguments.
+pub fn edit_lines(tool: &ToolRow) -> Vec<DiffLine> {
+    match tool.details["diff"].as_str() {
+        Some(text) => diff::parse_display_diff(text),
+        None => diff::diff_from_edit_args(&tool.args),
+    }
+}
+
+/// Small facts at the end of an entry, as the TUI shows them on tool cards.
+pub fn meta(tool: &ToolRow, now_ms: u64) -> Vec<(String, Tone)> {
+    let elapsed = || {
+        elapsed_ms(tool, now_ms)
+            .map(|ms| (format_elapsed(ms), Tone::Muted))
+            .into_iter()
+    };
+    match tool.name.as_str() {
+        "bash" => {
+            let exit = exit_code(tool).map(|code| {
+                let tone = if code == 0 { Tone::Muted } else { Tone::Error };
+                (format!("exit {code}"), tone)
+            });
+            elapsed().chain(exit).collect()
+        }
+        "edit" => {
+            let (added, removed) = diff::stats(&edit_lines(tool));
+            vec![
+                (format!("+{added}"), Tone::Added),
+                (format!("−{removed}"), Tone::Removed),
+            ]
+        }
+        "write" => {
+            let lines = str_arg(&tool.args, "content").lines().count();
+            vec![(format!("+{lines}"), Tone::Added)]
+        }
+        "read" if tool.status == ToolStatus::Done => {
+            let lines = tool.output.lines().count();
+            vec![(plural(lines, "line"), Tone::Muted)]
+        }
+        "ask_questions" | "read" => Vec::new(),
+        _ => elapsed().collect(),
+    }
+}
+
+pub fn plural(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
+}
+
+/// One file the session changed, with its edits in order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditedFile {
+    pub path: String,
+    /// Each successful edit or write: its row and its diff lines.
+    pub changes: Vec<(usize, Vec<DiffLine>)>,
+}
+
+impl EditedFile {
+    pub fn stats(&self) -> (usize, usize) {
+        self.changes
+            .iter()
+            .map(|(_, lines)| diff::stats(lines))
+            .fold((0, 0), |(a, r), (a2, r2)| (a + a2, r + r2))
+    }
+}
+
+/// Files changed by successful `edit` and `write` calls, in order of first change.
+pub fn edited_files(rows: &[Row]) -> Vec<EditedFile> {
+    let mut files: Vec<EditedFile> = Vec::new();
+    for (ix, row) in rows.iter().enumerate() {
+        let Row::Tool(tool) = row else { continue };
+        if tool.status != ToolStatus::Done {
+            continue;
+        }
+        let lines = match tool.name.as_str() {
+            "edit" => edit_lines(tool),
+            "write" => diff::added_lines(str_arg(&tool.args, "content")),
+            _ => continue,
+        };
+        let path = str_arg(&tool.args, "path").to_owned();
+        match files.iter_mut().find(|f| f.path == path) {
+            Some(file) => file.changes.push((ix, lines)),
+            None => files.push(EditedFile {
+                path,
+                changes: vec![(ix, lines)],
+            }),
+        }
+    }
+    files
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tool(name: &str, args: Value, status: ToolStatus) -> ToolRow {
+        ToolRow {
+            id: format!("{name}-id"),
+            name: name.into(),
+            args,
+            status,
+            ..Default::default()
+        }
+    }
+
+    fn tool_row(name: &str) -> Row {
+        Row::Tool(tool(name, json!({}), ToolStatus::Done))
+    }
+
+    #[test]
+    fn consecutive_tools_and_thinking_form_groups() {
+        let rows = vec![
+            Row::User("go".into()),
+            tool_row("read"),
+            tool_row("bash"),
+            Row::Text("ok".into()),
+            Row::Thinking("hmm".into()),
+            tool_row("edit"),
+            tool_row("end_turn"),
+        ];
+        let slots = slots(&rows);
+        assert_eq!(slots[0], None);
+        let read = slots[1].clone().unwrap();
+        assert_eq!(
+            (read.group.clone(), read.pos, read.only_tools),
+            (1..3, 0, true)
+        );
+        assert!(slots[2].as_ref().unwrap().is_last());
+        assert_eq!(slots[3], None);
+        let mixed = slots[5].clone().unwrap();
+        assert_eq!(mixed.group, 4..6);
+        assert_eq!(mixed.label(), "Work log (2)");
+        assert!(mixed.shows_header() && !read.shows_header());
+        // A successful end_turn ends the group and shows nothing.
+        assert_eq!(slots[6], None);
+    }
+
+    #[test]
+    fn collapsed_groups_show_their_last_six_entries() {
+        let rows: Vec<Row> = (0..8).map(|_| tool_row("read")).collect();
+        let slots = slots(&rows);
+        let hidden: Vec<bool> = slots
+            .iter()
+            .map(|s| s.as_ref().unwrap().is_hidden(false))
+            .collect();
+        assert_eq!(
+            hidden,
+            [true, true, false, false, false, false, false, false]
+        );
+        assert!(slots.iter().all(|s| !s.as_ref().unwrap().is_hidden(true)));
+        assert_eq!(slots[0].as_ref().unwrap().label(), "Tool calls (8)");
+        assert!(slots[0].as_ref().unwrap().shows_header());
+    }
+
+    #[test]
+    fn affected_range_covers_whole_groups_and_the_row_before() {
+        let rows = vec![
+            Row::User("go".into()),
+            tool_row("read"),
+            tool_row("read"),
+            tool_row("read"),
+            Row::Text("done".into()),
+        ];
+        // A tool appended at 3 changes the group's first row (header) and last-row borders.
+        assert_eq!(affected_range(&rows, 3..4), 1..4);
+        assert_eq!(affected_range(&rows, 4..5), 1..5);
+        // A changed user message leaves the group after it alone.
+        assert_eq!(affected_range(&rows, 0..1), 0..1);
+        assert_eq!(affected_range(&rows, 5..5), 4..5);
+    }
+
+    #[test]
+    fn headings_and_previews_follow_the_tool() {
+        let cwd = Path::new("/w");
+        let read = tool(
+            "read",
+            json!({"path": "/w/src/a.rs", "offset": 10, "limit": 5}),
+            ToolStatus::Done,
+        );
+        assert_eq!(
+            (heading(&read), preview(&read, cwd)),
+            ("Read".into(), "src/a.rs:10-14".into())
+        );
+        let bash = tool(
+            "bash",
+            json!({"command": "cargo test\n--quiet"}),
+            ToolStatus::Running,
+        );
+        assert_eq!(
+            (heading(&bash), preview(&bash, cwd)),
+            ("Running command".into(), "cargo test".into())
+        );
+        let ask = tool(
+            "ask_questions",
+            json!({"questions": [{"question": "A?"}, {"question": "B?"}]}),
+            ToolStatus::Done,
+        );
+        assert_eq!(preview(&ask, cwd), "A? (+1 more)");
+        let spawn = tool(
+            "spawn_agent",
+            json!({"displayName": "fix-ci", "agentType": "implement"}),
+            ToolStatus::Done,
+        );
+        assert_eq!(preview(&spawn, cwd), "fix-ci · implement");
+        let custom = tool(
+            "search_current_session_history",
+            json!({}),
+            ToolStatus::Done,
+        );
+        assert_eq!(heading(&custom), "Search current session history");
+        assert_eq!(read_range(&json!({"offset": 7})), ":7");
+        assert_eq!(read_range(&json!({"limit": 3})), ":1-3");
+        assert_eq!(relative_path("/etc/hosts", cwd), "/etc/hosts");
+    }
+
+    #[test]
+    fn bash_meta_shows_elapsed_and_exit_code() {
+        let mut bash = tool("bash", json!({"command": "false"}), ToolStatus::Error);
+        bash.output = "oops\n\nCommand exited with code 2".into();
+        bash.started_at = Some(1_000);
+        bash.finished_at = Some(3_500);
+        assert_eq!(
+            meta(&bash, 0),
+            [
+                ("2.5s".to_owned(), Tone::Muted),
+                ("exit 2".to_owned(), Tone::Error)
+            ]
+        );
+        bash.status = ToolStatus::Running;
+        bash.finished_at = None;
+        assert_eq!(meta(&bash, 64_000), [("1m 3s".to_owned(), Tone::Muted)]);
+        assert_eq!(format_elapsed(7_260_000), "2h 1m");
+    }
+
+    #[test]
+    fn edit_meta_and_edited_files_use_pi_diff() {
+        let mut edit = tool(
+            "edit",
+            json!({"path": "/w/a.rs", "edits": [{"oldText": "x", "newText": "y"}]}),
+            ToolStatus::Done,
+        );
+        edit.details = json!({"diff": " 1 keep\n-2 old\n+2 new\n+3 more"});
+        assert_eq!(
+            meta(&edit, 0),
+            [
+                ("+2".to_owned(), Tone::Added),
+                ("−1".to_owned(), Tone::Removed)
+            ]
+        );
+        let write = tool(
+            "write",
+            json!({"path": "/w/b.rs", "content": "1\n2\n3"}),
+            ToolStatus::Done,
+        );
+        let failed = tool("edit", json!({"path": "/w/c.rs"}), ToolStatus::Error);
+        let rows = vec![
+            Row::Tool(edit.clone()),
+            Row::Tool(write),
+            Row::Tool(failed),
+            Row::Tool(edit),
+        ];
+        let files = edited_files(&rows);
+        let summary: Vec<(&str, Vec<usize>, (usize, usize))> = files
+            .iter()
+            .map(|f| {
+                (
+                    f.path.as_str(),
+                    f.changes.iter().map(|c| c.0).collect(),
+                    f.stats(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("/w/a.rs", vec![0, 3], (4, 2)),
+                ("/w/b.rs", vec![1], (3, 0))
+            ]
+        );
+    }
+}

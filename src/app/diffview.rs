@@ -1,0 +1,514 @@
+//! Diff lines (unified or side by side) and the right-side diff panel, after
+//! T3 Code's `DiffPanel.tsx`: a 52 px header with file chips and the
+//! stacked/split toggle, then one card per file the session edited, each
+//! with its edits in order. The header's diff button toggles the panel.
+
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::ChatView;
+use super::header::HEADER_HEIGHT;
+use crate::diff::{DiffLine, LineKind, split_rows};
+use crate::worklog::{self, EditedFile};
+
+/// Width of the diff panel (T3 Code's `clamp(24rem,34vw,36rem)` on a wide window).
+const PANEL_WIDTH: f32 = 520.;
+const NUMBER_WIDTH: f32 = 34.;
+
+/// Background tints from T3 Code's diff theme bridge: the line mixes 8% of
+/// the success/destructive color into the background, its number 12%.
+fn tints(kind: LineKind, cx: &App) -> (Option<Hsla>, Option<Hsla>, Hsla) {
+    let theme = cx.theme();
+    match kind {
+        LineKind::Added => (
+            Some(theme.success.opacity(0.08)),
+            Some(theme.success.opacity(0.12)),
+            theme.success_foreground,
+        ),
+        LineKind::Removed => (
+            Some(theme.danger.opacity(0.08)),
+            Some(theme.danger.opacity(0.12)),
+            theme.danger_foreground,
+        ),
+        LineKind::Gap => (
+            Some(theme.foreground.opacity(0.05)),
+            None,
+            theme.muted_foreground,
+        ),
+        LineKind::Context => (None, None, theme.muted_foreground),
+    }
+}
+
+fn number(value: Option<usize>, bg: Option<Hsla>, cx: &App) -> Div {
+    div()
+        .w(px(NUMBER_WIDTH))
+        .flex_none()
+        .pr(px(6.))
+        .text_right()
+        .text_color(cx.theme().muted_foreground.opacity(0.5))
+        .when_some(bg, |el, bg| el.bg(bg))
+        .child(value.map(|n| n.to_string()).unwrap_or_default())
+}
+
+fn sign(kind: LineKind) -> &'static str {
+    match kind {
+        LineKind::Added => "+",
+        LineKind::Removed => "-",
+        LineKind::Gap => "⋯",
+        LineKind::Context => " ",
+    }
+}
+
+fn code(line: &DiffLine, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex_1()
+        .min_w_0()
+        .pr_2()
+        .text_color(if line.kind == LineKind::Context {
+            theme.foreground.opacity(0.75)
+        } else {
+            theme.foreground.opacity(0.92)
+        })
+        .child(line.text.clone())
+}
+
+fn unified_line(line: &DiffLine, cx: &App) -> Div {
+    let (bg, number_bg, sign_color) = tints(line.kind, cx);
+    h_flex()
+        .w_full()
+        .items_start()
+        .when_some(bg, |el, bg| el.bg(bg))
+        .child(number(line.old, number_bg, cx))
+        .child(number(line.new, number_bg, cx))
+        .child(
+            div()
+                .w(px(14.))
+                .flex_none()
+                .text_color(sign_color)
+                .child(sign(line.kind)),
+        )
+        .child(code(line, cx))
+}
+
+fn split_half(line: Option<&DiffLine>, cx: &App) -> Div {
+    let Some(line) = line else {
+        // The other side has no counterpart: a blank, hatched-looking cell.
+        return div()
+            .flex_1()
+            .min_w_0()
+            .self_stretch()
+            .bg(cx.theme().foreground.opacity(0.03));
+    };
+    let (bg, number_bg, sign_color) = tints(line.kind, cx);
+    let shown = match line.kind {
+        LineKind::Added => line.new,
+        _ => line.old.or(line.new),
+    };
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .items_start()
+        .self_stretch()
+        .when_some(bg, |el, bg| el.bg(bg))
+        .child(number(shown, number_bg, cx))
+        .child(
+            div()
+                .w(px(14.))
+                .flex_none()
+                .text_color(sign_color)
+                .child(sign(line.kind)),
+        )
+        .child(code(line, cx))
+}
+
+/// The lines of one diff in mono type, at most `limit` of them.
+pub(super) fn render_lines(
+    lines: &[DiffLine],
+    split: bool,
+    limit: Option<usize>,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let limit = limit.unwrap_or(usize::MAX);
+    let body = if split {
+        let rows = split_rows(lines);
+        let hidden = rows.len().saturating_sub(limit);
+        v_flex()
+            .children(rows.iter().take(limit).map(|row| {
+                // A new right-side number for context lines, as in the unified view.
+                let right = row.right.as_ref().map(|line| match line.kind {
+                    LineKind::Context => DiffLine {
+                        old: line.new,
+                        ..line.clone()
+                    },
+                    _ => line.clone(),
+                });
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .child(split_half(row.left.as_ref(), cx))
+                    .child(div().w_px().self_stretch().bg(theme.border))
+                    .child(split_half(right.as_ref(), cx))
+            }))
+            .when(hidden > 0, |el| el.child(more_lines(hidden, cx)))
+    } else {
+        let hidden = lines.len().saturating_sub(limit);
+        v_flex()
+            .children(lines.iter().take(limit).map(|line| unified_line(line, cx)))
+            .when(hidden > 0, |el| el.child(more_lines(hidden, cx)))
+    };
+    body.w_full()
+        .py_1()
+        .font_family(theme.mono_font_family.clone())
+        .text_size(px(11.))
+        .line_height(px(18.))
+        .into_any_element()
+}
+
+fn more_lines(count: usize, cx: &App) -> Div {
+    div()
+        .px_2()
+        .pt_1()
+        .text_color(cx.theme().muted_foreground)
+        .child(format!("… {} more", worklog::plural(count, "line")))
+}
+
+/// Path split into directory (muted) and file name.
+fn split_path(path: &str) -> (String, String) {
+    match path.rfind('/') {
+        Some(at) => (path[..=at].to_owned(), path[at + 1..].to_owned()),
+        None => (String::new(), path.to_owned()),
+    }
+}
+
+impl ChatView {
+    pub(super) fn toggle_diff_panel(&mut self, cx: &mut Context<Self>) {
+        self.diff.open = !self.diff.open;
+        cx.notify();
+    }
+
+    fn set_diff_split(&mut self, split: bool, cx: &mut Context<Self>) {
+        if self.diff.split != split {
+            self.diff.split = split;
+            // Edit details in the work log follow the panel's mode.
+            let count = self.shown().rows().len();
+            self.sync_rows(
+                vec![crate::transcript::Splice {
+                    range: 0..count,
+                    count,
+                }],
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    pub(super) fn render_diff_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let files = worklog::edited_files(self.shown().rows());
+        let theme = cx.theme();
+        let selected = self
+            .diff
+            .file
+            .clone()
+            .filter(|path| files.iter().any(|f| &f.path == path));
+        let chip = |id: SharedString,
+                    label: String,
+                    stats: Option<(usize, usize)>,
+                    active: bool,
+                    cx: &Context<Self>| {
+            let theme = cx.theme();
+            h_flex()
+                .id(id)
+                .flex_none()
+                .h(px(24.))
+                .px_2()
+                .gap_1p5()
+                .rounded_md()
+                .border_1()
+                .text_size(px(10.))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .map(|el| {
+                    if active {
+                        el.border_color(theme.border)
+                            .bg(theme.accent)
+                            .text_color(theme.foreground)
+                    } else {
+                        el.border_color(theme.border.opacity(0.7))
+                            .bg(theme.background.opacity(0.7))
+                            .text_color(theme.muted_foreground.opacity(0.8))
+                            .hover(|el| {
+                                el.border_color(theme.border)
+                                    .text_color(theme.foreground.opacity(0.8))
+                            })
+                    }
+                })
+                .child(label)
+                .when_some(stats, |el, (added, removed)| {
+                    el.child(
+                        div()
+                            .text_color(theme.success_foreground)
+                            .child(format!("+{added}")),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.danger_foreground)
+                            .child(format!("−{removed}")),
+                    )
+                })
+        };
+        let chips = std::iter::once(
+            chip(
+                "diff-all".into(),
+                "All files".into(),
+                None,
+                selected.is_none(),
+                cx,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.diff.file = None;
+                cx.notify();
+            }))
+            .into_any_element(),
+        )
+        .chain(files.iter().map(|file| {
+            let path = file.path.clone();
+            let name = split_path(&worklog::relative_path(&file.path, &cwd)).1;
+            chip(
+                SharedString::from(format!("diff-chip:{path}")),
+                name,
+                Some(file.stats()),
+                selected.as_deref() == Some(path.as_str()),
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.diff.file = Some(path.clone());
+                cx.notify();
+            }))
+            .into_any_element()
+        }))
+        .collect::<Vec<_>>();
+        let split = self.diff.split;
+        let header = h_flex()
+            .h(px(HEADER_HEIGHT))
+            .flex_none()
+            .px_3()
+            .gap_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                h_flex()
+                    .id("diff-chips")
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .overflow_x_scroll()
+                    .children(chips),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .child(
+                        Button::new("diff-stacked")
+                            .icon(Icon::new(Lucide::Rows3))
+                            .outline()
+                            .xsmall()
+                            .selected(!split)
+                            .tooltip("Stacked diff view")
+                            .on_click(cx.listener(|this, _, _, cx| this.set_diff_split(false, cx))),
+                    )
+                    .child(
+                        Button::new("diff-split")
+                            .icon(Icon::new(Lucide::Columns2))
+                            .outline()
+                            .xsmall()
+                            .selected(split)
+                            .tooltip("Split diff view")
+                            .on_click(cx.listener(|this, _, _, cx| this.set_diff_split(true, cx))),
+                    )
+                    .child(
+                        Button::new("diff-close")
+                            .icon(Icon::new(Lucide::X))
+                            .ghost()
+                            .xsmall()
+                            .tooltip("Close diff panel")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_diff_panel(cx))),
+                    ),
+            );
+        let shown: Vec<&EditedFile> = files
+            .iter()
+            .filter(|f| selected.as_ref().is_none_or(|path| &f.path == path))
+            .collect();
+        let body = if shown.is_empty() {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .px_5()
+                .text_xs()
+                .text_color(theme.muted_foreground.opacity(0.7))
+                .child("No files edited in this session yet.")
+                .into_any_element()
+        } else {
+            v_flex()
+                .id("diff-files")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px_2()
+                .pb_2()
+                .bg(theme.background.opacity(0.94))
+                .children(
+                    shown
+                        .into_iter()
+                        .map(|file| self.render_diff_file(file, &cwd, cx)),
+                )
+                .into_any_element()
+        };
+        v_flex()
+            .w(px(PANEL_WIDTH))
+            .flex_none()
+            .h_full()
+            .border_l_1()
+            .border_color(theme.border)
+            .bg(theme.sidebar)
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// One file's card: a header (collapse, path, stats) over its edits.
+    fn render_diff_file(
+        &self,
+        file: &EditedFile,
+        cwd: &std::path::Path,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let collapsed = self.diff.collapsed.contains(&file.path);
+        let (dir, name) = split_path(&worklog::relative_path(&file.path, cwd));
+        let (added, removed) = file.stats();
+        let path = file.path.clone();
+        let edits = file.changes.len();
+        v_flex()
+            .mt_2()
+            .rounded_lg()
+            .overflow_hidden()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.group_box.opacity(0.92))
+            .child(
+                h_flex()
+                    .id(SharedString::from(format!("diff-file:{path}")))
+                    .h(px(34.))
+                    .px_2()
+                    .gap_2()
+                    .cursor_pointer()
+                    .hover(|el| el.bg(theme.accent))
+                    .when(!collapsed, |el| el.border_b_1().border_color(theme.border))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.diff.collapsed.remove(&path) {
+                            this.diff.collapsed.insert(path.clone());
+                        }
+                        cx.notify();
+                    }))
+                    .child(
+                        Icon::new(if collapsed {
+                            Lucide::ChevronRight
+                        } else {
+                            Lucide::ChevronDown
+                        })
+                        .size(px(16.))
+                        .text_color(theme.muted_foreground),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .font_family(theme.mono_font_family.clone())
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(theme.muted_foreground)
+                                    .child(dir),
+                            )
+                            .child(div().flex_none().text_color(theme.foreground).child(name)),
+                    )
+                    .when(edits > 1, |el| {
+                        el.child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(theme.muted_foreground)
+                                .child(format!("{edits} edits")),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.success_foreground)
+                            .child(format!("+{added}")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.danger_foreground)
+                            .child(format!("−{removed}")),
+                    ),
+            )
+            .when(!collapsed, |el| {
+                el.children(file.changes.iter().enumerate().map(|(ix, (_, lines))| {
+                    v_flex()
+                        .when(ix > 0, |el| {
+                            el.child(
+                                div()
+                                    .px_2()
+                                    .py_0p5()
+                                    .border_t_1()
+                                    .border_color(theme.border)
+                                    .bg(theme.foreground.opacity(0.03))
+                                    .text_size(px(10.))
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!("Edit {}", ix + 1)),
+                            )
+                        })
+                        .child(render_lines(lines, self.diff.split, None, cx))
+                }))
+            })
+            .into_any_element()
+    }
+}
+
+/// The diff panel's state on [`ChatView`].
+#[derive(Debug, Default)]
+pub(super) struct DiffPanel {
+    pub open: bool,
+    /// Side-by-side instead of stacked.
+    pub split: bool,
+    /// The file chip picked, `None` for all files.
+    pub file: Option<String>,
+    /// Files whose cards are collapsed.
+    pub collapsed: std::collections::HashSet<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_path;
+
+    #[test]
+    fn paths_split_into_directory_and_name() {
+        assert_eq!(
+            split_path("src/app/rows.rs"),
+            ("src/app/".into(), "rows.rs".into())
+        );
+        assert_eq!(split_path("README.md"), (String::new(), "README.md".into()));
+    }
+}

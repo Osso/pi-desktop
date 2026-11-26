@@ -3,6 +3,7 @@ mod app;
 mod bench;
 mod commands;
 mod dialog;
+mod diff;
 mod footer;
 mod narration;
 mod pi;
@@ -12,6 +13,7 @@ mod theme;
 mod transcript;
 mod tree;
 mod workflows;
+mod worklog;
 
 use gpui_kit::*;
 

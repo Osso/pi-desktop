@@ -1,0 +1,284 @@
+//! Diff lines for the work log and the diff panel.
+//!
+//! pi's edit tool returns `details.diff`, the display diff the TUI draws
+//! (`packages/coding-agent/src/core/tools/edit-diff.ts`, `generateDiffString`):
+//! one line per row, a marker (`+`, `-` or space), the line number padded to a
+//! common width, a space and the text; ` <pad> ...` separates distant hunks.
+//! Added lines carry the new line number, removed and context lines the old one.
+
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    Context,
+    Added,
+    Removed,
+    /// Unchanged lines left out between two hunks.
+    Gap,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiffLine {
+    pub kind: LineKind,
+    pub old: Option<usize>,
+    pub new: Option<usize>,
+    pub text: String,
+}
+
+impl DiffLine {
+    fn gap() -> Self {
+        Self {
+            kind: LineKind::Gap,
+            old: None,
+            new: None,
+            text: String::new(),
+        }
+    }
+}
+
+/// Parse a pi display diff; both line numbers are filled in for context lines.
+pub fn parse_display_diff(diff: &str) -> Vec<DiffLine> {
+    // New line number minus old one, from the changes above the current line.
+    let mut delta: isize = 0;
+    let mut lines = Vec::new();
+    for raw in diff.lines() {
+        let mut chars = raw.chars();
+        let Some(marker) = chars.next() else {
+            continue;
+        };
+        let rest = chars.as_str().trim_start();
+        if rest == "..." {
+            lines.push(DiffLine::gap());
+            continue;
+        }
+        let digits = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        let Ok(number) = rest[..digits].parse::<usize>() else {
+            continue;
+        };
+        // One space separates the number from the text.
+        let text = rest[digits..].strip_prefix(' ').unwrap_or(&rest[digits..]);
+        let text = text.replace('\t', "    ");
+        let line = match marker {
+            '+' => {
+                delta += 1;
+                DiffLine {
+                    kind: LineKind::Added,
+                    old: None,
+                    new: Some(number),
+                    text,
+                }
+            }
+            '-' => {
+                delta -= 1;
+                DiffLine {
+                    kind: LineKind::Removed,
+                    old: Some(number),
+                    new: None,
+                    text,
+                }
+            }
+            _ => DiffLine {
+                kind: LineKind::Context,
+                old: Some(number),
+                new: number.checked_add_signed(delta),
+                text,
+            },
+        };
+        lines.push(line);
+    }
+    lines
+}
+
+/// The edit tool's arguments as a diff, before pi has applied them: each
+/// `oldText` removed and `newText` added, edits separated by gaps, no line numbers.
+pub fn diff_from_edit_args(args: &Value) -> Vec<DiffLine> {
+    let edits: Vec<(&str, &str)> = match args["edits"].as_array() {
+        Some(edits) => edits
+            .iter()
+            .map(|e| {
+                (
+                    e["oldText"].as_str().unwrap_or_default(),
+                    e["newText"].as_str().unwrap_or_default(),
+                )
+            })
+            .collect(),
+        // Older calls carry a single replacement.
+        None => match (args["oldText"].as_str(), args["newText"].as_str()) {
+            (Some(old), Some(new)) => vec![(old, new)],
+            _ => Vec::new(),
+        },
+    };
+    let mut lines = Vec::new();
+    for (ix, (old, new)) in edits.into_iter().enumerate() {
+        if ix > 0 {
+            lines.push(DiffLine::gap());
+        }
+        for (kind, text) in [(LineKind::Removed, old), (LineKind::Added, new)] {
+            lines.extend(text.lines().map(|line| DiffLine {
+                kind,
+                old: None,
+                new: None,
+                text: line.replace('\t', "    "),
+            }));
+        }
+    }
+    lines
+}
+
+/// A written file's content as added lines numbered from 1.
+pub fn added_lines(content: &str) -> Vec<DiffLine> {
+    content
+        .lines()
+        .enumerate()
+        .map(|(ix, line)| DiffLine {
+            kind: LineKind::Added,
+            old: None,
+            new: Some(ix + 1),
+            text: line.replace('\t', "    "),
+        })
+        .collect()
+}
+
+/// Added and removed line counts.
+pub fn stats(lines: &[DiffLine]) -> (usize, usize) {
+    lines
+        .iter()
+        .fold((0, 0), |(added, removed), line| match line.kind {
+            LineKind::Added => (added + 1, removed),
+            LineKind::Removed => (added, removed + 1),
+            _ => (added, removed),
+        })
+}
+
+/// One row of a side-by-side diff: the original line left, the new one right.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitRow {
+    pub left: Option<DiffLine>,
+    pub right: Option<DiffLine>,
+}
+
+/// Pair each run of removed lines with the added lines that follow it;
+/// context and gaps show on both sides.
+pub fn split_rows(lines: &[DiffLine]) -> Vec<SplitRow> {
+    let mut rows = Vec::new();
+    let mut ix = 0;
+    while ix < lines.len() {
+        let line = &lines[ix];
+        if matches!(line.kind, LineKind::Context | LineKind::Gap) {
+            rows.push(SplitRow {
+                left: Some(line.clone()),
+                right: Some(line.clone()),
+            });
+            ix += 1;
+            continue;
+        }
+        let removed_end = ix
+            + lines[ix..]
+                .iter()
+                .take_while(|l| l.kind == LineKind::Removed)
+                .count();
+        let added_end = removed_end
+            + lines[removed_end..]
+                .iter()
+                .take_while(|l| l.kind == LineKind::Added)
+                .count();
+        let removed = &lines[ix..removed_end];
+        let added = &lines[removed_end..added_end];
+        for pair in 0..removed.len().max(added.len()) {
+            rows.push(SplitRow {
+                left: removed.get(pair).cloned(),
+                right: added.get(pair).cloned(),
+            });
+        }
+        ix = added_end;
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn line(kind: LineKind, old: Option<usize>, new: Option<usize>, text: &str) -> DiffLine {
+        DiffLine {
+            kind,
+            old,
+            new,
+            text: text.into(),
+        }
+    }
+
+    /// The shape `generateDiffString` writes: padded numbers, a gap, two hunks.
+    const PI_DIFF: &str = "  8 fn main() {\n- 9     old();\n+ 9     new();\n+10     more();\n 10 }\n    ...\n 40 // end\n-41 \tgone\n";
+
+    #[test]
+    fn display_diff_parses_numbers_text_and_gaps() {
+        let lines = parse_display_diff(PI_DIFF);
+        assert_eq!(
+            lines,
+            vec![
+                line(LineKind::Context, Some(8), Some(8), "fn main() {"),
+                line(LineKind::Removed, Some(9), None, "    old();"),
+                line(LineKind::Added, None, Some(9), "    new();"),
+                line(LineKind::Added, None, Some(10), "    more();"),
+                // One line more above: old 10 is new 11.
+                line(LineKind::Context, Some(10), Some(11), "}"),
+                DiffLine::gap(),
+                line(LineKind::Context, Some(40), Some(41), "// end"),
+                line(LineKind::Removed, Some(41), None, "    gone"),
+            ]
+        );
+        assert_eq!(stats(&lines), (2, 2));
+    }
+
+    #[test]
+    fn split_rows_pair_removed_with_following_added() {
+        let rows = split_rows(&parse_display_diff(PI_DIFF));
+        let texts: Vec<(Option<&str>, Option<&str>)> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.left.as_ref().map(|l| l.text.as_str()),
+                    r.right.as_ref().map(|l| l.text.as_str()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            vec![
+                (Some("fn main() {"), Some("fn main() {")),
+                (Some("    old();"), Some("    new();")),
+                (None, Some("    more();")),
+                (Some("}"), Some("}")),
+                (Some(""), Some("")),
+                (Some("// end"), Some("// end")),
+                (Some("    gone"), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn edit_args_become_removed_then_added_lines() {
+        let args = json!({"path": "a.rs", "edits": [
+            {"oldText": "a\nb", "newText": "c"},
+            {"oldText": "x", "newText": "y\nz"},
+        ]});
+        let lines = diff_from_edit_args(&args);
+        let kinds: Vec<LineKind> = lines.iter().map(|l| l.kind).collect();
+        use LineKind::*;
+        assert_eq!(kinds, [Removed, Removed, Added, Gap, Removed, Added, Added]);
+        assert_eq!(stats(&lines), (3, 3));
+        let legacy = diff_from_edit_args(&json!({"oldText": "p", "newText": "q"}));
+        assert_eq!(stats(&legacy), (1, 1));
+    }
+
+    #[test]
+    fn written_content_is_numbered_added_lines() {
+        let lines = added_lines("one\ntwo\n");
+        assert_eq!(lines[1], line(LineKind::Added, None, Some(2), "two"));
+        assert_eq!(stats(&lines), (2, 0));
+    }
+}

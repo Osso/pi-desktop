@@ -1,0 +1,412 @@
+//! The composer, as T3 Code's `ChatComposer.tsx`: a 20 px-radius card with
+//! the attachment chips and the text field over a toolbar: model picker,
+//! thinking level, the Enter mode (steer or queue while a turn runs), and
+//! the round send/stop button. Above it, the "Working for 12s" indicator.
+
+use std::time::Duration;
+
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{
+    IndentInline, MoveDown, MovePageDown, MovePageUp, MoveUp, Paste, Textarea,
+};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use serde_json::json;
+
+use super::ChatView;
+use crate::theme::tokens;
+
+/// Max width of the composer (T3 Code's `max-w-208`).
+pub(super) const COMPOSER_WIDTH: f32 = 832.;
+
+/// T3 Code's `formatWorkingTimer`: `12s`, `3m 5s`, `3m`, `1h 2m`, `1h`.
+fn working_timer(secs: u64) -> String {
+    if secs < 60 {
+        return format!("{secs}s");
+    }
+    let (hours, minutes, seconds) = (secs / 3600, secs % 3600 / 60, secs % 60);
+    match (hours, minutes, seconds) {
+        (0, m, 0) => format!("{m}m"),
+        (0, m, s) => format!("{m}m {s}s"),
+        (h, 0, _) => format!("{h}h"),
+        (h, m, _) => format!("{h}h {m}m"),
+    }
+}
+
+/// "Medium" for "medium", "XHigh" for "xhigh".
+fn level_title(level: &str) -> String {
+    match level {
+        "xhigh" => "XHigh".to_owned(),
+        "off" => "No thinking".to_owned(),
+        level => {
+            let mut chars = level.chars();
+            chars
+                .next()
+                .map(|c| c.to_uppercase().chain(chars).collect())
+                .unwrap_or_default()
+        }
+    }
+}
+
+impl ChatView {
+    fn set_thinking_level(&mut self, level: &str, cx: &mut Context<Self>) {
+        self.send(json!({"type": "set_thinking_level", "level": level}), cx);
+        self.send(json!({"type": "get_state"}), cx);
+    }
+
+    /// Thin vertical divider between toolbar controls.
+    fn separator(cx: &App) -> Div {
+        div()
+            .w_px()
+            .h(px(16.))
+            .mx_0p5()
+            .flex_none()
+            .bg(cx.theme().border)
+    }
+
+    /// `Working for 12s` with three pulsing dots, while a turn runs.
+    pub(super) fn render_working(&self, cx: &App) -> Option<AnyElement> {
+        let started = self.run_started?;
+        let theme = cx.theme();
+        let dots = (0..3usize).map(|i| {
+            div()
+                .size(px(4.))
+                .rounded_full()
+                .bg(theme.muted_foreground.opacity(0.3))
+                .with_animation(
+                    ("working-dot", i),
+                    Animation::new(Duration::from_millis(1400))
+                        .repeat()
+                        .with_easing(pulsating_between(0.3, 1.0)),
+                    move |el, delta| {
+                        // Stagger the dots by 200 ms, as T3 Code's animation delays.
+                        let shifted = (delta + i as f32 * 0.14) % 1.0;
+                        el.opacity(0.3 + 0.7 * (1.0 - (shifted * 2.0 - 1.0).abs()))
+                    },
+                )
+        });
+        Some(
+            h_flex()
+                .pl(px(6.))
+                .pb_1()
+                .gap_2()
+                .text_size(px(11.))
+                .text_color(theme.muted_foreground.opacity(0.7))
+                .child(h_flex().gap(px(3.)).children(dots))
+                .child(format!(
+                    "Working for {}",
+                    working_timer(started.elapsed().as_secs())
+                ))
+                .into_any_element(),
+        )
+    }
+
+    /// The composer card.
+    pub(super) fn render_composer(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
+        let attachments = self.render_attachments(cx);
+        let toolbar = self.render_toolbar(cx);
+        let theme = cx.theme();
+        v_flex()
+            .w_full()
+            .rounded(px(20.))
+            .border_1()
+            .border_color(if focused {
+                theme.ring.opacity(0.45)
+            } else {
+                theme.border
+            })
+            .bg(theme.group_box)
+            // Ctrl+V reaches the composer as the input's Paste action; a clipboard image becomes an attachment.
+            .capture_action(cx.listener(|this, _: &Paste, _, cx| {
+                if this.paste_image(cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            // PageUp/PageDown scroll the transcript; Up/Down in an empty
+            // composer recall earlier prompts; Tab completes a slash command
+            // and keeps focus in the composer.
+            .capture_action(cx.listener(|this, _: &MovePageUp, window, cx| {
+                this.scroll_page(-1., window, cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &MovePageDown, window, cx| {
+                this.scroll_page(1., window, cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                if this.recall_prompt(true, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                if this.recall_prompt(false, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                this.complete_command(window, cx);
+                cx.stop_propagation();
+            }))
+            .child(
+                v_flex()
+                    .px_4()
+                    .pt_4()
+                    .pb_2()
+                    .children(attachments)
+                    .child(Textarea::new(&self.input).appearance(false)),
+            )
+            .child(toolbar)
+    }
+
+    /// Pasted images as 64 px thumbnails with a remove button.
+    fn render_attachments(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.attachments.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let chips: Vec<AnyElement> = self
+            .attachments
+            .iter()
+            .enumerate()
+            .map(|(ix, path)| {
+                div()
+                    .relative()
+                    .size(px(64.))
+                    .overflow_hidden()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(theme.border.opacity(0.8))
+                    .bg(theme.background)
+                    .child(img(path.clone()).size_full().object_fit(ObjectFit::Cover))
+                    .child(
+                        div()
+                            .id(("remove-attachment", ix))
+                            .absolute()
+                            .top_1()
+                            .right_1()
+                            .size(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_md()
+                            .bg(theme.background.opacity(0.8))
+                            .hover(|el| el.bg(theme.background.opacity(0.9)))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.attachments.remove(ix);
+                                cx.notify();
+                            }))
+                            .child(Icon::new(Lucide::X).size(px(12.))),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        Some(
+            h_flex()
+                .mb_3()
+                .flex_wrap()
+                .gap_2()
+                .children(chips)
+                .into_any_element(),
+        )
+    }
+
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let running = self.main.is_running();
+        let has_content =
+            !self.input.read(cx).value().trim().is_empty() || !self.attachments.is_empty();
+        let muted = cx.theme().muted_foreground.opacity(0.7);
+        let model = self.footer.model_id().unwrap_or("No model").to_owned();
+        let model_button =
+            Button::new("composer-model")
+                .ghost()
+                .small()
+                .label(model)
+                .dropdown_caret(true)
+                .text_color(muted)
+                .tooltip("Pick a model (Ctrl+L)")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.send(json!({"type": "get_available_models"}), cx)
+                }));
+        let levels = self.footer.thinking_levels().to_vec();
+        let current = self.footer.thinking().unwrap_or("off").to_owned();
+        let view = cx.entity().downgrade();
+        let thinking = (levels.len() > 1).then(|| {
+            let current_level = current.clone();
+            Button::new("composer-thinking")
+                .ghost()
+                .small()
+                .icon(Icon::new(Lucide::Brain))
+                .label(level_title(&current))
+                .dropdown_caret(true)
+                .text_color(muted)
+                .tooltip("Thinking level (Shift+Tab)")
+                .dropdown_menu(move |menu, _, _| {
+                    levels.iter().fold(menu, |menu, level| {
+                        let view = view.clone();
+                        let pick = level.clone();
+                        menu.item(
+                            PopupMenuItem::new(level_title(level))
+                                .checked(*level == current_level)
+                                .on_click(move |_, _, cx| {
+                                    if let Err(err) = view
+                                        .update(cx, |this, cx| this.set_thinking_level(&pick, cx))
+                                    {
+                                        log::warn!("set thinking level: {err}");
+                                    }
+                                }),
+                        )
+                    })
+                })
+        });
+        let queue = self.enter_queues;
+        let mode = Button::new("composer-enter-mode")
+            .ghost()
+            .small()
+            .icon(Icon::new(if queue {
+                Lucide::ListEnd
+            } else {
+                Lucide::CornerDownRight
+            }))
+            .label(if queue { "Queue" } else { "Steer" })
+            .text_color(muted)
+            .tooltip(if queue {
+                "While a turn runs, Enter queues a follow-up. Click to steer instead."
+            } else {
+                "While a turn runs, Enter steers it. Click to queue follow-ups instead."
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.enter_queues = !this.enter_queues;
+                cx.notify();
+            }));
+        let shows_agent = self.shown_agent().map(|a| a.is_active());
+        let stop = running && !has_content && shows_agent.is_none();
+        let enabled = match shows_agent {
+            Some(active) => active && has_content,
+            None => has_content,
+        };
+        let primary = self.render_primary(stop, enabled, running, cx);
+        h_flex()
+            .px_3()
+            .pb_3()
+            .gap_2()
+            .justify_between()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .overflow_hidden()
+                    .child(model_button)
+                    .when_some(thinking, |el, thinking| {
+                        el.child(Self::separator(cx)).child(thinking)
+                    })
+                    .when(shows_agent.is_none(), |el| {
+                        el.child(Self::separator(cx)).child(mode)
+                    }),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_2()
+                    .when_some(self.context_label(), |el, label| {
+                        el.child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(cx.theme().muted_foreground.opacity(0.6))
+                                .child(label),
+                        )
+                    })
+                    .child(primary),
+            )
+    }
+
+    /// Context usage for the toolbar, e.g. `30% context`.
+    fn context_label(&self) -> Option<String> {
+        self.footer
+            .context_percent()
+            .map(|p| format!("{p:.0}% context"))
+    }
+
+    /// The round send (primary) or stop (rose) button.
+    fn render_primary(
+        &self,
+        stop: bool,
+        enabled: bool,
+        running: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let base = div()
+            .id(if stop {
+                "composer-stop"
+            } else {
+                "composer-send"
+            })
+            .size(px(32.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .text_color(gpui_kit::white());
+        if stop {
+            return base
+                .bg(tokens::stop())
+                .cursor_pointer()
+                .hover(|el| el.bg(tokens::stop().opacity(1.0)))
+                .tooltip(|window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("Stop (Esc)").build(window, cx)
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.send(json!({"type": "abort"}), cx)))
+                .child(Icon::new(Lucide::Square).size(px(14.)))
+                .into_any_element();
+        }
+        let tip = match (running, self.enter_queues) {
+            (true, true) => "Queue follow-up (Enter)",
+            (true, false) => "Steer (Enter)",
+            _ => "Send (Enter)",
+        };
+        base.bg(theme.primary.opacity(0.9))
+            .when(!enabled, |el| el.opacity(0.3))
+            .when(enabled, |el| {
+                el.cursor_pointer()
+                    .hover(|el| el.bg(theme.primary))
+                    .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
+            })
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
+            })
+            .child(Icon::new(Lucide::ArrowUp).size(px(16.)))
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{level_title, working_timer};
+
+    #[test]
+    fn working_timer_matches_t3_code() {
+        assert_eq!(working_timer(12), "12s");
+        assert_eq!(working_timer(185), "3m 5s");
+        assert_eq!(working_timer(180), "3m");
+        assert_eq!(working_timer(3720), "1h 2m");
+        assert_eq!(working_timer(3600), "1h");
+    }
+
+    #[test]
+    fn thinking_levels_read_as_titles() {
+        assert_eq!(level_title("medium"), "Medium");
+        assert_eq!(level_title("xhigh"), "XHigh");
+        assert_eq!(level_title("off"), "No thinking");
+    }
+}

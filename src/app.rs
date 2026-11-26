@@ -3,27 +3,28 @@
 mod agents;
 mod builtins;
 mod composer;
+mod composer_card;
 mod dialog;
+mod diffview;
 mod footer;
 mod header;
 mod paste;
 pub mod picker;
 mod rows;
 mod scroll;
+mod settings;
 mod sidebar;
+mod tools;
 mod workflows;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{
-    IndentInline, Input, InputEvent, InputState, MoveDown, MovePageDown, MovePageUp, MoveUp, Paste,
-    Textarea, TextareaState,
-};
+use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::TextViewState;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -33,7 +34,7 @@ use crate::commands::Commands;
 use crate::footer::Footer;
 use crate::pi::{Incoming, Pi};
 use crate::questions::QuestionsForm;
-use crate::transcript::{Row, Splice, Transcript};
+use crate::transcript::{Row, Splice, ToolStatus, Transcript};
 
 pub struct ChatView {
     pi: Option<Pi>,
@@ -54,7 +55,17 @@ pub struct ChatView {
     /// Expanded rows: tool calls by id, thinking blocks as `thinking:<row>`.
     expanded: std::collections::HashSet<String>,
     /// Ctrl+B hides the sidebar.
-    sidebar: header::SidebarState,
+    sidebar: sidebar::SidebarState,
+    /// The sidebar's Settings entry opened the settings panel.
+    settings_open: bool,
+    /// The right-side diff panel (header toggle).
+    diff: diffview::DiffPanel,
+    /// Pasted images waiting to be sent with the next message.
+    attachments: Vec<std::path::PathBuf>,
+    /// While a turn runs, Enter queues a follow-up instead of steering.
+    enter_queues: bool,
+    /// When the running turn started (`agent_start`), for "Working for 12s".
+    run_started: Option<std::time::Instant>,
     /// Git branch of the working directory, refreshed when a run settles.
     branch: Option<String>,
     /// The child agent shown instead of the main session.
@@ -86,7 +97,7 @@ impl ChatView {
             TextareaState::new(window, cx)
                 .auto_grow(1, 12)
                 .submit_on_enter(true)
-                .placeholder("Message pi")
+                .placeholder("Ask anything, or / for commands")
         });
         let subscription =
             cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
@@ -116,6 +127,11 @@ impl ChatView {
             sessions: Vec::new(),
             expanded: Default::default(),
             sidebar: Default::default(),
+            settings_open: false,
+            diff: Default::default(),
+            attachments: Vec::new(),
+            enter_queues: false,
+            run_started: None,
             branch: None,
             child: None,
             markdown: Vec::new(),
@@ -130,6 +146,7 @@ impl ChatView {
             workflows: crate::workflows::Workflows::default(),
             _subscriptions: vec![subscription],
         };
+        view.tick(cx);
         match Pi::spawn(&pi_args) {
             Ok((pi, events)) => {
                 view.pi = Some(pi);
@@ -161,10 +178,57 @@ impl ChatView {
         .detach();
     }
 
+    /// Once a second while a turn runs: advance "Working for" and the
+    /// elapsed time of running tool calls.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let alive = this.update(cx, |this, cx| {
+                    if this.run_started.is_some() {
+                        this.refresh_running_tools(cx);
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Re-render the shown transcript's running tool calls.
+    fn refresh_running_tools(&mut self, cx: &mut Context<Self>) {
+        let running: Vec<usize> = self
+            .shown()
+            .rows()
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| matches!(row, Row::Tool(t) if t.status == ToolStatus::Running))
+            .map(|(ix, _)| ix)
+            .collect();
+        let splices = running
+            .into_iter()
+            .map(|ix| Splice {
+                range: ix..ix + 1,
+                count: 1,
+            })
+            .collect();
+        self.refresh_rows(splices, cx);
+    }
+
     fn receive(&mut self, batch: Vec<Incoming>, cx: &mut Context<Self>) {
         for incoming in batch {
             match incoming {
                 Incoming::Event(event) => {
+                    match event["type"].as_str() {
+                        Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
+                        Some("agent_settled") => self.run_started = None,
+                        _ => {}
+                    }
                     if self.on_workflow_event(&event, cx)
                         || self.on_footer_event(&event, cx)
                         || self.on_agent_event(&event, cx)
@@ -247,8 +311,29 @@ impl ChatView {
         }
     }
 
-    /// Mirror the shown transcript's splices into the markdown cache and the scroller.
+    /// Mirror the shown transcript's splices into the markdown cache and the
+    /// scroller, then re-measure the work groups they touched: a group's
+    /// header and card edges depend on its other rows.
     fn sync_rows(&mut self, splices: Vec<Splice>, cx: &mut Context<Self>) {
+        let changed: Vec<std::ops::Range<usize>> = splices
+            .iter()
+            .map(|s| s.range.start..s.range.start + s.count)
+            .collect();
+        self.refresh_rows(splices, cx);
+        let rows = self.shown().rows();
+        let widened = changed
+            .into_iter()
+            .map(|range| crate::worklog::affected_range(rows, range))
+            .filter(|range| !range.is_empty())
+            .map(|range| Splice {
+                count: range.len(),
+                range,
+            })
+            .collect();
+        self.refresh_rows(widened, cx);
+    }
+
+    fn refresh_rows(&mut self, splices: Vec<Splice>, cx: &mut Context<Self>) {
         for Splice { range, count } in splices {
             // Borrow the fields directly: `shown()` would borrow all of `self`.
             let shown = self.child.as_ref().map_or(&self.main, |c| &c.transcript);
@@ -281,21 +366,29 @@ impl ChatView {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value().trim().to_owned();
-        if text.is_empty() || self.complete_command(window, cx) {
+        let typed = self.input.read(cx).value().trim().to_owned();
+        if (typed.is_empty() && self.attachments.is_empty()) || self.complete_command(window, cx) {
+            return;
+        }
+        if self.enter_queues && self.main.is_running() && self.child.is_none() {
+            self.submit_follow_up(window, cx);
             return;
         }
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        if self.run_builtin(&text, cx) || self.run_tui_builtin(&text, cx) {
+        if self.attachments.is_empty()
+            && (self.run_builtin(&typed, cx) || self.run_tui_builtin(&typed, cx))
+        {
             return;
         }
         if self.child.is_none()
-            && let Some(command) = text.strip_prefix('!')
+            && self.attachments.is_empty()
+            && let Some(command) = typed.strip_prefix('!')
         {
             self.run_shell(command, cx);
             return;
         }
+        let text = paste::with_attachments(&typed, &std::mem::take(&mut self.attachments));
         // pi decides between prompting and steering: the client's running
         // flag lags behind a prompt that was just sent.
         let command = match &self.child {
@@ -508,129 +601,6 @@ impl ChatView {
     fn abort(&mut self, cx: &mut Context<Self>) {
         self.send(json!({"type": "abort"}), cx);
     }
-
-    /// The composer card: the text field over a toolbar with the model
-    /// (click: model picker) and the Send, Stop or Steer button.
-    fn render_composer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let running = self.main.is_running();
-        let empty = self.input.read(cx).value().trim().is_empty();
-        let action = if let Some(agent) = self.shown_agent() {
-            Button::new("steer-agent")
-                .label("Steer")
-                .primary()
-                .disabled(!agent.is_active() || empty)
-                .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
-        } else if running && empty {
-            Button::new("abort")
-                .icon(IconName::Square)
-                .label("Stop")
-                .danger()
-                .tooltip("Stop (Esc)")
-                .on_click(cx.listener(|this, _, _, cx| this.abort(cx)))
-        } else {
-            Button::new("send")
-                .icon(IconName::ArrowUp)
-                .primary()
-                .disabled(empty)
-                .tooltip(if running {
-                    "Steer (Enter)"
-                } else {
-                    "Send (Enter)"
-                })
-                .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
-        };
-        let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
-        v_flex()
-            .rounded_xl()
-            .border_1()
-            .border_color(if focused { theme.ring } else { theme.input })
-            .bg(theme.secondary)
-            .shadow_sm()
-            // Ctrl+V reaches the composer as the input's Paste action; a clipboard image becomes a file path.
-            .capture_action(cx.listener(|this, _: &Paste, window, cx| {
-                if this.paste_image(window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            // PageUp/PageDown scroll the transcript; Tab completes a slash
-            // command and keeps focus in the composer.
-            .capture_action(cx.listener(|this, _: &MovePageUp, window, cx| {
-                this.scroll_page(-1., window, cx);
-                cx.stop_propagation();
-            }))
-            .capture_action(cx.listener(|this, _: &MovePageDown, window, cx| {
-                this.scroll_page(1., window, cx);
-                cx.stop_propagation();
-            }))
-            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
-                if this.recall_prompt(true, window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
-                if this.recall_prompt(false, window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
-                this.complete_command(window, cx);
-                cx.stop_propagation();
-            }))
-            .child(
-                div()
-                    .px_1()
-                    .pt_1p5()
-                    .child(Textarea::new(&self.input).appearance(false)),
-            )
-            .child(
-                h_flex()
-                    .px_2()
-                    .pb_2()
-                    .gap_2()
-                    .justify_between()
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .gap_2()
-                            .child(self.render_model_button(cx))
-                            .when(running, |el| {
-                                el.child(
-                                    h_flex()
-                                        .flex_none()
-                                        .gap_1p5()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child(Icon::new(IconName::LoaderCircle).xsmall())
-                                        .child("Working"),
-                                )
-                            }),
-                    )
-                    .child(div().flex_none().child(action.small())),
-            )
-    }
-
-    /// The model and thinking level; click opens the model picker (Ctrl+L).
-    fn render_model_button(&self, cx: &Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        div()
-            .id("composer-model")
-            .min_w_0()
-            .truncate()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .cursor_pointer()
-            .hover(|el| el.bg(theme.list_hover).text_color(theme.foreground))
-            .child(self.footer.model())
-            .on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.send(json!({"type": "get_available_models"}), cx)
-                }),
-            )
-    }
 }
 
 /// The open `ask_questions` request with one text input per question.
@@ -660,6 +630,12 @@ impl Render for ChatView {
         let row_cx = rows::RowContext {
             view: cx.entity().downgrade(),
             expanded: self.expanded.clone(),
+            slots: crate::worklog::slots(&rows),
+            cwd: std::env::current_dir().unwrap_or_default(),
+            now_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
+            split_diff: self.diff.split,
         };
         let timeline = MessageScroller::new(
             "transcript",
@@ -684,7 +660,7 @@ impl Render for ChatView {
             },
         )
         .with_bottom_fade(cx.theme().background)
-        .with_row_style(StyleRefinement::default().px_6().pb_0())
+        .with_row_style(StyleRefinement::default().px_5().pb_0())
         .flex_1()
         .min_h_0();
         let transcript = if self.shown().rows().is_empty() && self.child.is_none() {
@@ -703,8 +679,16 @@ impl Render for ChatView {
             .sidebar
             .is_shown(window.viewport_size().width)
             .then(|| self.render_sidebar(cx));
+        let diff_panel = self.diff.open.then(|| self.render_diff_panel(cx));
+        let working = self
+            .child
+            .is_none()
+            .then(|| self.render_working(cx))
+            .flatten();
         let bottom = v_flex()
             .gap_2()
+            .children(working.map(rows::column))
+            .children(self.render_settings(cx))
             .children(questions)
             .children(dialog)
             .children(picker)
@@ -755,8 +739,15 @@ impl Render for ChatView {
                             .children(agent_details)
                             .children(notifications)
                             .child(transcript)
-                            .child(div().px_6().pb_4().child(rows::column(bottom))),
-                    ),
+                            .child(
+                                div()
+                                    .px_5()
+                                    .pt_2()
+                                    .pb_4()
+                                    .child(rows::column_of(composer_card::COMPOSER_WIDTH, bottom)),
+                            ),
+                    )
+                    .children(diff_panel),
             )
             .child(self.render_footer(cx))
     }

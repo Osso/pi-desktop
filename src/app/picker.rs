@@ -93,7 +93,7 @@ impl ChatView {
     }
 
     /// The request id tells the response which scope it lists.
-    fn list_sessions(&mut self, scope: SessionScope, cx: &mut Context<Self>) {
+    pub(super) fn list_sessions(&mut self, scope: SessionScope, cx: &mut Context<Self>) {
         let id = format!("sessions-{}", scope.as_str());
         self.send(
             json!({"type": "list_sessions", "scope": scope.as_str(), "id": id}),
