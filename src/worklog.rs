@@ -381,7 +381,7 @@ mod tests {
     }
 
     fn tool_row(name: &str) -> Row {
-        Row::Tool(tool(name, json!({}), ToolStatus::Done))
+        Row::Tool(Box::new(tool(name, json!({}), ToolStatus::Done)))
     }
 
     #[test]
@@ -531,10 +531,10 @@ mod tests {
         );
         let failed = tool("edit", json!({"path": "/w/c.rs"}), ToolStatus::Error);
         let rows = vec![
-            Row::Tool(edit.clone()),
-            Row::Tool(write),
-            Row::Tool(failed),
-            Row::Tool(edit),
+            Row::Tool(Box::new(edit.clone())),
+            Row::Tool(Box::new(write)),
+            Row::Tool(Box::new(failed)),
+            Row::Tool(Box::new(edit)),
         ];
         let files = edited_files(&rows);
         let summary: Vec<(&str, Vec<usize>, (usize, usize))> = files

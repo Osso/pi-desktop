@@ -18,8 +18,12 @@ pub enum Row {
     User(String),
     Text(String),
     Thinking(String),
-    Tool(ToolRow),
-    Notice { text: String, error: bool },
+    /// Boxed: a tool row is far larger than the other rows.
+    Tool(Box<ToolRow>),
+    Notice {
+        text: String,
+        error: bool,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -141,7 +145,7 @@ impl Transcript {
     fn push_shell(&mut self, id: &str, command: &str) -> Vec<Splice> {
         let start = self.rows.len();
         let args = serde_json::json!({ "command": command });
-        self.rows.push(Row::Tool(ToolRow {
+        self.rows.push(Row::Tool(Box::new(ToolRow {
             id: id.to_owned(),
             name: "bash".to_owned(),
             summary: tool_summary("bash", &args),
@@ -149,7 +153,7 @@ impl Transcript {
             status: ToolStatus::Running,
             args,
             ..Default::default()
-        }));
+        })));
         vec![Splice {
             range: start..start,
             count: 1,
@@ -367,7 +371,7 @@ impl Transcript {
                         rows.push(Row::Thinking(thinking.to_owned()));
                     }
                 }
-                "toolCall" => rows.push(Row::Tool(self.tool_row(block))),
+                "toolCall" => rows.push(Row::Tool(Box::new(self.tool_row(block)))),
                 _ => {}
             }
         }
@@ -682,7 +686,7 @@ mod tests {
         t.rows()
             .iter()
             .filter_map(|row| match row {
-                Row::Tool(tool) => Some(tool),
+                Row::Tool(tool) => Some(&**tool),
                 _ => None,
             })
             .collect()
@@ -835,7 +839,7 @@ mod tests {
                 Row::User("list files".into()),
                 Row::Thinking("Need ls".into()),
                 Row::Text("Let me look.".into()),
-                Row::Tool(running_tool.clone()),
+                Row::Tool(Box::new(running_tool.clone())),
             ]
         );
 
@@ -867,13 +871,13 @@ mod tests {
         assert!(!t.is_running());
         assert_eq!(
             t.rows()[3],
-            Row::Tool(ToolRow {
+            Row::Tool(Box::new(ToolRow {
                 output: "total 4\nsrc".into(),
                 status: ToolStatus::Done,
                 details: json!({"fullOutputPath": "/tmp/out"}),
                 finished_at: Some(3500),
                 ..running_tool
-            })
+            }))
         );
         assert_eq!(t.rows()[4], Row::Text("Done.".into()));
         assert_eq!(t.rows().len(), 5);
@@ -922,7 +926,7 @@ mod tests {
         assert_eq!(t.rows()[0], Row::User("read it\n[image]".into()));
         assert_eq!(
             t.rows()[1],
-            Row::Tool(ToolRow {
+            Row::Tool(Box::new(ToolRow {
                 id: "c9".into(),
                 name: "read".into(),
                 summary: "/etc/hosts".into(),
@@ -933,7 +937,7 @@ mod tests {
                 details: json!({"truncation": null}),
                 started_at: None,
                 finished_at: Some(7000),
-            })
+            }))
         );
     }
 
