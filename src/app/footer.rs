@@ -57,17 +57,21 @@ impl ChatView {
                 format!("{left}  {agents}")
             };
         }
+        let left = if left.is_empty() {
+            place
+        } else {
+            format!("{place}  ·  {left}")
+        };
         v_flex()
             .px_3()
-            .pb_2()
+            .pb_1p5()
             .text_xs()
             .text_color(theme.muted_foreground)
-            .child(div().truncate().child(place))
             .child(
                 h_flex()
                     .justify_between()
                     .gap_4()
-                    .child(div().truncate().child(left))
+                    .child(div().min_w_0().truncate().child(left))
                     .child(div().flex_none().child(self.footer.model())),
             )
             .children(

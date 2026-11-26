@@ -6,6 +6,7 @@ mod dialog;
 mod footer;
 mod paste;
 pub mod picker;
+mod rows;
 mod sidebar;
 
 use futures::StreamExt as _;
@@ -15,7 +16,7 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Paste, Textarea, TextareaState};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
-use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -26,10 +27,7 @@ use crate::commands::Commands;
 use crate::footer::Footer;
 use crate::pi::{Incoming, Pi};
 use crate::questions::QuestionsForm;
-use crate::transcript::{Row, Splice, ToolRow, ToolStatus, Transcript};
-
-/// Lines of tool output shown under a tool row.
-const TOOL_OUTPUT_TAIL_LINES: usize = 12;
+use crate::transcript::{Row, Splice, Transcript};
 
 pub struct ChatView {
     pi: Option<Pi>,
@@ -47,6 +45,8 @@ pub struct ChatView {
     pasted_images: paste::PastedImages,
     /// This project's sessions (`list_sessions`), newest first, for the sidebar.
     sessions: Vec<Value>,
+    /// Tool calls (by id) whose output the user expanded.
+    expanded_tools: std::collections::HashSet<String>,
     /// Git branch of the working directory, refreshed when a run settles.
     branch: Option<String>,
     /// The child agent shown instead of the main session.
@@ -101,6 +101,7 @@ impl ChatView {
             summarizing: false,
             pasted_images: paste::PastedImages::default(),
             sessions: Vec::new(),
+            expanded_tools: Default::default(),
             branch: None,
             child: None,
             markdown: Vec::new(),
@@ -514,11 +515,15 @@ impl Render for ChatView {
         let picker = self.render_picker(cx);
         let rows = self.shown().rows().to_vec();
         let markdown = self.markdown.clone();
+        let row_cx = rows::RowContext {
+            view: cx.entity().downgrade(),
+            expanded: self.expanded_tools.clone(),
+        };
         let timeline = MessageScroller::new(
             "transcript",
             self.scroller.clone(),
             move |ix, _, cx| match (rows.get(ix), markdown.get(ix)) {
-                (Some(row), Some(md)) => render_row(row, md.as_ref(), cx),
+                (Some(row), Some(md)) => rows::render_row(ix, row, md.as_ref(), &row_cx, cx),
                 _ => div().into_any_element(),
             },
         )
@@ -574,112 +579,5 @@ impl Render for ChatView {
                     .child(self.render_composer(cx))
                     .child(self.render_footer(cx)),
             )
-    }
-}
-
-fn render_row(row: &Row, markdown: Option<&Entity<TextViewState>>, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    match row {
-        Row::User(text) => div()
-            .px_3()
-            .py_2()
-            .rounded_md()
-            .bg(theme.secondary)
-            .child(text.clone())
-            .into_any_element(),
-        Row::Text(text) => match markdown {
-            Some(md) => TextView::new(md).selectable(true).into_any_element(),
-            None => div().child(text.clone()).into_any_element(),
-        },
-        Row::Thinking(text) => div()
-            .text_sm()
-            .italic()
-            .text_color(theme.muted_foreground)
-            .child(text.clone())
-            .into_any_element(),
-        Row::Tool(tool) => render_tool(tool, cx),
-        Row::Notice { text, error } => div()
-            .text_sm()
-            .text_color(if *error {
-                theme.danger
-            } else {
-                theme.muted_foreground
-            })
-            .child(text.clone())
-            .into_any_element(),
-    }
-}
-
-fn render_tool(tool: &ToolRow, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let (mark, color) = match tool.status {
-        ToolStatus::Pending => ("○", theme.muted_foreground),
-        ToolStatus::Running => ("◐", theme.warning),
-        ToolStatus::Done => ("●", theme.success),
-        ToolStatus::Error => ("✕", theme.danger),
-    };
-    v_flex()
-        .gap_1()
-        .px_3()
-        .py_2()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
-        .text_sm()
-        .child(
-            h_flex()
-                .gap_2()
-                .child(div().text_color(color).child(mark))
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tool.name.clone()),
-                )
-                .child(
-                    div()
-                        .text_color(theme.muted_foreground)
-                        .truncate()
-                        .child(tool.summary.clone()),
-                ),
-        )
-        .when(!tool.output.is_empty(), |this| {
-            this.child(
-                div()
-                    .font_family(theme.mono_font_family.clone())
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(output_tail(&tool.output)),
-            )
-        })
-        .into_any_element()
-}
-
-/// The last lines of tool output, with a count of the hidden ones.
-fn output_tail(output: &str) -> String {
-    let lines: Vec<&str> = output.trim_end().lines().collect();
-    let hidden = lines.len().saturating_sub(TOOL_OUTPUT_TAIL_LINES);
-    let tail = lines[hidden..].join("\n");
-    if hidden == 0 {
-        tail
-    } else {
-        format!("… {hidden} more lines\n{tail}")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::output_tail;
-
-    #[test]
-    fn output_tail_keeps_last_lines_and_counts_hidden() {
-        let output = (1..=15)
-            .map(|n| n.to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert_eq!(
-            output_tail(&output),
-            "… 3 more lines\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15"
-        );
-        assert_eq!(output_tail("a\nb\n"), "a\nb");
     }
 }
