@@ -82,18 +82,12 @@ pub(super) fn render_row(
                         .bg(theme.secondary)
                         .border_1()
                         .border_color(theme.border)
-                        .child(text.clone()),
+                        .child(markdown_or_plain(text, markdown)),
                 )
                 .into_any_element(),
             px(12.),
         ),
-        Row::Text(text) => (
-            match markdown {
-                Some(md) => TextView::new(md).selectable(true).into_any_element(),
-                None => div().child(text.clone()).into_any_element(),
-            },
-            px(12.),
-        ),
+        Row::Text(text) => (markdown_or_plain(text, markdown), px(12.)),
         Row::Thinking(text) => (render_thinking(ix, text, rcx, cx), px(8.)),
         // The turn's end is visible from the composer; its card only took space.
         Row::Tool(tool) if tool.name == "end_turn" && tool.status != ToolStatus::Error => {
@@ -103,6 +97,15 @@ pub(super) fn render_row(
         Row::Notice { text, error } => (render_notice(text, *error, cx), px(8.)),
     };
     column(content).pb(bottom).into_any_element()
+}
+
+/// Markdown messages render from their cached state, which exists once the
+/// row has been synced.
+fn markdown_or_plain(text: &str, markdown: Option<&Entity<TextViewState>>) -> AnyElement {
+    match markdown {
+        Some(md) => TextView::new(md).selectable(true).into_any_element(),
+        None => div().child(text.to_owned()).into_any_element(),
+    }
 }
 
 fn render_notice(text: &str, error: bool, cx: &App) -> AnyElement {
