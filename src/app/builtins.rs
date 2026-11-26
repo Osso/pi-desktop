@@ -106,14 +106,8 @@ impl ChatView {
         }
         let data = &event["data"];
         match command {
+            // The reloaded transcript starts with the compaction summary.
             "compact" => {
-                let before = data["tokensBefore"].as_f64().unwrap_or_default() / 1000.;
-                let after = data["estimatedTokensAfter"].as_f64().unwrap_or_default() / 1000.;
-                self.notice(
-                    format!("Context compacted: {before:.0}k → about {after:.0}k tokens"),
-                    false,
-                    cx,
-                );
                 self.send(json!({"type": "get_messages"}), cx);
                 self.refresh_footer(cx);
             }
