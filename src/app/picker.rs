@@ -15,6 +15,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
+use crate::commands::parse_builtin;
 use crate::picker::{
     Picker, PickerItem, PickerKind, SessionScope, VISIBLE_ROWS, fork_items, model_items,
     session_items,
@@ -64,15 +65,22 @@ pub(super) struct PickerPanel {
 }
 
 impl ChatView {
-    /// Run a client-side command typed in the composer; false for anything else.
+    /// Run session/model commands handled by this picker.
     pub(super) fn run_builtin(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        match text {
-            "/model" => self.send(json!({"type": "get_available_models"}), cx),
-            "/resume" => self.list_sessions(SessionScope::Cwd, cx),
-            "/resume all" => self.list_sessions(SessionScope::All, cx),
-            "/new" => self.replace_session(json!({"type": "new_session"}), cx),
-            "/fork" => self.send(json!({"type": "get_fork_messages"}), cx),
-            "/tree" => self.send(json!({"type": "get_tree"}), cx),
+        let Some((command, argument)) = parse_builtin(text) else {
+            return false;
+        };
+        match command {
+            "model" if argument.is_empty() => {
+                self.send(json!({"type": "get_available_models"}), cx)
+            }
+            "resume" if argument.is_empty() => self.list_sessions(SessionScope::Cwd, cx),
+            "resume" if argument == "all" => self.list_sessions(SessionScope::All, cx),
+            "new" if argument.is_empty() => {
+                self.replace_session(json!({"type": "new_session"}), cx)
+            }
+            "fork" if argument.is_empty() => self.send(json!({"type": "get_fork_messages"}), cx),
+            "tree" if argument.is_empty() => self.send(json!({"type": "get_tree"}), cx),
             _ => return false,
         }
         true
@@ -137,6 +145,12 @@ impl ChatView {
                 | "get_tree"
                 | "navigate_tree"
                 | "abort_branch_summary"
+                | "clone"
+                | "compact"
+                | "export_html"
+                | "get_last_assistant_text"
+                | "get_session_stats"
+                | "set_session_name"
         ) {
             return false;
         }
