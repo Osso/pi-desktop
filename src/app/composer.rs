@@ -73,7 +73,8 @@ impl ChatView {
     pub(super) fn render_above_composer(&self, cx: &App) -> Option<AnyElement> {
         let theme = cx.theme();
         let text = self.input.read(cx).value();
-        let suggestions = self.commands.suggestions(text.trim());
+        // A trailing space ends completion: `/loop ` shows no suggestions.
+        let suggestions = self.commands.suggestions(text.trim_start());
         let queued = self
             .queue
             .steering
