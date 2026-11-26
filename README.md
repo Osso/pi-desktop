@@ -21,7 +21,8 @@ cargo run --release --no-default-features   # upstream GPUI instead of GPUI Fast
 - While a turn runs, Enter steers it (sent as `prompt` with `streamingBehavior: "steer"`, so pi decides); Esc or Stop aborts it.
 - Alt+Enter queues a follow-up, delivered when the agent finishes; pending steering and follow-ups show above the composer. Alt+Up moves them back into the composer.
 - `/fork` picks an earlier user message, forks the session there and puts that message in the composer.
-- Typing `/` lists matching slash commands (pi's extension commands, prompt templates, skills, and the built-ins `/model`, `/resume`, `/new`, `/fork`); Enter on a partial name completes it.
+- `/tree` shows the session tree (the TUI's default filter, with branch gutters) and moves to the picked entry, optionally summarizing the abandoned branch (Esc stops the summary); a picked user message returns to the composer. Branch and compaction summaries show in the transcript.
+- Typing `/` lists matching slash commands (pi's extension commands, prompt templates, skills, and the built-ins `/model`, `/resume`, `/new`, `/fork`, `/tree`); Enter on a partial name completes it.
 - Ctrl+L or `/model` opens the model picker; Ctrl+P cycles models; Shift+Tab cycles thinking levels. Like the TUI, these save the default model and thinking level to settings.
 - `/resume` lists this project's sessions (Tab: all projects; `/resume all` starts there), type to filter, Enter switches; `/new` starts a new session.
 - Alt+1–9 shows an agent slot (the active agent pinned to that slot, else the Nth active agent), Alt+0 the main session, as in the TUI. Clicking an agent in the sidebar does the same. With an agent shown, Enter or Steer steers that agent.
@@ -31,10 +32,10 @@ cargo run --release --no-default-features   # upstream GPUI instead of GPUI Fast
 ## Status
 
 Milestone 1: transcript (user, streamed markdown, thinking, tool calls with output tail), prompt, steer, abort, history load via `get_messages`.
-Milestone 2 and TUI gaps, need the pi fork's RPC additions (`list_sessions` for `/resume`, `clear_queue` for Alt+Up):
+Milestone 2 and TUI gaps, need the pi fork's RPC additions (`list_sessions` for `/resume`, `clear_queue` for Alt+Up, `navigate_tree` for `/tree`):
 - `ask_questions` panel (`questions` extension UI method, `extension_ui_dismiss`).
 - Agents sidebar: list and lifecycle from `get_agents`/`agent_updated`, a child agent's transcript from `get_agent_messages` (reloaded on each update of that agent), steering with `steer_agent`. Without a Supervisor (`--no-supervisor`) the sidebar stays hidden and a notice explains why.
 - Extension dialogs, which carry tool approval and the RPC `/approvals` and `/sandbox` selectors.
 - Footer as in the TUI: cwd (git branch), cost and context usage, model and thinking level, running agents, extension status lines (goal, mission, bwrap, multi-agent). `/goal`, `/loop`, `/approvals`, `/sandbox` and other slash commands run through `prompt`; their output arrives as notices and status lines.
 
-Not yet: visual polish pass (design tokens, sidebar for sessions, code highlighting); `/tree`, image paste.
+Not yet: visual polish pass (design tokens, sidebar for sessions, code highlighting); image paste.

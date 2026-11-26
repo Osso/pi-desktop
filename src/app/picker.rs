@@ -326,6 +326,8 @@ impl ChatView {
         let theme = cx.theme();
         let filtered = panel.picker.filtered();
         let selected = panel.picker.selected();
+        // Tree gutters line up only in a monospace font.
+        let mono = matches!(panel.picker.kind, PickerKind::Tree { .. });
         // Keep the selection inside the visible window of rows.
         let first = selected.saturating_sub(VISIBLE_ROWS - 1);
         let rows = filtered
@@ -341,7 +343,12 @@ impl ChatView {
                     .when(ix == selected, |el| {
                         el.bg(theme.accent).text_color(theme.accent_foreground)
                     })
-                    .child(div().truncate().child(item.label.clone()))
+                    .child(
+                        div()
+                            .truncate()
+                            .when(mono, |el| el.font_family(theme.mono_font_family.clone()))
+                            .child(item.label.clone()),
+                    )
                     .child(
                         div()
                             .text_xs()

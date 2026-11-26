@@ -14,15 +14,20 @@ const SETTINGS_ENTRIES: [&str; 5] = [
     "session_info",
 ];
 
-/// Rows in depth-first order, indented where the tree branches, and the
+/// Rows in depth-first order, with `├─`/`└─` gutters where the tree branches, and the
 /// index of the current leaf. The leaf's row has a null command: picking it
 /// changes nothing.
 pub fn tree_items(tree: &[Value], leaf_id: Option<&str>) -> (Vec<PickerItem>, Option<usize>) {
     let mut items = Vec::new();
     let mut current = None;
-    // (node, indent); children are pushed in reverse so the first is visited first.
-    let mut stack: Vec<(&Value, usize)> = tree.iter().rev().map(|node| (node, 0)).collect();
-    while let Some((node, indent)) = stack.pop() {
+    // (node, own gutter, gutter for its descendants); children are pushed in
+    // reverse so the first is visited first.
+    let mut stack: Vec<(&Value, String, String)> = tree
+        .iter()
+        .rev()
+        .map(|node| (node, String::new(), String::new()))
+        .collect();
+    while let Some((node, gutter, inner)) = stack.pop() {
         let entry = &node["entry"];
         let id = entry["id"].as_str().unwrap_or_default();
         let is_leaf = leaf_id == Some(id);
@@ -31,7 +36,7 @@ pub fn tree_items(tree: &[Value], leaf_id: Option<&str>) -> (Vec<PickerItem>, Op
                 current = Some(items.len());
             }
             items.push(PickerItem {
-                label: format!("{}{text}", "  ".repeat(indent)),
+                label: format!("{gutter}{text}"),
                 detail: if is_leaf {
                     "current position".into()
                 } else {
@@ -48,8 +53,16 @@ pub fn tree_items(tree: &[Value], leaf_id: Option<&str>) -> (Vec<PickerItem>, Op
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let child_indent = indent + usize::from(children.len() > 1);
-        stack.extend(children.iter().rev().map(|child| (child, child_indent)));
+        let branches = children.len() > 1;
+        let last = children.len().saturating_sub(1);
+        stack.extend(children.iter().enumerate().rev().map(|(ix, child)| {
+            let (own, below) = match (branches, ix == last) {
+                (false, _) => (inner.clone(), inner.clone()),
+                (true, false) => (format!("{inner}├─ "), format!("{inner}│  ")),
+                (true, true) => (format!("{inner}└─ "), format!("{inner}   ")),
+            };
+            (child, own, below)
+        }));
     }
     (items, current)
 }
@@ -203,9 +216,9 @@ mod tests {
             [
                 "user: fix the bug",
                 "[bash]",
-                "  assistant: Fixed.",
-                "  [branch summary]: Tried X",
-                "  user: retry",
+                "├─ assistant: Fixed.",
+                "└─ [branch summary]: Tried X",
+                "   user: retry",
             ]
         );
         assert_eq!(current, Some(4));

@@ -235,7 +235,15 @@ impl Transcript {
                 ),
                 false,
             ),
-            "" | "bashExecution" | "custom" => Vec::new(),
+            "branchSummary" if end => self.push_notice(
+                format!("[branch summary] {}", str_field(message, "summary")),
+                false,
+            ),
+            "compactionSummary" if end => self.push_notice(
+                format!("[compaction summary] {}", str_field(message, "summary")),
+                false,
+            ),
+            "" | "bashExecution" | "custom" | "branchSummary" | "compactionSummary" => Vec::new(),
             other if end => self.push_notice(format!("[{other} message]"), false),
             _ => Vec::new(),
         }
@@ -590,6 +598,31 @@ mod tests {
         assert_eq!(t.active_dialog().map(|d| d.id.as_str()), Some("r3"));
         t.close_dialog("r3");
         assert_eq!(t.active_dialog(), None);
+    }
+
+    #[test]
+    fn branch_and_compaction_summaries_show_their_text() {
+        let mut t = Transcript::default();
+        feed(
+            &mut t,
+            &[
+                json!({"type": "message_end", "message": {"role": "branchSummary", "summary": "Tried GAMMA", "fromId": "x"}}),
+                json!({"type": "message_end", "message": {"role": "compactionSummary", "summary": "Earlier work", "tokensBefore": 9000}}),
+            ],
+        );
+        assert_eq!(
+            t.rows(),
+            [
+                Row::Notice {
+                    text: "[branch summary] Tried GAMMA".into(),
+                    error: false
+                },
+                Row::Notice {
+                    text: "[compaction summary] Earlier work".into(),
+                    error: false
+                },
+            ]
+        );
     }
 
     #[test]
