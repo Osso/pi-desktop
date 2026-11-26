@@ -1,6 +1,7 @@
 mod app;
 mod bench;
 mod pi;
+mod questions;
 mod transcript;
 
 use gpui_kit::*;

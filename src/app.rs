@@ -2,8 +2,10 @@
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
+use gpui_kit::base::Selectable as _;
+use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -12,6 +14,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::pi::{Incoming, Pi};
+use crate::questions::QuestionsForm;
 use crate::transcript::{Row, Splice, ToolRow, ToolStatus, Transcript};
 
 /// Lines of tool output shown under a tool row.
@@ -26,6 +29,8 @@ pub struct ChatView {
     input: Entity<TextareaState>,
     /// Text of the synthetic message `PI_DESKTOP_BENCH=stream` grows.
     bench_text: String,
+    /// Form for the transcript's active `ask_questions` request.
+    questions: Option<QuestionsPanel>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -52,6 +57,7 @@ impl ChatView {
             scroller,
             input,
             bench_text: String::new(),
+            questions: None,
             _subscriptions: vec![subscription],
         };
         match Pi::spawn(&pi_args) {
@@ -200,6 +206,173 @@ impl ChatView {
         self.transcript.rows().len()
     }
 
+    /// Rebuild the questions panel when the active request changed.
+    fn sync_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active = self.transcript.active_questions();
+        if active.map(|r| &r.id) == self.questions.as_ref().map(|p| &p.form.request.id) {
+            return;
+        }
+        let closed = self.questions.is_some();
+        self.questions = active.cloned().map(|request| {
+            let inputs: Vec<_> = request
+                .questions
+                .iter()
+                .map(|q| {
+                    let placeholder = if q.options.is_empty() {
+                        "Answer"
+                    } else {
+                        "Other"
+                    };
+                    cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
+                })
+                .collect();
+            let subscriptions = inputs
+                .iter()
+                .map(|input| {
+                    cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| {
+                        if let InputEvent::PressEnter { .. } = event {
+                            this.finish_questions(true, window, cx);
+                        }
+                        cx.notify();
+                    })
+                })
+                .collect();
+            if let Some(first) = inputs.first() {
+                first.update(cx, |input, cx| input.focus(window, cx));
+            }
+            QuestionsPanel {
+                form: QuestionsForm::new(request),
+                inputs,
+                _subscriptions: subscriptions,
+            }
+        });
+        if closed && self.questions.is_none() {
+            // pi dismissed the questions: give the keyboard back to the composer.
+            self.input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    fn choose(&mut self, question: usize, label: &str, cx: &mut Context<Self>) {
+        if let Some(panel) = self.questions.as_mut() {
+            panel.form.choose(question, label);
+            cx.notify();
+        }
+    }
+
+    /// Copy the "Other"/free-text inputs into the form.
+    fn read_question_inputs(&mut self, cx: &App) {
+        if let Some(panel) = self.questions.as_mut() {
+            for (i, input) in panel.inputs.iter().enumerate() {
+                panel.form.set_other(i, &input.read(cx).value());
+            }
+        }
+    }
+
+    /// Send the answers (once complete) or a cancellation for the active request.
+    fn finish_questions(&mut self, answered: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.read_question_inputs(cx);
+        if answered
+            && !self
+                .questions
+                .as_ref()
+                .is_some_and(|p| p.form.is_complete())
+        {
+            return;
+        }
+        let Some(panel) = self.questions.take() else {
+            return;
+        };
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+        let response = if answered {
+            panel.form.response()
+        } else {
+            panel.form.cancel_response()
+        };
+        self.transcript.close_questions(&panel.form.request.id);
+        self.send(response, cx);
+        cx.notify();
+    }
+
+    fn render_questions(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.read_question_inputs(cx);
+        let panel = self.questions.as_ref()?;
+        let theme = cx.theme();
+        let form = &panel.form;
+        let questions = form.request.questions.iter().enumerate().map(|(qi, q)| {
+            let options = q.options.iter().enumerate().map(|(oi, option)| {
+                let label = option.label.clone();
+                Button::new(("question-option", qi * 16 + oi))
+                    .label(option.label.clone())
+                    .outline()
+                    .selected(form.is_selected(qi, &option.label))
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose(qi, &label, cx)))
+            });
+            let descriptions = q
+                .options
+                .iter()
+                .filter_map(|o| o.description.as_ref().map(|d| format!("{}: {d}", o.label)));
+            v_flex()
+                .gap_1()
+                .when_some(q.header.clone(), |el, header| {
+                    el.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(header),
+                    )
+                })
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(q.question.clone()),
+                )
+                .when(q.multi_select, |el| {
+                    el.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child("Choose any"),
+                    )
+                })
+                .child(h_flex().flex_wrap().gap_2().children(options))
+                .children(
+                    descriptions
+                        .map(|d| div().text_sm().text_color(theme.muted_foreground).child(d)),
+                )
+                .child(Input::new(&panel.inputs[qi]))
+        });
+        let complete = form.is_complete();
+        Some(
+            v_flex()
+                .gap_3()
+                .p_3()
+                .border_t_1()
+                .border_color(theme.border)
+                .bg(theme.secondary)
+                .children(questions)
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .justify_end()
+                        .child(Button::new("questions-cancel").label("Cancel").on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.finish_questions(false, window, cx)
+                            }),
+                        ))
+                        .child(
+                            Button::new("questions-submit")
+                                .label("Answer")
+                                .primary()
+                                .disabled(!complete)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.finish_questions(true, window, cx)
+                                })),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn abort(&mut self, cx: &mut Context<Self>) {
         self.send(json!({"type": "abort"}), cx);
     }
@@ -228,8 +401,17 @@ impl ChatView {
     }
 }
 
+/// The open `ask_questions` request with one text input per question.
+struct QuestionsPanel {
+    form: QuestionsForm,
+    inputs: Vec<Entity<InputState>>,
+    _subscriptions: Vec<Subscription>,
+}
+
 impl Render for ChatView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_questions(window, cx);
+        let questions = self.render_questions(cx);
         let rows = self.transcript.rows().to_vec();
         let markdown = self.markdown.clone();
         let timeline = MessageScroller::new(
@@ -265,6 +447,7 @@ impl Render for ChatView {
                     .flex_col()
                     .child(timeline),
             )
+            .children(questions)
             .child(self.render_composer(cx))
     }
 }

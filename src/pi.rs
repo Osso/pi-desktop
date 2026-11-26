@@ -21,15 +21,17 @@ pub struct Pi {
 
 impl Pi {
     /// Start `pi --mode rpc` with extra CLI `args` (e.g. `--continue`).
+    /// `PI_DESKTOP_PI` names another pi executable, e.g. `pi-dev`.
     pub fn spawn(args: &[String]) -> Result<(Self, UnboundedReceiver<Incoming>)> {
-        let mut child = Command::new("pi")
+        let program = std::env::var("PI_DESKTOP_PI").unwrap_or_else(|_| "pi".to_owned());
+        let mut child = Command::new(&program)
             .args(["--mode", "rpc"])
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
-            .context("start `pi --mode rpc`")?;
+            .with_context(|| format!("start `{program} --mode rpc`"))?;
         let stdin = child.stdin.take().context("pi stdin")?;
         let stdout = child.stdout.take().context("pi stdout")?;
         let (tx, rx) = unbounded();

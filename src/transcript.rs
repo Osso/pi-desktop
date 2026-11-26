@@ -4,10 +4,12 @@
 //! The model is pure: [`Transcript::apply`] takes one decoded stdout line and
 //! returns the row splices the view must mirror in its scroller.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 
 use serde_json::Value;
+
+use crate::questions::QuestionsRequest;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
@@ -66,6 +68,8 @@ pub struct Transcript {
     user_open: bool,
     running: bool,
     pending_dialogs: Vec<Dialog>,
+    /// Open `ask_questions` requests, oldest first; pi shows one at a time.
+    questions: VecDeque<QuestionsRequest>,
 }
 
 impl Transcript {
@@ -81,6 +85,16 @@ impl Transcript {
     /// Dialog requests received since the last call; the caller must answer them.
     pub fn take_dialogs(&mut self) -> Vec<Dialog> {
         std::mem::take(&mut self.pending_dialogs)
+    }
+
+    /// The `ask_questions` request waiting for an answer.
+    pub fn active_questions(&self) -> Option<&QuestionsRequest> {
+        self.questions.front()
+    }
+
+    /// The client answered or cancelled request `id`.
+    pub fn close_questions(&mut self, id: &str) {
+        self.questions.retain(|request| request.id != id);
     }
 
     pub fn push_notice(&mut self, text: impl Into<String>, error: bool) -> Vec<Splice> {
@@ -150,6 +164,10 @@ impl Transcript {
                 true,
             ),
             "extension_ui_request" => self.on_extension_ui(event),
+            "extension_ui_dismiss" => {
+                self.close_questions(str_field(event, "id"));
+                Vec::new()
+            }
             _ => Vec::new(),
         }
     }
@@ -356,6 +374,13 @@ impl Transcript {
                 self.pending_dialogs.push(dialog);
                 self.push_notice(text, true)
             }
+            "questions" => match QuestionsRequest::from_event(event) {
+                Some(request) => {
+                    self.questions.push_back(request);
+                    Vec::new()
+                }
+                None => self.push_notice(format!("Unreadable questions request: {event}"), true),
+            },
             "notify" => {
                 let error = str_field(event, "notifyType") == "error";
                 self.push_notice(str_field(event, "message"), error)
@@ -598,5 +623,20 @@ mod tests {
         assert_eq!(summary.chars().count(), SUMMARY_MAX_CHARS + 1);
         assert!(summary.ends_with('…'));
         assert_eq!(tool_summary("custom", &json!({"a": 1})), "{\"a\":1}");
+    }
+
+    #[test]
+    fn questions_requests_queue_until_answered_or_dismissed() {
+        let mut t = Transcript::default();
+        let ask = |id: &str| json!({"type": "extension_ui_request", "id": id, "method": "questions", "questions": [{"question": "Q?"}]});
+        assert!(
+            feed(&mut t, &[ask("a"), ask("b")]).is_empty(),
+            "questions add no rows"
+        );
+        assert_eq!(t.active_questions().map(|q| q.id.as_str()), Some("a"));
+        t.apply(&json!({"type": "extension_ui_dismiss", "id": "a"}));
+        assert_eq!(t.active_questions().map(|q| q.id.as_str()), Some("b"));
+        t.close_questions("b");
+        assert_eq!(t.active_questions(), None);
     }
 }
