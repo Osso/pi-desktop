@@ -27,8 +27,19 @@ pub struct ToolRow {
     pub id: String,
     pub name: String,
     pub summary: String,
+    /// What the call was asked to do, shown when its card is expanded.
+    pub input: ToolInput,
     pub output: String,
     pub status: ToolStatus,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ToolInput {
+    None,
+    /// Code, a command, file content or the arguments as JSON, in monospace.
+    Code(String),
+    /// The diff of an `edit` result (pi's numbered `+`/`-` lines).
+    Diff(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +54,8 @@ pub enum ToolStatus {
 struct ToolResult {
     output: String,
     status: Option<ToolStatus>,
+    /// `details.diff` of an `edit` result.
+    diff: Option<String>,
 }
 
 /// Replace `range` of the previous rows with `count` rows of the current ones.
@@ -213,11 +226,7 @@ impl Transcript {
                 } else {
                     ToolStatus::Done
                 };
-                self.record_result(
-                    str_field(message, "toolCallId"),
-                    status,
-                    Some(&message["content"]),
-                )
+                self.record_result(str_field(message, "toolCallId"), status, Some(message))
             }
             "toolResult" => Vec::new(),
             "bashExecution" if end => self.push_notice(
@@ -300,8 +309,13 @@ impl Transcript {
         let id = str_field(block, "id").to_owned();
         let result = self.results.get(&id).cloned().unwrap_or_default();
         let name = str_field(block, "name").to_owned();
+        let args = &block["arguments"];
         ToolRow {
-            summary: tool_summary(&name, &block["arguments"]),
+            summary: tool_summary(&name, args),
+            input: match result.diff {
+                Some(diff) => ToolInput::Diff(diff),
+                None => tool_input(&name, args),
+            },
             id,
             name,
             output: result.output,
@@ -315,20 +329,24 @@ impl Transcript {
         status: ToolStatus,
         result: Option<&Value>,
     ) -> Vec<Splice> {
-        let content = result.map(|result| &result["content"]);
-        self.record_result(str_field(event, "toolCallId"), status, content)
+        self.record_result(str_field(event, "toolCallId"), status, result)
     }
 
+    /// `result` is a tool result (`content`, optional `details`): an
+    /// execution event's result or a history `toolResult` message.
     fn record_result(
         &mut self,
         id: &str,
         status: ToolStatus,
-        content: Option<&Value>,
+        result: Option<&Value>,
     ) -> Vec<Splice> {
         let entry = self.results.entry(id.to_owned()).or_default();
         entry.status = Some(status);
-        if let Some(content) = content {
-            entry.output = content_text(content);
+        if let Some(result) = result {
+            entry.output = content_text(&result["content"]);
+            if let Some(diff) = result["details"]["diff"].as_str() {
+                entry.diff = Some(diff.to_owned());
+            }
         }
         let entry = entry.clone();
         let Some(index) = self
@@ -341,6 +359,9 @@ impl Transcript {
         if let Row::Tool(tool) = &mut self.rows[index] {
             tool.status = status;
             tool.output = entry.output;
+            if let Some(diff) = entry.diff {
+                tool.input = ToolInput::Diff(diff);
+            }
         }
         vec![Splice {
             range: index..index + 1,
@@ -428,20 +449,61 @@ pub fn content_text(content: &Value) -> String {
 
 const SUMMARY_MAX_CHARS: usize = 200;
 
+/// Arguments that say what a call does, most telling first; a tool
+/// without one of them is summarized by its first string argument.
+const SUMMARY_KEYS: &[&str] = &[
+    "command",
+    "code",
+    "path",
+    "pattern",
+    "query",
+    "url",
+    "objective",
+    "action",
+    "name",
+];
+
+/// One line for the card header: the main argument, whitespace collapsed.
 pub(crate) fn tool_summary(name: &str, args: &Value) -> String {
     let key = match name {
-        "bash" => "command",
-        "read" | "write" | "edit" | "ls" => "path",
-        "grep" | "find" => "pattern",
-        _ => "",
+        "bash" => Some("command"),
+        "read" | "write" | "edit" | "ls" => Some("path"),
+        "grep" | "find" => Some("pattern"),
+        _ => SUMMARY_KEYS
+            .iter()
+            .copied()
+            .find(|key| args[*key].is_string()),
     };
-    let summary = match args.get(key).and_then(Value::as_str) {
-        Some(value) => value.to_owned(),
+    let main = key
+        .and_then(|key| args[key].as_str())
+        .or_else(|| args.as_object()?.values().find_map(Value::as_str));
+    let summary = match main {
+        Some(value) => value.split_whitespace().collect::<Vec<_>>().join(" "),
         None => args.to_string(),
     };
     match summary.char_indices().nth(SUMMARY_MAX_CHARS) {
         Some((cut, _)) => format!("{}…", &summary[..cut]),
         None => summary,
+    }
+}
+
+/// The full input of a call, as the TUI shows it: the command or code, the
+/// written file, or the arguments as JSON. Calls whose header already says
+/// everything (read, ls, grep, find) have none; `edit` gets its diff with
+/// the result.
+fn tool_input(name: &str, args: &Value) -> ToolInput {
+    let code = match name {
+        "read" | "ls" | "grep" | "find" | "edit" => return ToolInput::None,
+        "bash" => args["command"].as_str(),
+        "write" => args["content"].as_str(),
+        _ => args["code"].as_str(),
+    };
+    match code {
+        Some(code) => ToolInput::Code(code.to_owned()),
+        None if args.as_object().is_some_and(|fields| !fields.is_empty()) => {
+            ToolInput::Code(serde_json::to_string_pretty(args).unwrap_or_default())
+        }
+        None => ToolInput::None,
     }
 }
 
@@ -479,6 +541,65 @@ mod tests {
         );
     }
 
+    fn tool_rows(t: &Transcript) -> Vec<&ToolRow> {
+        t.rows()
+            .iter()
+            .filter_map(|row| match row {
+                Row::Tool(tool) => Some(tool),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn tool_cards_carry_code_diff_and_arguments() {
+        let mut t = Transcript::default();
+        let diff = " 12 def test_parse():\n+15     assert calc.parse(\"4 * 5\") == 20";
+        t.load_messages(&[
+            assistant(json!([
+                {"type": "toolCall", "id": "p1", "name": "pyrun_eval", "arguments": {"code": "\nr = cli.pytest('-v')\nprint(r)"}},
+                {"type": "toolCall", "id": "e1", "name": "edit", "arguments": {"path": "test_calc.py", "edits": []}},
+                {"type": "toolCall", "id": "w1", "name": "write", "arguments": {"path": "calc.py", "content": "def add(a, b):\n    return a + b\n"}},
+                {"type": "toolCall", "id": "g1", "name": "manage_goal", "arguments": {"action": "set", "objective": "Fix calc"}},
+            ])),
+            json!({"role": "toolResult", "toolCallId": "e1", "toolName": "edit", "content": [{"type": "text", "text": "Successfully replaced 1 block(s)"}], "details": {"diff": diff}, "isError": false}),
+        ]);
+        let tools = tool_rows(&t);
+        assert_eq!(tools[0].summary, "r = cli.pytest('-v') print(r)");
+        assert_eq!(
+            tools[0].input,
+            ToolInput::Code("\nr = cli.pytest('-v')\nprint(r)".into())
+        );
+        assert_eq!(tools[1].input, ToolInput::Diff(diff.into()));
+        assert_eq!(tools[2].summary, "calc.py");
+        assert_eq!(
+            tools[2].input,
+            ToolInput::Code("def add(a, b):\n    return a + b\n".into())
+        );
+        assert_eq!(tools[3].summary, "Fix calc");
+        assert_eq!(
+            tools[3].input,
+            ToolInput::Code("{\n  \"action\": \"set\",\n  \"objective\": \"Fix calc\"\n}".into())
+        );
+    }
+
+    #[test]
+    fn streamed_edit_result_replaces_the_input_with_its_diff() {
+        let mut t = Transcript::default();
+        let call =
+            json!({"type": "toolCall", "id": "e1", "name": "edit", "arguments": {"path": "a.rs"}});
+        feed(
+            &mut t,
+            &[
+                json!({"type": "message_end", "message": assistant(json!([call]))}),
+                json!({"type": "tool_execution_end", "toolCallId": "e1", "isError": false,
+                       "result": {"content": [{"type": "text", "text": "ok"}], "details": {"diff": "-1 a\n+1 b"}}}),
+            ],
+        );
+        assert_eq!(tool_rows(&t)[0].input, ToolInput::Diff("-1 a\n+1 b".into()));
+        assert_eq!(tool_rows(&t)[0].status, ToolStatus::Done);
+    }
+
     #[test]
     fn streaming_turn_with_tool_call_builds_rows_in_order() {
         let mut t = Transcript::default();
@@ -502,6 +623,7 @@ mod tests {
             id: "call_1".into(),
             name: "bash".into(),
             summary: "ls -la".into(),
+            input: ToolInput::Code("ls -la".into()),
             output: "total 4".into(),
             status: ToolStatus::Running,
         };
@@ -600,6 +722,7 @@ mod tests {
                 id: "c9".into(),
                 name: "read".into(),
                 summary: "/etc/hosts".into(),
+                input: ToolInput::None,
                 output: "no such file".into(),
                 status: ToolStatus::Error,
             })

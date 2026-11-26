@@ -10,12 +10,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
-use crate::transcript::{Row, Splice, ToolRow, ToolStatus};
+use crate::transcript::{Row, Splice, ToolInput, ToolRow, ToolStatus};
 
 /// Max width of the transcript and composer column, for readable line lengths.
 pub(super) const COLUMN_WIDTH: f32 = 760.;
-/// Output lines shown for an expanded or failed tool call.
+/// Output lines shown for a failed tool call.
 const TOOL_OUTPUT_TAIL_LINES: usize = 12;
+/// Input and output lines shown for an expanded tool call.
+const TOOL_EXPANDED_LINES: usize = 400;
 /// Output lines shown while a tool call runs.
 const RUNNING_OUTPUT_LINES: usize = 3;
 
@@ -202,14 +204,16 @@ fn tool_icon(name: &str) -> IconName {
     }
 }
 
-/// A tool call as a card: icon, name, argument summary and status; the
-/// output shows below while it runs, when it failed, or once expanded.
+/// A tool call as a card: icon, name, argument summary and status. The
+/// output tail shows while it runs or when it failed; a click on the header
+/// expands the full input (code, diff, arguments) and output.
 fn render_tool(ix: usize, tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let line_count = tool.output.trim_end().lines().count();
     let expanded = rcx.expanded.contains(&tool.id);
+    let expandable = line_count > 0 || tool.input != ToolInput::None;
     let shown_lines = match tool.status {
-        _ if expanded => TOOL_OUTPUT_TAIL_LINES,
+        _ if expanded => TOOL_EXPANDED_LINES,
         ToolStatus::Error => TOOL_OUTPUT_TAIL_LINES,
         ToolStatus::Running => RUNNING_OUTPUT_LINES,
         _ => 0,
@@ -233,9 +237,20 @@ fn render_tool(ix: usize, tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElem
     let view = rcx.view.clone();
     let id = tool.id.clone();
     let header = h_flex()
+        .id(("tool", ix))
         .gap_2()
         .px_3()
         .py_1p5()
+        .when(expandable, |el| {
+            el.cursor_pointer()
+                .hover(|el| el.bg(theme.list_hover))
+                .on_click(move |_, _, cx| {
+                    if let Err(err) = view.update(cx, |this, cx| this.toggle_expanded(ix, &id, cx))
+                    {
+                        log::warn!("toggle tool output: {err}");
+                    }
+                })
+        })
         .child(
             Icon::new(tool_icon(&tool.name))
                 .small()
@@ -265,43 +280,73 @@ fn render_tool(ix: usize, tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElem
                 .text_color(theme.muted_foreground)
                 .child(hint)
                 .child(status.small())
-                .when(line_count > 0, |el| {
+                .when(expandable, |el| {
                     el.child(Icon::new(chevron(expanded)).xsmall())
                 }),
         );
+    let section = || {
+        div()
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(border)
+            .font_family(theme.mono_font_family.clone())
+            .text_xs()
+    };
+    let input = match &tool.input {
+        _ if !expanded => None,
+        ToolInput::None => None,
+        ToolInput::Code(code) => Some(
+            section()
+                .text_color(theme.foreground)
+                .child(head_lines(code, TOOL_EXPANDED_LINES)),
+        ),
+        ToolInput::Diff(diff) => Some(section().child(render_diff(diff, cx))),
+    };
     v_flex()
-        .id(("tool", ix))
         .text_sm()
         .rounded_md()
         .border_1()
         .border_color(border)
         .overflow_hidden()
-        .when(line_count > 0, |el| {
-            el.cursor_pointer()
-                .hover(|el| el.bg(theme.list_hover))
-                .on_click(move |_, _, cx| {
-                    if let Err(err) = view.update(cx, |this, cx| this.toggle_expanded(ix, &id, cx))
-                    {
-                        log::warn!("toggle tool output: {err}");
-                    }
-                })
-        })
         .child(header)
+        .children(input)
         .when(shown_lines > 0 && line_count > 0, |el| {
             el.child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .border_t_1()
-                    .border_color(border)
+                section()
                     .bg(theme.secondary)
-                    .font_family(theme.mono_font_family.clone())
-                    .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(output_tail(&tool.output, shown_lines)),
             )
         })
         .into_any_element()
+}
+
+/// pi's edit diff: added lines green, removed lines red, context muted.
+fn render_diff(diff: &str, cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex().children(diff.lines().take(TOOL_EXPANDED_LINES).map(|line| {
+        let (color, bg) = match line.chars().next() {
+            Some('+') => (theme.success, Some(theme.success.opacity(0.1))),
+            Some('-') => (theme.danger, Some(theme.danger.opacity(0.1))),
+            _ => (theme.muted_foreground, None),
+        };
+        div()
+            .text_color(color)
+            .when_some(bg, |el, bg| el.bg(bg))
+            .child(line.to_owned())
+    }))
+}
+
+/// The first `keep` lines of `text`, with a count of the hidden ones.
+fn head_lines(text: &str, keep: usize) -> String {
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    match lines.len().checked_sub(keep) {
+        Some(hidden) if hidden > 0 => {
+            format!("{}\n… {hidden} more lines", lines[..keep].join("\n"))
+        }
+        _ => lines.join("\n"),
+    }
 }
 
 /// The last `keep` lines of tool output, with a count of the hidden ones.
@@ -318,7 +363,7 @@ fn output_tail(output: &str, keep: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::output_tail;
+    use super::{head_lines, output_tail};
 
     #[test]
     fn output_tail_keeps_last_lines_and_counts_hidden() {
@@ -332,5 +377,11 @@ mod tests {
         );
         assert_eq!(output_tail(&output, 3), "… 12 more lines\n13\n14\n15");
         assert_eq!(output_tail("a\nb\n", 12), "a\nb");
+    }
+
+    #[test]
+    fn head_lines_keeps_first_lines_and_counts_hidden() {
+        assert_eq!(head_lines("a\nb\nc\nd\n", 2), "a\nb\n… 2 more lines");
+        assert_eq!(head_lines("a\nb\n", 2), "a\nb");
     }
 }
