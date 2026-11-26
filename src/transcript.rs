@@ -297,9 +297,10 @@ impl Transcript {
             }
         }
         if let Some(error) = message["errorMessage"].as_str() {
+            // A user abort is not a failure: the tool cards already show it.
             rows.push(Row::Notice {
                 text: error.to_owned(),
-                error: true,
+                error: message["stopReason"] != "aborted",
             });
         }
         rows
@@ -804,6 +805,7 @@ mod tests {
         t.apply(&json!({"type": "response", "command": "prompt", "success": true}));
         t.apply(&json!({"type": "response", "command": "steer", "success": false, "error": "not streaming"}));
         t.apply(&json!({"type": "message_end", "message": {"role": "assistant", "content": [], "errorMessage": "429 rate limited"}}));
+        t.apply(&json!({"type": "message_end", "message": {"role": "assistant", "content": [], "stopReason": "aborted", "errorMessage": "Agent run aborted"}}));
         assert_eq!(
             t.rows(),
             &[
@@ -814,6 +816,10 @@ mod tests {
                 Row::Notice {
                     text: "429 rate limited".into(),
                     error: true
+                },
+                Row::Notice {
+                    text: "Agent run aborted".into(),
+                    error: false
                 },
             ]
         );
