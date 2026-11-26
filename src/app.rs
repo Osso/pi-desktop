@@ -17,8 +17,8 @@ use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
-    IndentInline, Input, InputEvent, InputState, MovePageDown, MovePageUp, Paste, Textarea,
-    TextareaState,
+    IndentInline, Input, InputEvent, InputState, MovePageDown, MovePageUp, Paste,
+    Textarea, TextareaState,
 };
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::TextViewState;
@@ -204,6 +204,26 @@ impl ChatView {
         }
     }
 
+    /// `!command` runs in pi's shell and goes into the context of the next
+    /// prompt; `!!command` stays out of it, as in the TUI.
+    fn run_shell(&mut self, command: &str, cx: &mut Context<Self>) {
+        let (command, exclude) = match command.strip_prefix('!') {
+            Some(command) => (command.trim(), true),
+            None => (command.trim(), false),
+        };
+        if command.is_empty() {
+            return;
+        }
+        let (id, splices) = self.main.start_shell(command);
+        self.sync_rows(splices, cx);
+        self.send(
+            json!({"type": "bash", "id": id, "command": command, "excludeFromContext": exclude}),
+            cx,
+        );
+        self.scroller
+            .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+    }
+
     fn shown(&self) -> &Transcript {
         self.child
             .as_ref()
@@ -258,6 +278,12 @@ impl ChatView {
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
         if self.run_builtin(&text, cx) {
+            return;
+        }
+        if self.child.is_none()
+            && let Some(command) = text.strip_prefix('!')
+        {
+            self.run_shell(command, cx);
             return;
         }
         // pi decides between prompting and steering: the client's running

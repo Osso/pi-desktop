@@ -78,6 +78,8 @@ pub struct Transcript {
     dialogs: VecDeque<Dialog>,
     /// Open `ask_questions` requests, oldest first; pi shows one at a time.
     questions: VecDeque<QuestionsRequest>,
+    /// `!` commands run so far, for their row ids.
+    shells: usize,
 }
 
 impl Transcript {
@@ -108,6 +110,48 @@ impl Transcript {
     /// The client answered or cancelled request `id`.
     pub fn close_questions(&mut self, id: &str) {
         self.questions.retain(|request| request.id != id);
+    }
+
+    /// A `!command` the user runs through RPC `bash`: a running bash card
+    /// whose id is the request id; the `bash` response fills it in.
+    pub fn start_shell(&mut self, command: &str) -> (String, Vec<Splice>) {
+        let id = self.next_shell_id();
+        let splices = self.push_shell(&id, command);
+        (id, splices)
+    }
+
+    fn next_shell_id(&mut self) -> String {
+        self.shells += 1;
+        format!("shell-{}", self.shells)
+    }
+
+    fn push_shell(&mut self, id: &str, command: &str) -> Vec<Splice> {
+        let start = self.rows.len();
+        self.rows.push(Row::Tool(ToolRow {
+            id: id.to_owned(),
+            name: "bash".to_owned(),
+            summary: tool_summary("bash", &serde_json::json!({ "command": command })),
+            input: ToolInput::Code(command.to_owned()),
+            output: String::new(),
+            status: ToolStatus::Running,
+        }));
+        vec![Splice {
+            range: start..start,
+            count: 1,
+        }]
+    }
+
+    /// Fill shell row `id` from a `BashResult` or a `bashExecution` message.
+    fn finish_shell(&mut self, id: &str, result: &Value) -> Vec<Splice> {
+        let failed = result["cancelled"] == true
+            || result["exitCode"].as_i64().is_some_and(|code| code != 0);
+        let status = if failed {
+            ToolStatus::Error
+        } else {
+            ToolStatus::Done
+        };
+        let output = serde_json::json!({ "content": str_field(result, "output") });
+        self.record_result(id, status, Some(&output))
     }
 
     pub fn push_notice(&mut self, text: impl Into<String>, error: bool) -> Vec<Splice> {
@@ -216,14 +260,12 @@ impl Transcript {
                 self.record_result(str_field(message, "toolCallId"), status, Some(message))
             }
             "toolResult" => Vec::new(),
-            "bashExecution" if end => self.push_notice(
-                format!(
-                    "$ {}\n{}",
-                    str_field(message, "command"),
-                    str_field(message, "output")
-                ),
-                false,
-            ),
+            "bashExecution" if end => {
+                let id = self.next_shell_id();
+                let splices = self.push_shell(&id, str_field(message, "command"));
+                self.finish_shell(&id, message);
+                splices
+            }
             "custom" if end && message["display"].as_bool() == Some(true) => self.push_notice(
                 format!(
                     "[{}] {}",
@@ -379,6 +421,16 @@ impl Transcript {
     }
 
     fn on_response(&mut self, event: &Value) -> Vec<Splice> {
+        let id = str_field(event, "id");
+        if str_field(event, "command") == "bash" && id.starts_with("shell-") {
+            let result = match event["success"].as_bool() {
+                Some(false) => {
+                    serde_json::json!({"output": str_field(event, "error"), "exitCode": -1})
+                }
+                _ => event["data"].clone(),
+            };
+            return self.finish_shell(id, &result);
+        }
         if event["success"].as_bool() != Some(false) {
             if str_field(event, "command") == "get_messages" {
                 let messages = event["data"]["messages"]
@@ -668,6 +720,47 @@ mod tests {
                 "From agent_2 @ aso / session-4:\nPlease review this change.".into()
             )]
         );
+    }
+
+    #[test]
+    fn shell_commands_become_bash_cards_live_and_from_history() {
+        let mut t = Transcript::default();
+        let (id, splices) = t.start_shell("git status --short");
+        assert_eq!(
+            splices,
+            vec![Splice {
+                range: 0..0,
+                count: 1
+            }]
+        );
+        assert_eq!(tool_rows(&t)[0].status, ToolStatus::Running);
+        t.apply(
+            &json!({"type": "response", "command": "bash", "id": id, "success": true,
+                        "data": {"output": " M calc.py\n", "exitCode": 0, "cancelled": false}}),
+        );
+        let (failing, _) = t.start_shell("false");
+        t.apply(
+            &json!({"type": "response", "command": "bash", "id": failing, "success": true,
+                        "data": {"output": "", "exitCode": 1, "cancelled": false}}),
+        );
+        let tools = tool_rows(&t);
+        assert_eq!(
+            (tools[0].output.as_str(), tools[0].status),
+            (" M calc.py\n", ToolStatus::Done)
+        );
+        assert_eq!(tools[0].summary, "git status --short");
+        assert_eq!(tools[1].status, ToolStatus::Error);
+
+        t.load_messages(&[
+            json!({"role": "bashExecution", "command": "ls", "output": "calc.py", "exitCode": 0}),
+        ]);
+        let tools = tool_rows(&t);
+        assert_eq!(tools.len(), 1);
+        assert_eq!(
+            (tools[0].name.as_str(), tools[0].output.as_str()),
+            ("bash", "calc.py")
+        );
+        assert_eq!(tools[0].status, ToolStatus::Done);
     }
 
     #[test]
