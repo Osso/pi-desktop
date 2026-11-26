@@ -214,6 +214,13 @@ impl Render for ChatView {
         .min_h_0();
         v_flex()
             .size_full()
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                // Esc aborts the running turn, as in the TUI.
+                if event.keystroke.key == "escape" && this.transcript.is_running() {
+                    this.abort(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(
