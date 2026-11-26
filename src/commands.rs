@@ -4,8 +4,9 @@
 use serde_json::Value;
 
 /// Client-side commands (see `app/picker.rs`).
-const BUILTINS: [(&str, &str); 4] = [
+const BUILTINS: [(&str, &str); 5] = [
     ("fork", "Fork the session from an earlier message"),
+    ("tree", "Move to another point in the session tree"),
     ("model", "Pick a model"),
     ("resume", "Resume a session (`/resume all`: all projects)"),
     ("new", "Start a new session"),

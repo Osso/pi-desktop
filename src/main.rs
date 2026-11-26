@@ -8,6 +8,7 @@ mod pi;
 mod picker;
 mod questions;
 mod transcript;
+mod tree;
 
 use gpui_kit::*;
 

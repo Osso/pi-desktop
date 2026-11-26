@@ -1,6 +1,6 @@
-//! Model and session pickers, model/thinking cycling and the client-side
-//! commands `/model`, `/resume [all]` and `/new` (TUI built-ins that pi's RPC
-//! prompt does not run).
+//! Model, session, fork and tree pickers, model/thinking cycling and the
+//! client-side commands `/model`, `/resume [all]`, `/new`, `/fork` and `/tree`
+//! (TUI built-ins that pi's RPC prompt does not run).
 //!
 //! Keys: Ctrl+L models, Ctrl+P next model, Shift+Tab next thinking level.
 //! Tab and Shift+Tab are key bindings ([`bind_keys`]) so they win over
@@ -18,6 +18,7 @@ use super::ChatView;
 use crate::picker::{
     Picker, PickerKind, SessionScope, VISIBLE_ROWS, fork_items, model_items, session_items,
 };
+use crate::tree::{summary_items, tree_items};
 
 /// The open picker, or one that arrived with a response and opens at the next render.
 pub(super) enum PickerState {
@@ -60,6 +61,7 @@ impl ChatView {
             "/resume all" => self.list_sessions(SessionScope::All, cx),
             "/new" => self.send(json!({"type": "new_session"}), cx),
             "/fork" => self.send(json!({"type": "get_fork_messages"}), cx),
+            "/tree" => self.send(json!({"type": "get_tree"}), cx),
             _ => return false,
         }
         true
@@ -104,8 +106,14 @@ impl ChatView {
                 | "get_fork_messages"
                 | "fork"
                 | "clear_queue"
+                | "get_tree"
+                | "navigate_tree"
+                | "abort_branch_summary"
         ) {
             return false;
+        }
+        if command == "navigate_tree" {
+            self.summarizing = false;
         }
         if event["success"] != true {
             let error = event["error"].as_str().unwrap_or("unknown error");
@@ -141,6 +149,32 @@ impl ChatView {
                 );
                 self.picker = Some(PickerState::Pending(picker));
             }
+            "get_tree" => {
+                let tree = data["tree"].as_array().map(Vec::as_slice);
+                let (items, current) =
+                    tree_items(tree.unwrap_or_default(), data["leafId"].as_str());
+                if items.is_empty() {
+                    self.notice("No entries in session".into(), false, cx);
+                } else {
+                    let summary_prompt = data["branchSummarySkipPrompt"] != true;
+                    let picker = Picker::new(PickerKind::Tree { summary_prompt }, items, current);
+                    self.picker = Some(PickerState::Pending(picker));
+                }
+            }
+            "navigate_tree" if data["aborted"] == true => {
+                self.notice("Branch summarization cancelled".into(), false, cx);
+            }
+            "navigate_tree" if data["cancelled"] == true => {
+                self.notice("Navigation cancelled by an extension".into(), false, cx);
+            }
+            "navigate_tree" => {
+                // As in the TUI, a picked user message returns to the composer for editing.
+                self.restore_to_composer(
+                    data["editorText"].as_str().unwrap_or_default().to_owned(),
+                );
+                self.reload_session(cx);
+            }
+            "abort_branch_summary" => {}
             "clear_queue" => {
                 let texts = data["steering"]
                     .as_array()
@@ -217,11 +251,36 @@ impl ChatView {
         let Some(PickerState::Open(panel)) = self.picker.as_ref() else {
             return;
         };
-        let command = panel.picker.chosen().map(|item| item.command.clone());
-        if let Some(command) = command {
-            self.close_picker(window, cx);
-            self.send(command, cx);
+        let kind = panel.picker.kind;
+        let Some(command) = panel.picker.chosen().map(|item| item.command.clone()) else {
+            return;
+        };
+        self.close_picker(window, cx);
+        match kind {
+            _ if command.is_null() => self.notice("Already at this point".into(), false, cx),
+            PickerKind::Tree {
+                summary_prompt: true,
+            } => {
+                let entry_id = command["entryId"].as_str().unwrap_or_default();
+                let picker = Picker::new(PickerKind::TreeSummary, summary_items(entry_id), None);
+                self.open_picker(picker, window, cx);
+            }
+            PickerKind::Tree { .. } | PickerKind::TreeSummary => self.navigate_tree(command, cx),
+            _ => self.send(command, cx),
         }
+    }
+
+    /// Move in the tree. Navigation stops a running turn, so queued messages
+    /// first return to the composer, as in the TUI.
+    fn navigate_tree(&mut self, command: Value, cx: &mut Context<Self>) {
+        if !self.queue.is_empty() {
+            self.send(json!({"type": "clear_queue"}), cx);
+        }
+        if command["summarize"] == true {
+            self.summarizing = true;
+            self.notice("Summarizing branch… (Esc cancels)".into(), false, cx);
+        }
+        self.send(command, cx);
     }
 
     fn on_picker_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

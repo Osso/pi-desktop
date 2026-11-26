@@ -1,5 +1,5 @@
 //! A filterable list the user picks one entry from: models (`/model`,
-//! Ctrl+L) and sessions (`/resume`).
+//! Ctrl+L), sessions (`/resume`), fork points (`/fork`) and tree entries (`/tree`).
 
 use serde_json::Value;
 
@@ -34,6 +34,12 @@ pub enum PickerKind {
     /// An earlier user message to fork the session from.
     Fork,
     Session(SessionScope),
+    /// A point in the session tree; `summary_prompt` asks whether to summarize the abandoned branch.
+    Tree {
+        summary_prompt: bool,
+    },
+    /// Whether to summarize the branch `/tree` leaves.
+    TreeSummary,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +74,8 @@ impl Picker {
         match self.kind {
             PickerKind::Model => "Model",
             PickerKind::Fork => "Fork from message",
+            PickerKind::Tree { .. } => "Session tree",
+            PickerKind::TreeSummary => "Summarize the abandoned branch?",
             PickerKind::Session(SessionScope::Cwd) => "Resume session (this project · Tab: all)",
             PickerKind::Session(SessionScope::All) => {
                 "Resume session (all projects · Tab: this project)"

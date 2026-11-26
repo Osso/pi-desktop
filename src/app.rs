@@ -38,8 +38,10 @@ pub struct ChatView {
     /// Slash commands for completion.
     commands: Commands,
     queue: composer::Queue,
-    /// Text for the composer from `/fork` or Alt+Up, applied at the next render.
+    /// Text for the composer from `/fork`, `/tree` or Alt+Up, applied at the next render.
     composer_restore: Option<String>,
+    /// A `/tree` branch summary is running; Esc stops it.
+    summarizing: bool,
     /// Git branch of the working directory, refreshed when a run settles.
     branch: Option<String>,
     /// The child agent shown instead of the main session.
@@ -86,6 +88,7 @@ impl ChatView {
             commands: Commands::default(),
             queue: composer::Queue::default(),
             composer_restore: None,
+            summarizing: false,
             branch: None,
             child: None,
             markdown: Vec::new(),
@@ -509,8 +512,11 @@ impl Render for ChatView {
             }))
             .on_action(cx.listener(|this, _: &picker::Dequeue, _, cx| this.dequeue(cx)))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                // Esc aborts the running turn, as in the TUI.
-                if event.keystroke.key == "escape" && this.main.is_running() {
+                // Esc aborts the branch summary or the running turn, as in the TUI.
+                if event.keystroke.key == "escape" && this.summarizing {
+                    this.send(json!({"type": "abort_branch_summary"}), cx);
+                    cx.stop_propagation();
+                } else if event.keystroke.key == "escape" && this.main.is_running() {
                     this.abort(cx);
                     cx.stop_propagation();
                 } else if this.select_slot(&event.keystroke, cx)

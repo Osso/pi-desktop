@@ -14,6 +14,12 @@ pub(super) struct Queue {
     follow_up: Vec<String>,
 }
 
+impl Queue {
+    pub(super) fn is_empty(&self) -> bool {
+        self.steering.is_empty() && self.follow_up.is_empty()
+    }
+}
+
 impl ChatView {
     /// `queue_update` and the `get_commands` response; false for other events.
     pub(super) fn on_composer_event(&mut self, event: &Value) -> bool {
@@ -47,7 +53,7 @@ impl ChatView {
 
     /// Alt+Up: move the pending queue back into the composer.
     pub(super) fn dequeue(&mut self, cx: &mut Context<Self>) {
-        if !self.queue.steering.is_empty() || !self.queue.follow_up.is_empty() {
+        if !self.queue.is_empty() {
             self.send(json!({"type": "clear_queue"}), cx);
         }
     }
