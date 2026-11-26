@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 /// Rows shown at once; the filter narrows longer lists.
-pub const VISIBLE_ROWS: usize = 12;
+pub const VISIBLE_ROWS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionScope {

@@ -3,6 +3,8 @@
 //! prompt does not run).
 //!
 //! Keys: Ctrl+L models, Ctrl+P next model, Shift+Tab next thinking level.
+//! Tab and Shift+Tab are key bindings ([`bind_keys`]) so they win over
+//! gpui-kit's focus navigation.
 //! In a picker: type to filter, ↑/↓, Enter picks, Esc closes, Tab switches
 //! the session list between this project and all projects.
 
@@ -19,6 +21,20 @@ use crate::picker::{Picker, PickerKind, SessionScope, VISIBLE_ROWS, model_items,
 pub(super) enum PickerState {
     Pending(Picker),
     Open(PickerPanel),
+}
+
+actions!(pi_desktop, [CycleThinking, ToggleSessionScope]);
+
+/// Key contexts: deeper than gpui-kit's `Root`, whose Tab/Shift+Tab move focus.
+pub const CHAT_CONTEXT: &str = "PiChat";
+const PICKER_CONTEXT: &str = "PiPicker";
+
+/// Shift+Tab cycles thinking levels; Tab in a session picker switches its scope.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("shift-tab", CycleThinking, Some(CHAT_CONTEXT)),
+        KeyBinding::new("tab", ToggleSessionScope, Some(PICKER_CONTEXT)),
+    ]);
 }
 
 pub(super) struct PickerPanel {
@@ -55,7 +71,6 @@ impl ChatView {
         let command = match keystroke.key.as_str() {
             "l" if m.control && !m.shift && !m.alt => "get_available_models",
             "p" if m.control && !m.shift && !m.alt => "cycle_model",
-            "tab" if m.shift && !m.control && !m.alt => "cycle_thinking_level",
             _ => return false,
         };
         self.send(json!({"type": command}), cx);
@@ -182,14 +197,32 @@ impl ChatView {
             "escape" => self.close_picker(window, cx),
             "up" => panel.picker.move_selection(false),
             "down" => panel.picker.move_selection(true),
-            "tab" => match panel.picker.kind {
-                PickerKind::Session(scope) => self.list_sessions(scope.toggled(), cx),
-                PickerKind::Model => return,
-            },
             _ => return,
         }
         cx.stop_propagation();
         cx.notify();
+    }
+
+    pub(super) fn cycle_thinking(
+        &mut self,
+        _: &CycleThinking,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.send(json!({"type": "cycle_thinking_level"}), cx);
+    }
+
+    fn toggle_session_scope(
+        &mut self,
+        _: &ToggleSessionScope,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(PickerState::Open(panel)) = &self.picker
+            && let PickerKind::Session(scope) = panel.picker.kind
+        {
+            self.list_sessions(scope.toggled(), cx);
+        }
     }
 
     pub(super) fn render_picker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -226,6 +259,8 @@ impl ChatView {
         let count = format!("{} of {}", filtered.len().min(selected + 1), filtered.len());
         Some(
             v_flex()
+                .key_context(PICKER_CONTEXT)
+                .on_action(cx.listener(Self::toggle_session_scope))
                 .capture_key_down(cx.listener(Self::on_picker_key))
                 .gap_2()
                 .p_3()

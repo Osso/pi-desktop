@@ -20,6 +20,7 @@ fn main() {
     });
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
+        app::picker::bind_keys(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

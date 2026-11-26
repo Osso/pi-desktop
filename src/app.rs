@@ -3,7 +3,7 @@
 mod agents;
 mod dialog;
 mod footer;
-mod picker;
+pub mod picker;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -486,6 +486,8 @@ impl Render for ChatView {
         let agents = self.render_agents(cx);
         h_flex()
             .size_full()
+            .key_context(picker::CHAT_CONTEXT)
+            .on_action(cx.listener(Self::cycle_thinking))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 // Esc aborts the running turn, as in the TUI.
                 if event.keystroke.key == "escape" && this.main.is_running() {
