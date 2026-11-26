@@ -46,30 +46,25 @@ impl ChatView {
         if !matches!(command, "get_agents" | "get_agent_messages" | "steer_agent") {
             return false;
         }
+        if command == "get_agent_messages" {
+            self.child_loaded(event, cx);
+            return true;
+        }
         if event["success"].as_bool() != Some(true) {
             let error = event["error"].as_str().unwrap_or("unknown error");
             self.notice(format!("{command} failed: {error}"), true, cx);
-            if command == "get_agent_messages" {
-                self.child_loaded(event, None, cx);
-            }
             return true;
         }
-        match command {
-            "get_agents" => {
-                let agents = event["data"]["agents"].as_array().map(Vec::as_slice);
-                self.agents.load(agents.unwrap_or_default());
-            }
-            "get_agent_messages" => {
-                let messages = event["data"]["messages"].as_array().map(Vec::as_slice);
-                self.child_loaded(event, Some(messages.unwrap_or_default()), cx);
-            }
-            _ => {}
+        if command == "get_agents" {
+            let agents = event["data"]["agents"].as_array().map(Vec::as_slice);
+            self.agents.load(agents.unwrap_or_default());
         }
         true
     }
 
-    /// Apply a `get_agent_messages` response if it is for the shown agent.
-    fn child_loaded(&mut self, event: &Value, messages: Option<&[Value]>, cx: &mut Context<Self>) {
+    /// Apply a `get_agent_messages` response if it is for the shown agent;
+    /// responses for an agent no longer shown are dropped, errors included.
+    fn child_loaded(&mut self, event: &Value, cx: &mut Context<Self>) {
         let Some(child) = self.child.as_mut() else {
             return;
         };
@@ -78,9 +73,13 @@ impl ChatView {
         }
         child.loading = false;
         let reload = std::mem::take(&mut child.stale);
-        if let Some(messages) = messages {
-            let splices = child.transcript.load_messages(messages);
+        if event["success"].as_bool() == Some(true) {
+            let messages = event["data"]["messages"].as_array().map(Vec::as_slice);
+            let splices = child.transcript.load_messages(messages.unwrap_or_default());
             self.sync_rows(splices, cx);
+        } else {
+            let error = event["error"].as_str().unwrap_or("unknown error");
+            self.notice(format!("get_agent_messages failed: {error}"), true, cx);
         }
         if reload {
             self.refresh_child(cx);

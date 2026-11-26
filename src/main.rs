@@ -1,6 +1,7 @@
 mod agents;
 mod app;
 mod bench;
+mod dialog;
 mod pi;
 mod questions;
 mod transcript;

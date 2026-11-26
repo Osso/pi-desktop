@@ -9,6 +9,7 @@ use std::ops::Range;
 
 use serde_json::Value;
 
+use crate::dialog::Dialog;
 use crate::questions::QuestionsRequest;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,14 +51,6 @@ pub struct Splice {
     pub count: usize,
 }
 
-/// A request from pi that needs an `extension_ui_response`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Dialog {
-    pub id: String,
-    pub method: String,
-    pub title: String,
-}
-
 #[derive(Debug, Default)]
 pub struct Transcript {
     rows: Vec<Row>,
@@ -67,7 +60,8 @@ pub struct Transcript {
     /// A user message_start was seen and its message_end is pending.
     user_open: bool,
     running: bool,
-    pending_dialogs: Vec<Dialog>,
+    /// Open extension dialogs (`select`, `confirm`, `input`, `editor`), oldest first.
+    dialogs: VecDeque<Dialog>,
     /// Open `ask_questions` requests, oldest first; pi shows one at a time.
     questions: VecDeque<QuestionsRequest>,
 }
@@ -82,9 +76,14 @@ impl Transcript {
         self.running
     }
 
-    /// Dialog requests received since the last call; the caller must answer them.
-    pub fn take_dialogs(&mut self) -> Vec<Dialog> {
-        std::mem::take(&mut self.pending_dialogs)
+    /// The extension dialog waiting for an answer.
+    pub fn active_dialog(&self) -> Option<&Dialog> {
+        self.dialogs.front()
+    }
+
+    /// The client answered or cancelled dialog `id`.
+    pub fn close_dialog(&mut self, id: &str) {
+        self.dialogs.retain(|dialog| dialog.id != id);
     }
 
     /// The `ask_questions` request waiting for an answer.
@@ -165,7 +164,9 @@ impl Transcript {
             ),
             "extension_ui_request" => self.on_extension_ui(event),
             "extension_ui_dismiss" => {
-                self.close_questions(str_field(event, "id"));
+                let id = str_field(event, "id");
+                self.close_questions(id);
+                self.close_dialog(id);
                 Vec::new()
             }
             _ => Vec::new(),
@@ -361,19 +362,13 @@ impl Transcript {
     fn on_extension_ui(&mut self, event: &Value) -> Vec<Splice> {
         let method = str_field(event, "method");
         match method {
-            "select" | "confirm" | "input" | "editor" => {
-                let dialog = Dialog {
-                    id: str_field(event, "id").to_owned(),
-                    method: method.to_owned(),
-                    title: str_field(event, "title").to_owned(),
-                };
-                let text = format!(
-                    "Extension {method} dialog \"{}\" cancelled: not supported yet",
-                    dialog.title
-                );
-                self.pending_dialogs.push(dialog);
-                self.push_notice(text, true)
-            }
+            "select" | "confirm" | "input" | "editor" => match Dialog::from_event(event) {
+                Some(dialog) => {
+                    self.dialogs.push_back(dialog);
+                    Vec::new()
+                }
+                None => self.push_notice(format!("Unreadable {method} request: {event}"), true),
+            },
             "questions" => match QuestionsRequest::from_event(event) {
                 Some(request) => {
                     self.questions.push_back(request);
@@ -574,26 +569,19 @@ mod tests {
     }
 
     #[test]
-    fn dialog_requests_are_queued_for_cancellation_and_shown() {
+    fn dialog_requests_queue_until_answered_or_dismissed() {
         let mut t = Transcript::default();
-        t.apply(&json!({"type": "extension_ui_request", "id": "r1", "method": "confirm", "title": "Run rm?", "message": "sure"}));
-        t.apply(&json!({"type": "extension_ui_request", "id": "r2", "method": "setStatus", "statusKey": "k", "statusText": "x"}));
-        assert_eq!(
-            t.take_dialogs(),
-            vec![Dialog {
-                id: "r1".into(),
-                method: "confirm".into(),
-                title: "Run rm?".into()
-            }]
-        );
-        assert!(t.take_dialogs().is_empty());
-        assert_eq!(
-            t.rows(),
-            &[Row::Notice {
-                text: "Extension confirm dialog \"Run rm?\" cancelled: not supported yet".into(),
-                error: true
-            }]
-        );
+        let lines = [
+            json!({"type": "extension_ui_request", "id": "r1", "method": "confirm", "title": "Run rm?", "message": "sure"}),
+            json!({"type": "extension_ui_request", "id": "r2", "method": "setStatus", "statusKey": "k", "statusText": "x"}),
+            json!({"type": "extension_ui_request", "id": "r3", "method": "select", "title": "Approve bash?", "options": ["Allow once", "Deny"]}),
+        ];
+        assert!(feed(&mut t, &lines).is_empty(), "dialogs add no rows");
+        assert_eq!(t.active_dialog().map(|d| d.title.as_str()), Some("Run rm?"));
+        t.apply(&json!({"type": "extension_ui_dismiss", "id": "r1"}));
+        assert_eq!(t.active_dialog().map(|d| d.id.as_str()), Some("r3"));
+        t.close_dialog("r3");
+        assert_eq!(t.active_dialog(), None);
     }
 
     #[test]

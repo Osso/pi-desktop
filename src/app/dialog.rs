@@ -1,0 +1,246 @@
+//! The extension dialog panel above the composer: `select` (tool approval,
+//! `/approvals`, `/sandbox`), `confirm`, `input` and `editor`.
+//!
+//! Keys: ↑/↓ or 1-9 pick a `select` option, Enter answers, Esc cancels;
+//! y/n answer a `confirm`; Ctrl+Enter submits an `editor`.
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use serde_json::Value;
+
+use super::ChatView;
+use crate::dialog::{Dialog, DialogKind};
+
+pub(super) struct DialogPanel {
+    dialog: Dialog,
+    /// Highlighted `select` option.
+    selected: usize,
+    focus: FocusHandle,
+    text: Option<TextEntry>,
+    _subscriptions: Vec<Subscription>,
+}
+
+enum TextEntry {
+    Input(Entity<InputState>),
+    Editor(Entity<TextareaState>),
+}
+
+impl ChatView {
+    /// Rebuild the dialog panel when the active dialog changed.
+    pub(super) fn sync_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active = self.main.active_dialog();
+        if active.map(|d| &d.id) == self.dialog.as_ref().map(|p| &p.dialog.id) {
+            return;
+        }
+        let closed = self.dialog.is_some();
+        self.dialog = active.cloned().map(|dialog| open_panel(dialog, window, cx));
+        if closed && self.dialog.is_none() {
+            // pi dismissed the dialog: give the keyboard back to the composer.
+            self.input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    fn finish_dialog(&mut self, response: Value, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = self.dialog.take() else {
+            return;
+        };
+        self.main.close_dialog(&panel.dialog.id);
+        self.send(response, cx);
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
+    /// The answer for Enter, or for the Answer button.
+    fn dialog_answer(&self, cx: &App) -> Option<Value> {
+        let panel = self.dialog.as_ref()?;
+        let dialog = &panel.dialog;
+        match (&dialog.kind, &panel.text) {
+            (DialogKind::Select { .. }, _) => dialog.select_response(panel.selected),
+            (DialogKind::Confirm { .. }, _) => Some(dialog.confirm_response(true)),
+            (_, Some(TextEntry::Input(input))) => {
+                Some(dialog.text_response(&input.read(cx).value()))
+            }
+            (_, Some(TextEntry::Editor(editor))) => {
+                Some(dialog.text_response(&editor.read(cx).value()))
+            }
+            _ => None,
+        }
+    }
+
+    fn answer_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(response) = self.dialog_answer(cx) {
+            self.finish_dialog(response, window, cx);
+        }
+    }
+
+    fn cancel_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(response) = self.dialog.as_ref().map(|p| p.dialog.cancel_response()) {
+            self.finish_dialog(response, window, cx);
+        }
+    }
+
+    fn on_dialog_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = self.dialog.as_mut() else {
+            return;
+        };
+        let key = event.keystroke.key.as_str();
+        let ctrl = event.keystroke.modifiers.control;
+        match (&panel.dialog.kind, key) {
+            (_, "escape") => self.cancel_dialog(window, cx),
+            (DialogKind::Editor { .. }, "enter") if ctrl => self.answer_dialog(window, cx),
+            (DialogKind::Editor { .. } | DialogKind::Input { .. }, _) => return,
+            (DialogKind::Select { .. }, "up") => {
+                panel.selected = panel.selected.saturating_sub(1);
+            }
+            (DialogKind::Select { options }, "down") => {
+                panel.selected = (panel.selected + 1).min(options.len().saturating_sub(1));
+            }
+            (DialogKind::Select { .. }, digit) if digit.len() == 1 => {
+                let Some(index) = digit.parse::<usize>().ok().and_then(|n| n.checked_sub(1)) else {
+                    return;
+                };
+                if let Some(response) = panel.dialog.select_response(index) {
+                    self.finish_dialog(response, window, cx);
+                }
+            }
+            (DialogKind::Confirm { .. }, "y") => {
+                let response = panel.dialog.confirm_response(true);
+                self.finish_dialog(response, window, cx);
+            }
+            (DialogKind::Confirm { .. }, "n") => {
+                let response = panel.dialog.confirm_response(false);
+                self.finish_dialog(response, window, cx);
+            }
+            (_, "enter") => self.answer_dialog(window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    pub(super) fn render_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let panel = self.dialog.as_ref()?;
+        let theme = cx.theme();
+        let body = match (&panel.dialog.kind, &panel.text) {
+            (DialogKind::Select { options }, _) => v_flex()
+                .gap_1()
+                .children(options.iter().enumerate().map(|(ix, option)| {
+                    let selected = ix == panel.selected;
+                    div()
+                        .id(("dialog-option", ix))
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .when(selected, |el| {
+                            el.bg(theme.accent).text_color(theme.accent_foreground)
+                        })
+                        .hover(|el| el.bg(theme.accent))
+                        .child(format!("{}  {option}", ix + 1))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(panel) = this.dialog.as_mut() {
+                                panel.selected = ix;
+                            }
+                            this.answer_dialog(window, cx);
+                        }))
+                }))
+                .into_any_element(),
+            (DialogKind::Confirm { message }, _) => div().child(message.clone()).into_any_element(),
+            (_, Some(TextEntry::Input(input))) => Input::new(input).into_any_element(),
+            (_, Some(TextEntry::Editor(editor))) => Textarea::new(editor).into_any_element(),
+            _ => div().into_any_element(),
+        };
+        let (answer, cancel) = match panel.dialog.kind {
+            DialogKind::Confirm { .. } => ("Yes", "No"),
+            _ => ("Answer", "Cancel"),
+        };
+        let confirm = matches!(panel.dialog.kind, DialogKind::Confirm { .. });
+        Some(
+            v_flex()
+                .track_focus(&panel.focus)
+                .capture_key_down(cx.listener(Self::on_dialog_key))
+                .gap_3()
+                .p_3()
+                .border_t_1()
+                .border_color(theme.border)
+                .bg(theme.secondary)
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(panel.dialog.title.clone()),
+                )
+                .child(body)
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .justify_end()
+                        .child(
+                            Button::new("dialog-cancel")
+                                .label(cancel)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    match this.dialog.as_ref() {
+                                        Some(panel) if confirm => {
+                                            let response = panel.dialog.confirm_response(false);
+                                            this.finish_dialog(response, window, cx);
+                                        }
+                                        _ => this.cancel_dialog(window, cx),
+                                    }
+                                })),
+                        )
+                        .child(
+                            Button::new("dialog-answer")
+                                .label(answer)
+                                .primary()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.answer_dialog(window, cx)
+                                })),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+fn open_panel(dialog: Dialog, window: &mut Window, cx: &mut Context<ChatView>) -> DialogPanel {
+    let focus = cx.focus_handle();
+    let mut subscriptions = Vec::new();
+    let text = match &dialog.kind {
+        DialogKind::Input { placeholder } => {
+            let placeholder = placeholder.clone();
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            subscriptions.push(cx.subscribe_in(
+                &input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.answer_dialog(window, cx);
+                    }
+                },
+            ));
+            input.update(cx, |input, cx| input.focus(window, cx));
+            Some(TextEntry::Input(input))
+        }
+        DialogKind::Editor { prefill } => {
+            let editor = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 16));
+            editor.update(cx, |editor, cx| {
+                editor.set_value(prefill.clone(), window, cx);
+                editor.focus(window, cx);
+            });
+            Some(TextEntry::Editor(editor))
+        }
+        DialogKind::Select { .. } | DialogKind::Confirm { .. } => {
+            focus.focus(window, cx);
+            None
+        }
+    };
+    DialogPanel {
+        dialog,
+        selected: 0,
+        focus,
+        text,
+        _subscriptions: subscriptions,
+    }
+}

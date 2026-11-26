@@ -1,6 +1,7 @@
 //! The chat window: agents sidebar, transcript scroller over a composer.
 
 mod agents;
+mod dialog;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -36,6 +37,8 @@ pub struct ChatView {
     input: Entity<TextareaState>,
     /// Text of the synthetic message `PI_DESKTOP_BENCH=stream` grows.
     bench_text: String,
+    /// Panel for the main session's active extension dialog.
+    dialog: Option<dialog::DialogPanel>,
     /// Form for the transcript's active `ask_questions` request.
     questions: Option<QuestionsPanel>,
     _subscriptions: Vec<Subscription>,
@@ -66,6 +69,7 @@ impl ChatView {
             scroller,
             input,
             bench_text: String::new(),
+            dialog: None,
             questions: None,
             _subscriptions: vec![subscription],
         };
@@ -119,12 +123,6 @@ impl ChatView {
                     self.notice(reason, true, cx);
                 }
             }
-        }
-        for dialog in self.main.take_dialogs() {
-            self.send(
-                json!({"type": "extension_ui_response", "id": dialog.id, "cancelled": true}),
-                cx,
-            );
         }
         cx.notify();
     }
@@ -447,7 +445,9 @@ struct QuestionsPanel {
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_questions(window, cx);
+        self.sync_dialog(window, cx);
         let questions = self.render_questions(cx);
+        let dialog = self.render_dialog(cx);
         let rows = self.shown().rows().to_vec();
         let markdown = self.markdown.clone();
         let timeline = MessageScroller::new(
@@ -493,6 +493,7 @@ impl Render for ChatView {
                             .child(timeline),
                     )
                     .children(questions)
+                    .children(dialog)
                     .child(self.render_composer(cx)),
             )
     }
