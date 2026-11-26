@@ -6,6 +6,7 @@ mod dialog;
 mod footer;
 mod paste;
 pub mod picker;
+mod sidebar;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -44,6 +45,8 @@ pub struct ChatView {
     /// A `/tree` branch summary is running; Esc stops it.
     summarizing: bool,
     pasted_images: paste::PastedImages,
+    /// This project's sessions (`list_sessions`), newest first, for the sidebar.
+    sessions: Vec<Value>,
     /// Git branch of the working directory, refreshed when a run settles.
     branch: Option<String>,
     /// The child agent shown instead of the main session.
@@ -97,6 +100,7 @@ impl ChatView {
             composer_restore: None,
             summarizing: false,
             pasted_images: paste::PastedImages::default(),
+            sessions: Vec::new(),
             branch: None,
             child: None,
             markdown: Vec::new(),
@@ -116,6 +120,7 @@ impl ChatView {
                 view.send(json!({"type": "get_agents"}), cx);
                 view.send(json!({"type": "get_commands"}), cx);
                 view.refresh_footer(cx);
+                view.refresh_sessions(cx);
             }
             Err(err) => view.notice(format!("{err:#}"), true, cx),
         }
@@ -516,7 +521,7 @@ impl Render for ChatView {
         .with_row_style(StyleRefinement::default().pb_2())
         .flex_1()
         .min_h_0();
-        let agents = self.render_agents(cx);
+        let sidebar = self.render_sidebar(cx);
         h_flex()
             .size_full()
             .key_context(picker::CHAT_CONTEXT)
@@ -541,7 +546,7 @@ impl Render for ChatView {
             }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .children(agents)
+            .child(sidebar)
             .child(
                 v_flex()
                     .flex_1()

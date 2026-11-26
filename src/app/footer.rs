@@ -15,7 +15,10 @@ impl ChatView {
             return true;
         }
         match event["type"].as_str() {
-            Some("agent_settled") => self.refresh_footer(cx),
+            Some("agent_settled") => {
+                self.refresh_footer(cx);
+                self.refresh_sessions(cx);
+            }
             Some("message_end") if event["message"]["role"] == "assistant" => {
                 self.send(json!({"type": "get_session_stats"}), cx);
             }

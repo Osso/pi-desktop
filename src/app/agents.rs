@@ -10,9 +10,6 @@ use super::ChatView;
 use crate::agents::Agent;
 use crate::transcript::{Splice, Transcript};
 
-/// Width of the agents sidebar.
-const SIDEBAR_WIDTH: f32 = 260.;
-
 /// A child agent's transcript, shown instead of the main one.
 pub(super) struct ChildView {
     pub id: String,
@@ -154,7 +151,8 @@ impl ChatView {
         self.agents.get(&self.child.as_ref()?.id)
     }
 
-    pub(super) fn render_agents(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Sidebar rows for the main session and its agents; None without agents.
+    pub(super) fn render_agents(&self, cx: &mut Context<Self>) -> Option<Vec<AnyElement>> {
         if self.agents.list().is_empty() {
             return None;
         }
@@ -176,23 +174,12 @@ impl ChatView {
                 cx,
             )
             .on_click(cx.listener(move |this, _, _, cx| this.select_agent(Some(id.clone()), cx)))
+            .into_any_element()
         });
-        let theme = cx.theme();
         Some(
-            v_flex()
-                .id("agents")
-                .w(px(SIDEBAR_WIDTH))
-                .flex_none()
-                .h_full()
-                .overflow_y_scroll()
-                .gap_1()
-                .p_2()
-                .border_r_1()
-                .border_color(theme.border)
-                .bg(theme.sidebar)
-                .child(main)
-                .children(agents)
-                .into_any_element(),
+            std::iter::once(main.into_any_element())
+                .chain(agents)
+                .collect(),
         )
     }
 
@@ -215,7 +202,7 @@ fn messages_request_id(agent_id: &str) -> String {
     format!("agent-messages:{agent_id}")
 }
 
-fn sidebar_item(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
+pub(super) fn sidebar_item(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     v_flex()
         .id(id)

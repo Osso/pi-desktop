@@ -130,6 +130,9 @@ impl ChatView {
                 let picker = Picker::new(PickerKind::Model, items, current);
                 self.picker = Some(PickerState::Pending(picker));
             }
+            "list_sessions" if event["id"] == super::sidebar::SESSIONS_REQUEST => {
+                self.sessions = data["sessions"].as_array().cloned().unwrap_or_default();
+            }
             "list_sessions" => {
                 let scope = if event["id"] == "sessions-all" {
                     SessionScope::All
@@ -207,6 +210,7 @@ impl ChatView {
         self.send(json!({"type": "get_messages"}), cx);
         self.send(json!({"type": "get_agents"}), cx);
         self.refresh_footer(cx);
+        self.refresh_sessions(cx);
     }
 
     /// Open a picker that arrived with a response; needs the window for its filter input.

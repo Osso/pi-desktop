@@ -170,6 +170,19 @@ pub fn fork_items(messages: &[Value]) -> Vec<PickerItem> {
         .collect()
 }
 
+/// A `list_sessions` entry's name, else the first line of its first message.
+pub fn session_label(session: &Value) -> String {
+    let first = session["firstMessage"].as_str().unwrap_or_default();
+    let text = session["name"].as_str().unwrap_or(first);
+    text.lines().next().unwrap_or_default().to_owned()
+}
+
+/// A `list_sessions` entry's last change as `YYYY-MM-DD HH:MM` (UTC).
+pub fn session_time(session: &Value) -> String {
+    let modified = session["modified"].as_str().unwrap_or_default();
+    modified.get(..16).unwrap_or(modified).replace('T', " ")
+}
+
 /// Session entries from a `list_sessions` response, named sessions first as in the TUI.
 pub fn session_items(sessions: &[Value], current_path: Option<&str>) -> Vec<PickerItem> {
     let mut items: Vec<(bool, PickerItem)> = sessions
@@ -177,22 +190,16 @@ pub fn session_items(sessions: &[Value], current_path: Option<&str>) -> Vec<Pick
         .filter(|session| session["path"].as_str() != current_path)
         .filter_map(|session| {
             let path = session["path"].as_str()?;
-            let name = session["name"].as_str();
-            let first = session["firstMessage"].as_str().unwrap_or_default();
-            let label = name
-                .unwrap_or(first)
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .to_owned();
-            let modified = session["modified"].as_str().unwrap_or_default();
-            let date = modified.get(..16).unwrap_or(modified).replace('T', " ");
             let cwd = session["cwd"].as_str().unwrap_or_default();
             Some((
-                name.is_some(),
+                session["name"].is_string(),
                 PickerItem {
-                    label,
-                    detail: format!("{date}  {} msgs  {cwd}", session["messageCount"]),
+                    label: session_label(session),
+                    detail: format!(
+                        "{}  {} msgs  {cwd}",
+                        session_time(session),
+                        session["messageCount"]
+                    ),
                     command: serde_json::json!({"type": "switch_session", "sessionPath": path}),
                 },
             ))
