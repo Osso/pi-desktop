@@ -4,6 +4,7 @@ mod agents;
 mod composer;
 mod dialog;
 mod footer;
+mod paste;
 pub mod picker;
 
 use futures::StreamExt as _;
@@ -42,6 +43,7 @@ pub struct ChatView {
     composer_restore: Option<String>,
     /// A `/tree` branch summary is running; Esc stops it.
     summarizing: bool,
+    pasted_images: paste::PastedImages,
     /// Git branch of the working directory, refreshed when a run settles.
     branch: Option<String>,
     /// The child agent shown instead of the main session.
@@ -89,6 +91,7 @@ impl ChatView {
             queue: composer::Queue::default(),
             composer_restore: None,
             summarizing: false,
+            pasted_images: paste::PastedImages::default(),
             branch: None,
             child: None,
             markdown: Vec::new(),
@@ -467,6 +470,17 @@ impl ChatView {
             .items_end()
             .border_t_1()
             .border_color(cx.theme().border)
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let m = &event.keystroke.modifiers;
+                if event.keystroke.key == "v"
+                    && m.control
+                    && !m.shift
+                    && !m.alt
+                    && this.paste_image(window, cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .child(div().flex_1().child(Textarea::new(&self.input)))
             .child(action)
     }
