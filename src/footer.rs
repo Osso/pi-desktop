@@ -58,7 +58,9 @@ impl Footer {
                 self.steering_mode = data["steeringMode"].as_str().map(str::to_owned);
                 self.follow_up_mode = data["followUpMode"].as_str().map(str::to_owned);
                 self.auto_compaction = data["autoCompactionEnabled"].as_bool();
-                self.auto_retry = data["autoRetryEnabled"].as_bool();
+                if let Some(enabled) = data["autoRetryEnabled"].as_bool() {
+                    self.auto_retry = Some(enabled);
+                }
                 true
             }
             (Some("response"), _, Some("get_session_stats")) => {
@@ -141,6 +143,10 @@ impl Footer {
 
     pub fn auto_retry(&self) -> Option<bool> {
         self.auto_retry
+    }
+
+    pub fn set_auto_retry(&mut self, enabled: bool) {
+        self.auto_retry = Some(enabled);
     }
 }
 

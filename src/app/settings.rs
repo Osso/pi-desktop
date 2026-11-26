@@ -15,7 +15,23 @@ const QUEUE_MODES: [(&str, &str); 2] = [("all", "All at once"), ("one-at-a-time"
 
 impl ChatView {
     /// Send a settings command, then reload the state the panel shows.
-    fn change_setting(&mut self, command: Value, cx: &mut Context<Self>) {
+    fn change_setting(&mut self, mut command: Value, cx: &mut Context<Self>) {
+        if command["type"] == "set_auto_retry" {
+            let Some(enabled) = command["enabled"].as_bool() else {
+                self.notice(
+                    "The auto-retry choice has no enabled value".into(),
+                    true,
+                    cx,
+                );
+                return;
+            };
+            command["id"] = json!(format!(
+                "settings-auto-retry-{}",
+                if enabled { "on" } else { "off" }
+            ));
+            self.send(command, cx);
+            return;
+        }
         if command["type"] == "select_theme" {
             self.select_theme(command["name"].as_str().unwrap_or_default(), cx);
             return;

@@ -218,6 +218,12 @@ impl ChatView {
             self.notice(format!("{command} failed: {error}"), true, cx);
             return true;
         }
+        if command == "set_auto_retry" {
+            self.footer
+                .set_auto_retry(event["id"] == "settings-auto-retry-on");
+            cx.notify();
+            return true;
+        }
         if command == "navigate_tree" {
             self.summarizing = false;
         }
@@ -601,6 +607,7 @@ fn is_picker_response(command: &str) -> bool {
         "abort_branch_summary",
         "clone",
         "get_state",
+        "set_auto_retry",
     ]
     .contains(&command)
 }
