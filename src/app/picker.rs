@@ -114,13 +114,60 @@ impl ChatView {
     /// Window shortcuts for models and thinking; true when handled.
     pub(super) fn on_model_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
         let m = &keystroke.modifiers;
-        let command = match keystroke.key.as_str() {
-            "l" if m.control && !m.shift && !m.alt => "get_available_models",
-            "p" if m.control && !m.shift && !m.alt => "cycle_model",
+        match keystroke.key.as_str() {
+            "l" if m.control && !m.shift && !m.alt => {
+                self.send(json!({"type": "get_available_models"}), cx);
+            }
+            "p" if m.control && !m.shift && !m.alt => {
+                self.send(json!({"type": "cycle_model"}), cx);
+            }
+            "o" if m.control && !m.shift && !m.alt => self.toggle_all_tools(cx),
+            "t" if m.control && !m.shift && !m.alt => self.toggle_all_thinking(cx),
             _ => return false,
-        };
-        self.send(json!({"type": command}), cx);
+        }
         true
+    }
+
+    fn toggle_all_tools(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<_> = self
+            .shown()
+            .rows()
+            .iter()
+            .filter_map(|row| match row {
+                crate::transcript::Row::Tool(tool) => Some(tool.id.clone()),
+                _ => None,
+            })
+            .collect();
+        let expand = ids.iter().any(|id| !self.expanded.contains(id));
+        for id in ids {
+            if expand {
+                self.expanded.insert(id);
+            } else {
+                self.expanded.remove(&id);
+            }
+        }
+        cx.notify();
+    }
+
+    fn toggle_all_thinking(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<_> = self
+            .shown()
+            .rows()
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, row)| {
+                matches!(row, crate::transcript::Row::Thinking(_)).then(|| format!("thinking:{ix}"))
+            })
+            .collect();
+        let expand = ids.iter().any(|id| !self.expanded.contains(id));
+        for id in ids {
+            if expand {
+                self.expanded.insert(id);
+            } else {
+                self.expanded.remove(&id);
+            }
+        }
+        cx.notify();
     }
 
     /// Responses to picker and session commands; false for other events.
@@ -150,7 +197,13 @@ impl ChatView {
                 | "export_html"
                 | "get_last_assistant_text"
                 | "get_session_stats"
+                | "get_state"
                 | "set_session_name"
+                | "set_steering_mode"
+                | "set_follow_up_mode"
+                | "set_auto_compaction"
+                | "set_auto_retry"
+                | "set_thinking_level"
         ) {
             return false;
         }
@@ -163,6 +216,56 @@ impl ChatView {
             return true;
         }
         let data = &event["data"];
+        if command == "get_state" && event["id"] == "settings" {
+            let current_steering = data["steeringMode"].as_str().unwrap_or("all");
+            let current_follow_up = data["followUpMode"].as_str().unwrap_or("one-at-a-time");
+            let auto_compact = data["autoCompactionEnabled"].as_bool().unwrap_or(true);
+            let mut items = vec![
+                PickerItem {
+                    label: format!("Steering mode: {current_steering}"),
+                    detail: "Switch between all and one-at-a-time".into(),
+                    command: json!({"type": "set_steering_mode", "mode": if current_steering == "all" { "one-at-a-time" } else { "all" }}),
+                },
+                PickerItem {
+                    label: format!("Follow-up mode: {current_follow_up}"),
+                    detail: "Switch between all and one-at-a-time".into(),
+                    command: json!({"type": "set_follow_up_mode", "mode": if current_follow_up == "all" { "one-at-a-time" } else { "all" }}),
+                },
+                PickerItem {
+                    label: format!(
+                        "Automatic compaction: {}",
+                        if auto_compact { "on" } else { "off" }
+                    ),
+                    detail: "Toggle automatic context compaction".into(),
+                    command: json!({"type": "set_auto_compaction", "enabled": !auto_compact}),
+                },
+                PickerItem {
+                    label: "Auto-retry: enable".into(),
+                    detail: "Turn on retries for transient errors".into(),
+                    command: json!({"type": "set_auto_retry", "enabled": true}),
+                },
+                PickerItem {
+                    label: "Auto-retry: disable".into(),
+                    detail: "Turn off retries for transient errors".into(),
+                    command: json!({"type": "set_auto_retry", "enabled": false}),
+                },
+            ];
+            for level in [
+                "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+            ] {
+                items.push(PickerItem {
+                    label: format!("Thinking level: {level}"),
+                    detail: "Set reasoning depth".into(),
+                    command: json!({"type": "set_thinking_level", "level": level}),
+                });
+            }
+            self.picker = Some(PickerState::Pending(Picker::new(
+                PickerKind::Settings,
+                items,
+                None,
+            )));
+            return true;
+        }
         match command {
             "get_available_models" => {
                 let models = data["models"].as_array().map(Vec::as_slice);
@@ -240,6 +343,13 @@ impl ChatView {
                 self.reload_session(cx);
             }
             "switch_session" | "new_session" | "clone" => self.reload_session(cx),
+            "set_steering_mode"
+            | "set_follow_up_mode"
+            | "set_auto_compaction"
+            | "set_auto_retry"
+            | "set_thinking_level" => {
+                self.run_builtin("/settings", cx);
+            }
             _ => self.send(json!({"type": "get_state"}), cx),
         }
         true

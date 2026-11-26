@@ -31,6 +31,7 @@ impl SessionScope {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickerKind {
     Model,
+    Settings,
     /// An earlier user message to fork the session from.
     Fork,
     Session(SessionScope),
@@ -75,6 +76,7 @@ impl Picker {
     pub fn title(&self) -> &'static str {
         match self.kind {
             PickerKind::Model => "Model",
+            PickerKind::Settings => "Settings",
             PickerKind::Fork => "Fork from message",
             PickerKind::Tree { .. } => "Session tree",
             PickerKind::TreeSummary => "Summarize the abandoned branch?",

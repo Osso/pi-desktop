@@ -5,6 +5,7 @@ mod bench;
 mod commands;
 mod dialog;
 mod diff;
+mod files;
 mod footer;
 mod narration;
 mod pi;
