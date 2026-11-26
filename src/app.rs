@@ -474,6 +474,8 @@ impl ChatView {
                 .primary()
                 .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
         };
+        // As tall as a one-line composer; bottom-aligned, it stays on the last line as the composer grows.
+        let action = action.h(px(COMPOSER_LINE_HEIGHT));
         h_flex()
             .gap_2()
             .p_3()
@@ -497,6 +499,9 @@ struct QuestionsPanel {
     inputs: Vec<Entity<InputState>>,
     _subscriptions: Vec<Subscription>,
 }
+
+/// Border-box height of the one-line composer (measured: 36 px).
+const COMPOSER_LINE_HEIGHT: f32 = 36.;
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
