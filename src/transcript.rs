@@ -477,9 +477,18 @@ pub(crate) fn tool_summary(name: &str, args: &Value) -> String {
     let main = key
         .and_then(|key| args[key].as_str())
         .or_else(|| args.as_object()?.values().find_map(Value::as_str));
-    let summary = match main {
-        Some(value) => value.split_whitespace().collect::<Vec<_>>().join(" "),
-        None => args.to_string(),
+    let questions = args["questions"].as_array().map(|questions| {
+        questions
+            .iter()
+            .filter_map(|question| question["question"].as_str())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    });
+    let summary = match (main, questions) {
+        (Some(value), _) => value.split_whitespace().collect::<Vec<_>>().join(" "),
+        // ask_questions: the questions themselves.
+        (None, Some(questions)) => questions,
+        (None, None) => args.to_string(),
     };
     match summary.char_indices().nth(SUMMARY_MAX_CHARS) {
         Some((cut, _)) => format!("{}…", &summary[..cut]),
@@ -577,6 +586,11 @@ mod tests {
             ToolInput::Code("def add(a, b):\n    return a + b\n".into())
         );
         assert_eq!(tools[3].summary, "Fix calc");
+        let ask = json!({"blocking": true, "questions": [{"question": "Favourite colour?"}, {"question": "Size?"}]});
+        assert_eq!(
+            tool_summary("ask_questions", &ask),
+            "Favourite colour? · Size?"
+        );
         assert_eq!(
             tools[3].input,
             ToolInput::Code("{\n  \"action\": \"set\",\n  \"objective\": \"Fix calc\"\n}".into())
