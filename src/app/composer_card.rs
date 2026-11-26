@@ -98,7 +98,8 @@ impl ChatView {
                 .text_color(theme.muted_foreground.opacity(0.7))
                 .child(h_flex().gap(px(3.)).children(dots))
                 .child(format!(
-                    "Working for {}",
+                    "{} for {}",
+                    self.working_message.as_deref().unwrap_or("Working"),
                     working_timer(started.elapsed().as_secs())
                 ))
                 .into_any_element(),

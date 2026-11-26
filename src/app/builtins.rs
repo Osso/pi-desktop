@@ -1,30 +1,48 @@
-//! The pi TUI's built-in slash commands that RPC can serve (`/compact`,
-//! `/name`, `/copy`, `/export`, `/clone`, `/session`, `/quit`). The other TUI
-//! built-ins only exist in the TUI: they show a notice instead of reaching
-//! the model as a prompt.
+//! The pi TUI's built-in slash commands that run over RPC (`/compact`,
+//! `/name`, `/copy`, `/export`, `/tools`, `/share`, `/trust`, …). `/login` and
+//! `/logout` are interactive OAuth flows that only the TUI offers: they show a
+//! notice instead of reaching the model as a prompt.
 
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
 
-/// TUI built-ins without an RPC counterpart (`core/slash-commands.ts` in the pi fork).
-const TUI_ONLY: &[&str] = &[
-    "settings",
-    "scoped-models",
-    "import",
-    "share",
-    "cd",
-    "unname",
-    "tools",
-    "extensions",
-    "changelog",
-    "hotkeys",
-    "trust",
-    "login",
-    "logout",
+/// Shortcuts pi-desktop binds (`app/picker.rs`, `app/composer.rs`).
+const HOTKEYS: &[(&str, &str)] = &[
+    ("Enter", "Send (steer while a turn runs)"),
+    ("Shift+Enter", "New line"),
+    ("Alt+Enter", "Queue a follow-up"),
+    ("Alt+Up", "Restore queued messages"),
+    ("Escape", "Abort the turn / close a panel"),
+    ("Up / Down", "Recall earlier prompts (empty composer)"),
+    ("PageUp / PageDown", "Scroll the transcript"),
+    ("Shift+Tab", "Cycle the thinking level"),
+    ("Ctrl+B", "Show or hide the sidebar"),
+    ("Ctrl+D", "Show or hide the diff panel"),
+    ("Ctrl+G", "Edit the prompt in $EDITOR"),
+    ("Ctrl+V", "Paste text or an image"),
+    ("Tab (pickers)", "Switch session scope"),
+];
+
+/// RPC commands whose responses this module handles.
+const HANDLED: &[&str] = &[
+    "compact",
+    "set_session_name",
+    "clear_session_name",
+    "get_last_assistant_text",
+    "export_html",
+    "get_scoped_models",
+    "set_scoped_models",
+    "get_tools",
+    "get_extensions",
+    "get_changelog",
+    "share_session",
+    "import_session",
+    "set_cwd",
+    "get_project_trust",
+    "set_project_trust",
     "continue",
-    "agents",
     "reload",
 ];
 
@@ -34,8 +52,25 @@ pub(super) enum Builtin {
     Send(Value),
     Session,
     Quit,
-    /// Explains why nothing was sent.
-    Notice(String),
+    /// Text shown in the transcript; `true` marks a refusal.
+    Notice(String, bool),
+}
+
+fn send(command: Value) -> Option<Builtin> {
+    Some(Builtin::Send(command))
+}
+
+fn usage(text: &str) -> Option<Builtin> {
+    Some(Builtin::Notice(format!("Usage: {text}"), true))
+}
+
+/// `/trust yes|no` as the boolean `set_project_trust` takes.
+fn trust_decision(args: &str) -> Option<bool> {
+    match args {
+        "yes" | "on" | "true" | "trust" => Some(true),
+        "no" | "off" | "false" | "untrust" => Some(false),
+        _ => None,
+    }
 }
 
 /// The built-in `text` invokes, if it is one of these commands.
@@ -43,25 +78,138 @@ pub(super) fn parse_builtin(text: &str) -> Option<Builtin> {
     let rest = text.strip_prefix('/')?;
     let (name, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
     let args = args.trim();
-    Some(match name {
-        "compact" if args.is_empty() => Builtin::Send(json!({"type": "compact"})),
-        "compact" => Builtin::Send(json!({"type": "compact", "customInstructions": args})),
-        "name" if args.is_empty() => Builtin::Notice("Usage: /name <session name>".into()),
-        "name" => Builtin::Send(json!({"type": "set_session_name", "name": args})),
-        "copy" => Builtin::Send(json!({"type": "get_last_assistant_text"})),
-        "export" if args.ends_with(".jsonl") => {
-            Builtin::Notice("pi-desktop exports HTML only (RPC export_html)".into())
-        }
-        "export" if args.is_empty() => Builtin::Send(json!({"type": "export_html"})),
-        "export" => Builtin::Send(json!({"type": "export_html", "outputPath": args})),
-        "clone" => Builtin::Send(json!({"type": "clone"})),
-        "session" => Builtin::Session,
-        "quit" => Builtin::Quit,
-        name if TUI_ONLY.contains(&name) => Builtin::Notice(format!(
-            "/{name} is a pi TUI command that pi-desktop does not support yet; nothing was sent"
+    match (name, args) {
+        ("compact", "") => send(json!({"type": "compact"})),
+        ("compact", _) => send(json!({"type": "compact", "customInstructions": args})),
+        ("name", "") => usage("/name <session name>"),
+        ("name", _) => send(json!({"type": "set_session_name", "name": args})),
+        ("unname", _) => send(json!({"type": "clear_session_name"})),
+        ("copy", _) => send(json!({"type": "get_last_assistant_text"})),
+        ("export", _) if args.ends_with(".jsonl") => Some(Builtin::Notice(
+            "pi-desktop exports HTML only (RPC export_html)".into(),
+            true,
         )),
-        _ => return None,
-    })
+        ("export", "") => send(json!({"type": "export_html"})),
+        ("export", _) => send(json!({"type": "export_html", "outputPath": args})),
+        ("clone", _) => send(json!({"type": "clone"})),
+        ("scoped-models", "") => send(json!({"type": "get_scoped_models"})),
+        ("scoped-models", _) => {
+            let models: Vec<&str> = args
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .filter(|m| !m.is_empty())
+                .collect();
+            send(json!({"type": "set_scoped_models", "models": models}))
+        }
+        ("tools", _) => send(json!({"type": "get_tools"})),
+        ("extensions", _) => send(json!({"type": "get_extensions"})),
+        ("changelog", _) => send(json!({"type": "get_changelog"})),
+        ("share", _) => send(json!({"type": "share_session"})),
+        ("import", "") => usage("/import <session.jsonl>"),
+        ("import", _) => send(json!({"type": "import_session", "path": args})),
+        ("cd", "") => usage("/cd <directory>"),
+        ("cd", _) => send(json!({"type": "set_cwd", "cwd": args})),
+        ("trust", "") => send(json!({"type": "get_project_trust"})),
+        ("trust", _) => match trust_decision(args) {
+            Some(trusted) => send(json!({"type": "set_project_trust", "trusted": trusted})),
+            None => usage("/trust [yes|no]"),
+        },
+        ("continue", _) => send(json!({"type": "continue"})),
+        ("reload", _) => send(json!({"type": "reload"})),
+        ("hotkeys", _) => Some(Builtin::Notice(hotkeys_text(), false)),
+        ("session", _) => Some(Builtin::Session),
+        ("quit", _) => Some(Builtin::Quit),
+        ("login" | "logout", _) => Some(Builtin::Notice(
+            format!(
+                "/{name} runs an interactive sign-in; use `pi` in a terminal, then restart pi-desktop. Nothing was sent"
+            ),
+            true,
+        )),
+        _ => None,
+    }
+}
+
+fn hotkeys_text() -> String {
+    let lines = HOTKEYS
+        .iter()
+        .map(|(keys, what)| format!("{keys:<18} {what}"));
+    std::iter::once("Keyboard shortcuts".to_owned())
+        .chain(lines)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn model_list(data: &Value) -> String {
+    let models: Vec<String> = data["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            let id = format!(
+                "{}/{}",
+                m["provider"].as_str().unwrap_or("?"),
+                m["id"].as_str().unwrap_or("?")
+            );
+            match m["thinkingLevel"].as_str() {
+                Some(level) => format!("  {id}:{level}"),
+                None => format!("  {id}"),
+            }
+        })
+        .collect();
+    if models.is_empty() {
+        "Scoped models: none (cycling uses all models). Set with /scoped-models <provider/model> …"
+            .into()
+    } else {
+        format!("Scoped models\n{}", models.join("\n"))
+    }
+}
+
+fn tool_list(data: &Value) -> String {
+    let tools: Vec<String> = data["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| {
+            let description = t["description"].as_str().unwrap_or_default();
+            let first = description.lines().next().unwrap_or_default();
+            format!("  {} — {first}", t["name"].as_str().unwrap_or("?"))
+        })
+        .collect();
+    format!("Active tools ({})\n{}", tools.len(), tools.join("\n"))
+}
+
+fn extension_list(data: &Value) -> String {
+    let paths = |key: &str| -> Vec<String> {
+        data[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|e| match e["error"].as_str() {
+                Some(error) => format!("  {} — {error}", e["path"].as_str().unwrap_or("?")),
+                None => format!("  {}", e["path"].as_str().unwrap_or("?")),
+            })
+            .collect()
+    };
+    let (loaded, errors) = (paths("extensions"), paths("errors"));
+    let mut text = format!("Extensions ({})\n{}", loaded.len(), loaded.join("\n"));
+    if !errors.is_empty() {
+        text += &format!("\nFailed to load ({})\n{}", errors.len(), errors.join("\n"));
+    }
+    text
+}
+
+fn trust_text(data: &Value) -> String {
+    let cwd = data["cwd"].as_str().unwrap_or("?");
+    match data["decision"].as_bool() {
+        Some(true) => format!(
+            "{cwd} is trusted ({})",
+            data["path"].as_str().unwrap_or("?")
+        ),
+        Some(false) => format!(
+            "{cwd} is not trusted ({})",
+            data["path"].as_str().unwrap_or("?")
+        ),
+        None => format!("No trust decision saved for {cwd}. Use /trust yes or /trust no"),
+    }
 }
 
 impl ChatView {
@@ -83,20 +231,22 @@ impl ChatView {
                 self.notice(text, false, cx);
             }
             Builtin::Quit => cx.quit(),
-            Builtin::Notice(text) => self.notice(text, true, cx),
+            Builtin::Notice(text, error) => self.notice(text, error, cx),
         }
         true
+    }
+
+    /// Reload what a session change affects: transcript, footer, sidebar.
+    fn reload_session_view(&mut self, cx: &mut Context<Self>) {
+        self.send(json!({"type": "get_messages"}), cx);
+        self.refresh_footer(cx);
+        self.refresh_sessions(cx);
     }
 
     /// Responses to the built-ins above; false for other events.
     pub(super) fn on_builtin_response(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
         let command = event["command"].as_str().unwrap_or_default();
-        if event["type"] != "response"
-            || !matches!(
-                command,
-                "compact" | "set_session_name" | "get_last_assistant_text" | "export_html"
-            )
-        {
+        if event["type"] != "response" || !HANDLED.contains(&command) {
             return false;
         }
         if event["success"] != true {
@@ -111,9 +261,14 @@ impl ChatView {
                 self.send(json!({"type": "get_messages"}), cx);
                 self.refresh_footer(cx);
             }
-            "set_session_name" => {
+            "set_session_name" | "clear_session_name" => {
                 self.refresh_sessions(cx);
-                self.notice("Session renamed".into(), false, cx);
+                let text = if command == "set_session_name" {
+                    "Session renamed"
+                } else {
+                    "Session name removed"
+                };
+                self.notice(text.into(), false, cx);
             }
             "get_last_assistant_text" => match data["text"].as_str() {
                 Some(text) => {
@@ -122,10 +277,40 @@ impl ChatView {
                 }
                 None => self.notice("No reply to copy yet".into(), true, cx),
             },
-            _ => {
+            "export_html" => {
                 let path = data["path"].as_str().unwrap_or_default();
                 self.notice(format!("Exported to {path}"), false, cx);
             }
+            "get_scoped_models" | "set_scoped_models" => self.notice(model_list(data), false, cx),
+            "get_tools" => self.notice(tool_list(data), false, cx),
+            "get_extensions" => self.notice(extension_list(data), false, cx),
+            "get_changelog" => {
+                let text = data["changelog"].as_str().unwrap_or_default().to_owned();
+                self.notice(text, false, cx);
+            }
+            "share_session" => {
+                let url = data["url"].as_str().unwrap_or_default().to_owned();
+                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+                self.notice(format!("Shared: {url} (copied)"), false, cx);
+            }
+            "import_session" => {
+                if data["cancelled"] != true {
+                    self.reload_session_view(cx);
+                }
+            }
+            "set_cwd" => {
+                let cwd = data["cwd"].as_str().unwrap_or_default();
+                self.notice(format!("Working directory: {cwd}"), false, cx);
+                self.reload_session_view(cx);
+            }
+            "get_project_trust" | "set_project_trust" => self.notice(trust_text(data), false, cx),
+            "reload" => {
+                self.send(json!({"type": "get_commands"}), cx);
+                self.refresh_footer(cx);
+                self.notice("Reloaded pi resources and settings".into(), false, cx);
+            }
+            // `continue` streams its turn as ordinary events.
+            _ => {}
         }
         true
     }
@@ -133,41 +318,102 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests {
-    use super::{Builtin, parse_builtin};
+    use super::{Builtin, extension_list, model_list, parse_builtin, tool_list, trust_text};
     use serde_json::json;
+
+    fn sends(text: &str) -> serde_json::Value {
+        match parse_builtin(text) {
+            Some(Builtin::Send(command)) => command,
+            other => panic!("{text}: {other:?}"),
+        }
+    }
 
     #[test]
     fn tui_builtins_map_to_rpc_commands_or_explain_themselves() {
         assert_eq!(
-            parse_builtin("/compact keep the diffs"),
-            Some(Builtin::Send(
-                json!({"type": "compact", "customInstructions": "keep the diffs"})
-            ))
+            sends("/compact keep the diffs"),
+            json!({"type": "compact", "customInstructions": "keep the diffs"})
         );
+        assert_eq!(sends("/compact"), json!({"type": "compact"}));
         assert_eq!(
-            parse_builtin("/compact"),
-            Some(Builtin::Send(json!({"type": "compact"})))
-        );
-        assert_eq!(
-            parse_builtin("/name calc fixes"),
-            Some(Builtin::Send(
-                json!({"type": "set_session_name", "name": "calc fixes"})
-            ))
-        );
-        assert!(matches!(parse_builtin("/name"), Some(Builtin::Notice(_))));
-        assert_eq!(
-            parse_builtin("/export /tmp/s.html"),
-            Some(Builtin::Send(
-                json!({"type": "export_html", "outputPath": "/tmp/s.html"})
-            ))
+            sends("/name calc fixes"),
+            json!({"type": "set_session_name", "name": "calc fixes"})
         );
         assert!(matches!(
-            parse_builtin("/hotkeys"),
-            Some(Builtin::Notice(_))
+            parse_builtin("/name"),
+            Some(Builtin::Notice(_, true))
+        ));
+        assert_eq!(
+            sends("/export /tmp/s.html"),
+            json!({"type": "export_html", "outputPath": "/tmp/s.html"})
+        );
+        assert_eq!(sends("/unname"), json!({"type": "clear_session_name"}));
+        assert_eq!(sends("/tools"), json!({"type": "get_tools"}));
+        assert_eq!(sends("/share"), json!({"type": "share_session"}));
+        assert_eq!(
+            sends("/import /tmp/a.jsonl"),
+            json!({"type": "import_session", "path": "/tmp/a.jsonl"})
+        );
+        assert_eq!(sends("/cd ../x"), json!({"type": "set_cwd", "cwd": "../x"}));
+        assert_eq!(sends("/trust"), json!({"type": "get_project_trust"}));
+        assert_eq!(
+            sends("/trust no"),
+            json!({"type": "set_project_trust", "trusted": false})
+        );
+        assert!(matches!(
+            parse_builtin("/trust maybe"),
+            Some(Builtin::Notice(_, true))
+        ));
+        assert_eq!(
+            sends("/scoped-models anthropic/claude-opus-5-5, openai/gpt-6:high"),
+            json!({"type": "set_scoped_models", "models": ["anthropic/claude-opus-5-5", "openai/gpt-6:high"]})
+        );
+        assert_eq!(sends("/continue"), json!({"type": "continue"}));
+        assert_eq!(sends("/reload"), json!({"type": "reload"}));
+        match parse_builtin("/hotkeys") {
+            Some(Builtin::Notice(text, false)) => assert!(text.contains("Ctrl+D")),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            parse_builtin("/login"),
+            Some(Builtin::Notice(_, true))
         ));
         assert_eq!(parse_builtin("/quit"), Some(Builtin::Quit));
         // Extension commands and plain text are not built-ins.
         assert_eq!(parse_builtin("/goal fix it"), None);
         assert_eq!(parse_builtin("compact"), None);
+    }
+
+    #[test]
+    fn info_responses_render_as_readable_lists() {
+        assert_eq!(
+            tool_list(&json!({"tools": [
+                {"name": "bash", "description": "Run a command\nMore detail"},
+                {"name": "read", "description": "Read a file"}
+            ]})),
+            "Active tools (2)\n  bash — Run a command\n  read — Read a file"
+        );
+        assert_eq!(
+            extension_list(&json!({
+                "extensions": [{"path": "/x/goal.ts"}],
+                "errors": [{"path": "/x/bad.ts", "error": "SyntaxError"}]
+            })),
+            "Extensions (1)\n  /x/goal.ts\nFailed to load (1)\n  /x/bad.ts — SyntaxError"
+        );
+        assert_eq!(
+            model_list(
+                &json!({"models": [{"provider": "proxy", "id": "claude-opus-5-5", "thinkingLevel": "high"}]})
+            ),
+            "Scoped models\n  proxy/claude-opus-5-5:high"
+        );
+        assert!(model_list(&json!({"models": []})).starts_with("Scoped models: none"));
+        assert_eq!(
+            trust_text(&json!({"cwd": "/p", "decision": null, "path": null})),
+            "No trust decision saved for /p. Use /trust yes or /trust no"
+        );
+        assert_eq!(
+            trust_text(&json!({"cwd": "/p", "decision": true, "path": "/p"})),
+            "/p is trusted (/p)"
+        );
     }
 }

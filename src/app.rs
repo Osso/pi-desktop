@@ -66,6 +66,9 @@ pub struct ChatView {
     enter_queues: bool,
     /// When the running turn started (`agent_start`), for "Working for 12s".
     run_started: Option<std::time::Instant>,
+    /// pi's `working_status` message (e.g. a Supervisor wait), shown in
+    /// place of "Working".
+    working_message: Option<String>,
     /// Git branch of the working directory, refreshed when a run settles.
     branch: Option<String>,
     /// The child agent shown instead of the main session.
@@ -132,6 +135,7 @@ impl ChatView {
             attachments: Vec::new(),
             enter_queues: false,
             run_started: None,
+            working_message: None,
             branch: None,
             child: None,
             markdown: Vec::new(),
@@ -227,6 +231,10 @@ impl ChatView {
                     match event["type"].as_str() {
                         Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
                         Some("agent_settled") => self.run_started = None,
+                        Some("working_status") => {
+                            self.working_message = event["message"].as_str().map(str::to_owned);
+                            continue;
+                        }
                         _ => {}
                     }
                     if self.on_workflow_event(&event, cx)
