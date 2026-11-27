@@ -811,6 +811,13 @@ impl Render for ChatView {
                 cx.listener(|this, _: &picker::ToggleDiff, _, cx| this.toggle_diff_panel(cx)),
             )
             .on_action(cx.listener(|this, _: &picker::NewSession, _, cx| this.new_session_here(cx)))
+            .on_action(
+                cx.listener(|this, _: &picker::NextQuestion, _, cx| this.open_next_question(cx)),
+            )
+            .on_action(cx.listener(|this, _: &picker::AllSessions, _, cx| {
+                this.open_session_picker(crate::picker::SessionScope::All, "");
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &picker::NextRunning, _, cx| {
                 this.switch_running(sidebar::RunningTarget::Step(1), cx)
             }))

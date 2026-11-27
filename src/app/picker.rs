@@ -48,7 +48,9 @@ actions!(
         ZoomReset,
         NewSession,
         NextRunning,
-        PreviousRunning
+        PreviousRunning,
+        NextQuestion,
+        AllSessions
     ]
 );
 
@@ -60,7 +62,8 @@ const PICKER_CONTEXT: &str = "PiPicker";
 /// scope; Alt+Enter queues a follow-up, Alt+Up restores the queue (`app/composer.rs`);
 /// Ctrl+B hides or shows the sidebar; Ctrl+D toggles the diff panel; Ctrl+G opens the editor;
 /// Ctrl+= / Ctrl+- / Ctrl+0 zoom the text; Ctrl+N starts a session; Ctrl+PageDown /
-/// Ctrl+PageUp step through running sessions (Ctrl+1-9: `app/sidebar.rs`).
+/// Ctrl+PageUp step through running sessions (Ctrl+1-9: `app/sidebar.rs`); Ctrl+I opens
+/// the next inbox question; Ctrl+K lists every machine's sessions.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("shift-tab", CycleThinking, Some(CHAT_CONTEXT)),
@@ -76,6 +79,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-n", NewSession, Some(CHAT_CONTEXT)),
         KeyBinding::new("ctrl-pagedown", NextRunning, Some(CHAT_CONTEXT)),
         KeyBinding::new("ctrl-pageup", PreviousRunning, Some(CHAT_CONTEXT)),
+        KeyBinding::new("ctrl-i", NextQuestion, Some(CHAT_CONTEXT)),
+        KeyBinding::new("ctrl-k", AllSessions, Some(CHAT_CONTEXT)),
         KeyBinding::new("tab", ToggleSessionScope, Some(PICKER_CONTEXT)),
     ]);
 }

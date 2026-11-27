@@ -134,6 +134,23 @@ impl ChatView {
         )
     }
 
+    /// Ctrl+I: open the next inbox question's form in the main panel,
+    /// cycling from the open one.
+    pub(super) fn open_next_question(&mut self, cx: &mut Context<Self>) {
+        let items: Vec<(usize, String)> = self
+            .hosts
+            .inbox()
+            .into_iter()
+            .map(|item| (item.host, item.question_id))
+            .collect();
+        let Some(next) = next_question(&items, self.inbox_open.as_ref()) else {
+            self.notice("No open questions".into(), false, cx);
+            return;
+        };
+        self.inbox_open = Some(next);
+        cx.notify();
+    }
+
     /// "From <machine> · <session>" above an inbox question's form.
     pub(super) fn inbox_source(&self, host: usize, question_id: &str) -> String {
         let item = self
@@ -153,5 +170,41 @@ impl ChatView {
             Some(item) => format!("From {} · {}", item.host_id, item.session),
             None => String::new(),
         }
+    }
+}
+
+/// The question after `open` in the inbox order, wrapping; the first one when
+/// none is open.
+fn next_question(
+    items: &[(usize, String)],
+    open: Option<&(usize, String)>,
+) -> Option<(usize, String)> {
+    let after = open
+        .and_then(|open| items.iter().position(|item| item == open))
+        .map_or(0, |ix| ix + 1);
+    items.get(after % items.len().max(1)).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_question;
+
+    #[test]
+    fn ctrl_i_walks_the_inbox_and_wraps() {
+        let items = vec![(0, "a".to_owned()), (1, "b".to_owned())];
+        assert_eq!(next_question(&items, None), Some((0, "a".into())));
+        assert_eq!(
+            next_question(&items, Some(&(0, "a".into()))),
+            Some((1, "b".into()))
+        );
+        assert_eq!(
+            next_question(&items, Some(&(1, "b".into()))),
+            Some((0, "a".into()))
+        );
+        assert_eq!(
+            next_question(&items, Some(&(2, "gone".into()))),
+            Some((0, "a".into()))
+        );
+        assert_eq!(next_question(&[], None), None);
     }
 }
