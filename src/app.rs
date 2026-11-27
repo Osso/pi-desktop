@@ -201,6 +201,17 @@ impl ChatView {
             workflows: crate::workflows::Workflows::default(),
             _subscriptions: vec![subscription],
         };
+        // The prompt box's own Up/Down/Tab bindings run before key listeners:
+        // the suggestion keys are taken ahead of them here.
+        let this = cx.entity().downgrade();
+        view._subscriptions
+            .push(cx.intercept_keystrokes(move |event, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if this.on_suggestion_key(&event.keystroke, window, cx) {
+                        cx.stop_propagation();
+                    }
+                });
+            }));
         view.tick(cx);
         match crate::hub::load().and_then(|hub| Ok((hub, crate::hub::hostname()?))) {
             Ok((hub, hostname)) => {
@@ -1156,8 +1167,7 @@ impl Render for ChatView {
                 } else if event.keystroke.key == "escape" && this.main.is_running() {
                     this.abort(cx);
                     cx.stop_propagation();
-                } else if this.on_suggestion_key(&event.keystroke, window, cx)
-                    || this.select_slot(&event.keystroke, cx)
+                } else if this.select_slot(&event.keystroke, cx)
                     || this.select_running_slot(&event.keystroke, cx)
                     || this.on_model_key(&event.keystroke, cx)
                     || this.type_into_composer(&event.keystroke, window, cx)

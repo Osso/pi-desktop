@@ -301,8 +301,11 @@ impl ChatView {
                         .px_1()
                         .rounded_sm()
                         .cursor_pointer()
-                        .when(ix == highlighted, |el| el.bg(theme.accent))
-                        .hover(|el| el.bg(theme.accent))
+                        // The highlight color, as the sidebar's open entries.
+                        .map(|el| match ix == highlighted {
+                            true => el.bg(theme.primary).hover(|el| el.bg(theme.primary_hover)),
+                            false => el.hover(|el| el.bg(theme.accent)),
+                        })
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.pick_suggestion(ix, window, cx)
                         }))
@@ -310,12 +313,18 @@ impl ChatView {
                             div()
                                 .flex_none()
                                 .font_family(theme.mono_font_family.clone())
-                                .text_color(theme.foreground)
+                                .text_color(match ix == highlighted {
+                                    true => theme.primary_foreground,
+                                    false => theme.foreground,
+                                })
                                 .child(format!("/{}", c.name)),
                         )
                         .child(
                             div()
-                                .text_color(theme.muted_foreground)
+                                .text_color(match ix == highlighted {
+                                    true => theme.primary_foreground.opacity(0.8),
+                                    false => theme.muted_foreground,
+                                })
                                 .truncate()
                                 .child(c.description.clone()),
                         )
