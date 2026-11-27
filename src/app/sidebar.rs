@@ -303,42 +303,31 @@ impl ChatView {
                             .pb_1()
                             .gap_0p5()
                             .child(
-                                menu_button("sidebar-inbox", Lucide::Inbox, "Inbox", cx)
-                                    .when(self.inbox_view, |el| {
-                                        el.bg(theme.primary)
-                                            .text_color(theme.primary_foreground)
-                                            .hover(|el| {
-                                                el.bg(theme.primary_hover)
-                                                    .text_color(theme.primary_foreground)
-                                            })
-                                    })
-                                    .when(pending > 0, |el| {
-                                        el.child(
-                                            div()
-                                                .flex_none()
-                                                .text_color(tokens::awaiting_input())
-                                                .child(pending.to_string()),
-                                        )
-                                    })
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.toggle_inbox_view(cx)),
-                                    ),
+                                menu_button(
+                                    "sidebar-inbox",
+                                    Lucide::Inbox,
+                                    "Inbox",
+                                    self.inbox_view,
+                                    cx,
+                                )
+                                .when(pending > 0, |el| {
+                                    el.child(
+                                        div()
+                                            .flex_none()
+                                            .text_color(tokens::awaiting_input())
+                                            .child(pending.to_string()),
+                                    )
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_inbox_view(cx))),
                             )
                             .child(
                                 menu_button(
                                     "sidebar-search",
                                     Lucide::Search,
                                     "Search sessions",
+                                    self.sessions_view.is_some(),
                                     cx,
                                 )
-                                .when(self.sessions_view.is_some(), |el| {
-                                    el.bg(theme.primary)
-                                        .text_color(theme.primary_foreground)
-                                        .hover(|el| {
-                                            el.bg(theme.primary_hover)
-                                                .text_color(theme.primary_foreground)
-                                        })
-                                })
                                 .on_click(cx.listener(
                                     |this, _, window, cx| this.toggle_sessions_view(window, cx),
                                 )),
@@ -356,20 +345,18 @@ impl ChatView {
             )
             .child(
                 div().p_2().child(
-                    menu_button("sidebar-settings", Lucide::Settings, "Settings", cx)
-                        .tooltip(|window, cx| Tooltip::new("Settings (Ctrl+,)").build(window, cx))
-                        .when(self.settings_open, |el| {
-                            el.bg(theme.primary)
-                                .text_color(theme.primary_foreground)
-                                .hover(|el| {
-                                    el.bg(theme.primary_hover)
-                                        .text_color(theme.primary_foreground)
-                                })
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.settings_open = !this.settings_open;
-                            cx.notify();
-                        })),
+                    menu_button(
+                        "sidebar-settings",
+                        Lucide::Settings,
+                        "Settings",
+                        self.settings_open,
+                        cx,
+                    )
+                    .tooltip(|window, cx| Tooltip::new("Settings (Ctrl+,)").build(window, cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings_open = !this.settings_open;
+                        cx.notify();
+                    })),
                 ),
             )
             .into_any_element()
@@ -722,9 +709,29 @@ fn icon_button(id: impl Into<ElementId>, icon: Lucide, cx: &App) -> Stateful<Div
         .child(Icon::new(icon).size(rpx(14.)))
 }
 
-/// A sidebar menu button (`SidebarMenuButton size="sm"`): icon and label.
-fn menu_button(id: &'static str, icon: Lucide, label: &'static str, cx: &App) -> Stateful<Div> {
+/// A sidebar menu button (`SidebarMenuButton size="sm"`): icon and label;
+/// `active` (its view is shown) fills it with the highlight. gpui allows one
+/// `hover` per element, so both looks are chosen here.
+fn menu_button(
+    id: &'static str,
+    icon: Lucide,
+    label: &'static str,
+    active: bool,
+    cx: &App,
+) -> Stateful<Div> {
     let theme = cx.theme();
+    let (fg, bg, hover_fg, hover_bg) = if active {
+        let fg = theme.primary_foreground;
+        (fg, theme.primary, fg, theme.primary_hover)
+    } else {
+        let fg = theme.muted_foreground.opacity(0.7);
+        (
+            fg,
+            gpui::transparent_black(),
+            theme.foreground,
+            theme.accent,
+        )
+    };
     h_flex()
         .id(id)
         .h(rpx(28.))
@@ -733,8 +740,9 @@ fn menu_button(id: &'static str, icon: Lucide, label: &'static str, cx: &App) ->
         .rounded_lg()
         .cursor_pointer()
         .text_xs()
-        .text_color(theme.muted_foreground.opacity(0.7))
-        .hover(|el| el.bg(theme.accent).text_color(theme.foreground))
+        .text_color(fg)
+        .bg(bg)
+        .hover(move |el| el.bg(hover_bg).text_color(hover_fg))
         .child(Icon::new(icon).size(rpx(14.)))
         .child(div().flex_1().truncate().child(label))
 }
