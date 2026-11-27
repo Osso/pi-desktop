@@ -342,6 +342,11 @@ impl ChatView {
     pub(super) fn reload_session(&mut self, cx: &mut Context<Self>) {
         self.select_main(cx);
         self.collapse_thinking();
+        // Status lines first: the history load places them among the messages.
+        self.send(
+            json!({"type": "get_entries", "customType": "supervisor-status"}),
+            cx,
+        );
         self.send(json!({"type": "get_messages"}), cx);
         self.send(json!({"type": "get_agents"}), cx);
         self.refresh_footer(cx);

@@ -97,6 +97,59 @@ pub struct Transcript {
     questions: VecDeque<QuestionsRequest>,
     /// `!` commands run so far, for their row ids.
     shells: usize,
+    /// `supervisor-status` entries from `get_entries`, shown among the
+    /// history `get_messages` loads next.
+    statuses: Vec<Status>,
+    /// The `[Supervisor]` row text of each live display group, by key.
+    status_rows: HashMap<String, String>,
+}
+
+/// One `supervisor-status` entry: the TUI's `[Supervisor]` line. Entries
+/// with the same `displayId` are one line that shows the latest message.
+#[derive(Clone, Debug, PartialEq)]
+struct Status {
+    key: String,
+    message: String,
+    at: Option<i64>,
+}
+
+const STATUS_TYPE: &str = "supervisor-status";
+
+impl Status {
+    fn from_entry(entry: &Value) -> Option<Self> {
+        if str_field(entry, "type") != "custom" || str_field(entry, "customType") != STATUS_TYPE {
+            return None;
+        }
+        let data = &entry["data"];
+        let key = data["displayId"]
+            .as_str()
+            .unwrap_or_else(|| str_field(entry, "id"))
+            .to_owned();
+        Some(Self {
+            key,
+            message: str_field(data, "message").to_owned(),
+            at: entry["timestamp"]
+                .as_str()
+                .and_then(crate::picker::unix_seconds),
+        })
+    }
+
+    fn text(&self) -> String {
+        format!("[Supervisor] {}", self.message)
+    }
+}
+
+/// One row per display group, at its first entry's time, with the group's
+/// latest message.
+fn status_groups(statuses: &[Status]) -> Vec<Status> {
+    let mut groups: Vec<Status> = Vec::new();
+    for status in statuses {
+        match groups.iter_mut().find(|g| g.key == status.key) {
+            Some(group) => group.message = status.message.clone(),
+            None => groups.push(status.clone()),
+        }
+    }
+    groups
 }
 
 impl Transcript {
@@ -182,6 +235,31 @@ impl Transcript {
         self.record_result(id, status, Some(&output), (None, None))
     }
 
+    fn push_status(&mut self, status: &Status) -> Vec<Splice> {
+        let text = status.text();
+        self.status_rows.insert(status.key.clone(), text.clone());
+        self.push_notice(text, false)
+    }
+
+    /// A live status entry: a new line, or the new message of its group's line.
+    fn update_status(&mut self, status: &Status) -> Vec<Splice> {
+        let old = self.status_rows.get(&status.key).and_then(|text| {
+            self.rows
+                .iter()
+                .rposition(|row| matches!(row, Row::Notice { text: t, .. } if t == text))
+        });
+        let Some(ix) = old else {
+            return self.push_status(status);
+        };
+        let text = status.text();
+        self.status_rows.insert(status.key.clone(), text.clone());
+        self.rows[ix] = Row::Notice { text, error: false };
+        vec![Splice {
+            range: ix..ix + 1,
+            count: 1,
+        }]
+    }
+
     pub fn push_notice(&mut self, text: impl Into<String>, error: bool) -> Vec<Splice> {
         let start = self.rows.len();
         self.rows.push(Row::Notice {
@@ -249,6 +327,10 @@ impl Transcript {
                 true,
             ),
             "extension_ui_request" => self.on_extension_ui(event),
+            "entry_appended" => match Status::from_entry(&event["entry"]) {
+                Some(status) => self.update_status(&status),
+                None => Vec::new(),
+            },
             "extension_ui_dismiss" => {
                 let id = str_field(event, "id");
                 self.close_questions(id);
@@ -259,15 +341,33 @@ impl Transcript {
         }
     }
 
-    /// Replace the transcript with the `get_messages` history.
+    /// Replace the transcript with the `get_messages` history, with the
+    /// `[Supervisor]` lines of a `get_entries` response that came first.
     pub fn load_messages(&mut self, messages: &[Value]) -> Vec<Splice> {
         let old = self.rows.len();
         self.rows.clear();
         self.results.clear();
+        self.status_rows.clear();
         self.open = None;
         self.user_open = false;
+        let first_at = messages
+            .first()
+            .and_then(|m| m["timestamp"].as_i64())
+            .map(|ms| ms / 1000);
+        // Lines from before the first kept message (compacted away) are left out, as their messages are.
+        let mut statuses = status_groups(&std::mem::take(&mut self.statuses))
+            .into_iter()
+            .filter(|s| s.at >= first_at)
+            .peekable();
         for message in messages {
+            let at = message["timestamp"].as_i64().map(|ms| ms / 1000);
+            while let Some(status) = statuses.next_if(|s| s.at < at) {
+                self.push_status(&status);
+            }
             self.on_message(message, true);
+        }
+        for status in statuses {
+            self.push_status(&status);
         }
         vec![Splice {
             range: 0..old,
@@ -478,6 +578,15 @@ impl Transcript {
             return self.finish_shell(id, &result);
         }
         if event["success"].as_bool() != Some(false) {
+            if str_field(event, "command") == "get_entries" {
+                self.statuses = event["data"]["entries"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Status::from_entry)
+                    .collect();
+                return Vec::new();
+            }
             if str_field(event, "command") == "get_messages" {
                 let messages = event["data"]["messages"]
                     .as_array()
@@ -984,6 +1093,48 @@ mod tests {
                     text: "[compaction summary] Earlier work".into(),
                     error: false
                 },
+            ]
+        );
+    }
+
+    #[test]
+    fn supervisor_status_lines_show_in_history_and_update_live() {
+        let mut t = Transcript::default();
+        let status = |id: &str, display: &str, message: &str, at: &str| {
+            json!({"type": "custom", "customType": "supervisor-status", "id": id, "timestamp": at,
+                "data": {"message": message, "displayId": display}})
+        };
+        let user = |text: &str, ms: i64| json!({"role": "user", "content": text, "timestamp": ms});
+        // 2026-11-27T05:00:00Z is 1795755600 s.
+        t.apply(&json!({"type": "response", "command": "get_entries", "success": true, "data": {"entries": [
+            status("e0", "old", "compacted away", "2026-11-27T04:00:00.000Z"),
+            status("e1", "d1", "Waiting for Supervisor…", "2026-11-27T05:00:30.000Z"),
+            status("e2", "d1", "Continue.", "2026-11-27T05:00:40.000Z"),
+        ]}}));
+        t.apply(&json!({"type": "response", "command": "get_messages", "success": true, "data": {"messages": [
+            user("first", 1_795_755_600_000),
+            user("second", 1_795_755_660_000),
+        ]}}));
+        let rows = |t: &Transcript| -> Vec<String> {
+            t.rows()
+                .iter()
+                .map(|row| match row {
+                    Row::User(text) => text.clone(),
+                    Row::Notice { text, .. } => text.clone(),
+                    other => format!("{other:?}"),
+                })
+                .collect()
+        };
+        assert_eq!(rows(&t), ["first", "[Supervisor] Continue.", "second"]);
+        t.apply(&json!({"type": "entry_appended", "entry": status("e3", "d2", "Reviewing…", "2026-11-27T05:02:00.000Z")}));
+        t.apply(&json!({"type": "entry_appended", "entry": status("e4", "d2", "Done.", "2026-11-27T05:02:10.000Z")}));
+        assert_eq!(
+            rows(&t),
+            [
+                "first",
+                "[Supervisor] Continue.",
+                "second",
+                "[Supervisor] Done."
             ]
         );
     }
