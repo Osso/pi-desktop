@@ -291,14 +291,7 @@ impl ChatView {
             return;
         };
         if session.in_terminal() {
-            self.notice(
-                format!(
-                    "\"{}\" is a terminal session: it runs in a pi TUI and opens there, not here.",
-                    session.label()
-                ),
-                false,
-                cx,
-            );
+            self.open_in_terminal(ix, session_id, cx);
             return;
         }
         let selected = Selected {
@@ -318,6 +311,21 @@ impl ChatView {
         self.selected = Some(selected.clone());
         self.reset_session_view(cx);
         self.attach(&selected, cx);
+    }
+
+    /// A running TUI session opens in a terminal through remote-agent.
+    fn open_in_terminal(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
+        let host = self.hosts.list[ix].host_id.clone();
+        let session_id = session_id.to_owned();
+        let opening = cx
+            .background_executor()
+            .spawn(async move { crate::terminal_attach::open(&host, &session_id) });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = opening.await {
+                let _ = this.update(cx, |this, cx| this.notice(format!("{error:#}"), true, cx));
+            }
+        })
+        .detach();
     }
 
     fn attach(&mut self, selected: &Selected, cx: &mut Context<Self>) {

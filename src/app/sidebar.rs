@@ -600,6 +600,7 @@ impl ChatView {
         let id = SharedString::from(format!("session:{host}:{}", session.session_id));
         let label = session.label();
         if session.in_terminal() {
+            let session_id = session.session_id.clone();
             return thread_row(
                 id,
                 RowLook {
@@ -612,11 +613,11 @@ impl ChatView {
                 cx,
             )
             .tooltip(|window, cx| {
-                Tooltip::new(
-                    "Terminal session: it runs in a pi TUI and opens there. Read-only here.",
-                )
-                .build(window, cx)
+                Tooltip::new("Terminal session: opens in a terminal (remote-agent attach)")
+                    .build(window, cx)
             })
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.open_session(host, &session_id, cx)))
             .into_any_element();
         }
         let open = self.is_open(host, &session.session_id);

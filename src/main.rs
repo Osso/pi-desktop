@@ -13,6 +13,7 @@ mod narration;
 mod picker;
 mod questions;
 mod server;
+mod terminal_attach;
 mod theme;
 mod transcript;
 mod tree;
