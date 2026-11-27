@@ -106,8 +106,13 @@ mod tests {
             assert!(AppAssets.load(&path).unwrap().is_some(), "{path} missing");
         }
         // A component icon from the default set still loads.
-        let check = gpui_kit::component::IconName::Check;
-        let path = gpui_kit::component::IconNamed::path(check);
-        assert!(AppAssets.load(&path).unwrap().is_some());
+        // Component icons from the default set still load; the loading spinner draws `Loader`.
+        for icon in [
+            gpui_kit::component::IconName::Check,
+            gpui_kit::component::IconName::Loader,
+        ] {
+            let path = gpui_kit::component::IconNamed::path(icon);
+            assert!(AppAssets.load(&path).unwrap().is_some(), "{path} missing");
+        }
     }
 }

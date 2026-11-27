@@ -363,6 +363,15 @@ impl ChatView {
     pub(super) fn reload_session(&mut self, cx: &mut Context<Self>) {
         self.select_main(cx);
         self.collapse_thinking();
+        if self.loading {
+            self.awaiting = vec![
+                "get_entries",
+                "get_messages",
+                "get_agents",
+                "get_state",
+                "get_session_stats",
+            ];
+        }
         // Status lines first: the history load places them among the
         // messages. pi may answer two commands out of order, so the history
         // is asked for once the entries are in (`apply_rpc`).

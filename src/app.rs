@@ -63,6 +63,8 @@ pub struct ChatView {
     sessions_view: Option<sessions_view::SessionsView>,
     /// A session is opening: set until its history arrives or it fails.
     loading: bool,
+    /// While `loading`: the open's responses still to come (see `reload_session`).
+    awaiting: Vec<&'static str>,
     /// The open session's worker stopped: a Resume button replaces the composer.
     worker_stopped: bool,
     footer: Footer,
@@ -160,6 +162,7 @@ impl ChatView {
             agent_updates: Vec::new(),
             sessions_view: None,
             loading: false,
+            awaiting: Vec::new(),
             worker_stopped: false,
             footer: Footer::default(),
             commands: Commands::default(),
@@ -268,6 +271,14 @@ impl ChatView {
 
     /// Apply an RPC event or response of the open session.
     fn apply_rpc(&mut self, event: Value, cx: &mut Context<Self>) {
+        // The session shows once everything the open asked for has answered.
+        if self.loading && event["type"] == "response" {
+            self.awaiting.retain(|command| event["command"] != *command);
+            if self.awaiting.is_empty() {
+                self.loading = false;
+                cx.notify();
+            }
+        }
         match event["type"].as_str() {
             Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
             Some("agent_settled") => self.run_started = None,
@@ -307,7 +318,6 @@ impl ChatView {
             self.sync_rows(splices, cx);
             // A loaded or reloaded session opens at its latest message.
             if event["command"] == "get_messages" {
-                self.loading = false;
                 self.scroller
                     .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
             }

@@ -14,6 +14,7 @@ use gpui_kit::*;
 use super::ChatView;
 use super::rpx;
 use crate::theme::tokens;
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 
 /// Height of the transcript, sidebar and diff panel headers (T3 Code's 52 px), so their borders line up.
@@ -160,6 +161,8 @@ impl ChatView {
             .min_h_0()
             .items_center()
             .justify_center()
+            .gap_4()
+            .child(Spinner::new().large().color(cx.theme().muted_foreground))
             .child(
                 div()
                     .text_xl()
