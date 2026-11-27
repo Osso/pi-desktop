@@ -809,7 +809,13 @@ impl ChatView {
         cx.notify();
     }
 
-    fn render_questions(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// `max_height` caps the questions' part of the panel, which scrolls past
+    /// it, so a long request keeps its buttons (and its end) on screen.
+    fn render_questions(
+        &mut self,
+        max_height: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         self.read_question_inputs(cx);
         let panel = self.questions.as_ref()?;
         let theme = cx.theme();
@@ -913,7 +919,13 @@ impl ChatView {
                             .child(source),
                     )
                 })
-                .children(questions)
+                .child(
+                    div()
+                        .id("questions-scroll")
+                        .max_h(max_height)
+                        .overflow_y_scroll()
+                        .child(v_flex().gap_3().children(questions)),
+                )
                 .child(
                     h_flex()
                         .gap_2()
@@ -1049,7 +1061,7 @@ impl Render for ChatView {
         self.sync_dialog(window, cx);
         self.sync_picker(window, cx);
         self.apply_composer_restore(window, cx);
-        let questions = self.render_questions(cx);
+        let questions = self.render_questions(window.viewport_size().height * 0.6, cx);
         let dialog = self.render_dialog(cx);
         let picker = self.render_picker(cx);
         let goal = self.render_goal_and_mission(cx);

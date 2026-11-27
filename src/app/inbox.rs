@@ -16,10 +16,11 @@ use crate::theme::tokens;
 
 impl ChatView {
     /// The sidebar's Inbox button: show the inbox in place of the transcript,
-    /// or close it.
+    /// back to its list from an open question, or close it.
     pub(super) fn toggle_inbox_view(&mut self, cx: &mut Context<Self>) {
         self.view = match self.view {
-            View::Inbox { .. } => View::Transcript,
+            View::Inbox { open: Some(_) } => View::Inbox { open: None },
+            View::Inbox { open: None } => View::Transcript,
             _ => View::Inbox { open: None },
         };
         cx.notify();
