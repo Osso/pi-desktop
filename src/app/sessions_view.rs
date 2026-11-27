@@ -193,9 +193,14 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Esc: close the sessions list (not while renaming: Esc then ends the
-    /// rename) or the inbox. False when neither is shown.
+    /// Esc: close Settings, the sessions list (not while renaming: Esc then
+    /// ends the rename) or the inbox. False when none is shown.
     pub(super) fn close_body_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if matches!(self.view, super::View::Settings) {
+            self.view = super::View::Transcript;
+            cx.notify();
+            return true;
+        }
         if let super::View::Inbox { open } = &mut self.view {
             // Esc closes the open question's form, then the inbox.
             if open.take().is_none() {
