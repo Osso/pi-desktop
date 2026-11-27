@@ -450,6 +450,7 @@ impl ChatView {
         }
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
+        self.workflows.clear_notifications();
         if self.attachments.is_empty()
             && (self.run_builtin(&typed, cx) || self.run_tui_builtin(&typed, cx))
         {
@@ -989,7 +990,6 @@ impl Render for ChatView {
         let picker = self.render_picker(cx);
         let goal = self.render_goal_and_mission(cx);
         let agent_details = self.render_agent_details(cx);
-        let notifications = self.render_notifications(cx);
         let widgets_above = self.render_widgets(crate::workflows::WidgetPlacement::AboveEditor, cx);
         let widgets_below = self.render_widgets(crate::workflows::WidgetPlacement::BelowEditor, cx);
         // The composer belongs to a session: none open, or an inbox question
@@ -1088,6 +1088,7 @@ impl Render for ChatView {
                 .children(dialog)
                 .children(picker)
                 .children(widgets_above)
+                .children(self.render_notifications(cx).map(rows::column))
                 .children(self.render_above_composer(cx))
                 .children(self.render_worker_stopped(cx));
             match show_composer && !self.worker_stopped {
@@ -1171,7 +1172,6 @@ impl Render for ChatView {
                             .h_full()
                             .child(self.render_header(cx))
                             .children(agent_details)
-                            .children(notifications)
                             .child(transcript)
                             .child(
                                 div()

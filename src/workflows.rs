@@ -109,6 +109,11 @@ impl Workflows {
         &self.notifications
     }
 
+    /// A new prompt or command: the earlier output has been read.
+    pub fn clear_notifications(&mut self) {
+        self.notifications.clear();
+    }
+
     pub fn dismiss_notification(&mut self, id: u64) {
         self.notifications
             .retain(|notification| notification.id != id);
