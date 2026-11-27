@@ -87,6 +87,8 @@ pub struct ChatView {
     queue: composer::Queue,
     /// Text for the composer from `/fork`, `/tree` or Alt+Up, applied at the next render.
     composer_restore: Option<String>,
+    /// Goal / mission cards shown in full (by command name); others show one line.
+    expanded_workflows: std::collections::HashSet<&'static str>,
     /// A `/tree` branch summary is running; Esc stops it.
     summarizing: bool,
     pasted_images: paste::PastedImages,
@@ -183,6 +185,7 @@ impl ChatView {
             commands: Commands::default(),
             queue: composer::Queue::default(),
             composer_restore: None,
+            expanded_workflows: Default::default(),
             summarizing: false,
             pasted_images: paste::PastedImages::default(),
             expanded: Default::default(),

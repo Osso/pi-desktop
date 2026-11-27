@@ -436,7 +436,7 @@ fn history_step(len: usize, browsing: Option<usize>, older: bool) -> Option<Opti
 
 /// Replace the composer text with the caret after it: a multi-line
 /// `set_value` leaves the caret at the start, where typing would prepend.
-fn set_value_at_end(
+pub(super) fn set_value_at_end(
     input: &mut TextareaState,
     value: String,
     window: &mut Window,
