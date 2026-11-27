@@ -1189,24 +1189,27 @@ impl Render for ChatView {
                             .min_w_0()
                             .h_full()
                             .child(self.render_header(cx))
-                            .children(agent_details)
+                            .children(agent_details.filter(|_| !body_view))
                             .child(transcript)
-                            .child(
-                                div()
-                                    .px_5()
-                                    .pt_2()
-                                    .pb_4()
-                                    .child(rows::column_of(composer_card::COMPOSER_WIDTH, bottom)),
-                            )
+                            // The inbox and the sessions list take the whole body;
+                            // only an inbox question's form shows under them.
+                            .when(!body_view || self.questions.is_some(), |el| {
+                                el.child(
+                                    div().px_5().pt_2().pb_4().child(rows::column_of(
+                                        composer_card::COMPOSER_WIDTH,
+                                        bottom,
+                                    )),
+                                )
+                            })
                             // Goal and mission under the prompt box, then the
                             // footer: both belong to the main body, not the sidebar.
-                            .children(goal.map(|goal| {
+                            .children(goal.filter(|_| !body_view).map(|goal| {
                                 div()
                                     .px_5()
                                     .pb_3()
                                     .child(rows::column_of(composer_card::COMPOSER_WIDTH, goal))
                             }))
-                            .children(self.render_footer(cx)),
+                            .children(self.render_footer(cx).filter(|_| !body_view)),
                     )
                     .children(diff_panel),
             )
