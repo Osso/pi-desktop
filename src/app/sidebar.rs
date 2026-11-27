@@ -743,12 +743,13 @@ impl ChatView {
             }))
     }
 
-    /// The open session's agents, indented under it.
+    /// The open session's agents, indented under it. Finished ones
+    /// (completed pyrun/bash jobs, done sub-agents) are hidden as in the
+    /// TUI, except the one being viewed.
     fn render_agent_rows(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let selected = self.child.as_ref().map(|c| c.id.clone());
         self.agents
-            .list()
-            .iter()
+            .visible(selected.as_deref())
             .map(|agent| {
                 let id = agent.id.clone();
                 let label = if agent.activity.is_empty() {

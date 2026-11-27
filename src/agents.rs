@@ -79,6 +79,14 @@ impl Agents {
         &self.list
     }
 
+    /// The agents a list shows: running ones, as in the TUI, plus `viewed`
+    /// when it has finished.
+    pub fn visible<'a>(&'a self, viewed: Option<&'a str>) -> impl Iterator<Item = &'a Agent> {
+        self.list
+            .iter()
+            .filter(move |a| a.is_active() || viewed == Some(a.id.as_str()))
+    }
+
     pub fn get(&self, id: &str) -> Option<&Agent> {
         self.list.iter().find(|a| a.id == id)
     }
@@ -126,6 +134,24 @@ mod tests {
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
         value
+    }
+
+    #[test]
+    fn finished_agents_are_hidden_unless_viewed() {
+        let mut agents = Agents::default();
+        agents.load(&[
+            snapshot("job", 1, "completed", json!({})),
+            snapshot("worker", 1, "running", json!({})),
+            snapshot("failed", 1, "failed", json!({})),
+        ]);
+        let ids = |viewed| {
+            agents
+                .visible(viewed)
+                .map(|a| a.id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(None), ["worker"]);
+        assert_eq!(ids(Some("failed")), ["worker", "failed"]);
     }
 
     #[test]
