@@ -44,6 +44,8 @@ pub enum Owner {
 pub struct SessionSummary {
     pub session_id: String,
     pub name: Option<String>,
+    /// The first user message, shown when there is no name (as `pi -r` does).
+    pub first_message: Option<String>,
     pub cwd: String,
     pub owner: Owner,
     /// `status` is `running` (a worker or a TUI process has it open).
@@ -62,6 +64,10 @@ impl SessionSummary {
             name: value["name"]
                 .as_str()
                 .filter(|n| !n.trim().is_empty())
+                .map(str::to_owned),
+            first_message: value["firstMessage"]
+                .as_str()
+                .filter(|m| !m.trim().is_empty())
                 .map(str::to_owned),
             cwd: value["cwd"].as_str().unwrap_or_default().to_owned(),
             owner: match value["owner"].as_str() {
@@ -85,9 +91,9 @@ impl SessionSummary {
         self.owner == Owner::External && self.running
     }
 
-    /// The session name, else a short form of its id.
+    /// The session name, else its first message, else a short form of its id.
     pub fn label(&self) -> String {
-        match &self.name {
+        match self.name.as_ref().or(self.first_message.as_ref()) {
             Some(name) => name.lines().next().unwrap_or(name).trim().to_owned(),
             None => format!(
                 "Session {}",
@@ -1265,6 +1271,25 @@ fn short_id(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unnamed_session_is_labelled_by_its_first_message() {
+        let summary = |name: Value, first: Value| {
+            SessionSummary::from_value(&json!({"sessionId": "0123456789", "cwd": "/p",
+                "status": "ended", "owner": "external", "name": name, "firstMessage": first}))
+            .unwrap()
+            .label()
+        };
+        assert_eq!(
+            summary(json!("Sidebar work"), json!("fix it")),
+            "Sidebar work"
+        );
+        assert_eq!(
+            summary(json!(null), json!("fix the sidebar\nplease")),
+            "fix the sidebar"
+        );
+        assert_eq!(summary(json!(null), json!(null)), "Session 01234567");
+    }
 
     #[test]
     fn only_running_tui_sessions_stay_in_their_terminal() {
