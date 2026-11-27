@@ -132,7 +132,7 @@ impl ChatView {
             .selected
             .as_ref()
             .map(|s| s.host)
-            .or_else(|| self.hosts.list.iter().position(|h| h.machine.local));
+            .or_else(|| self.local_host());
         let cwd = self.session_cwd();
         let listed: Vec<Listed> = self
             .hosts
@@ -143,7 +143,7 @@ impl ChatView {
             .flat_map(|(ix, host)| {
                 host.sessions.iter().map(move |session| Listed {
                     host: ix,
-                    machine: &host.machine.name,
+                    machine: &host.host_id,
                     session,
                 })
             })
@@ -164,7 +164,7 @@ impl ChatView {
     pub(super) fn open_directory_picker(&mut self, ix: usize, cx: &mut Context<Self>) {
         let host = &self.hosts.list[ix];
         let mut dirs: Vec<String> = Vec::new();
-        if host.machine.local {
+        if host.local {
             dirs.push(super::hosts::app_cwd());
         }
         for session in &host.sessions {

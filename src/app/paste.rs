@@ -104,7 +104,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Option<Value> {
         let attachments = std::mem::take(&mut self.attachments);
-        let remote = self.selected_machine().is_some_and(|m| !m.local);
+        let remote = self.selected_host().is_some_and(|h| !h.local);
         if !remote || attachments.is_empty() {
             let text = with_attachments(typed, &attachments);
             return Some(json!({"type": "prompt", "message": text, "streamingBehavior": behavior}));

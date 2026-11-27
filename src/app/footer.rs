@@ -35,8 +35,8 @@ impl ChatView {
     pub(super) fn render_footer(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let machine = self
-            .selected_machine()
-            .map(|m| m.name.clone())
+            .selected_host()
+            .map(|h| h.host_id.clone())
             .unwrap_or_default();
         let cwd = format!("{machine}:{}", self.session_cwd());
         let place = match &self.branch {

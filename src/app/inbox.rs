@@ -1,5 +1,5 @@
 //! The questions inbox in the sidebar: open `ask_questions` requests for the
-//! user from every reachable machine ([`crate::server::Hosts::inbox`]). A
+//! user from every machine behind the hub ([`crate::server::Hosts::inbox`]). A
 //! click opens the questions form above the composer; its answer goes to
 //! the question's machine as `answer_question`, without opening the session.
 
@@ -16,12 +16,9 @@ use crate::theme::tokens;
 impl ChatView {
     pub(super) fn render_inbox(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let items = self.hosts.inbox();
-        let escalated_unavailable = self
-            .hosts
-            .list
-            .iter()
-            .any(|host| self.hosts.question_store_offline(host));
-        if items.is_empty() && !escalated_unavailable {
+        let escalated_unavailable = self.hosts.question_store_offline();
+        let list_error = self.hosts.question_error.clone();
+        if items.is_empty() && !escalated_unavailable && list_error.is_none() {
             return None;
         }
         let count = items.len();
@@ -34,8 +31,8 @@ impl ChatView {
                 let unavailable =
                     matches!(item.state, InboxState::Offline | InboxState::Unavailable);
                 let source = match &item.agent_id {
-                    Some(agent) => format!("{} · {} · {agent}", item.machine, item.session),
-                    None => format!("{} · {}", item.machine, item.session),
+                    Some(agent) => format!("{} · {} · {agent}", item.host_id, item.session),
+                    None => format!("{} · {}", item.host_id, item.session),
                 };
                 let (host, question_id) = (item.host, item.question_id.clone());
                 h_flex()
@@ -110,6 +107,16 @@ impl ChatView {
                                 .child(count.to_string()),
                         ),
                 )
+                .when_some(list_error, |el, error| {
+                    el.child(
+                        div()
+                            .px_2()
+                            .pb_1()
+                            .text_size(rems(0.75))
+                            .text_color(tokens::error())
+                            .child(format!("Questions unavailable: {error}")),
+                    )
+                })
                 .when(escalated_unavailable, |el| {
                     el.child(
                         div()
@@ -136,13 +143,13 @@ impl ChatView {
         match item {
             Some(item) if item.state == InboxState::Offline => format!(
                 "From {} · {} (machine offline: answer when it is back)",
-                item.machine, item.session
+                item.host_id, item.session
             ),
             Some(item) if item.state == InboxState::Unavailable => format!(
                 "From {} · {} (escalated question store is offline)",
-                item.machine, item.session
+                item.host_id, item.session
             ),
-            Some(item) => format!("From {} · {}", item.machine, item.session),
+            Some(item) => format!("From {} · {}", item.host_id, item.session),
             None => String::new(),
         }
     }

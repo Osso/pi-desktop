@@ -1,19 +1,30 @@
 #!/usr/bin/env python3
-"""A fake `pi server --stdio` that speaks the v1 protocol of
-docs/pi-server-design.md section 4, for pi-desktop's tests and visual checks.
+"""A fake pi server hub (`pi server --stdio` on the hub) that speaks the v1
+protocol of docs/pi-server-design.md sections 4 and 7, for pi-desktop's tests
+and visual checks.
 
-It keeps sessions and questions in memory; no model runs. A `prompt` answers
-with "Echo from <host>: <text>"; a prompt containing "ask" also opens an
-`ask_questions` request in the inbox. Identity-changing inner commands
+The hub has its own machine and spokes. Commands with a `hostId` go to that
+machine (an offline spoke fails them with `machine_offline`); without one they
+are the hub's own, except `list_sessions` / `list_questions`, which return
+every machine's entries tagged with `hostId` (an offline spoke's are stale).
+What a spoke sends is tagged with its `hostId`; the hub's own lines are not.
+
+Each machine keeps sessions and questions in memory; no model runs. A `prompt`
+answers with "Echo from <host>: <text>"; a prompt containing "ask" also opens
+an `ask_questions` request in the inbox. Identity-changing inner commands
 (`new_session`, `switch_session`, `fork`, `clone`, `import_session`) are
 rejected as the real server does.
 
+Fake-only command: `{"type": "fake_link", "hostId": <spoke>, "status":
+"online"|"offline"}` brings a spoke's link up or down (`machine_updated`).
+
 Environment:
-  FAKE_PI_HOST_ID  host id reported by `hello` (default "fake")
-  FAKE_PI_STATE    JSON file with initial {"sessions": [...], "questions": [...],
-                   "messages": {"<sessionId>": [...]}}; without it one running
-                   session in the current directory
-  FAKE_PI_LOG      append every received command, one JSON line each
+  FAKE_PI_STATE  JSON file: {"hub": "<hub host id>", "machines": {"<host id>":
+                 {"sessions": [...], "questions": [...], "messages":
+                 {"<sessionId>": [...]}}}, "offline": ["<spoke>"],
+                 "questionStoreHost": "<host id>"}; without it the hub
+                 agent-server with spokes aso and travel-laptop (offline)
+  FAKE_PI_LOG    append every received command, one JSON line each
 
 Arguments (`server --stdio`) are accepted and ignored, so PI_DESKTOP_PI can
 name this script.
@@ -25,7 +36,6 @@ import sys
 import time
 import uuid
 
-HOST_ID = os.environ.get("FAKE_PI_HOST_ID", "fake")
 IDENTITY_CHANGES = {"new_session", "switch_session", "fork", "clone", "import_session"}
 READS = {"get_state", "get_messages", "get_agents", "get_commands", "get_session_stats",
          "get_agent_messages", "get_available_models", "get_tree"}
@@ -40,19 +50,15 @@ def load_state():
     if path:
         with open(path) as f:
             return json.load(f)
-    return {
-        "sessions": [{
-            "sessionId": "demo-session", "name": "Demo", "cwd": os.getcwd(), "status": "running",
-            "owner": "server", "attachment": "rpc", "runtimeInstanceId": "rt-demo",
-            "lastActiveAt": now_iso(),
-        }],
-        "questions": [],
-        "messages": {},
-    }
+    return default_state()
 
 
-class Server:
-    def __init__(self, state):
+class Machine:
+    """One machine's pi server: its sessions, questions and attachments."""
+
+    def __init__(self, host_id, tagged, state):
+        self.host_id = host_id
+        self.tagged = tagged  # the hub tags what its spokes send with hostId
         self.sessions = {s["sessionId"]: dict(s) for s in state.get("sessions", [])}
         self.questions = {q["questionId"]: dict(q) for q in state.get("questions", [])}
         self.messages = {k: list(v) for k, v in state.get("messages", {}).items()}
@@ -65,6 +71,8 @@ class Server:
     # Output -------------------------------------------------------------
 
     def out(self, message):
+        if self.tagged:
+            message["hostId"] = self.host_id
         sys.stdout.write(json.dumps(message) + "\n")
         sys.stdout.flush()
 
@@ -93,18 +101,14 @@ class Server:
 
     # Outer commands -----------------------------------------------------
 
-    def hello(self, cmd):
-        if cmd.get("version") != 1:
-            return self.fail(cmd, "unsupported_version", "this server speaks version 1")
-        self.ok(cmd, {"version": 1, "hostId": HOST_ID, "serverInstanceId": self.instance,
-                      "features": ["sessions", "rpc", "questions"]})
-
     def list_sessions(self, cmd):
         self.ok(cmd, {"sessions": list(self.sessions.values()), "revision": self.session_revision})
 
+    def open_questions(self):
+        return [q for q in self.questions.values() if q["state"] == "pending"]
+
     def list_questions(self, cmd):
-        open_questions = [q for q in self.questions.values() if q["state"] == "pending"]
-        self.ok(cmd, {"questions": open_questions, "revision": self.question_revision})
+        self.ok(cmd, {"questions": self.open_questions(), "revision": self.question_revision})
 
     def start_session(self, cmd):
         resume = cmd.get("resumeSessionId")
@@ -219,7 +223,7 @@ class Server:
         session_id = session["sessionId"]
         text = inner.get("message", "")
         user = {"role": "user", "content": [{"type": "text", "text": text}], "timestamp": int(time.time() * 1000)}
-        reply = {"role": "assistant", "content": [{"type": "text", "text": f"Echo from {HOST_ID}: {text}"}],
+        reply = {"role": "assistant", "content": [{"type": "text", "text": f"Echo from {self.host_id}: {text}"}],
                  "timestamp": int(time.time() * 1000)}
         self.emit(session_id, {"type": "agent_start"})
         self.emit(session_id, {"type": "message_start", "message": user})
@@ -243,7 +247,7 @@ class Server:
 
     def handle(self, cmd):
         handler = {
-            "hello": self.hello, "list_sessions": self.list_sessions, "list_questions": self.list_questions,
+            "list_sessions": self.list_sessions, "list_questions": self.list_questions,
             "start_session": self.start_session, "stop_session": self.stop_session,
             "attach_session": self.attach_session, "detach_session": self.detach_session,
             "session_rpc": self.session_rpc, "answer_question": self.answer_question,
@@ -253,8 +257,121 @@ class Server:
         handler(cmd)
 
 
+class Hub:
+    """The hub: its own machine plus spokes, which it reaches over their links."""
+
+    def __init__(self, state):
+        self.host_id = state.get("hub", "agent-server")
+        machines = state["machines"]
+        self.machines = {host_id: Machine(host_id, host_id != self.host_id, machine)
+                         for host_id, machine in machines.items()}
+        self.online = {host_id: host_id not in state.get("offline", []) for host_id in machines}
+        self.last_seen = {host_id: now_iso() for host_id in machines}
+        self.question_store = state.get("questionStoreHost")
+        self.own = self.machines[self.host_id]
+        self.instance = uuid.uuid4().hex[:8]
+
+    def machine_entry(self, host_id):
+        return {"hostId": host_id, "status": "online" if self.online[host_id] else "offline",
+                "lastSeenAt": self.last_seen[host_id],
+                "serverInstanceId": self.machines[host_id].instance}
+
+    def merged(self, entries):
+        """Every machine's entries tagged with hostId; offline ones are stale."""
+        merged = []
+        for host_id, machine in self.machines.items():
+            for entry in entries(machine):
+                merged.append(dict(entry, hostId=host_id, stale=not self.online[host_id]))
+        return merged
+
+    def hello(self, cmd):
+        if cmd.get("version") != 1:
+            return self.own.fail(cmd, "unsupported_version", "this server speaks version 1")
+        data = {"version": 1, "hostId": self.host_id, "serverInstanceId": self.instance,
+                "features": ["sessions", "rpc", "questions", "machines"]}
+        if self.question_store:
+            data["questionStoreHost"] = self.question_store
+        self.own.ok(cmd, data)
+
+    def set_link(self, cmd):
+        """Fake only: a spoke's link comes up or goes down."""
+        host_id = cmd.get("hostId")
+        if host_id not in self.machines or host_id == self.host_id:
+            return self.own.fail(cmd, "not_found", f"no spoke {host_id}")
+        online = cmd.get("status") == "online"
+        self.online[host_id] = online
+        self.last_seen[host_id] = now_iso()
+        if not online:
+            self.machines[host_id].attached.clear()
+        self.own.ok(cmd, {})
+        self.own.out({"type": "machine_updated", "machine": self.machine_entry(host_id)})
+
+    def handle(self, cmd):
+        kind = cmd.get("type")
+        host_id = cmd.get("hostId")
+        if kind == "hello":
+            return self.hello(cmd)
+        if kind == "fake_link":
+            return self.set_link(cmd)
+        if host_id is None:
+            if kind == "list_machines":
+                return self.own.ok(cmd, {"machines": [self.machine_entry(h) for h in self.machines]})
+            if kind == "list_sessions":
+                sessions = self.merged(lambda m: m.sessions.values())
+                return self.own.ok(cmd, {"sessions": sessions, "revision": self.own.session_revision})
+            if kind == "list_questions":
+                questions = self.merged(Machine.open_questions)
+                return self.own.ok(cmd, {"questions": questions, "revision": self.own.question_revision})
+            return self.own.handle(cmd)
+        machine = self.machines.get(host_id)
+        if machine is None:
+            return self.own.fail(cmd, "unknown_host", f"no machine {host_id}")
+        if not self.online[host_id]:
+            return machine.fail(cmd, "machine_offline", f"{host_id} is not linked to the hub")
+        machine.handle(cmd)
+
+
+def default_state():
+    """The hub agent-server; spokes aso (sessions in the current directory and
+    a terminal session) and travel-laptop (offline, with a question)."""
+    cwd = os.getcwd()
+
+    def session(session_id, name, cwd, runtime=None, owner="server", attachment=None):
+        return {"sessionId": session_id, "name": name, "cwd": cwd, "status": "running" if runtime else "ended",
+                "owner": owner, "attachment": attachment or ("rpc" if runtime else "none"),
+                "runtimeInstanceId": runtime, "lastActiveAt": now_iso()}
+
+    def question(question_id, session_id, text, review="none"):
+        return {"questionId": question_id, "sessionId": session_id, "originSessionId": session_id,
+                "agentId": None, "toolCallId": "call-" + question_id, "blocking": True,
+                "createdAt": now_iso(), "state": "pending", "review": review, "answerable": True,
+                "questions": [{"question": text, "options": [{"label": "Yes"}, {"label": "Not yet"}]}]}
+
+    return {
+        "hub": "agent-server",
+        "questionStoreHost": "agent-server",
+        "offline": ["travel-laptop"],
+        "machines": {
+            "agent-server": {
+                "sessions": [session("hub-1", "Rollout checks", "/srv/pi", "rt-hub-1")],
+                "questions": [question("q-hub", "hub-1", "Restart the relay now?", "escalated")],
+            },
+            "aso": {
+                "sessions": [session("aso-1", "Hub client", cwd, "rt-aso-1"),
+                             session("aso-2", "Sidebar polish", cwd),
+                             session("aso-tui", "TUI session", cwd, owner="external", attachment="terminal")],
+                "questions": [],
+            },
+            "travel-laptop": {
+                "sessions": [session("lap-1", "Trip notes", "/home/osso/notes", "rt-lap-1")],
+                "questions": [question("q-lap", "lap-1", "Sync the notes folder?")],
+            },
+        },
+    }
+
+
 def main():
-    server = Server(load_state())
+    hub = Hub(load_state())
     log_path = os.environ.get("FAKE_PI_LOG")
     for line in sys.stdin:
         line = line.strip()
@@ -264,7 +381,7 @@ def main():
         if log_path:
             with open(log_path, "a") as log:
                 log.write(json.dumps(cmd) + "\n")
-        server.handle(cmd)
+        hub.handle(cmd)
 
 
 if __name__ == "__main__":

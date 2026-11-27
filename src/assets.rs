@@ -22,6 +22,7 @@ gpui_kit::assets::icon_assets!(
         MessageCircleQuestionMark,
         Rows3,
         Server,
+        ServerOff,
         SquarePen,
         Terminal,
         X,

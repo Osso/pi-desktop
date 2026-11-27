@@ -11,6 +11,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
+use crate::theme::tokens;
+use gpui_kit::component::tooltip::Tooltip;
 
 /// Height of the transcript, sidebar and diff panel headers (T3 Code's 52 px), so their borders line up.
 pub(super) const HEADER_HEIGHT: f32 = 52.;
@@ -36,8 +38,9 @@ impl ChatView {
         let project = std::path::Path::new(&cwd)
             .file_name()
             .map(|n| n.to_string_lossy().into_owned());
-        let machine = self.selected_machine().map(|m| m.name.clone());
+        let machine = self.selected_host().map(|h| h.host_id.clone());
         let diff_open = self.diff.open;
+        let hub_error = self.render_hub_error(cx);
         h_flex()
             .h(px(HEADER_HEIGHT))
             .flex_none()
@@ -84,6 +87,7 @@ impl ChatView {
                         el.child(badge(project, cx))
                     }),
             )
+            .children(hub_error)
             .when(agent.is_some(), |el| {
                 el.child(
                     Button::new("show-main")
@@ -105,6 +109,38 @@ impl ChatView {
             )
     }
 
+    /// "Hub unreachable" while the hub connection is down; the sidebar has
+    /// the details, the tooltip the reason.
+    fn render_hub_error(&self, cx: &App) -> Option<AnyElement> {
+        let crate::server::Status::Offline(reason) = &self.hosts.status else {
+            return None;
+        };
+        let tip = format!("{} — {reason}\n{}", self.hosts.hub, self.hub_retry_text());
+        Some(
+            h_flex()
+                .id("hub-unreachable")
+                .flex_none()
+                .h(px(22.))
+                .px(px(8.))
+                .gap_1p5()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(tokens::error().opacity(0.35))
+                .bg(tokens::error().opacity(0.08))
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(cx.theme().foreground)
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .child(
+                    Icon::new(Lucide::ServerOff)
+                        .size(px(12.))
+                        .text_color(tokens::error()),
+                )
+                .child("Hub unreachable")
+                .into_any_element(),
+        )
+    }
+
     /// Toggles the sidebar for the current window size (see [`super::sidebar::SidebarState`]).
     pub(super) fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.sidebar.toggle(window.viewport_size().width);
@@ -115,8 +151,8 @@ impl ChatView {
     pub(super) fn render_empty_state(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let machine = self
-            .selected_machine()
-            .map(|m| m.name.clone())
+            .selected_host()
+            .map(|h| h.host_id.clone())
             .unwrap_or_default();
         let cwd = format!("{machine}:{}", self.session_cwd());
         let hints = [

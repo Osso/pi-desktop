@@ -235,9 +235,9 @@ impl ChatView {
             }
             Builtin::Session => {
                 let file = self.footer.session_file().unwrap_or("(no session file)");
-                let place = match (&self.selected, self.selected_machine()) {
-                    (Some(selected), Some(machine)) => {
-                        format!("{} on {}", selected.session_id, machine.name)
+                let place = match (&self.selected, self.selected_host()) {
+                    (Some(selected), Some(host)) => {
+                        format!("{} on {}", selected.session_id, host.host_id)
                     }
                     _ => "No session open".to_owned(),
                 };

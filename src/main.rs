@@ -8,7 +8,7 @@ mod diff;
 mod files;
 mod footer;
 mod host;
-mod machines;
+mod hub;
 mod narration;
 mod picker;
 mod questions;

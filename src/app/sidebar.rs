@@ -1,8 +1,10 @@
 //! The left sidebar, after T3 Code's `Sidebar.tsx`: the wordmark, a search
 //! row (the session picker over every machine), the questions inbox
-//! (`app/inbox.rs`), then each configured machine with its status
-//! (online, offline, unknown), its projects (sessions grouped by working
-//! directory) and their sessions, and a Settings entry.
+//! (`app/inbox.rs`), then the hub's machines (hub first) with their status
+//! (online, offline, unknown), their projects (sessions grouped by working
+//! directory) and sessions, and a Settings entry. While the hub is
+//! unreachable, one error above the machines says why and when the next
+//! attempt starts.
 //!
 //! A machine that went offline keeps its last known sessions. Server sessions
 //! open here; terminal (TUI) sessions are listed muted and read-only. Each
@@ -22,6 +24,7 @@ use super::ChatView;
 use super::header::HEADER_HEIGHT;
 use crate::agents::Agent;
 use crate::picker::{SessionScope, age};
+use crate::server::Host;
 use crate::server::{Owner, SessionSummary, Status as HostStatus};
 use crate::theme::tokens;
 
@@ -144,12 +147,20 @@ fn agent_status(agent: &Agent) -> Option<Status> {
     })
 }
 
-/// A machine's status label, dot color and the reason it is offline.
-fn machine_status(status: &HostStatus, cx: &App) -> (&'static str, Hsla, Option<String>) {
-    match status {
+/// A machine's status label, dot color and why it is offline.
+fn machine_status(host: &Host, cx: &App) -> (&'static str, Hsla, Option<String>) {
+    match &host.status {
         HostStatus::Online => ("Online", tokens::completed(), None),
         HostStatus::Unknown => ("Unknown", cx.theme().muted_foreground.opacity(0.6), None),
-        HostStatus::Offline(reason) => ("Offline", tokens::error(), Some(reason.clone())),
+        HostStatus::Offline(reason) => {
+            let seen = match age(host.last_seen_at, unix_now()).as_str() {
+                "" => String::new(),
+                "now" => " · last seen just now".to_owned(),
+                seen if seen.contains('-') => format!(" · last seen {seen}"),
+                seen => format!(" · last seen {seen} ago"),
+            };
+            ("Offline", tokens::error(), Some(format!("{reason}{seen}")))
+        }
     }
 }
 
@@ -244,6 +255,7 @@ impl ChatView {
                             .py_2()
                             .gap_1()
                             .child(section_label("MACHINES", cx))
+                            .children(self.render_hub_status(cx))
                             .children(machines),
                     ),
             )
@@ -262,29 +274,100 @@ impl ChatView {
             .into_any_element()
     }
 
+    /// Above the machines while the hub is not connected: connecting, or
+    /// the one hub error with its reason and the next attempt.
+    fn render_hub_status(&self, cx: &App) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let hub = &self.hosts.hub;
+        let reason = match &self.hosts.status {
+            HostStatus::Online => return None,
+            HostStatus::Unknown if self.hosts.list.is_empty() => {
+                return Some(
+                    div()
+                        .h(px(24.))
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .text_size(rems(0.75))
+                        .text_color(theme.muted_foreground.opacity(0.6))
+                        .child(format!("Connecting to {hub}…"))
+                        .into_any_element(),
+                );
+            }
+            HostStatus::Unknown => return None,
+            HostStatus::Offline(reason) => reason,
+        };
+        // ssh puts the cause on its last line; the tooltip has all of it.
+        let cause = reason
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or(reason);
+        let full = reason.clone();
+        Some(
+            h_flex()
+                .id("hub-error")
+                .mx_1()
+                .mb_1()
+                .px_2()
+                .py(px(6.))
+                .gap_2()
+                .items_start()
+                .rounded_md()
+                .border_1()
+                .border_color(tokens::error().opacity(0.35))
+                .bg(tokens::error().opacity(0.08))
+                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                .child(
+                    Icon::new(Lucide::ServerOff)
+                        .size(px(14.))
+                        .mt(px(2.))
+                        .flex_none()
+                        .text_color(tokens::error()),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.foreground)
+                                .child(format!("Can't reach the hub {hub}").trim_end().to_owned()),
+                        )
+                        .child(
+                            div()
+                                .text_size(rems(0.75))
+                                .text_color(theme.muted_foreground)
+                                .line_clamp(3)
+                                .child(cause.trim().to_owned()),
+                        )
+                        .child(
+                            div()
+                                .text_size(rems(0.75))
+                                .text_color(theme.muted_foreground.opacity(0.7))
+                                .child(self.hub_retry_text()),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// The project listed first on machine `ix`.
     fn pinned_project(&self, ix: usize) -> Option<String> {
         match &self.selected {
             Some(selected) if selected.host == ix => Some(self.session_cwd()),
-            _ => self.hosts.list[ix]
-                .machine
-                .local
-                .then(super::hosts::app_cwd),
+            _ => self.hosts.list[ix].local.then(super::hosts::app_cwd),
         }
     }
 
     fn render_machine(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let host = &self.hosts.list[ix];
         let expanded = !self.sidebar.closed_machines.contains(&ix);
-        let (status, color, reason) = machine_status(&host.status, cx);
-        let reason = match (&reason, &host.question_error) {
-            (Some(connection), Some(questions)) => {
-                Some(format!("{connection}\nQuestions: {questions}"))
-            }
-            (Some(connection), None) => Some(connection.clone()),
-            (None, Some(questions)) => Some(format!("Questions unavailable: {questions}")),
-            (None, None) => None,
-        };
+        let (status, color, reason) = machine_status(host, cx);
+        let is_hub = self.hosts.hub_host_id.as_deref() == Some(host.host_id.as_str());
         let online = host.is_online();
         let theme = cx.theme();
         let header = h_flex()
@@ -315,8 +398,17 @@ impl ChatView {
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.foreground)
-                    .child(host.machine.name.clone()),
+                    .child(host.host_id.clone()),
             )
+            .when(is_hub, |el| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .text_size(rems(0.75))
+                        .text_color(theme.muted_foreground.opacity(0.6))
+                        .child("hub"),
+                )
+            })
             .child(
                 h_flex()
                     .id(("machine-status", ix))
@@ -356,8 +448,7 @@ impl ChatView {
         if rows.is_empty() {
             let text = match host.status {
                 HostStatus::Online => "No sessions",
-                HostStatus::Unknown => "Connecting…",
-                HostStatus::Offline(_) => "No sessions known",
+                HostStatus::Unknown | HostStatus::Offline(_) => "No sessions known",
             };
             rows.push(hint_row(text, cx));
         }

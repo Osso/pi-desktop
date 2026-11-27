@@ -37,10 +37,11 @@ use crate::server::Hosts;
 use crate::transcript::{Row, Splice, ToolStatus, Transcript};
 
 pub struct ChatView {
-    /// The configured machines: status, sessions and questions.
+    /// The hub connection's state and the machines it reports: status,
+    /// sessions and questions.
     hosts: Hosts,
-    /// Their connections, by the same index.
-    links: Vec<hosts::Link>,
+    /// The hub transport.
+    link: hosts::Link,
     /// The open session, attached or attaching.
     selected: Option<hosts::Selected>,
     /// A prompt typed with no session open, sent once the session started for it opens.
@@ -132,8 +133,8 @@ impl ChatView {
         })
         .detach();
         let mut view = Self {
-            hosts: Hosts::default(),
-            links: Vec::new(),
+            hosts: Hosts::new("", ""),
+            link: hosts::Link::default(),
             selected: None,
             pending_prompt: None,
             open_on_start: open,
@@ -169,18 +170,22 @@ impl ChatView {
             _subscriptions: vec![subscription],
         };
         view.tick(cx);
-        match crate::machines::load() {
-            Ok(machines) => {
-                view.hosts = Hosts::new(machines);
-                view.connect_all(cx);
+        match crate::hub::load().and_then(|hub| Ok((hub, crate::hub::hostname()?))) {
+            Ok((hub, hostname)) => {
+                view.hosts = Hosts::new(&hub.name, &hostname);
+                view.link.argv = hub.argv;
+                view.connect_hub(cx);
             }
-            Err(err) => view.notice(format!("machines: {err:#}"), true, cx),
+            Err(err) => {
+                view.hosts.status = crate::server::Status::Offline(format!("hub file: {err:#}"))
+            }
         }
         view
     }
 
     /// Once a second while a turn runs: advance "Working for" and the
-    /// elapsed time of running tool calls.
+    /// elapsed time of running tool calls; while the hub is down, its retry
+    /// countdown.
     fn tick(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -190,6 +195,9 @@ impl ChatView {
                 let alive = this.update(cx, |this, cx| {
                     if this.run_started.is_some() {
                         this.refresh_running_tools(cx);
+                        cx.notify();
+                    } else if this.link.retry_at.is_some() {
+                        // The hub error counts down to the next attempt.
                         cx.notify();
                     }
                 });
@@ -280,8 +288,8 @@ impl ChatView {
             );
             return;
         };
-        match self.hosts.list[host].session_rpc(command) {
-            Ok(()) => self.flush(host, cx),
+        match self.hosts.session_rpc(host, command) {
+            Ok(()) => self.flush(cx),
             Err(error) => self.notice(error, true, cx),
         }
     }
@@ -555,8 +563,8 @@ impl ChatView {
             self.inbox_open = None;
             if answered {
                 let id = &panel.form.request.id;
-                match self.hosts.list[host].answer(id, panel.form.answers()) {
-                    Ok(()) => self.flush(host, cx),
+                match self.hosts.answer(host, id, panel.form.answers()) {
+                    Ok(()) => self.flush(cx),
                     Err(error) => self.notice(error, true, cx),
                 }
             }
