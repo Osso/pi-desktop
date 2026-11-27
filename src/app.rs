@@ -90,7 +90,7 @@ pub struct ChatView {
     attachments: Vec<std::path::PathBuf>,
     /// While a turn runs, Enter queues a follow-up instead of steering.
     enter_queues: bool,
-    /// When the running turn started (`agent_start`), for "Working for 12s".
+    /// When the running turn started (`agent_start`), for "Thinking... 12s".
     run_started: Option<std::time::Instant>,
     /// pi's `working_status` message (e.g. a Supervisor wait), shown in
     /// place of "Working".
@@ -209,7 +209,7 @@ impl ChatView {
         view
     }
 
-    /// Once a second while a turn runs: advance "Working for" and the
+    /// Once a second while a turn runs: advance "Thinking..." and the
     /// elapsed time of running tool calls; while the hub is down, its retry
     /// countdown.
     fn tick(&mut self, cx: &mut Context<Self>) {

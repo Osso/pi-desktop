@@ -1,7 +1,7 @@
 //! The composer, as T3 Code's `ChatComposer.tsx`: a 20 px-radius card with
 //! the attachment chips and the text field over a toolbar: model picker,
 //! thinking level, the Enter mode (steer or queue while a turn runs), and
-//! the round send/stop button. Above it, the "Working for 12s" indicator.
+//! the round send/stop button. Above it, the "Thinking... 12s" indicator.
 
 use std::time::Duration;
 
@@ -69,7 +69,7 @@ impl ChatView {
             .bg(cx.theme().border)
     }
 
-    /// `Working for 12s` with three pulsing dots, while a turn runs.
+    /// `Thinking... 12s` (as the TUI) with three pulsing dots, while a turn runs.
     pub(super) fn render_working(&self, cx: &App) -> Option<AnyElement> {
         let started = self.run_started?;
         let theme = cx.theme();
@@ -98,9 +98,10 @@ impl ChatView {
                 .text_size(rems(0.8125))
                 .text_color(theme.muted_foreground.opacity(0.7))
                 .child(h_flex().gap(rpx(3.)).children(dots))
+                // The TUI's words: its working message, by default "Thinking...", then the time.
                 .child(format!(
-                    "{} for {}",
-                    self.working_message.as_deref().unwrap_or("Working"),
+                    "{} {}",
+                    self.working_message.as_deref().unwrap_or("Thinking..."),
                     working_timer(started.elapsed().as_secs())
                 ))
                 .into_any_element(),
