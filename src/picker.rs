@@ -1,7 +1,10 @@
 //! A filterable list the user picks one entry from: models (`/model`,
-//! Ctrl+L), sessions (`/resume`), fork points (`/fork`) and tree entries (`/tree`).
+//! Ctrl+L), sessions (`/resume`), tree entries (`/tree`) and the directory
+//! of a new session.
 
 use serde_json::Value;
+
+use crate::server::{Owner, SessionSummary};
 
 /// Rows shown at once; the filter narrows longer lists.
 pub const VISIBLE_ROWS: usize = 8;
@@ -13,13 +16,6 @@ pub enum SessionScope {
 }
 
 impl SessionScope {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Cwd => "cwd",
-            Self::All => "all",
-        }
-    }
-
     pub fn toggled(self) -> Self {
         match self {
             Self::Cwd => Self::All,
@@ -31,9 +27,13 @@ impl SessionScope {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickerKind {
     Model,
-    /// An earlier user message to fork the session from.
-    Fork,
+    /// `Cwd`: this project on this machine; `All`: every machine.
     Session(SessionScope),
+    /// The directory of a new session on machine `host`; a typed path that
+    /// matches no entry is used as it is.
+    Directory {
+        host: usize,
+    },
     /// A point in the session tree; `summary_prompt` asks whether to summarize the abandoned branch.
     Tree {
         summary_prompt: bool,
@@ -75,13 +75,15 @@ impl Picker {
     pub fn title(&self) -> &'static str {
         match self.kind {
             PickerKind::Model => "Model",
-            PickerKind::Fork => "Fork from message",
+            PickerKind::Directory { .. } => "New session in (type a path or pick a project)",
             PickerKind::Tree { .. } => "Session tree",
             PickerKind::TreeSummary => "Summarize the abandoned branch?",
             PickerKind::TreeInstructions => "Custom summarization instructions",
-            PickerKind::Session(SessionScope::Cwd) => "Resume session (this project · Tab: all)",
+            PickerKind::Session(SessionScope::Cwd) => {
+                "Open session (this project · Tab: all machines)"
+            }
             PickerKind::Session(SessionScope::All) => {
-                "Resume session (all projects · Tab: this project)"
+                "Open session (all machines · Tab: this project)"
             }
         }
     }
@@ -160,61 +162,37 @@ pub fn model_items(models: &[Value], current_id: Option<&str>) -> (Vec<PickerIte
     (items, current)
 }
 
-/// Fork points from a `get_fork_messages` response, newest first.
-pub fn fork_items(messages: &[Value]) -> Vec<PickerItem> {
-    messages
-        .iter()
-        .rev()
-        .filter_map(|message| {
-            let entry_id = message["entryId"].as_str()?;
-            let text = message["text"].as_str().unwrap_or_default();
-            Some(PickerItem {
-                label: text.lines().next().unwrap_or_default().to_owned(),
-                detail: String::new(),
-                command: serde_json::json!({"type": "fork", "entryId": entry_id}),
-            })
-        })
-        .collect()
-}
-
-/// pi's `firstMessage` for a session without messages.
-const NO_MESSAGES: &str = "(no messages)";
-
-/// A `list_sessions` entry's name, else the first line of its first
-/// message; "New session" when it has neither.
-pub fn session_label(session: &Value) -> String {
-    let first = session["firstMessage"].as_str().unwrap_or_default();
-    let text = session["name"].as_str().unwrap_or(first);
-    match text.lines().map(str::trim).find(|line| !line.is_empty()) {
-        Some(line) if line != NO_MESSAGES => line.to_owned(),
-        _ => "New session".to_owned(),
-    }
-}
-
-/// A `list_sessions` entry's last change as `YYYY-MM-DD HH:MM` (UTC).
-pub fn session_time(session: &Value) -> String {
-    let modified = session["modified"].as_str().unwrap_or_default();
-    modified.get(..16).unwrap_or(modified).replace('T', " ")
-}
-
-/// How long ago `modified` (ISO 8601, UTC) was, relative to `now` (Unix
-/// seconds): "now", "5m", "3h", "2d", then the date.
-pub fn session_age(session: &Value, now: i64) -> String {
-    let modified = session["modified"].as_str().unwrap_or_default();
-    let Some(then) = unix_seconds(modified) else {
-        return session_time(session);
+/// When `then` (Unix seconds) was, relative to `now`: "now", "5m", "3h",
+/// "2d", then the date.
+pub fn age(then: Option<i64>, now: i64) -> String {
+    let Some(then) = then else {
+        return String::new();
     };
     match now - then {
         age if age < 60 => "now".into(),
         age if age < 3_600 => format!("{}m", age / 60),
         age if age < 86_400 => format!("{}h", age / 3_600),
         age if age < 7 * 86_400 => format!("{}d", age / 86_400),
-        _ => modified.get(..10).unwrap_or(modified).to_owned(),
+        _ => date(then),
     }
 }
 
+/// `YYYY-MM-DD` (UTC) of Unix seconds (Howard Hinnant's civil-from-days).
+fn date(unix: i64) -> String {
+    let z = unix.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
 /// Unix seconds of a `YYYY-MM-DDTHH:MM:SS…` UTC time.
-fn unix_seconds(iso: &str) -> Option<i64> {
+pub fn unix_seconds(iso: &str) -> Option<i64> {
     let field = |range: std::ops::Range<usize>| iso.get(range)?.parse::<i64>().ok();
     let (y, m, d) = (field(0..4)?, field(5..7)?, field(8..10)?);
     let (hh, mm, ss) = (field(11..13)?, field(14..16)?, field(17..19)?);
@@ -228,30 +206,60 @@ fn unix_seconds(iso: &str) -> Option<i64> {
     Some(days * 86_400 + hh * 3_600 + mm * 60 + ss)
 }
 
-/// Session entries from a `list_sessions` response, named sessions first as in the TUI.
-pub fn session_items(sessions: &[Value], current_path: Option<&str>) -> Vec<PickerItem> {
-    let mut items: Vec<(bool, PickerItem)> = sessions
+/// A session a picker can open: its machine index and name.
+pub struct Listed<'a> {
+    pub host: usize,
+    pub machine: &'a str,
+    pub session: &'a SessionSummary,
+}
+
+/// Sessions to open, named ones first as in the TUI, then newest first.
+/// Terminal sessions and the open one are left out. Choosing one sends the
+/// client command `open_session`.
+pub fn session_items(
+    sessions: &[Listed],
+    current: Option<(usize, &str)>,
+    now: i64,
+) -> Vec<PickerItem> {
+    let mut listed: Vec<&Listed> = sessions
         .iter()
-        .filter(|session| session["path"].as_str() != current_path)
-        .filter_map(|session| {
-            let path = session["path"].as_str()?;
-            let cwd = session["cwd"].as_str().unwrap_or_default();
-            Some((
-                session["name"].is_string(),
-                PickerItem {
-                    label: session_label(session),
-                    detail: format!(
-                        "{}  {} msgs  {cwd}",
-                        session_time(session),
-                        session["messageCount"]
-                    ),
-                    command: serde_json::json!({"type": "switch_session", "sessionPath": path}),
-                },
-            ))
-        })
+        .filter(|l| l.session.owner == Owner::Server)
+        .filter(|l| current != Some((l.host, l.session.session_id.as_str())))
         .collect();
-    items.sort_by_key(|(named, _)| !named);
-    items.into_iter().map(|(_, item)| item).collect()
+    listed.sort_by_key(|l| {
+        (
+            l.session.name.is_none(),
+            std::cmp::Reverse(l.session.last_active_at),
+        )
+    });
+    listed
+        .into_iter()
+        .map(|l| {
+            let state = if l.session.is_live() { "running" } else { "ended" };
+            PickerItem {
+                label: l.session.label(),
+                detail: format!(
+                    "{}  {state}  {}:{}",
+                    age(l.session.last_active_at, now),
+                    l.machine,
+                    l.session.cwd
+                ),
+                command: serde_json::json!({"type": "open_session", "host": l.host, "sessionId": l.session.session_id}),
+            }
+        })
+        .collect()
+}
+
+/// Directories to start a new session in on machine `host`; choosing one
+/// sends the client command `start_session`.
+pub fn directory_items(host: usize, dirs: &[String]) -> Vec<PickerItem> {
+    dirs.iter()
+        .map(|dir| PickerItem {
+            label: dir.clone(),
+            detail: String::new(),
+            command: serde_json::json!({"type": "start_session", "host": host, "cwd": dir}),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -301,70 +309,70 @@ mod tests {
     }
 
     #[test]
-    fn session_label_prefers_name_then_first_line() {
-        assert_eq!(
-            session_label(&json!({"name": "Refactor", "firstMessage": "fix it"})),
-            "Refactor"
-        );
-        assert_eq!(
-            session_label(&json!({"firstMessage": "\nfix the sidebar\nthen test"})),
-            "fix the sidebar"
-        );
-        assert_eq!(
-            session_label(&json!({"firstMessage": "(no messages)"})),
-            "New session"
-        );
-        assert_eq!(session_label(&json!({})), "New session");
-    }
-
-    #[test]
-    fn session_age_is_relative_then_a_date() {
-        let at = |modified: &str| json!({"modified": modified});
+    fn age_is_relative_then_a_date() {
         // 2026-11-26T20:00:00Z
         let now = 1_795_723_200;
+        let at = |iso: &str| unix_seconds(iso);
         assert_eq!(unix_seconds("1970-01-01T00:00:00.000Z"), Some(0));
-        assert_eq!(unix_seconds("2026-11-26T20:00:00.000Z"), Some(now));
-        assert_eq!(session_age(&at("2026-11-26T19:59:30.000Z"), now), "now");
-        assert_eq!(session_age(&at("2026-11-26T19:15:00.000Z"), now), "45m");
-        assert_eq!(session_age(&at("2026-11-26T15:00:00.000Z"), now), "5h");
-        assert_eq!(session_age(&at("2026-11-24T20:00:00.000Z"), now), "2d");
-        assert_eq!(
-            session_age(&at("2026-10-01T08:00:00.000Z"), now),
-            "2026-10-01"
-        );
+        assert_eq!(at("2026-11-26T20:00:00.000Z"), Some(now));
+        assert_eq!(age(at("2026-11-26T19:59:30.000Z"), now), "now");
+        assert_eq!(age(at("2026-11-26T19:15:00.000Z"), now), "45m");
+        assert_eq!(age(at("2026-11-26T15:00:00.000Z"), now), "5h");
+        assert_eq!(age(at("2026-11-24T20:00:00.000Z"), now), "2d");
+        assert_eq!(age(at("2026-10-01T08:00:00.000Z"), now), "2026-10-01");
+        assert_eq!(age(at("2024-02-29T08:00:00.000Z"), now), "2024-02-29");
+        assert_eq!(age(None, now), "");
     }
 
     #[test]
-    fn fork_picker_lists_user_messages_newest_first() {
-        let items = fork_items(&[
-            json!({"entryId": "a", "text": "first prompt\nmore"}),
-            json!({"entryId": "b", "text": "second prompt"}),
-        ]);
-        let rows: Vec<_> = items
-            .iter()
-            .map(|i| (i.label.as_str(), &i.command))
-            .collect();
-        assert_eq!(
-            rows,
-            [
-                ("second prompt", &json!({"type": "fork", "entryId": "b"})),
-                ("first prompt", &json!({"type": "fork", "entryId": "a"})),
-            ]
-        );
-    }
-
-    #[test]
-    fn session_picker_lists_named_sessions_first_and_skips_the_current_one() {
-        let session = |path: &str, name: Option<&str>| {
-            json!({"path": path, "id": path, "cwd": "/p", "name": name, "modified": "2026-11-26T10:00:00.000Z",
-                "messageCount": 3, "firstMessage": format!("first of {path}\nmore")})
-        };
+    fn session_picker_lists_server_sessions_named_first_without_the_open_one() {
+        let session =
+            |id: &str, name: Option<&str>, runtime: Option<&str>, owner: &str, at: &str| {
+                SessionSummary::from_value(
+                    &json!({"sessionId": id, "name": name, "cwd": "/p", "owner": owner,
+                "runtimeInstanceId": runtime, "lastActiveAt": at}),
+                )
+                .unwrap()
+            };
         let sessions = [
-            session("/s/new.jsonl", None),
-            session("/s/current.jsonl", Some("current")),
-            session("/s/old.jsonl", Some("Bug hunt")),
+            session(
+                "new1",
+                None,
+                Some("r"),
+                "server",
+                "2026-11-26T19:00:00.000Z",
+            ),
+            session(
+                "open",
+                Some("Open"),
+                Some("r"),
+                "server",
+                "2026-11-26T19:00:00.000Z",
+            ),
+            session(
+                "old1",
+                Some("Bug hunt"),
+                None,
+                "server",
+                "2026-11-26T15:00:00.000Z",
+            ),
+            session(
+                "tui1",
+                Some("Terminal"),
+                None,
+                "external",
+                "2026-11-26T19:00:00.000Z",
+            ),
         ];
-        let items = session_items(&sessions, Some("/s/current.jsonl"));
+        let listed: Vec<Listed> = sessions
+            .iter()
+            .map(|session| Listed {
+                host: 1,
+                machine: "agent-server",
+                session,
+            })
+            .collect();
+        let items = session_items(&listed, Some((1, "open")), 1_795_723_200);
         let rows: Vec<_> = items
             .iter()
             .map(|i| (i.label.as_str(), i.detail.as_str()))
@@ -372,13 +380,13 @@ mod tests {
         assert_eq!(
             rows,
             [
-                ("Bug hunt", "2026-11-26 10:00  3 msgs  /p"),
-                ("first of /s/new.jsonl", "2026-11-26 10:00  3 msgs  /p"),
+                ("Bug hunt", "5h  ended  agent-server:/p"),
+                ("Session new1", "1h  running  agent-server:/p"),
             ]
         );
         assert_eq!(
             items[0].command,
-            json!({"type": "switch_session", "sessionPath": "/s/old.jsonl"})
+            json!({"type": "open_session", "host": 1, "sessionId": "old1"})
         );
     }
 }

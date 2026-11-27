@@ -1,4 +1,7 @@
-//! The `pi --mode rpc` child process: JSON lines on stdin/stdout.
+//! The connection to one machine's `pi server`: a child process (`pi server
+//! --stdio` here, `ssh -T <host> pi server --stdio` elsewhere) whose
+//! stdin/stdout carry the protocol's JSON lines. Dropping the handle ends
+//! only the transport; the server keeps its sessions running.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -8,46 +11,45 @@ use anyhow::{Context as _, Result};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use serde_json::Value;
 
-/// One stdout line from pi, or the reason the stream ended.
+/// One stdout line from the server, or the reason the stream ended.
 pub enum Incoming {
     Event(Value),
     Malformed { line: String, error: String },
     Closed(String),
 }
 
-pub struct Pi {
+pub struct HostConnection {
     child: Child,
     stdin: ChildStdin,
 }
 
-impl Pi {
-    /// Start `pi --mode rpc` with extra CLI `args` (e.g. `--continue`).
-    /// `PI_DESKTOP_PI` names another pi executable, e.g. `pi-dev`.
-    pub fn spawn(args: &[String]) -> Result<(Self, UnboundedReceiver<Incoming>)> {
-        let program = std::env::var("PI_DESKTOP_PI").unwrap_or_else(|_| "pi".to_owned());
-        let mut child = Command::new(&program)
-            .args(["--mode", "rpc"])
+impl HostConnection {
+    /// Start `argv`; `name` labels its stderr lines.
+    pub fn spawn(name: &str, argv: &[String]) -> Result<(Self, UnboundedReceiver<Incoming>)> {
+        let (program, args) = argv.split_first().context("empty machine command")?;
+        let mut child = Command::new(program)
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .with_context(|| format!("start `{program} --mode rpc`"))?;
-        let stdin = child.stdin.take().context("pi stdin")?;
-        let stdout = child.stdout.take().context("pi stdout")?;
-        let stderr = child.stderr.take().context("pi stderr")?;
+            .with_context(|| format!("start `{}`", argv.join(" ")))?;
+        let stdin = child.stdin.take().context("server stdin")?;
+        let stdout = child.stdout.take().context("server stdout")?;
+        let stderr = child.stderr.take().context("server stderr")?;
+        let prefix = format!("[{name}] ");
         let stderr_tail = std::thread::Builder::new()
-            .name("pi-stderr".into())
-            .spawn(move || forward_stderr(stderr, &mut std::io::stderr()))
-            .context("spawn the pi stderr thread")?;
+            .name(format!("{name}-stderr"))
+            .spawn(move || forward_stderr(stderr, &prefix, &mut std::io::stderr()))
+            .context("spawn the server stderr thread")?;
         let (tx, rx) = unbounded();
         std::thread::Builder::new()
-            .name("pi-stdout".into())
+            .name(format!("{name}-stdout"))
             .spawn(move || {
                 let reason = read_lines(BufReader::new(stdout), &tx);
-                // Why pi stopped is on its stderr (e.g. the session is open elsewhere).
+                // Why the connection ended is on its stderr (e.g. ssh: host unreachable).
                 let tail = stderr_tail.join().unwrap_or_else(|_| {
-                    log::warn!("the pi stderr thread panicked");
+                    log::warn!("the server stderr thread panicked");
                     VecDeque::new()
                 });
                 let reason = if tail.is_empty() {
@@ -58,42 +60,42 @@ impl Pi {
                 // The view may be gone already.
                 let _ = tx.unbounded_send(Incoming::Closed(reason));
             })
-            .context("spawn the pi reader thread")?;
+            .context("spawn the server reader thread")?;
         Ok((Self { child, stdin }, rx))
     }
 
     pub fn send(&mut self, command: &Value) -> Result<()> {
         let mut line = serde_json::to_vec(command)?;
         line.push(b'\n');
-        self.stdin.write_all(&line).context("write to pi stdin")?;
-        self.stdin.flush().context("flush pi stdin")
+        self.stdin.write_all(&line).context("write to the server")?;
+        self.stdin.flush().context("flush the server stdin")
     }
 }
 
-impl Drop for Pi {
+impl Drop for HostConnection {
     fn drop(&mut self) {
         if let Err(err) = self.child.kill() {
-            log::warn!("kill pi: {err}");
+            log::warn!("end the server connection: {err}");
         }
         if let Err(err) = self.child.wait() {
-            log::warn!("wait for pi: {err}");
+            log::warn!("wait for the server connection: {err}");
         }
     }
 }
 
-/// Lines of pi's stderr kept for the exit notice.
+/// Lines of the connection's stderr kept for the offline reason.
 const STDERR_TAIL_LINES: usize = 5;
 
-/// Copy pi's stderr to ours and return its last lines once pi closes it.
-fn forward_stderr(stderr: impl Read, out: &mut impl Write) -> VecDeque<String> {
+/// Copy stderr to ours with `prefix` and return its last lines once it closes.
+fn forward_stderr(stderr: impl Read, prefix: &str, out: &mut impl Write) -> VecDeque<String> {
     let mut tail = VecDeque::with_capacity(STDERR_TAIL_LINES);
     for line in BufReader::new(stderr).lines() {
         let line = match line {
             Ok(line) => line,
-            Err(err) => format!("read pi stderr: {err}"),
+            Err(err) => format!("read stderr: {err}"),
         };
-        if let Err(err) = writeln!(out, "{line}") {
-            log::warn!("forward pi stderr: {err}");
+        if let Err(err) = writeln!(out, "{prefix}{line}") {
+            log::warn!("forward server stderr: {err}");
         }
         if tail.len() == STDERR_TAIL_LINES {
             tail.pop_front();
@@ -110,9 +112,9 @@ fn read_lines(mut reader: impl BufRead, tx: &UnboundedSender<Incoming>) -> Strin
     loop {
         buf.clear();
         match reader.read_until(b'\n', &mut buf) {
-            Ok(0) => return "pi exited".to_owned(),
+            Ok(0) => return "the connection closed".to_owned(),
             Ok(_) => {}
-            Err(err) => return format!("read pi stdout: {err}"),
+            Err(err) => return format!("read the server stdout: {err}"),
         }
         let incoming = decode_line(&buf);
         if let Some(incoming) = incoming
@@ -148,7 +150,7 @@ mod tests {
         let input =
             "{\"type\":\"a\",\"t\":\"x\u{2028}y\"}\r\n\nnot json\n{\"type\":\"b\"}".as_bytes();
         let (tx, rx) = unbounded();
-        assert_eq!(read_lines(input, &tx), "pi exited");
+        assert_eq!(read_lines(input, &tx), "the connection closed");
         drop(tx);
         let items: Vec<Incoming> = futures::executor::block_on(rx.collect());
         assert_eq!(items.len(), 3);
@@ -161,8 +163,11 @@ mod tests {
     fn stderr_is_forwarded_and_its_last_lines_kept() {
         let input = (1..=7).map(|n| format!("line {n}\n")).collect::<String>();
         let mut forwarded = Vec::new();
-        let tail = forward_stderr(input.as_bytes(), &mut forwarded);
-        assert_eq!(String::from_utf8(forwarded).unwrap(), input);
+        let tail = forward_stderr(input.as_bytes(), "[aso] ", &mut forwarded);
+        let prefixed = (1..=7)
+            .map(|n| format!("[aso] line {n}\n"))
+            .collect::<String>();
+        assert_eq!(String::from_utf8(forwarded).unwrap(), prefixed);
         assert_eq!(
             Vec::from(tail),
             ["line 3", "line 4", "line 5", "line 6", "line 7"]

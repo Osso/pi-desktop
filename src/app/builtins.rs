@@ -1,7 +1,9 @@
 //! The pi TUI's built-in slash commands that run over RPC (`/compact`,
 //! `/name`, `/copy`, `/export`, `/tools`, `/share`, `/trust`, …). `/login` and
 //! `/logout` are interactive OAuth flows that only the TUI offers: they show a
-//! notice instead of reaching the model as a prompt.
+//! notice instead of reaching the model as a prompt. `/clone` and `/import`
+//! would replace the session's identity, which the server rejects: they show
+//! a notice too.
 
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -42,7 +44,6 @@ const HANDLED: &[&str] = &[
     "get_extensions",
     "get_changelog",
     "share_session",
-    "import_session",
     "set_cwd",
     "get_project_trust",
     "set_project_trust",
@@ -95,7 +96,7 @@ pub(super) fn parse_builtin(text: &str) -> Option<Builtin> {
         )),
         ("export", "") => send(json!({"type": "export_html"})),
         ("export", _) => send(json!({"type": "export_html", "outputPath": args})),
-        ("clone", _) => send(json!({"type": "clone"})),
+        ("clone", _) => Some(Builtin::Notice(super::picker::NO_FORK.into(), true)),
         ("scoped-models", "") => send(json!({"type": "get_scoped_models"})),
         ("scoped-models", _) => {
             let models: Vec<&str> = args
@@ -108,8 +109,10 @@ pub(super) fn parse_builtin(text: &str) -> Option<Builtin> {
         ("extensions", _) => send(json!({"type": "get_extensions"})),
         ("changelog", _) => send(json!({"type": "get_changelog"})),
         ("share", _) => send(json!({"type": "share_session"})),
-        ("import", "") => usage("/import <session.jsonl>"),
-        ("import", _) => send(json!({"type": "import_session", "path": args})),
+        ("import", _) => Some(Builtin::Notice(
+            "/import is not available for server sessions yet: it would replace this session. Open the file with pi in a terminal.".into(),
+            true,
+        )),
         ("cd", "") => usage("/cd <directory>"),
         ("cd", _) => send(json!({"type": "set_cwd", "cwd": args})),
         ("trust", "") => send(json!({"type": "get_project_trust"})),
@@ -232,7 +235,13 @@ impl ChatView {
             }
             Builtin::Session => {
                 let file = self.footer.session_file().unwrap_or("(no session file)");
-                let text = format!("Session {file}\n{}", self.footer.stats());
+                let place = match (&self.selected, self.selected_machine()) {
+                    (Some(selected), Some(machine)) => {
+                        format!("{} on {}", selected.session_id, machine.name)
+                    }
+                    _ => "No session open".to_owned(),
+                };
+                let text = format!("Session {place}\n{file}\n{}", self.footer.stats());
                 self.notice(text, false, cx);
             }
             Builtin::Quit => cx.quit(),
@@ -241,11 +250,10 @@ impl ChatView {
         true
     }
 
-    /// Reload what a session change affects: transcript, footer, sidebar.
+    /// Reload what a working-directory change affects: transcript, footer.
     fn reload_session_view(&mut self, cx: &mut Context<Self>) {
         self.send(json!({"type": "get_messages"}), cx);
         self.refresh_footer(cx);
-        self.refresh_sessions(cx);
     }
 
     /// Responses to the built-ins above; false for other events.
@@ -267,7 +275,6 @@ impl ChatView {
                 self.refresh_footer(cx);
             }
             "set_session_name" | "clear_session_name" => {
-                self.refresh_sessions(cx);
                 let text = if command == "set_session_name" {
                     "Session renamed"
                 } else {
@@ -297,11 +304,6 @@ impl ChatView {
                 let url = data["url"].as_str().unwrap_or_default().to_owned();
                 cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
                 self.notice(format!("Shared: {url} (copied)"), false, cx);
-            }
-            "import_session" => {
-                if data["cancelled"] != true {
-                    self.reload_session_view(cx);
-                }
             }
             "set_cwd" => {
                 let cwd = data["cwd"].as_str().unwrap_or_default();
@@ -355,10 +357,13 @@ mod tests {
         assert_eq!(sends("/unname"), json!({"type": "clear_session_name"}));
         assert_eq!(sends("/tools"), json!({"type": "get_tools"}));
         assert_eq!(sends("/share"), json!({"type": "share_session"}));
-        assert_eq!(
-            sends("/import /tmp/a.jsonl"),
-            json!({"type": "import_session", "path": "/tmp/a.jsonl"})
-        );
+        // Identity changes have no server mapping yet.
+        for text in ["/import /tmp/a.jsonl", "/clone"] {
+            assert!(
+                matches!(parse_builtin(text), Some(Builtin::Notice(_, true))),
+                "{text}"
+            );
+        }
         assert_eq!(sends("/cd ../x"), json!({"type": "set_cwd", "cwd": "../x"}));
         assert_eq!(sends("/trust"), json!({"type": "get_project_trust"}));
         assert_eq!(

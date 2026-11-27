@@ -11,20 +11,17 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
-use crate::picker::session_label;
 
 /// Height of the transcript, sidebar and diff panel headers (T3 Code's 52 px), so their borders line up.
 pub(super) const HEADER_HEIGHT: f32 = 52.;
 
 impl ChatView {
-    /// The current session's label from the sidebar list.
+    /// The open session's label from its machine's list.
     fn session_title(&self) -> String {
-        let current = self.footer.session_file();
-        self.sessions
-            .iter()
-            .find(|s| current.is_some() && s["path"].as_str() == current)
-            .map(session_label)
-            .unwrap_or_else(|| "New session".to_owned())
+        match self.selected_session() {
+            Some(session) => session.label(),
+            None => "New session".to_owned(),
+        }
     }
 
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -35,9 +32,11 @@ impl ChatView {
             None => self.session_title(),
         };
         let detail = agent.map(|a| format!("{} agent · {}", a.agent_type, a.lifecycle));
-        let project = std::env::current_dir()
-            .ok()
-            .and_then(|dir| dir.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let cwd = self.session_cwd();
+        let project = std::path::Path::new(&cwd)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned());
+        let machine = self.selected_machine().map(|m| m.name.clone());
         let diff_open = self.diff.open;
         h_flex()
             .h(px(HEADER_HEIGHT))
@@ -78,6 +77,9 @@ impl ChatView {
                                 .child(detail),
                         )
                     })
+                    .when_some(machine.filter(|_| agent.is_none()), |el, machine| {
+                        el.child(badge(machine, cx))
+                    })
                     .when_some(project.filter(|_| agent.is_none()), |el, project| {
                         el.child(badge(project, cx))
                     }),
@@ -112,12 +114,14 @@ impl ChatView {
     /// Shown instead of the transcript while the session has no messages.
     pub(super) fn render_empty_state(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
-        let cwd = std::env::current_dir()
-            .map(|dir| dir.display().to_string())
+        let machine = self
+            .selected_machine()
+            .map(|m| m.name.clone())
             .unwrap_or_default();
+        let cwd = format!("{machine}:{}", self.session_cwd());
         let hints = [
             ("/", "commands, skills and prompts"),
-            ("/resume", "open an earlier session"),
+            ("/resume", "open a session on this machine"),
             ("Ctrl+L", "pick a model"),
             ("Shift+Tab", "change thinking level"),
         ];

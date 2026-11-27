@@ -208,7 +208,7 @@ impl ChatView {
     }
 
     pub(super) fn render_diff_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        let cwd = std::env::current_dir().unwrap_or_default();
+        let cwd = std::path::PathBuf::from(self.session_cwd());
         let files = worklog::edited_files(self.shown().rows());
         let theme = cx.theme();
         let selected = self

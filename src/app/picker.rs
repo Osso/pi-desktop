@@ -1,6 +1,11 @@
-//! Model, session, fork and tree pickers, model/thinking cycling and the
+//! Model, session, directory and tree pickers, model/thinking cycling and the
 //! client-side commands `/model`, `/resume [all]`, `/new`, `/fork` and `/tree`
 //! (TUI built-ins that pi's RPC prompt does not run).
+//!
+//! The server rejects RPC commands that change the session's identity
+//! (`new_session`, `switch_session`, `fork`, `clone`): `/new` and `/resume`
+//! start or open sessions through the machine (`app/hosts.rs`); `/fork` and
+//! `/clone` have no server mapping yet and say so.
 //!
 //! Keys: Ctrl+L models, Ctrl+P next model, Shift+Tab next thinking level.
 //! Tab and Shift+Tab are key bindings ([`bind_keys`]) so they win over
@@ -17,8 +22,8 @@ use serde_json::{Value, json};
 use super::ChatView;
 use crate::commands::parse_builtin;
 use crate::picker::{
-    Picker, PickerItem, PickerKind, SessionScope, VISIBLE_ROWS, fork_items, model_items,
-    session_items,
+    Listed, Picker, PickerItem, PickerKind, SessionScope, VISIBLE_ROWS, directory_items,
+    model_items, session_items,
 };
 use crate::tree::{summary_items, tree_items};
 
@@ -68,6 +73,10 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// `/fork` creates another session from this one; the server starts only new
+/// or resumed sessions so far.
+pub(super) const NO_FORK: &str = "/fork and /clone are not available for server sessions yet: pi server starts only new or resumed sessions. Use /new, or /tree to move within this session.";
+
 pub(super) struct PickerPanel {
     picker: Picker,
     filter: Entity<InputState>,
@@ -82,11 +91,9 @@ impl ChatView {
         };
         match command {
             "model" => self.request_model_picker(argument, cx),
-            "resume" => self.request_session_picker(argument, cx),
-            "new" if argument.is_empty() => {
-                self.replace_session(json!({"type": "new_session"}), cx)
-            }
-            "fork" if argument.is_empty() => self.send(json!({"type": "get_fork_messages"}), cx),
+            "resume" => self.request_session_picker(argument),
+            "new" if argument.is_empty() => self.new_session_here(cx),
+            "fork" => self.notice(NO_FORK.into(), true, cx),
             "tree" if argument.is_empty() => self.send(json!({"type": "get_tree"}), cx),
             "settings" if argument.is_empty() => {
                 self.settings_open = true;
@@ -106,52 +113,72 @@ impl ChatView {
         self.send(request, cx);
     }
 
-    fn request_session_picker(&mut self, query: &str, cx: &mut Context<Self>) {
-        match query {
-            "" => self.list_sessions(SessionScope::Cwd, cx),
-            "all" => self.list_sessions(SessionScope::All, cx),
-            query => {
-                let (scope, filter) = query
-                    .strip_prefix("all ")
-                    .map_or((SessionScope::Cwd, query), |filter| {
-                        (SessionScope::All, filter)
-                    });
-                self.list_sessions_filtered(scope, filter, cx);
+    fn request_session_picker(&mut self, query: &str) {
+        let (scope, filter) = match query {
+            "all" => (SessionScope::All, ""),
+            query => query
+                .strip_prefix("all ")
+                .map_or((SessionScope::Cwd, query), |filter| {
+                    (SessionScope::All, filter)
+                }),
+        };
+        self.open_session_picker(scope, filter);
+    }
+
+    /// Sessions from the machines' lists: `Cwd` is the open session's
+    /// project on its machine, `All` every machine.
+    pub(super) fn open_session_picker(&mut self, scope: SessionScope, query: &str) {
+        let here = self
+            .selected
+            .as_ref()
+            .map(|s| s.host)
+            .or_else(|| self.hosts.list.iter().position(|h| h.machine.local));
+        let cwd = self.session_cwd();
+        let listed: Vec<Listed> = self
+            .hosts
+            .list
+            .iter()
+            .enumerate()
+            .filter(|(ix, _)| scope == SessionScope::All || Some(*ix) == here)
+            .flat_map(|(ix, host)| {
+                host.sessions.iter().map(move |session| Listed {
+                    host: ix,
+                    machine: &host.machine.name,
+                    session,
+                })
+            })
+            .filter(|l| scope == SessionScope::All || l.session.cwd == cwd)
+            .collect();
+        let current = self
+            .selected
+            .as_ref()
+            .map(|s| (s.host, s.session_id.as_str()));
+        let items = session_items(&listed, current, super::sidebar::unix_now());
+        let mut picker = Picker::new(PickerKind::Session(scope), items, None);
+        picker.set_query(query);
+        self.picker = Some(PickerState::Pending(picker));
+    }
+
+    /// The directory picker for a new session on machine `ix`: its known
+    /// projects, or a typed path.
+    pub(super) fn open_directory_picker(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let host = &self.hosts.list[ix];
+        let mut dirs: Vec<String> = Vec::new();
+        if host.machine.local {
+            dirs.push(super::hosts::app_cwd());
+        }
+        for session in &host.sessions {
+            if !session.cwd.is_empty() && !dirs.contains(&session.cwd) {
+                dirs.push(session.cwd.clone());
             }
         }
-    }
-
-    /// Send `switch_session` or `new_session`. pi tears the running turn
-    /// down on a session change, so while it works this only explains how to
-    /// stop it instead of dropping the run.
-    pub(super) fn replace_session(&mut self, command: Value, cx: &mut Context<Self>) {
-        if self.main.is_running() {
-            self.notice(
-                "pi is still working in this session. Stop it (Esc) before switching sessions."
-                    .into(),
-                true,
-                cx,
-            );
-            return;
-        }
-        self.send(command, cx);
-    }
-
-    /// The request id tells the response which scope it lists.
-    pub(super) fn list_sessions(&mut self, scope: SessionScope, cx: &mut Context<Self>) {
-        let id = format!("sessions-{}", scope.as_str());
-        self.send(
-            json!({"type": "list_sessions", "scope": scope.as_str(), "id": id}),
-            cx,
+        let picker = Picker::new(
+            PickerKind::Directory { host: ix },
+            directory_items(ix, &dirs),
+            None,
         );
-    }
-
-    fn list_sessions_filtered(&mut self, scope: SessionScope, query: &str, cx: &mut Context<Self>) {
-        let id = format!("sessions-{}-query:{query}", scope.as_str());
-        self.send(
-            json!({"type": "list_sessions", "scope": scope.as_str(), "id": id}),
-            cx,
-        );
+        self.picker = Some(PickerState::Pending(picker));
+        cx.notify();
     }
 
     /// Window shortcuts for models and thinking; true when handled.
@@ -249,15 +276,9 @@ impl ChatView {
     ) {
         match command {
             "get_available_models" => self.open_model_picker(event, data),
-            "list_sessions" => self.open_session_picker(event, data),
-            "get_fork_messages" => self.open_fork_picker(data),
             "get_tree" => self.open_tree_picker(data, cx),
             "navigate_tree" => self.handle_tree_navigation(data, cx),
             "clear_queue" => self.restore_queued_messages(data),
-            "fork" => self.handle_fork_response(data, cx),
-            "switch_session" | "new_session" | "clone" => {
-                self.handle_session_change_response(data, cx)
-            }
             "abort_branch_summary" => {}
             _ => self.send(json!({"type": "get_state"}), cx),
         }
@@ -276,40 +297,6 @@ impl ChatView {
         {
             picker.set_query(query);
         }
-        self.picker = Some(PickerState::Pending(picker));
-    }
-
-    fn open_session_picker(&mut self, event: &Value, data: &Value) {
-        if event["id"] == super::sidebar::SESSIONS_REQUEST {
-            self.sessions = data["sessions"].as_array().cloned().unwrap_or_default();
-            return;
-        }
-        let request_id = event["id"].as_str().unwrap_or_default();
-        let scope = if request_id.starts_with("sessions-all") {
-            SessionScope::All
-        } else {
-            SessionScope::Cwd
-        };
-        let query = request_id
-            .split_once("-query:")
-            .map(|(_, query)| query)
-            .unwrap_or_default();
-        let sessions = data["sessions"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let items = session_items(sessions, self.footer.session_file());
-        let mut picker = Picker::new(PickerKind::Session(scope), items, None);
-        picker.set_query(query);
-        self.picker = Some(PickerState::Pending(picker));
-    }
-
-    fn open_fork_picker(&mut self, data: &Value) {
-        let messages = data["messages"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let picker = Picker::new(PickerKind::Fork, fork_items(messages), None);
         self.picker = Some(PickerState::Pending(picker));
     }
 
@@ -350,31 +337,14 @@ impl ChatView {
         self.restore_to_composer(restored.join("\n\n"));
     }
 
-    fn handle_fork_response(&mut self, data: &Value, cx: &mut Context<Self>) {
-        if data["cancelled"] == true {
-            self.notice("Session change cancelled by an extension".into(), false, cx);
-            return;
-        }
-        self.restore_to_composer(data["text"].as_str().unwrap_or_default().to_owned());
-        self.reload_session(cx);
-    }
-
-    fn handle_session_change_response(&mut self, data: &Value, cx: &mut Context<Self>) {
-        if data["cancelled"] == true {
-            self.notice("Session change cancelled by an extension".into(), false, cx);
-        } else {
-            self.reload_session(cx);
-        }
-    }
-
-    /// After a session switch: reload the transcript, agents and footer.
-    fn reload_session(&mut self, cx: &mut Context<Self>) {
+    /// After opening a session or moving in its tree: reload the
+    /// transcript, agents and footer.
+    pub(super) fn reload_session(&mut self, cx: &mut Context<Self>) {
         self.select_main(cx);
         self.collapse_thinking();
         self.send(json!({"type": "get_messages"}), cx);
         self.send(json!({"type": "get_agents"}), cx);
         self.refresh_footer(cx);
-        self.refresh_sessions(cx);
     }
 
     /// Open a picker that arrived with a response; needs the window for its filter input.
@@ -432,7 +402,20 @@ impl ChatView {
         };
         let kind = panel.picker.kind;
         let query = panel.picker.query().trim().to_owned();
-        let Some(mut command) = panel.picker.chosen().map(|item| item.command.clone()) else {
+        let chosen = panel.picker.chosen().map(|item| item.command.clone());
+        if let PickerKind::Directory { host } = kind {
+            // A typed path that matches no project starts there.
+            let cwd = match &chosen {
+                Some(command) => command["cwd"].as_str().unwrap_or_default().to_owned(),
+                None => query,
+            };
+            if !cwd.is_empty() {
+                self.close_picker(window, cx);
+                self.new_session(host, &cwd, cx);
+            }
+            return;
+        }
+        let Some(mut command) = chosen else {
             return;
         };
         self.close_picker(window, cx);
@@ -459,7 +442,11 @@ impl ChatView {
                 self.open_picker(picker, window, cx);
             }
             PickerKind::Tree { .. } | PickerKind::TreeSummary => self.navigate_tree(command, cx),
-            PickerKind::Session(_) => self.replace_session(command, cx),
+            PickerKind::Session(_) => {
+                let host = command["host"].as_u64().unwrap_or_default() as usize;
+                let session_id = command["sessionId"].as_str().unwrap_or_default();
+                self.open_session(host, session_id, cx);
+            }
             _ => self.send(command, cx),
         }
     }
@@ -509,7 +496,9 @@ impl ChatView {
         if let Some(PickerState::Open(panel)) = &self.picker
             && let PickerKind::Session(scope) = panel.picker.kind
         {
-            self.list_sessions(scope.toggled(), cx);
+            let query = panel.picker.query().to_owned();
+            self.open_session_picker(scope.toggled(), &query);
+            cx.notify();
         }
     }
 
@@ -567,9 +556,7 @@ impl ChatView {
             });
         let count = format!("{} of {}", filtered.len().min(selected + 1), filtered.len());
         let keys = match panel.picker.kind {
-            PickerKind::Session(_) => {
-                "↑↓ move  ·  Enter or click open  ·  Tab all projects  ·  Esc close"
-            }
+            PickerKind::Session(_) => "↑↓ move  ·  Enter or click open  ·  Tab scope  ·  Esc close",
             _ => "↑↓ move  ·  Enter or click pick  ·  Esc close",
         };
         Some(
@@ -601,19 +588,13 @@ impl ChatView {
 fn is_picker_response(command: &str) -> bool {
     [
         "get_available_models",
-        "list_sessions",
         "set_model",
         "cycle_model",
         "cycle_thinking_level",
-        "switch_session",
-        "new_session",
-        "get_fork_messages",
-        "fork",
         "clear_queue",
         "get_tree",
         "navigate_tree",
         "abort_branch_summary",
-        "clone",
         "get_state",
         "set_auto_retry",
     ]

@@ -109,6 +109,12 @@ impl Transcript {
         self.running
     }
 
+    /// From `get_state`'s `isStreaming` when attaching mid-turn, or false
+    /// when the worker or the connection is gone.
+    pub fn set_running(&mut self, running: bool) {
+        self.running = running;
+    }
+
     /// The extension dialog waiting for an answer.
     pub fn active_dialog(&self) -> Option<&Dialog> {
         self.dialogs.front()

@@ -101,11 +101,9 @@ impl ChatView {
         }
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        let text = super::paste::with_attachments(&typed, &std::mem::take(&mut self.attachments));
-        self.send(
-            json!({"type": "prompt", "message": text, "streamingBehavior": "followUp"}),
-            cx,
-        );
+        if let Some(command) = self.prompt_command(&typed, "followUp", cx) {
+            self.send(command, cx);
+        }
     }
 
     /// Run the configured external editor and restore its text to the composer.
@@ -218,7 +216,7 @@ impl ChatView {
             if query.chars().count() < 2 {
                 return None;
             }
-            let cwd = std::env::current_dir().ok()?;
+            let cwd = self.local_cwd()?;
             let path = crate::files::search(&cwd, query, 1).into_iter().next()?;
             Some(format!("{}@{} ", &text[..start], path))
         });
@@ -242,7 +240,7 @@ impl ChatView {
                 if query.chars().count() < 2 {
                     return None;
                 }
-                let cwd = std::env::current_dir().ok()?;
+                let cwd = self.local_cwd()?;
                 Some(crate::files::search(&cwd, query, 6))
             })
             .unwrap_or_default();
