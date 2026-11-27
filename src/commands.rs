@@ -109,7 +109,8 @@ impl Commands {
         }
         let suggestions = self.suggestions(text);
         let pick = suggestions.get(selected).or(suggestions.first())?;
-        Some(format!("/{} ", pick.name))
+        // Already completed to this name: send it.
+        (pick.name != partial).then(|| format!("/{} ", pick.name))
     }
 }
 
@@ -150,6 +151,8 @@ mod tests {
         );
         assert_eq!(commands.complete("/mo", 0).as_deref(), Some("/model "));
         assert_eq!(commands.complete("hello", 0), None);
+        // A stale highlight past the only suggestion does not complete it again.
+        assert_eq!(commands.complete("/model-info", 1), None);
     }
 
     #[test]

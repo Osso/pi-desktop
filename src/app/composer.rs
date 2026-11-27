@@ -227,6 +227,7 @@ impl ChatView {
         self.input.update(cx, |input, cx| {
             set_value_at_end(input, completed, window, cx)
         });
+        self.suggestion = 0;
         true
     }
 
