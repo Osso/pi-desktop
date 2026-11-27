@@ -217,6 +217,7 @@ impl ChatView {
                 {
                     self.main.set_running(false);
                     self.run_started = None;
+                    self.loading = false;
                     self.notice(
                         "This session's worker stopped. Click it in the sidebar to resume it."
                             .into(),
@@ -323,6 +324,10 @@ impl ChatView {
             session_id: session_id.to_owned(),
         };
         if !session.is_live() {
+            // Resuming takes a worker start, then the attach below.
+            self.leave_session(cx);
+            self.reset_session_view(cx);
+            self.loading = true;
             let resumed = self.hosts.start_session(ix, &session.cwd, Some(session_id));
             self.after_request(resumed, cx);
             return;
@@ -334,6 +339,7 @@ impl ChatView {
         self.leave_session(cx);
         self.selected = Some(selected.clone());
         self.reset_session_view(cx);
+        self.loading = true;
         self.attach(&selected, cx);
     }
 
@@ -358,7 +364,7 @@ impl ChatView {
     }
 
     /// Flush a queued request, or show why it was not queued.
-    fn after_request(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+    pub(super) fn after_request(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         match result {
             Ok(()) => self.flush(cx),
             Err(error) => self.notice(error, true, cx),
@@ -413,11 +419,6 @@ impl ChatView {
     pub(super) fn stop_session(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
         let stopped = self.hosts.stop_session(ix, session_id);
         self.after_request(stopped, cx);
-    }
-
-    pub(super) fn delete_session(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
-        let deleted = self.hosts.delete_session(ix, session_id);
-        self.after_request(deleted, cx);
     }
 
     /// The machine is attached: load the session as `/resume` did.

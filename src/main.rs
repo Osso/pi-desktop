@@ -61,6 +61,7 @@ fn main() {
             std::process::exit(1);
         }
         app::picker::bind_keys(cx);
+        app::sessions_view::bind_keys(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

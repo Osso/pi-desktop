@@ -37,11 +37,12 @@ const HOTKEYS: &[(&str, &str)] = &[
         "Next / previous running session",
     ),
     ("Ctrl+I", "Next question in the inbox"),
-    ("Ctrl+L", "List and search all sessions on every machine"),
     (
-        "Up / Down, Enter (questions)",
-        "Highlight and pick an answer",
+        "Ctrl+L",
+        "Every session on every machine: open, rename, archive, delete",
     ),
+    ("1-9, or Up/Down and Enter (questions)", "Pick an answer"),
+    ("Ctrl+Enter (questions)", "Send the answers"),
     (
         "Ctrl+= / Ctrl+- / Ctrl+0",
         "Larger / smaller / default text",

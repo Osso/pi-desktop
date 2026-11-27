@@ -14,6 +14,7 @@ mod paste;
 pub mod picker;
 mod rows;
 mod scroll;
+pub mod sessions_view;
 mod settings;
 mod sidebar;
 mod tools;
@@ -56,8 +57,10 @@ pub struct ChatView {
     agents: Agents,
     /// `agent_updated` snapshots not yet applied; flushed every 3 s.
     agent_updates: Vec<serde_json::Value>,
-    /// A session's delete button was clicked once: (machine, session id).
-    armed_delete: Option<(usize, String)>,
+    /// Ctrl+L's list of every session, shown in place of the transcript.
+    sessions_view: Option<sessions_view::SessionsView>,
+    /// A session is opening: set until its history arrives or it fails.
+    loading: bool,
     footer: Footer,
     /// Slash commands for completion.
     commands: Commands,
@@ -150,7 +153,8 @@ impl ChatView {
             main: Transcript::default(),
             agents: Agents::default(),
             agent_updates: Vec::new(),
-            armed_delete: None,
+            sessions_view: None,
+            loading: false,
             footer: Footer::default(),
             commands: Commands::default(),
             queue: composer::Queue::default(),
@@ -275,6 +279,7 @@ impl ChatView {
             self.sync_rows(splices, cx);
             // A loaded or reloaded session opens at its latest message.
             if event["command"] == "get_messages" {
+                self.loading = false;
                 self.scroller
                     .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
             }
@@ -283,6 +288,8 @@ impl ChatView {
 
     fn notice(&mut self, text: String, error: bool, cx: &mut Context<Self>) {
         log::warn!("{text}");
+        // A failure ends whatever was opening.
+        self.loading &= !error;
         let splices = self.shown_mut().push_notice(text, error);
         self.sync_rows(splices, cx);
     }
@@ -513,7 +520,10 @@ impl ChatView {
                 .iter()
                 .map(|input| {
                     cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| {
-                        if let InputEvent::PressEnter { .. } = event {
+                        if let InputEvent::PressEnter {
+                            secondary: true, ..
+                        } = event
+                        {
                             this.finish_questions(true, window, cx);
                         }
                         cx.notify();
@@ -537,9 +547,10 @@ impl ChatView {
         }
     }
 
-    /// Answer questions from the keyboard: Up/Down highlight an option, Enter
-    /// picks it (and sends the answers once every question has one), Esc
-    /// closes. Typing goes to the Other field. True when handled.
+    /// Answer questions from the keyboard: Up/Down highlight an option,
+    /// Enter picks it, 1-9 pick that option of the current question (while
+    /// its Other field is empty), Ctrl+Enter sends the answers, Esc closes.
+    /// Typing goes to the Other field. True when handled.
     fn on_questions_key(
         &mut self,
         keystroke: &Keystroke,
@@ -550,6 +561,10 @@ impl ChatView {
             return false;
         };
         let m = &keystroke.modifiers;
+        if keystroke.key == "enter" && m.control && !m.alt && !m.shift {
+            self.finish_questions(true, window, cx);
+            return true;
+        }
         if m.control || m.alt || m.platform {
             return false;
         }
@@ -560,42 +575,65 @@ impl ChatView {
             .iter()
             .map(|q| q.options.len())
             .collect();
-        match keystroke.key.as_str() {
+        let pick = match keystroke.key.as_str() {
             "up" | "down" => {
                 let step = if keystroke.key == "down" { 1 } else { -1 };
                 panel.cursor = step_option(&counts, panel.cursor, step);
                 cx.notify();
-                true
-            }
-            "enter" if !m.shift => {
-                let Some((qi, oi)) = panel.cursor else {
-                    return false;
-                };
-                let label = panel.form.request.questions[qi].options[oi].label.clone();
-                let last = qi + 1 == counts.len();
-                self.choose(qi, &label, cx);
-                self.read_question_inputs(cx);
-                let complete = self
-                    .questions
-                    .as_ref()
-                    .is_some_and(|p| p.form.is_complete());
-                if complete && last {
-                    self.finish_questions(true, window, cx);
-                } else if let Some(panel) = self.questions.as_mut() {
-                    // On to the next question's first option.
-                    panel.cursor = (qi + 1..counts.len())
-                        .find(|&next| counts[next] > 0)
-                        .map(|next| (next, 0))
-                        .or(panel.cursor);
-                }
-                true
+                return true;
             }
             "escape" => {
                 self.finish_questions(false, window, cx);
-                true
+                return true;
             }
-            _ => false,
-        }
+            "enter" if !m.shift => panel.cursor,
+            key => {
+                let Some(digit) = key.parse::<usize>().ok().filter(|d| (1..=9).contains(d)) else {
+                    return false;
+                };
+                let answered: Vec<bool> = (0..counts.len())
+                    .map(|qi| panel.form.is_answered(qi))
+                    .collect();
+                let pick = numbered_option(&counts, &answered, panel.cursor, digit);
+                // A digit typed into a started Other answer is text.
+                if pick.is_some_and(|(qi, _)| !panel.inputs[qi].read(cx).value().is_empty()) {
+                    return false;
+                }
+                pick
+            }
+        };
+        let Some((qi, oi)) = pick else {
+            return false;
+        };
+        self.pick_option(qi, oi, cx);
+        true
+    }
+
+    /// Choose option `oi` of question `qi` and move the highlight there; a
+    /// single-choice question then hands it to the next question.
+    fn pick_option(&mut self, qi: usize, oi: usize, cx: &mut Context<Self>) {
+        let Some(panel) = self.questions.as_mut() else {
+            return;
+        };
+        let question = &panel.form.request.questions[qi];
+        let label = question.options[oi].label.clone();
+        let multi = question.multi_select;
+        let counts: Vec<usize> = panel
+            .form
+            .request
+            .questions
+            .iter()
+            .map(|q| q.options.len())
+            .collect();
+        panel.form.choose(qi, &label);
+        panel.cursor = match multi {
+            true => Some((qi, oi)),
+            false => (qi + 1..counts.len())
+                .find(|&next| counts[next] > 0)
+                .map(|next| (next, 0))
+                .or(Some((qi, oi))),
+        };
+        cx.notify();
     }
 
     fn choose(&mut self, question: usize, label: &str, cx: &mut Context<Self>) {
@@ -664,7 +702,10 @@ impl ChatView {
                 let label = option.label.clone();
                 let highlighted = panel.cursor == Some((qi, oi));
                 let button = Button::new(("question-option", qi * 16 + oi))
-                    .label(option.label.clone())
+                    .label(match oi {
+                        0..9 => format!("{}  {}", oi + 1, option.label),
+                        _ => option.label.clone(),
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| this.choose(qi, &label, cx)));
                 // The outline variant draws `selected` like hover: a picked
                 // option is a filled button with a check instead.
@@ -758,6 +799,13 @@ impl ChatView {
                     h_flex()
                         .gap_2()
                         .justify_end()
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("1-9 or ↑↓ Enter pick  ·  Ctrl+Enter answer  ·  Esc close"),
+                        )
                         .child(Button::new("questions-cancel").label(dismiss).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.finish_questions(false, window, cx)
@@ -765,7 +813,7 @@ impl ChatView {
                         ))
                         .child(
                             Button::new("questions-submit")
-                                .label("Answer")
+                                .label("Answer (Ctrl+Enter)")
                                 .primary()
                                 .disabled(!complete)
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -817,6 +865,22 @@ fn step_option(
     Some(all[next as usize])
 }
 
+/// The option digit `digit` (1-based) picks: in the highlighted question,
+/// else the first unanswered one, else the first.
+fn numbered_option(
+    counts: &[usize],
+    answered: &[bool],
+    cursor: Option<(usize, usize)>,
+    digit: usize,
+) -> Option<(usize, usize)> {
+    let qi = cursor
+        .map(|(qi, _)| qi)
+        .or_else(|| answered.iter().position(|done| !done))
+        .unwrap_or(0);
+    let oi = digit.checked_sub(1)?;
+    (oi < *counts.get(qi)?).then_some((qi, oi))
+}
+
 /// A size designed in px at the 16 px base text, as rems, so it scales with
 /// the text size (the rem size follows it, see `render`).
 fn rpx(px: f32) -> Rems {
@@ -843,9 +907,13 @@ impl Render for ChatView {
         // The composer belongs to a session: none open, or an inbox question
         // shown, has no prompt box. The root then keeps the keyboard shortcuts.
         let inbox_shown = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
-        let show_composer = self.selected.is_some() && !inbox_shown;
+        let show_composer = self.selected.is_some()
+            && !inbox_shown
+            && self.sessions_view.is_none()
+            && !self.loading;
         if !show_composer
             && self.questions.is_none()
+            && self.sessions_view.is_none()
             && !self.root_focus.contains_focused(window, cx)
         {
             self.root_focus.focus(window, cx);
@@ -889,7 +957,11 @@ impl Render for ChatView {
         .with_row_style(StyleRefinement::default().px_5().pb_0())
         .flex_1()
         .min_h_0();
-        let transcript = if self.shown().rows().is_empty() && self.child.is_none() {
+        let transcript = if let Some(sessions) = self.render_sessions_view(cx) {
+            sessions
+        } else if self.loading && self.child.is_none() {
+            self.render_loading(cx).into_any_element()
+        } else if self.shown().rows().is_empty() && self.child.is_none() {
             self.render_empty_state(cx).into_any_element()
         } else {
             div()
@@ -950,9 +1022,8 @@ impl Render for ChatView {
             .on_action(
                 cx.listener(|this, _: &picker::NextQuestion, _, cx| this.open_next_question(cx)),
             )
-            .on_action(cx.listener(|this, _: &picker::AllSessions, _, cx| {
-                this.open_session_picker(crate::picker::SessionScope::All, "");
-                cx.notify();
+            .on_action(cx.listener(|this, _: &picker::AllSessions, window, cx| {
+                this.toggle_sessions_view(window, cx)
             }))
             .on_action(cx.listener(|this, _: &picker::NextRunning, _, cx| {
                 this.switch_running(sidebar::RunningTarget::Step(1), cx)
@@ -1011,6 +1082,29 @@ impl Render for ChatView {
 #[cfg(test)]
 mod tests {
     use super::step_option;
+
+    #[test]
+    fn a_digit_picks_in_the_highlighted_or_first_unanswered_question() {
+        use super::numbered_option;
+        let counts = [3, 2];
+        assert_eq!(
+            numbered_option(&counts, &[false, false], None, 2),
+            Some((0, 1))
+        );
+        assert_eq!(
+            numbered_option(&counts, &[true, false], None, 2),
+            Some((1, 1))
+        );
+        assert_eq!(
+            numbered_option(&counts, &[true, false], Some((0, 0)), 3),
+            Some((0, 2))
+        );
+        assert_eq!(numbered_option(&counts, &[true, false], None, 3), None);
+        assert_eq!(
+            numbered_option(&counts, &[true, true], None, 1),
+            Some((0, 0))
+        );
+    }
 
     #[test]
     fn up_down_walk_every_question_option_and_wrap() {

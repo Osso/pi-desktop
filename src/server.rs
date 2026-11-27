@@ -223,7 +223,12 @@ enum Pending {
     ListQuestions,
     Start,
     Stop,
-    Delete {
+    /// `delete_session` or `archive_session` (`verb`): the session leaves the list.
+    Remove {
+        session_id: String,
+        verb: &'static str,
+    },
+    Rename {
         session_id: String,
     },
     Attach {
@@ -270,7 +275,7 @@ pub struct Host {
 }
 
 impl Host {
-    fn new(host_id: String, local: bool) -> Self {
+    pub(crate) fn new(host_id: String, local: bool) -> Self {
         Self {
             host_id,
             status: Status::Unknown,
@@ -357,18 +362,39 @@ impl Host {
         Ok(())
     }
 
-    /// Delete an ended session, as `pi -r` does.
-    fn delete_session(&mut self, session_id: &str) -> Result<(), String> {
+    /// Delete (`delete_session`) or archive (`archive_session`) an ended
+    /// session, as `pi -r` does.
+    fn remove_session(&mut self, command: &str, session_id: &str) -> Result<(), String> {
         self.require_online()?;
         let session = self
             .session(session_id)
             .ok_or_else(|| format!("{session_id} is not listed on {}", self.host_id))?;
+        let verb = match command {
+            "archive_session" => "archive",
+            _ => "delete",
+        };
         if session.running {
-            return Err("Stop the session before deleting it".to_owned());
+            return Err(format!("Stop the session before you {verb} it"));
         }
         self.request(
-            json!({"type": "delete_session", "sessionId": session_id}),
-            Pending::Delete {
+            json!({"type": command, "sessionId": session_id}),
+            Pending::Remove {
+                session_id: session_id.to_owned(),
+                verb,
+            },
+        );
+        Ok(())
+    }
+
+    /// Name a session; an empty name clears it.
+    fn rename_session(&mut self, session_id: &str, name: &str) -> Result<(), String> {
+        self.require_online()?;
+        if self.session(session_id).is_none() {
+            return Err(format!("{session_id} is not listed on {}", self.host_id));
+        }
+        self.request(
+            json!({"type": "rename_session", "sessionId": session_id, "name": name.trim()}),
+            Pending::Rename {
                 session_id: session_id.to_owned(),
             },
         );
@@ -508,8 +534,19 @@ impl Host {
                 }
                 events
             }
-            Pending::Delete { session_id } => {
+            Pending::Remove { session_id, .. } => {
                 self.sessions.retain(|s| s.session_id != session_id);
+                vec![HostEvent::Changed]
+            }
+            Pending::Rename { session_id } => {
+                let name = data["name"].as_str().map(str::to_owned);
+                if let Some(session) = self
+                    .sessions
+                    .iter_mut()
+                    .find(|s| s.session_id == session_id)
+                {
+                    session.name = name;
+                }
                 vec![HostEvent::Changed]
             }
             Pending::Attach { session_id, .. } => self.on_attached(session_id, data),
@@ -600,8 +637,11 @@ impl Host {
             Pending::Stop => vec![HostEvent::Failed(format!(
                 "Could not stop the session on {machine}: {text}"
             ))],
-            Pending::Delete { .. } => vec![HostEvent::Failed(format!(
-                "Could not delete the session on {machine}: {text}"
+            Pending::Remove { verb, .. } => vec![HostEvent::Failed(format!(
+                "Could not {verb} the session on {machine}: {text}"
+            ))],
+            Pending::Rename { .. } => vec![HostEvent::Failed(format!(
+                "Could not rename the session on {machine}: {text}"
             ))],
             Pending::ListSessions
             | Pending::ListQuestions
@@ -999,7 +1039,22 @@ impl Hosts {
     }
 
     pub fn delete_session(&mut self, ix: usize, session_id: &str) -> Result<(), String> {
-        self.on_host(ix, |host| host.delete_session(session_id))
+        self.on_host(ix, |host| host.remove_session("delete_session", session_id))
+    }
+
+    pub fn archive_session(&mut self, ix: usize, session_id: &str) -> Result<(), String> {
+        self.on_host(ix, |host| {
+            host.remove_session("archive_session", session_id)
+        })
+    }
+
+    pub fn rename_session(
+        &mut self,
+        ix: usize,
+        session_id: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        self.on_host(ix, |host| host.rename_session(session_id, name))
     }
 
     pub fn attach(&mut self, ix: usize, session_id: &str) -> Result<(), String> {
@@ -1732,7 +1787,7 @@ mod tests {
         let aso = ix(&hosts, "aso");
         assert_eq!(
             hosts.delete_session(aso, "live"),
-            Err("Stop the session before deleting it".to_owned())
+            Err("Stop the session before you delete it".to_owned())
         );
         hosts.delete_session(aso, "old").unwrap();
         let command = sent(&mut hosts).remove(0);
@@ -1751,6 +1806,48 @@ mod tests {
         assert_eq!(events, [Event::Host(aso, HostEvent::Changed)]);
         assert!(hosts.list[aso].session("old").is_none());
         assert!(hosts.list[aso].session("live").is_some());
+    }
+
+    #[test]
+    fn rename_names_a_session_and_archive_removes_an_ended_one() {
+        let mut ended = session("old", "/p", None);
+        ended["status"] = json!("ended");
+        let mut hosts = hub(json!({}), vec![on("aso", ended)], vec![]);
+        let aso = ix(&hosts, "aso");
+        hosts.rename_session(aso, "old", " Footer fix ").unwrap();
+        let command = sent(&mut hosts).remove(0);
+        assert_eq!(
+            (&command["type"], &command["sessionId"], &command["name"]),
+            (
+                &json!("rename_session"),
+                &json!("old"),
+                &json!("Footer fix")
+            )
+        );
+        hosts.receive(on(
+            "aso",
+            ok(
+                &command["id"],
+                "rename_session",
+                json!({"sessionId": "old", "name": "Footer fix"}),
+            ),
+        ));
+        assert_eq!(
+            hosts.list[aso].session("old").unwrap().name.as_deref(),
+            Some("Footer fix")
+        );
+        hosts.archive_session(aso, "old").unwrap();
+        let command = sent(&mut hosts).remove(0);
+        assert_eq!(command["type"], "archive_session");
+        hosts.receive(on(
+            "aso",
+            ok(
+                &command["id"],
+                "archive_session",
+                json!({"sessionId": "old"}),
+            ),
+        ));
+        assert!(hosts.list[aso].session("old").is_none());
     }
 
     #[test]

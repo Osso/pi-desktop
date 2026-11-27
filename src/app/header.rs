@@ -148,6 +148,25 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Shown instead of the transcript while a session opens.
+    pub(super) fn render_loading(&self, cx: &App) -> impl IntoElement {
+        let name = self
+            .selected_session()
+            .map(|s| s.label())
+            .unwrap_or_else(|| "the session".to_owned());
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .text_xl()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("Opening {name}…")),
+            )
+    }
+
     /// Shown instead of the transcript while the session has no messages,
     /// or while no session is open.
     pub(super) fn render_empty_state(&self, cx: &App) -> impl IntoElement {

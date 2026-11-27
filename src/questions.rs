@@ -113,6 +113,10 @@ impl QuestionsForm {
         (!parts.is_empty()).then(|| parts.join(", "))
     }
 
+    pub fn is_answered(&self, question: usize) -> bool {
+        self.answer(question).is_some()
+    }
+
     /// Every question has an answer.
     pub fn is_complete(&self) -> bool {
         (0..self.request.questions.len()).all(|i| self.answer(i).is_some())
