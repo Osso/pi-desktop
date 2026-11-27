@@ -459,7 +459,13 @@ impl ChatView {
             self.start_with_command(command, cx);
             return;
         }
+        let steers_main = self.child.is_none() && self.main.is_running();
         self.send(command, cx);
+        if steers_main {
+            // A steer waits for the running tool call; move that call to a
+            // background job so the agent reads the steer now.
+            self.send(json!({"type": "detach_running_tool"}), cx);
+        }
         self.scroller
             .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
     }
