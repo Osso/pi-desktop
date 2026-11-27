@@ -258,7 +258,7 @@ impl ChatView {
         let machines: Vec<AnyElement> = (0..self.hosts.list.len())
             .map(|ix| self.render_machine(ix, &running, cx))
             .collect();
-        let inbox = self.render_inbox(cx);
+        let pending = self.hosts.inbox().len();
         let theme = cx.theme();
         v_flex()
             .w(rems(SIDEBAR_WIDTH))
@@ -297,14 +297,43 @@ impl ChatView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(
-                        div().px_2().pt_2().pb_1().child(
-                            menu_button("sidebar-search", Lucide::Search, "Search sessions", cx)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.toggle_sessions_view(window, cx)
-                                })),
-                        ),
+                        v_flex()
+                            .px_2()
+                            .pt_2()
+                            .pb_1()
+                            .gap_0p5()
+                            .child(
+                                menu_button("sidebar-inbox", Lucide::Inbox, "Inbox", cx)
+                                    .when(self.inbox_view, |el| {
+                                        el.bg(theme.accent).text_color(theme.foreground)
+                                    })
+                                    .when(pending > 0, |el| {
+                                        el.text_color(theme.foreground).child(
+                                            div()
+                                                .flex_none()
+                                                .text_color(tokens::awaiting_input())
+                                                .child(pending.to_string()),
+                                        )
+                                    })
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.toggle_inbox_view(cx)),
+                                    ),
+                            )
+                            .child(
+                                menu_button(
+                                    "sidebar-search",
+                                    Lucide::Search,
+                                    "Search sessions",
+                                    cx,
+                                )
+                                .when(self.sessions_view.is_some(), |el| {
+                                    el.bg(theme.accent).text_color(theme.foreground)
+                                })
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| this.toggle_sessions_view(window, cx),
+                                )),
+                            ),
                     )
-                    .children(inbox)
                     .child(
                         v_flex()
                             .px_2()

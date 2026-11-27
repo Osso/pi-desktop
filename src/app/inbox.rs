@@ -1,7 +1,8 @@
-//! The questions inbox in the sidebar: open `ask_questions` requests for the
-//! user from every machine behind the hub ([`crate::server::Hosts::inbox`]). A
-//! click opens the questions form above the composer; its answer goes to
-//! the question's machine as `answer_question`, without opening the session.
+//! The questions inbox, opened from the sidebar's Inbox button in place of
+//! the transcript: open `ask_questions` requests for the user from every
+//! machine behind the hub ([`crate::server::Hosts::inbox`]). A click opens
+//! the questions form above the composer; its answer goes to the question's
+//! machine as `answer_question`, without opening the session.
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
@@ -10,19 +11,28 @@ use gpui_kit::*;
 
 use super::ChatView;
 use super::rpx;
-use super::sidebar::section_label;
 use crate::server::InboxState;
 use crate::theme::tokens;
 
 impl ChatView {
-    pub(super) fn render_inbox(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The sidebar's Inbox button: show the inbox in place of the transcript,
+    /// or close it.
+    pub(super) fn toggle_inbox_view(&mut self, cx: &mut Context<Self>) {
+        self.inbox_view = !self.inbox_view;
+        if self.inbox_view {
+            self.sessions_view = None;
+        }
+        cx.notify();
+    }
+
+    pub(super) fn render_inbox_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.inbox_view {
+            return None;
+        }
         let items = self.hosts.inbox();
         let escalated_unavailable = self.hosts.question_store_offline();
         let list_error = self.hosts.question_error.clone();
-        if items.is_empty() && !escalated_unavailable && list_error.is_none() {
-            return None;
-        }
-        let count = items.len();
+        let empty = items.is_empty();
         let rows: Vec<AnyElement> = items
             .into_iter()
             .enumerate()
@@ -91,45 +101,47 @@ impl ChatView {
             })
             .collect();
         let theme = cx.theme();
-        Some(
+        let list =
             v_flex()
-                .px_2()
-                .pt_2()
+                .gap_1()
                 .child(
-                    h_flex()
-                        .justify_between()
-                        .child(section_label("QUESTIONS", cx))
-                        .child(
-                            div()
-                                .mb_1()
-                                .mr_2()
-                                .text_size(rems(0.75))
-                                .text_color(theme.muted_foreground.opacity(0.6))
-                                .child(count.to_string()),
-                        ),
+                    div()
+                        .pb_2()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child("Inbox"),
                 )
                 .when_some(list_error, |el, error| {
                     el.child(
                         div()
-                            .px_2()
-                            .pb_1()
-                            .text_size(rems(0.75))
+                            .text_xs()
                             .text_color(tokens::error())
                             .child(format!("Questions unavailable: {error}")),
                     )
                 })
                 .when(escalated_unavailable, |el| {
+                    el.child(div().text_xs().text_color(tokens::error()).child(
+                        "Escalated questions are unavailable while their machine is offline.",
+                    ))
+                })
+                .when(empty, |el| {
                     el.child(
                         div()
-                            .px_2()
-                            .pb_1()
-                            .text_size(rems(0.75))
-                            .text_color(tokens::error())
-                            .child("Escalated questions are unavailable while their machine is offline."),
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child("No pending questions."),
                     )
                 })
-                .children(rows)
-                .pb_1()
+                .children(rows);
+        Some(
+            div()
+                .id("inbox-view")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px_5()
+                .pt_4()
+                .child(super::rows::column(list))
                 .into_any_element(),
         )
     }

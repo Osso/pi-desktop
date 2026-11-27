@@ -52,6 +52,8 @@ pub struct ChatView {
     open_on_start: Option<(String, String)>,
     /// The inbox question whose form is open: machine index and question id.
     inbox_open: Option<(usize, String)>,
+    /// The inbox is shown in place of the transcript (sidebar's Inbox button).
+    inbox_view: bool,
     /// The main session's transcript.
     main: Transcript,
     agents: Agents,
@@ -151,6 +153,7 @@ impl ChatView {
             pending_command: None,
             open_on_start: open,
             inbox_open: None,
+            inbox_view: false,
             root_focus: cx.focus_handle(),
             main: Transcript::default(),
             agents: Agents::default(),
@@ -874,6 +877,7 @@ impl ChatView {
         }
         let composer_shown = self.selected.is_some()
             && self.sessions_view.is_none()
+            && !self.inbox_view
             && !self.loading
             && self.questions.is_none()
             && self.dialog.is_none()
@@ -974,6 +978,7 @@ impl Render for ChatView {
         let show_composer = self.selected.is_some()
             && !inbox_shown
             && self.sessions_view.is_none()
+            && !self.inbox_view
             && !self.loading;
         if !show_composer
             && self.questions.is_none()
@@ -1023,6 +1028,8 @@ impl Render for ChatView {
         .min_h_0();
         let transcript = if let Some(sessions) = self.render_sessions_view(cx) {
             sessions
+        } else if let Some(inbox) = self.render_inbox_view(cx) {
+            inbox
         } else if self.loading && self.child.is_none() {
             self.render_loading(cx).into_any_element()
         } else if self.shown().rows().is_empty() && self.child.is_none() {
@@ -1096,8 +1103,12 @@ impl Render for ChatView {
                 this.switch_running(sidebar::RunningTarget::Step(-1), cx)
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                // Esc aborts the branch summary or the running turn, as in the TUI.
-                if this.on_questions_key(&event.keystroke, window, cx) {
+                // Esc closes the sessions list or the inbox shown in place of
+                // the transcript; else it aborts the branch summary or the
+                // running turn, as in the TUI.
+                if event.keystroke.key == "escape" && this.close_body_view(window, cx) {
+                    cx.stop_propagation();
+                } else if this.on_questions_key(&event.keystroke, window, cx) {
                     cx.stop_propagation();
                 } else if event.keystroke.key == "escape" && this.summarizing {
                     this.send(json!({"type": "abort_branch_summary"}), cx);

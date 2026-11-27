@@ -182,6 +182,7 @@ impl ChatView {
             },
         );
         filter.update(cx, |input, cx| input.focus(window, cx));
+        self.inbox_view = false;
         self.sessions_view = Some(SessionsView {
             filter,
             selected: 0,
@@ -191,6 +192,23 @@ impl ChatView {
             _subscriptions: vec![subscription],
         });
         cx.notify();
+    }
+
+    /// Esc: close the sessions list (not while renaming: Esc then ends the
+    /// rename) or the inbox. False when neither is shown.
+    pub(super) fn close_body_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.inbox_view {
+            self.inbox_view = false;
+            cx.notify();
+            return true;
+        }
+        match &self.sessions_view {
+            Some(view) if view.rename.is_none() => {
+                self.close_sessions_view(window, cx);
+                true
+            }
+            _ => false,
+        }
     }
 
     fn close_sessions_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -239,7 +257,6 @@ impl ChatView {
                 view.rename = None;
                 view.filter.update(cx, |input, cx| input.focus(window, cx));
             }
-            "escape" => self.close_sessions_view(window, cx),
             "up" if view.rename.is_none() => {
                 view.selected = view.selected.saturating_sub(1);
                 view.armed = None;
