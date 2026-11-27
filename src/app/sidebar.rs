@@ -512,9 +512,9 @@ impl ChatView {
                         .tooltip(|window, cx| {
                             Tooltip::new("New session on this machine").build(window, cx)
                         })
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
-                            this.open_directory_picker(ix, cx);
+                            this.open_directory_picker(ix, window, cx);
                         })),
                 )
             });

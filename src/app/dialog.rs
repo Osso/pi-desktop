@@ -53,7 +53,7 @@ impl ChatView {
         }
         let closed = self.dialog.is_some();
         self.dialog = active.cloned().map(|dialog| open_panel(dialog, window, cx));
-        if closed && self.dialog.is_none() {
+        if closed && self.dialog.is_none() && self.picker.is_none() {
             // pi dismissed the dialog: give the keyboard back to the composer.
             self.input.update(cx, |input, cx| input.focus(window, cx));
         }

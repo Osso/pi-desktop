@@ -604,6 +604,7 @@ impl ChatView {
         }
         let wanted = wanted.map(|(inbox, request)| (inbox, request.clone()));
         let closed = self.questions.is_some();
+        let picker_closed = self.picker.is_none();
         self.questions = wanted.map(|(inbox, request)| {
             let inputs: Vec<_> = request
                 .questions
@@ -637,7 +638,8 @@ impl ChatView {
                     })
                 })
                 .collect();
-            if let Some(first) = inputs.first() {
+            // An open picker keeps the keyboard (Ctrl+N's project filter).
+            if let Some(first) = inputs.first().filter(|_| picker_closed) {
                 first.update(cx, |input, cx| input.focus(window, cx));
             }
             QuestionsPanel {
@@ -648,7 +650,7 @@ impl ChatView {
                 _subscriptions: subscriptions,
             }
         });
-        if closed && self.questions.is_none() {
+        if closed && self.questions.is_none() && picker_closed {
             // pi dismissed the questions: give the keyboard back to the composer.
             self.input.update(cx, |input, cx| input.focus(window, cx));
         }
@@ -1170,8 +1172,8 @@ impl Render for ChatView {
             .on_action(
                 cx.listener(|this, _: &picker::ToggleDiff, _, cx| this.toggle_diff_panel(cx)),
             )
-            .on_action(cx.listener(|this, _: &picker::NewSession, _, cx| {
-                this.pick_new_session_project(cx);
+            .on_action(cx.listener(|this, _: &picker::NewSession, window, cx| {
+                this.pick_new_session_project(window, cx);
             }))
             .on_action(
                 cx.listener(|this, _: &picker::NextQuestion, _, cx| this.open_next_question(cx)),

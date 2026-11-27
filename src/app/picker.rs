@@ -184,14 +184,12 @@ impl ChatView {
         self.picker = Some(PickerState::Pending(picker));
     }
 
-    /// The directory picker for a new session on machine `ix`: its known
-    /// projects, or a typed path.
     /// Ctrl+N: choose the new session's project on the open session's
     /// machine, else this one.
-    pub(super) fn pick_new_session_project(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn pick_new_session_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let host = self.selected.as_ref().map(|s| s.host).or(self.local_host());
         match host {
-            Some(ix) => self.open_directory_picker(ix, cx),
+            Some(ix) => self.open_directory_picker(ix, window, cx),
             None => {
                 let why = self.hosts.require_hub().err().unwrap_or_else(|| {
                     "This computer is not among the hub's machines: use a machine's New session button in the sidebar.".to_owned()
@@ -201,7 +199,15 @@ impl ChatView {
         }
     }
 
-    pub(super) fn open_directory_picker(&mut self, ix: usize, cx: &mut Context<Self>) {
+    /// The directory picker for a new session on machine `ix`: its known
+    /// projects, or a typed path. Opened at once, so its filter takes the
+    /// keyboard.
+    pub(super) fn open_directory_picker(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let host = &self.hosts.list[ix];
         let mut dirs: Vec<String> = Vec::new();
         if host.local {
@@ -218,8 +224,7 @@ impl ChatView {
             None,
         );
         self.view = super::View::Transcript;
-        self.picker = Some(PickerState::Pending(picker));
-        cx.notify();
+        self.open_picker(picker, window, cx);
     }
 
     /// Window shortcuts for models and thinking; true when handled.
