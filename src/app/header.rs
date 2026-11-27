@@ -33,9 +33,17 @@ impl ChatView {
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let agent = self.shown_agent();
-        let title = match agent {
-            Some(agent) => agent.name.clone(),
-            None => self.session_title(),
+        // The inbox and the sessions list replace the session: their own title only.
+        let body_view = match (self.inbox_view, self.sessions_view.is_some()) {
+            (true, _) => Some("Inbox"),
+            (_, true) => Some("Sessions"),
+            _ => None,
+        };
+        let agent = agent.filter(|_| body_view.is_none());
+        let title = match (body_view, agent) {
+            (Some(view), _) => view.to_owned(),
+            (None, Some(agent)) => agent.name.clone(),
+            (None, None) => self.session_title(),
         };
         let detail = agent.map(|a| format!("{} agent · {}", a.agent_type, a.lifecycle));
         let cwd = self.session_cwd();
@@ -87,12 +95,18 @@ impl ChatView {
                                 )
                             }),
                     )
-                    .when_some(machine.filter(|_| agent.is_none()), |el, machine| {
-                        el.child(place_line(machine, cwd, self.branch.clone(), cx))
-                    }),
+                    .when_some(
+                        machine.filter(|_| agent.is_none() && body_view.is_none()),
+                        |el, machine| el.child(place_line(machine, cwd, self.branch.clone(), cx)),
+                    ),
             )
             .children(hub_error)
-            .children(self.render_pull_request(cx))
+            .children(
+                body_view
+                    .is_none()
+                    .then(|| self.render_pull_request(cx))
+                    .flatten(),
+            )
             .when(agent.is_some(), |el| {
                 el.child(
                     Button::new("show-main")

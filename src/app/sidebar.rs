@@ -308,7 +308,7 @@ impl ChatView {
                                         el.bg(theme.primary).text_color(theme.primary_foreground)
                                     })
                                     .when(pending > 0, |el| {
-                                        el.text_color(theme.foreground).child(
+                                        el.child(
                                             div()
                                                 .flex_none()
                                                 .text_color(tokens::awaiting_input())
