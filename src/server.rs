@@ -959,7 +959,9 @@ impl Hosts {
             return false;
         };
         self.list.iter().any(|candidate| {
-            candidate.host_id.as_deref() == Some(store_host) && !candidate.is_online()
+            let matches_store = candidate.host_id.as_deref() == Some(store_host)
+                || candidate.machine.name == store_host;
+            matches_store && !candidate.is_online()
         })
     }
 
@@ -1421,16 +1423,16 @@ mod tests {
 
     #[test]
     fn cached_escalated_questions_are_unavailable_when_the_question_store_host_is_offline() {
-        let mut hosts = Hosts::new(vec![machine("supervisor-host")]);
+        let mut hosts = Hosts::new(vec![machine("aso"), machine("agent-server")]);
         online(
             &mut hosts,
             0,
-            "supervisor-host",
+            "aso",
             vec![],
             vec![question("q1", "s1", "escalated", "2026-11-26T10:00:00Z")],
         );
-        hosts.list[0].question_store_host = Some("supervisor-host".into());
-        hosts.list[0].disconnected("connection refused".into());
+        hosts.list[0].question_store_host = Some("agent-server".into());
+        hosts.list[1].disconnected("connection refused".into());
         assert!(hosts.question_store_offline(&hosts.list[0]));
         assert_eq!(hosts.inbox()[0].state, InboxState::Unavailable);
     }
