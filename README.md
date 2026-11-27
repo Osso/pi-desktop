@@ -16,7 +16,7 @@ pi-desktop opens one connection, to the hub (docs/pi-server-design.md section 7)
 
 - `$XDG_CONFIG_HOME/pi-desktop/hub` (default `~/.config/pi-desktop/hub`) holds the hub's name, an SSH destination; `#` starts a comment. Without the file the hub is `agent-server`.
 - On the hub itself (its name is this computer's hostname) pi-desktop runs `pi server --stdio`; elsewhere `ssh -T -o BatchMode=yes <hub> pi server --stdio`. SSH must work without a prompt, and `pi` must be on the hub's non-interactive `PATH`. `PI_DESKTOP_PI=pi-dev` runs another pi executable on the hub itself.
-- The machines are the hub's `list_machines` and `machine_updated`, the hub first (marked "hub"). Each shows Online, Offline (hover: not linked to the hub, and when it was last seen) or Unknown. An offline machine keeps its last known sessions and questions.
+- The machines are the hub's `list_machines` and `machine_updated`, the hub first (with a server-cog icon). Each shows Online, Offline (hover: not linked to the hub, and when it was last seen) or Unknown. An offline machine keeps its last known sessions and questions.
 - Every command for a session or question carries the machine's `hostId`; responses come back by their id, events by their `hostId` tag (none: the hub's own).
 - When the hub is unreachable, nothing else is: the header shows "Hub unreachable" and the machines list shows the reason once, with a countdown to the next attempt (2 s, doubling to 60 s, with jitter). Every machine keeps its last known sessions and questions; the open session reopens when the hub and its machine are back.
 

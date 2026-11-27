@@ -1149,7 +1149,8 @@ impl Hosts {
             return Vec::new();
         };
         let ix = self.host_index(host_id);
-        let reason = format!("not linked to the hub {}", self.hub);
+        let hub = self.hub_host_id.as_deref().unwrap_or(&self.hub);
+        let reason = format!("not linked to the hub {hub}");
         let host = &mut self.list[ix];
         host.last_seen_at = unix_seconds_of(&machine["lastSeenAt"]);
         let online = machine["status"] == "online";

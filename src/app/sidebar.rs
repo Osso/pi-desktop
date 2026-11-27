@@ -386,9 +386,25 @@ impl ChatView {
             }))
             .child(chevron(expanded, cx))
             .child(
-                Icon::new(Lucide::Server)
-                    .size(px(14.))
-                    .text_color(theme.muted_foreground.opacity(0.8)),
+                // The hub gets its own icon: a word would crowd out its name.
+                div()
+                    .id(("machine-kind", ix))
+                    .flex_none()
+                    .child(
+                        Icon::new(if is_hub {
+                            Lucide::ServerCog
+                        } else {
+                            Lucide::Server
+                        })
+                        .size(px(14.))
+                        .text_color(theme.muted_foreground.opacity(0.8)),
+                    )
+                    .when(is_hub, |el| {
+                        el.tooltip(|window, cx| {
+                            Tooltip::new("The hub: pi-desktop reaches every machine through it")
+                                .build(window, cx)
+                        })
+                    }),
             )
             .child(
                 div()
@@ -400,15 +416,6 @@ impl ChatView {
                     .text_color(theme.foreground)
                     .child(host.host_id.clone()),
             )
-            .when(is_hub, |el| {
-                el.child(
-                    div()
-                        .flex_none()
-                        .text_size(rems(0.75))
-                        .text_color(theme.muted_foreground.opacity(0.6))
-                        .child("hub"),
-                )
-            })
             .child(
                 h_flex()
                     .id(("machine-status", ix))
