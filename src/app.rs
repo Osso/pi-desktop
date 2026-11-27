@@ -53,6 +53,8 @@ pub struct ChatView {
     /// The main session's transcript.
     main: Transcript,
     agents: Agents,
+    /// `agent_updated` snapshots not yet applied; flushed every 3 s.
+    agent_updates: Vec<serde_json::Value>,
     footer: Footer,
     /// Slash commands for completion.
     commands: Commands,
@@ -141,6 +143,7 @@ impl ChatView {
             inbox_open: None,
             main: Transcript::default(),
             agents: Agents::default(),
+            agent_updates: Vec::new(),
             footer: Footer::default(),
             commands: Commands::default(),
             queue: composer::Queue::default(),

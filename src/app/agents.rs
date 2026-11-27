@@ -24,17 +24,39 @@ impl ChatView {
     pub(super) fn on_agent_event(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
         match event["type"].as_str() {
             Some("agent_updated") => {
-                let changed = self.agents.update(&event["agent"]);
-                if changed.is_some()
-                    && changed.as_deref() == self.child.as_ref().map(|c| c.id.as_str())
-                {
-                    self.refresh_child(cx);
-                }
+                self.queue_agent_update(event["agent"].clone(), cx);
                 true
             }
             Some("response") => self.on_agent_response(event, cx),
             _ => false,
         }
+    }
+
+    /// Agents report activity many times a second; apply their updates, and
+    /// reload the shown agent's transcript, at most once per `AGENT_REFRESH`.
+    fn queue_agent_update(&mut self, snapshot: Value, cx: &mut Context<Self>) {
+        self.agent_updates.push(snapshot);
+        if self.agent_updates.len() > 1 {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(AGENT_REFRESH).await;
+            let _ = this.update(cx, |this, cx| this.apply_agent_updates(cx));
+        })
+        .detach();
+    }
+
+    fn apply_agent_updates(&mut self, cx: &mut Context<Self>) {
+        let shown = self.child.as_ref().map(|c| c.id.clone());
+        let mut shown_changed = false;
+        for snapshot in std::mem::take(&mut self.agent_updates) {
+            let changed = self.agents.update(&snapshot);
+            shown_changed |= changed.is_some() && changed == shown;
+        }
+        if shown_changed {
+            self.refresh_child(cx);
+        }
+        cx.notify();
     }
 
     fn on_agent_response(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
@@ -190,6 +212,8 @@ impl ChatView {
         depth
     }
 }
+
+const AGENT_REFRESH: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn messages_request_id(agent_id: &str) -> String {
     format!("agent-messages:{agent_id}")
