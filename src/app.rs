@@ -19,6 +19,7 @@ mod sidebar;
 mod tools;
 mod workflows;
 
+use crate::theme::tokens;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
@@ -592,6 +593,7 @@ impl ChatView {
         let panel = self.questions.as_ref()?;
         let theme = cx.theme();
         let form = &panel.form;
+        let count = form.request.questions.len();
         let questions = form.request.questions.iter().enumerate().map(|(qi, q)| {
             let options = q.options.iter().enumerate().map(|(oi, option)| {
                 let label = option.label.clone();
@@ -609,14 +611,28 @@ impl ChatView {
                 .options
                 .iter()
                 .filter_map(|o| o.description.as_ref().map(|d| format!("{}: {d}", o.label)));
+            // Each question is its own block with an accent edge and its number,
+            // so several questions in one request read apart.
+            let title = match (&q.header, count) {
+                (Some(header), 1) => header.clone(),
+                (Some(header), _) => format!("Question {} of {count} · {header}", qi + 1),
+                (None, 1) => String::new(),
+                (None, _) => format!("Question {} of {count}", qi + 1),
+            };
             v_flex()
                 .gap_1()
-                .when_some(q.header.clone(), |el, header| {
+                .p_3()
+                .rounded_md()
+                .border_l_4()
+                .border_color(tokens::awaiting_input())
+                .bg(theme.foreground.opacity(0.04))
+                .when(!title.is_empty(), |el| {
                     el.child(
                         div()
                             .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(header),
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tokens::awaiting_input())
+                            .child(title),
                     )
                 })
                 .child(

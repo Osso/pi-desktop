@@ -1,6 +1,7 @@
 //! pi-desktop's dark theme, following T3 Code's dark tokens
 //! (`apps/web/src/index.css`): `assets/theme.json` holds the gpui-kit theme
-//! (DM Sans, Liberation Mono, neutral surfaces, blue primary), and [`tokens`]
+//! (DM Sans, Liberation Mono, neutral surfaces a step lighter than T3's #161616/#1b1b1b,
+//! blue primary), and [`tokens`]
 //! the T3 colors gpui-kit has no theme slot for (status dots, stop button).
 //! DM Sans ships in `assets/fonts` (SIL OFL, `assets/fonts/OFL.txt`).
 
@@ -156,7 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn theme_file_defines_the_dark_theme_with_t3_tokens() {
+    fn theme_file_defines_the_lighter_t3_dark_theme() {
         let set: serde_json::Value = serde_json::from_str(THEME_JSON).unwrap();
         let themes = set["themes"].as_array().unwrap();
         let theme = themes.iter().find(|t| t["name"] == THEME_NAME).unwrap();
@@ -165,10 +166,10 @@ mod tests {
         assert_eq!(theme["mono_font.family"], "Liberation Mono");
         assert_eq!(theme["font.size"], FONT_SIZE as f64);
         assert_eq!(theme["mono_font.size"], MONO_FONT_SIZE as f64);
-        // T3 Code dark: neutral-950 mixed 95% with white, neutral-100, white 6% borders.
-        assert_eq!(theme["colors"]["background"], "#161616");
+        // T3 Code dark a step lighter (user request): #1f1f1f surfaces, white 9% borders.
+        assert_eq!(theme["colors"]["background"], "#1f1f1f");
         assert_eq!(theme["colors"]["foreground"], "#f5f5f5");
-        assert_eq!(theme["colors"]["border"], "#ffffff0f");
+        assert_eq!(theme["colors"]["border"], "#ffffff17");
         assert_eq!(theme["colors"]["primary.background"], "#366ffb");
     }
 }
