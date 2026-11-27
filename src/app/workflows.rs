@@ -44,7 +44,7 @@ impl ChatView {
             ("MISSION", self.footer.mission()),
         ]
         .into_iter()
-        .filter_map(|(title, text)| Some(workflow_card(title, text?, cx)))
+        .filter_map(|(title, text)| Some(workflow_card(title, strip_label(title, text?), cx)))
         .collect();
         (!cards.is_empty()).then(|| v_flex().gap_2().children(cards).into_any_element())
     }
@@ -144,4 +144,26 @@ fn workflow_card(title: &'static str, text: &str, cx: &App) -> AnyElement {
         )
         .child(div().min_w_0().text_sm().child(text.to_owned()))
         .into_any_element()
+}
+
+/// The status text without its own `goal:` / `mission:` label: the card's
+/// title already says it.
+fn strip_label<'a>(title: &str, text: &'a str) -> &'a str {
+    match text.get(..title.len() + 1) {
+        Some(head) if head[..title.len()].eq_ignore_ascii_case(title) && head.ends_with(':') => {
+            text[title.len() + 1..].trim_start()
+        }
+        _ => text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn strip_label_drops_the_status_prefix_only() {
+        assert_eq!(super::strip_label("GOAL", "goal: ship it"), "ship it");
+        assert_eq!(super::strip_label("MISSION", "Mission:replace"), "replace");
+        assert_eq!(super::strip_label("GOAL", "goals: many"), "goals: many");
+        assert_eq!(super::strip_label("GOAL", "go"), "go");
+    }
 }
