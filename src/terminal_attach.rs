@@ -7,12 +7,13 @@ use std::process::{Command, Stdio};
 use anyhow::{Context as _, Result, bail};
 use serde_json::Value;
 
-/// The terminal pi-desktop opens: `$TERMINAL`, else ghostty.
-fn terminal() -> String {
-    std::env::var("TERMINAL")
-        .ok()
-        .filter(|t| !t.trim().is_empty())
-        .unwrap_or_else(|| "ghostty".to_owned())
+/// The terminal command that runs a program: `$TERMINAL -e`, else
+/// `wezterm start --`.
+fn terminal() -> Vec<String> {
+    match std::env::var("TERMINAL") {
+        Ok(terminal) if !terminal.trim().is_empty() => vec![terminal, "-e".to_owned()],
+        _ => vec!["wezterm".to_owned(), "start".to_owned(), "--".to_owned()],
+    }
 }
 
 /// The remote-agent session running pi session `session_id`, from a
@@ -50,13 +51,14 @@ pub fn open(host: &str, session_id: &str) -> Result<()> {
         );
     };
     let terminal = terminal();
-    Command::new(&terminal)
-        .args(["-e", "remote-agent", "--host", host, "attach", &name])
+    Command::new(&terminal[0])
+        .args(&terminal[1..])
+        .args(["remote-agent", "--host", host, "attach", &name])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .with_context(|| format!("start {terminal}"))?;
+        .with_context(|| format!("start {}", terminal[0]))?;
     Ok(())
 }
 
