@@ -776,10 +776,11 @@ fn thread_row(
             if look.muted {
                 el.text_color(theme.muted_foreground.opacity(0.5))
             } else if look.selected {
-                el.bg(theme.accent.opacity(0.55))
-                    .text_color(theme.foreground)
+                // The highlight color, as the open Inbox and Search sessions.
+                el.bg(theme.primary)
+                    .text_color(theme.primary_foreground)
                     .font_weight(FontWeight::MEDIUM)
-                    .hover(|el| el.bg(theme.accent.opacity(0.7)))
+                    .hover(|el| el.bg(theme.primary_hover))
             } else {
                 el.text_color(theme.muted_foreground)
                     .hover(|el| el.bg(theme.accent).text_color(theme.foreground))
@@ -792,7 +793,9 @@ fn thread_row(
             div()
                 .flex_none()
                 .text_size(rems(0.75))
-                .text_color(if look.active {
+                .text_color(if look.selected {
+                    theme.primary_foreground.opacity(0.8)
+                } else if look.active {
                     theme.foreground.opacity(0.72)
                 } else {
                     theme.muted_foreground.opacity(0.4)
