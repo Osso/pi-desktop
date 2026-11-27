@@ -31,14 +31,60 @@ pub fn apply(cx: &mut App) -> Result<()> {
     ThemeRegistry::global_mut(cx)
         .load_themes_from_str(THEME_JSON)
         .context("parse assets/theme.json")?;
+    let saved = read_setting(theme_path())?;
+    let name = saved.as_deref().unwrap_or(THEME_NAME);
+    switch_theme(name, cx).with_context(|| match &saved {
+        Some(_) => format!("saved in {}", theme_path().unwrap_or_default().display()),
+        None => "assets/theme.json".into(),
+    })
+}
+
+/// The saved theme, per computer: `$XDG_CONFIG_HOME/pi-desktop/theme`.
+fn theme_path() -> Option<PathBuf> {
+    Some(crate::hub::config_dir()?.join("theme"))
+}
+
+/// A saved one-line setting, trimmed; None when the file does not exist.
+fn read_setting(path: Option<PathBuf>) -> Result<Option<String>> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text.trim().to_string())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err).with_context(|| format!("read {}", path.display())),
+    }
+}
+
+fn write_setting(path: Option<PathBuf>, value: &str) -> Result<()> {
+    let path = path.context("no home directory for the settings file")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    }
+    std::fs::write(&path, format!("{value}\n")).with_context(|| format!("write {}", path.display()))
+}
+
+/// Switch to the bundled theme `name`, keeping the chosen highlight.
+fn switch_theme(name: &str, cx: &mut App) -> Result<()> {
     let theme = ThemeRegistry::global(cx)
         .themes()
-        .get(THEME_NAME)
+        .get(name)
         .cloned()
-        .with_context(|| format!("assets/theme.json has no theme named {THEME_NAME:?}"))?;
-    Theme::global_mut(cx).dark_theme = theme;
-    Theme::change(ThemeMode::Dark, None, cx);
+        .with_context(|| format!("no bundled theme named {name:?}"))?;
+    let mode = theme.mode;
+    match mode {
+        ThemeMode::Light => Theme::global_mut(cx).light_theme = theme,
+        ThemeMode::Dark => Theme::global_mut(cx).dark_theme = theme,
+    }
+    Theme::change(mode, None, cx);
+    apply_highlight(cx);
     Ok(())
+}
+
+/// Settings: switch to a bundled theme and save the choice.
+pub fn set_theme(name: &str, cx: &mut App) -> Result<()> {
+    switch_theme(name, cx)?;
+    write_setting(theme_path(), name)
 }
 
 /// Base text sizes (`assets/theme.json`); the rem size follows `font_size`,
@@ -152,16 +198,13 @@ pub fn apply_highlight(cx: &mut App) {
 
 /// Apply the saved highlight, if any; an unreadable file or unknown name is an error.
 pub fn load_highlight(cx: &mut App) -> Result<()> {
-    let Some(path) = highlight_path() else {
+    let Some(text) = read_setting(highlight_path())? else {
         return Ok(());
     };
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(err).with_context(|| format!("read {}", path.display())),
-    };
-    let (name, _) = find_highlight(text.trim())
-        .with_context(|| format!("{}: unknown highlight {:?}", path.display(), text.trim()))?;
+    let (name, _) = find_highlight(&text).with_context(|| {
+        let path = highlight_path().unwrap_or_default();
+        format!("{}: unknown highlight {text:?}", path.display())
+    })?;
     cx.set_global(Highlight(name));
     apply_highlight(cx);
     Ok(())
@@ -174,11 +217,7 @@ pub fn set_highlight(name: &str, cx: &mut App) -> Result<()> {
     let mode = Theme::global(cx).mode;
     Theme::change(mode, None, cx);
     apply_highlight(cx);
-    let path = highlight_path().context("no home directory for the highlight file")?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
-    }
-    std::fs::write(&path, format!("{name}\n")).with_context(|| format!("write {}", path.display()))
+    write_setting(highlight_path(), name)
 }
 
 /// T3 Code colors outside gpui-kit's theme slots (Tailwind v4 values, dark variants).
@@ -213,7 +252,23 @@ pub mod tokens {
 
 #[cfg(test)]
 mod tests {
-    use super::{FONT_SIZE, MONO_FONT_SIZE, THEME_JSON, THEME_NAME, parse_text_size, zoomed_size};
+    use super::{
+        FONT_SIZE, MONO_FONT_SIZE, THEME_JSON, THEME_NAME, parse_text_size, read_setting,
+        write_setting, zoomed_size,
+    };
+
+    #[test]
+    fn a_saved_setting_reads_back_and_a_missing_one_is_none() {
+        let dir = std::env::temp_dir().join(format!("pi-desktop-setting-{}", std::process::id()));
+        let path = dir.join("pi-desktop").join("theme");
+        assert_eq!(read_setting(Some(path.clone())).unwrap(), None);
+        write_setting(Some(path.clone()), "pi Light").unwrap();
+        assert_eq!(
+            read_setting(Some(path)).unwrap().as_deref(),
+            Some("pi Light")
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn zoom_steps_by_a_pixel_within_bounds_and_resets() {

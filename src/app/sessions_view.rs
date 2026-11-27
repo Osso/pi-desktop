@@ -183,6 +183,7 @@ impl ChatView {
         );
         filter.update(cx, |input, cx| input.focus(window, cx));
         self.inbox_view = false;
+        self.inbox_open = None;
         self.sessions_view = Some(SessionsView {
             filter,
             selected: 0,
@@ -198,7 +199,10 @@ impl ChatView {
     /// rename) or the inbox. False when neither is shown.
     pub(super) fn close_body_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.inbox_view {
-            self.inbox_view = false;
+            // Esc closes the open question's form, then the inbox.
+            if self.inbox_open.take().is_none() {
+                self.inbox_view = false;
+            }
             cx.notify();
             return true;
         }

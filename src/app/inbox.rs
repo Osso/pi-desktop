@@ -21,6 +21,9 @@ impl ChatView {
         self.inbox_view = !self.inbox_view;
         if self.inbox_view {
             self.sessions_view = None;
+        } else {
+            // The question form belongs to the inbox.
+            self.inbox_open = None;
         }
         cx.notify();
     }
@@ -160,6 +163,9 @@ impl ChatView {
             return;
         };
         self.inbox_open = Some(next);
+        // The form shows under the inbox, in place of the transcript.
+        self.inbox_view = true;
+        self.sessions_view = None;
         cx.notify();
     }
 

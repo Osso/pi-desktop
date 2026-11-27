@@ -47,17 +47,9 @@ impl ChatView {
     }
 
     fn select_theme(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(theme) = ThemeRegistry::global(cx).themes().get(name).cloned() else {
-            self.notice(format!("Theme {name:?} is not bundled"), true, cx);
-            return;
-        };
-        let mode = theme.mode;
-        match mode {
-            ThemeMode::Light => Theme::global_mut(cx).light_theme = theme,
-            ThemeMode::Dark => Theme::global_mut(cx).dark_theme = theme,
+        if let Err(err) = crate::theme::set_theme(name, cx) {
+            self.notice(format!("Theme: {err:#}"), true, cx);
         }
-        Theme::change(mode, None, cx);
-        crate::theme::apply_highlight(cx);
     }
 
     pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
