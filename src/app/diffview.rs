@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use super::ChatView;
 use super::header::HEADER_HEIGHT;
+use super::rpx;
 use crate::diff::{DiffLine, LineKind, split_rows};
 use crate::worklog::{self, EditedFile};
 
@@ -44,9 +45,9 @@ fn tints(kind: LineKind, cx: &App) -> (Option<Hsla>, Option<Hsla>, Hsla) {
 
 fn number(value: Option<usize>, bg: Option<Hsla>, cx: &App) -> Div {
     div()
-        .w(px(NUMBER_WIDTH))
+        .w(rpx(NUMBER_WIDTH))
         .flex_none()
-        .pr(px(6.))
+        .pr(rpx(6.))
         .text_right()
         .text_color(cx.theme().muted_foreground.opacity(0.5))
         .when_some(bg, |el, bg| el.bg(bg))
@@ -86,7 +87,7 @@ fn unified_line(line: &DiffLine, cx: &App) -> Div {
         .child(number(line.new, number_bg, cx))
         .child(
             div()
-                .w(px(14.))
+                .w(rpx(14.))
                 .flex_none()
                 .text_color(sign_color)
                 .child(sign(line.kind)),
@@ -117,7 +118,7 @@ fn split_half(line: Option<&DiffLine>, cx: &App) -> Div {
         .child(number(shown, number_bg, cx))
         .child(
             div()
-                .w(px(14.))
+                .w(rpx(14.))
                 .flex_none()
                 .text_color(sign_color)
                 .child(sign(line.kind)),
@@ -165,7 +166,7 @@ pub(super) fn render_lines(
         .py_1()
         .font_family(theme.mono_font_family.clone())
         .text_size(rems(0.8125))
-        .line_height(px(18.))
+        .line_height(rpx(18.))
         .into_any_element()
 }
 
@@ -225,7 +226,7 @@ impl ChatView {
             h_flex()
                 .id(id)
                 .flex_none()
-                .h(px(24.))
+                .h(rpx(24.))
                 .px_2()
                 .gap_1p5()
                 .rounded_md()
@@ -295,7 +296,7 @@ impl ChatView {
         .collect::<Vec<_>>();
         let split = self.diff.split;
         let header = h_flex()
-            .h(px(HEADER_HEIGHT))
+            .h(rpx(HEADER_HEIGHT))
             .flex_none()
             .px_3()
             .gap_2()
@@ -373,7 +374,7 @@ impl ChatView {
                 .into_any_element()
         };
         v_flex()
-            .w(px(PANEL_WIDTH))
+            .w(rpx(PANEL_WIDTH))
             .flex_none()
             .h_full()
             .border_l_1()
@@ -407,7 +408,7 @@ impl ChatView {
             .child(
                 h_flex()
                     .id(SharedString::from(format!("diff-file:{path}")))
-                    .h(px(34.))
+                    .h(rpx(34.))
                     .px_2()
                     .gap_2()
                     .cursor_pointer()
@@ -425,7 +426,7 @@ impl ChatView {
                         } else {
                             Lucide::ChevronDown
                         })
-                        .size(px(16.))
+                        .size(rpx(16.))
                         .text_color(theme.muted_foreground),
                     )
                     .child(

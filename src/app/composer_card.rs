@@ -18,6 +18,7 @@ use serde_json::json;
 
 use super::ChatView;
 use super::picker::ExternalEditor;
+use super::rpx;
 use crate::theme::tokens;
 
 /// Max width of the composer (T3 Code's `max-w-208`).
@@ -62,7 +63,7 @@ impl ChatView {
     fn separator(cx: &App) -> Div {
         div()
             .w_px()
-            .h(px(16.))
+            .h(rpx(16.))
             .mx_0p5()
             .flex_none()
             .bg(cx.theme().border)
@@ -74,7 +75,7 @@ impl ChatView {
         let theme = cx.theme();
         let dots = (0..3usize).map(|i| {
             div()
-                .size(px(4.))
+                .size(rpx(4.))
                 .rounded_full()
                 .bg(theme.muted_foreground.opacity(0.3))
                 .with_animation(
@@ -91,12 +92,12 @@ impl ChatView {
         });
         Some(
             h_flex()
-                .pl(px(6.))
+                .pl(rpx(6.))
                 .pb_1()
                 .gap_2()
                 .text_size(rems(0.8125))
                 .text_color(theme.muted_foreground.opacity(0.7))
-                .child(h_flex().gap(px(3.)).children(dots))
+                .child(h_flex().gap(rpx(3.)).children(dots))
                 .child(format!(
                     "{} for {}",
                     self.working_message.as_deref().unwrap_or("Working"),
@@ -184,7 +185,7 @@ impl ChatView {
             .map(|(ix, path)| {
                 div()
                     .relative()
-                    .size(px(64.))
+                    .size(rpx(64.))
                     .overflow_hidden()
                     .rounded_lg()
                     .border_1()
@@ -197,7 +198,7 @@ impl ChatView {
                             .absolute()
                             .top_1()
                             .right_1()
-                            .size(px(20.))
+                            .size(rpx(20.))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -209,7 +210,7 @@ impl ChatView {
                                 this.attachments.remove(ix);
                                 cx.notify();
                             }))
-                            .child(Icon::new(Lucide::X).size(px(12.))),
+                            .child(Icon::new(Lucide::X).size(rpx(12.))),
                     )
                     .into_any_element()
             })
@@ -357,7 +358,7 @@ impl ChatView {
             } else {
                 "composer-send"
             })
-            .size(px(32.))
+            .size(rpx(32.))
             .flex_none()
             .flex()
             .items_center()
@@ -373,7 +374,7 @@ impl ChatView {
                     gpui_kit::component::tooltip::Tooltip::new("Stop (Esc)").build(window, cx)
                 })
                 .on_click(cx.listener(|this, _, _, cx| this.send(json!({"type": "abort"}), cx)))
-                .child(Icon::new(Lucide::Square).size(px(14.)))
+                .child(Icon::new(Lucide::Square).size(rpx(14.)))
                 .into_any_element();
         }
         let tip = match (running, self.enter_queues) {
@@ -391,7 +392,7 @@ impl ChatView {
             .tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
             })
-            .child(Icon::new(Lucide::ArrowUp).size(px(16.)))
+            .child(Icon::new(Lucide::ArrowUp).size(rpx(16.)))
             .into_any_element()
     }
 }

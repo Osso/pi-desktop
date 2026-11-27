@@ -697,8 +697,17 @@ struct QuestionsPanel {
     _subscriptions: Vec<Subscription>,
 }
 
+/// A size designed in px at the 16 px base text, as rems, so it scales with
+/// the text size (the rem size follows it, see `render`).
+fn rpx(px: f32) -> Rems {
+    rems(px / 16.)
+}
+
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // gpui-kit does not tie the rem size to the theme's text size: without
+        // this, every rem-based size stays at 16 px whatever the zoom.
+        window.set_rem_size(cx.theme().font_size);
         self.sync_questions(window, cx);
         self.sync_dialog(window, cx);
         self.sync_picker(window, cx);

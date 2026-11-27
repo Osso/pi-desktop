@@ -15,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
+use super::rpx;
 use super::tools;
 use crate::theme::tokens;
 use crate::transcript::{Row, Splice, ToolRow, ToolStatus};
@@ -79,7 +80,7 @@ pub(super) fn column_of(width: f32, content: impl IntoElement) -> Div {
     h_flex()
         .w_full()
         .justify_center()
-        .child(div().w_full().max_w(px(width)).min_w_0().child(content))
+        .child(div().w_full().max_w(rpx(width)).min_w_0().child(content))
 }
 
 /// `content` centered in the transcript column.
@@ -107,7 +108,7 @@ pub(super) fn render_row(
         // Work entries outside a group: a successful end_turn shows nothing.
         Row::Tool(_) | Row::Thinking(_) => return div().into_any_element(),
     };
-    column(content).pb(px(ROW_GAP)).into_any_element()
+    column(content).pb(rpx(ROW_GAP)).into_any_element()
 }
 
 /// Markdown messages render from their cached state, which exists once the
@@ -138,7 +139,7 @@ fn render_user(content: AnyElement, cx: &App) -> AnyElement {
                 .border_color(theme.border)
                 .bg(theme.secondary)
                 .text_sm()
-                .line_height(px(22.75))
+                .line_height(rpx(22.75))
                 .child(content),
         )
         .into_any_element()
@@ -165,7 +166,7 @@ fn render_notice(text: &str, error: bool, cx: &App) -> AnyElement {
                 .border_1()
                 .border_color(theme.danger.opacity(0.24))
         })
-        .child(div().pt(px(2.)).child(Icon::new(icon).xsmall()))
+        .child(div().pt(rpx(2.)).child(Icon::new(icon).xsmall()))
         .child(div().min_w_0().child(text.to_owned()))
         .into_any_element()
 }
@@ -187,13 +188,13 @@ fn render_work_row(ix: usize, row: &Row, slot: &Slot, rcx: &RowContext, cx: &App
             el.border_t_1()
                 .rounded_tl(px(GROUP_RADIUS))
                 .rounded_tr(px(GROUP_RADIUS))
-                .pt(px(6.))
+                .pt(rpx(6.))
         })
         .when(slot.is_last(), |el| {
             el.border_b_1()
                 .rounded_bl(px(GROUP_RADIUS))
                 .rounded_br(px(GROUP_RADIUS))
-                .pb(px(6.))
+                .pb(rpx(6.))
         })
         .when(slot.is_first() && slot.shows_header(), |el| {
             el.child(render_group_header(
@@ -207,12 +208,12 @@ fn render_work_row(ix: usize, row: &Row, slot: &Slot, rcx: &RowContext, cx: &App
         .when(!hidden, |el| {
             el.child(
                 div()
-                    .when(!slot.is_last(), |el| el.pb(px(2.)))
+                    .when(!slot.is_last(), |el| el.pb(rpx(2.)))
                     .child(render_entry(ix, row, rcx, cx)),
             )
         });
     column(card)
-        .when(slot.is_last(), |el| el.pb(px(ROW_GAP)))
+        .when(slot.is_last(), |el| el.pb(rpx(ROW_GAP)))
         .into_any_element()
 }
 
@@ -228,8 +229,8 @@ fn render_group_header(
     let label_color = theme.muted_foreground.opacity(0.55);
     let hidden = slot.len().saturating_sub(worklog::MAX_VISIBLE_ENTRIES);
     h_flex()
-        .mb(px(6.))
-        .px(px(2.))
+        .mb(rpx(6.))
+        .px(rpx(2.))
         .justify_between()
         .text_size(rems(0.6875))
         .text_color(label_color)
@@ -319,20 +320,20 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
         .on_click(rcx.toggle(ix..ix + 1, key))
         .child(
             div()
-                .size(px(20.))
+                .size(rpx(20.))
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Icon::new(icon).size(px(12.)).text_color(icon_color)),
+                .child(Icon::new(icon).size(rpx(12.)).text_color(icon_color)),
         )
         .child(
             h_flex()
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .text_size(px(if is_command { 12. } else { 11. }))
-                .line_height(px(20.))
+                .text_size(rpx(if is_command { 12. } else { 11. }))
+                .line_height(rpx(20.))
                 .child(div().flex_none().text_color(text_color).child(heading))
                 .when(!preview.is_empty(), |el| {
                     el.child(
@@ -368,7 +369,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
                     } else {
                         IconName::ChevronRight
                     })
-                    .size(px(12.))
+                    .size(rpx(12.))
                     .text_color(theme.muted_foreground.opacity(0.45)),
                 ),
         );
@@ -381,6 +382,6 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
     };
     v_flex()
         .child(line)
-        .children(details.map(|d| div().pl(px(28.)).pr_1().pt_1().pb_1p5().child(d)))
+        .children(details.map(|d| div().pl(rpx(28.)).pr_1().pt_1().pb_1p5().child(d)))
         .into_any_element()
 }

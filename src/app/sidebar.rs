@@ -22,6 +22,7 @@ use gpui_kit::*;
 
 use super::ChatView;
 use super::header::HEADER_HEIGHT;
+use super::rpx;
 use crate::agents::Agent;
 use crate::picker::{SessionScope, age};
 use crate::server::Host;
@@ -228,7 +229,7 @@ impl ChatView {
             .text_color(theme.sidebar_foreground)
             .child(
                 h_flex()
-                    .h(px(HEADER_HEIGHT))
+                    .h(rpx(HEADER_HEIGHT))
                     .flex_none()
                     .px_4()
                     .gap_1()
@@ -323,7 +324,7 @@ impl ChatView {
             HostStatus::Unknown if self.hosts.list.is_empty() => {
                 return Some(
                     div()
-                        .h(px(24.))
+                        .h(rpx(24.))
                         .px_2()
                         .flex()
                         .items_center()
@@ -349,7 +350,7 @@ impl ChatView {
                 .mx_1()
                 .mb_1()
                 .px_2()
-                .py(px(6.))
+                .py(rpx(6.))
                 .gap_2()
                 .items_start()
                 .rounded_md()
@@ -359,8 +360,8 @@ impl ChatView {
                 .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
                 .child(
                     Icon::new(Lucide::ServerOff)
-                        .size(px(14.))
-                        .mt(px(2.))
+                        .size(rpx(14.))
+                        .mt(rpx(2.))
                         .flex_none()
                         .text_color(tokens::error()),
                 )
@@ -411,7 +412,7 @@ impl ChatView {
         let theme = cx.theme();
         let header = h_flex()
             .id(("machine", ix))
-            .h(px(30.))
+            .h(rpx(30.))
             .px_2()
             .gap_2()
             .rounded_lg()
@@ -435,7 +436,7 @@ impl ChatView {
                         } else {
                             Lucide::Server
                         })
-                        .size(px(14.))
+                        .size(rpx(14.))
                         .text_color(theme.muted_foreground.opacity(0.8)),
                     )
                     .when(is_hub, |el| {
@@ -462,7 +463,7 @@ impl ChatView {
                     .gap_1()
                     .text_size(rems(0.75))
                     .text_color(theme.muted_foreground.opacity(0.8))
-                    .child(div().size(px(6.)).rounded_full().bg(color))
+                    .child(div().size(rpx(6.)).rounded_full().bg(color))
                     .child(status)
                     .when_some(reason, |el, reason| {
                         el.tooltip(move |window, cx| {
@@ -521,7 +522,7 @@ impl ChatView {
         let new_dir = dir.to_owned();
         let header = h_flex()
             .id(SharedString::from(format!("project:{key}")))
-            .h(px(28.))
+            .h(rpx(28.))
             .px_2()
             .gap_2()
             .rounded_lg()
@@ -534,7 +535,7 @@ impl ChatView {
             .child(chevron(expanded, cx))
             .child(
                 Icon::new(Lucide::Folder)
-                    .size(px(14.))
+                    .size(rpx(14.))
                     .text_color(theme.muted_foreground.opacity(0.8)),
             )
             .child(
@@ -583,7 +584,7 @@ impl ChatView {
             threads.push(
                 div()
                     .id(SharedString::from(format!("show-more:{key}")))
-                    .h(px(24.))
+                    .h(rpx(24.))
                     .px_2()
                     .flex()
                     .items_center()
@@ -614,7 +615,7 @@ impl ChatView {
                 v_flex()
                     .ml_1()
                     .mr_1()
-                    .px(px(6.))
+                    .px(rpx(6.))
                     .gap_0p5()
                     .border_l_1()
                     .border_color(theme.sidebar_border)
@@ -758,7 +759,7 @@ impl ChatView {
                     cx,
                 )
                 .cursor_pointer()
-                .pl(px(8. + 12. * (1 + self.depth(agent)) as f32))
+                .pl(rpx(8. + 12. * (1 + self.depth(agent)) as f32))
                 .on_click(
                     cx.listener(move |this, _, _, cx| this.select_agent(Some(id.clone()), cx)),
                 )
@@ -785,14 +786,14 @@ fn chevron(expanded: bool, cx: &App) -> Icon {
     } else {
         Lucide::ChevronRight
     })
-    .size(px(14.))
+    .size(rpx(14.))
     .text_color(cx.theme().muted_foreground.opacity(0.7))
 }
 
 /// A muted one-line note inside a group.
 fn hint_row(text: &'static str, cx: &App) -> AnyElement {
     div()
-        .h(px(24.))
+        .h(rpx(24.))
         .px_2()
         .flex()
         .items_center()
@@ -808,7 +809,7 @@ fn icon_button(id: impl Into<ElementId>, icon: Lucide, cx: &App) -> Stateful<Div
     div()
         .id(id)
         .flex_none()
-        .size(px(20.))
+        .size(rpx(20.))
         .flex()
         .items_center()
         .justify_center()
@@ -816,7 +817,7 @@ fn icon_button(id: impl Into<ElementId>, icon: Lucide, cx: &App) -> Stateful<Div
         .cursor_pointer()
         .text_color(theme.muted_foreground.opacity(0.6))
         .hover(|el| el.bg(theme.secondary).text_color(theme.foreground))
-        .child(Icon::new(icon).size(px(14.)))
+        .child(Icon::new(icon).size(rpx(14.)))
 }
 
 /// A sidebar menu button (`SidebarMenuButton size="sm"`): icon and label.
@@ -824,7 +825,7 @@ fn menu_button(id: &'static str, icon: Lucide, label: &'static str, cx: &App) ->
     let theme = cx.theme();
     h_flex()
         .id(id)
-        .h(px(28.))
+        .h(rpx(28.))
         .px_2()
         .gap_2()
         .rounded_lg()
@@ -832,7 +833,7 @@ fn menu_button(id: &'static str, icon: Lucide, label: &'static str, cx: &App) ->
         .text_xs()
         .text_color(theme.muted_foreground.opacity(0.7))
         .hover(|el| el.bg(theme.accent).text_color(theme.foreground))
-        .child(Icon::new(icon).size(px(14.)))
+        .child(Icon::new(icon).size(rpx(14.)))
         .child(div().flex_1().truncate().child(label))
 }
 
@@ -863,21 +864,21 @@ fn thread_row(
         Lead::Live => Some(
             div()
                 .flex_none()
-                .size(px(6.))
+                .size(rpx(6.))
                 .rounded_full()
                 .bg(tokens::completed())
                 .into_any_element(),
         ),
         Lead::Terminal => Some(
             Icon::new(Lucide::SquareTerminal)
-                .size(px(12.))
+                .size(rpx(12.))
                 .flex_none()
                 .into_any_element(),
         ),
     };
     h_flex()
         .id(id)
-        .h(px(28.))
+        .h(rpx(28.))
         .w_full()
         .px_2()
         .gap_1p5()
@@ -913,7 +914,7 @@ fn thread_row(
 
 /// `ThreadStatusLabel`: a 6 px dot (pulsing while working) and the status name.
 fn status_label(status: Status) -> AnyElement {
-    let dot = div().size(px(6.)).rounded_full().bg(status.color);
+    let dot = div().size(rpx(6.)).rounded_full().bg(status.color);
     let dot = if status.pulse {
         dot.with_animation(
             status.label,

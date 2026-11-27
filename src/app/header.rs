@@ -11,6 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
+use super::rpx;
 use crate::theme::tokens;
 use gpui_kit::component::tooltip::Tooltip;
 
@@ -42,7 +43,7 @@ impl ChatView {
         let diff_open = self.diff.open;
         let hub_error = self.render_hub_error(cx);
         h_flex()
-            .h(px(HEADER_HEIGHT))
+            .h(rpx(HEADER_HEIGHT))
             .flex_none()
             .pl_3()
             .pr_5()
@@ -100,7 +101,7 @@ impl ChatView {
             })
             .child(
                 Button::new("toggle-diff")
-                    .icon(Icon::new(Lucide::Diff).size(px(12.)))
+                    .icon(Icon::new(Lucide::Diff).size(rpx(12.)))
                     .outline()
                     .xsmall()
                     .selected(diff_open)
@@ -120,8 +121,8 @@ impl ChatView {
             h_flex()
                 .id("hub-unreachable")
                 .flex_none()
-                .h(px(22.))
-                .px(px(8.))
+                .h(rpx(22.))
+                .px(rpx(8.))
                 .gap_1p5()
                 .rounded(px(6.))
                 .border_1()
@@ -133,7 +134,7 @@ impl ChatView {
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .child(
                     Icon::new(Lucide::ServerOff)
-                        .size(px(12.))
+                        .size(rpx(12.))
                         .text_color(tokens::error()),
                 )
                 .child("Hub unreachable")
@@ -191,7 +192,7 @@ impl ChatView {
                             .gap_3()
                             .child(
                                 div()
-                                    .w(px(88.))
+                                    .w(rpx(88.))
                                     .flex_none()
                                     .text_right()
                                     .font_family(theme.mono_font_family.clone())
@@ -209,15 +210,15 @@ fn badge(text: String, cx: &App) -> Div {
     let theme = cx.theme();
     div()
         .flex_none()
-        .max_w(px(220.))
+        .max_w(rpx(220.))
         .truncate()
-        .h(px(20.))
-        .px(px(6.))
+        .h(rpx(20.))
+        .px(rpx(6.))
         .rounded(px(6.))
         .border_1()
         .border_color(theme.input)
         .text_xs()
-        .line_height(px(18.))
+        .line_height(rpx(18.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.foreground)
         .child(text)

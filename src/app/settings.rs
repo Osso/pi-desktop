@@ -10,6 +10,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
+use super::rpx;
 
 const QUEUE_MODES: [(&str, &str); 2] = [("all", "All at once"), ("one-at-a-time", "One at a time")];
 
@@ -63,7 +64,7 @@ impl ChatView {
                 .gap_3()
                 .child(
                     div()
-                        .w(px(132.))
+                        .w(rpx(132.))
                         .flex_none()
                         .text_xs()
                         .text_color(label_color)
@@ -167,8 +168,8 @@ impl ChatView {
         );
         h_flex()
             .id(id)
-            .p(px(2.))
-            .gap(px(2.))
+            .p(rpx(2.))
+            .gap(rpx(2.))
             .rounded_lg()
             .border_1()
             .border_color(border)
@@ -180,7 +181,7 @@ impl ChatView {
                 } = option;
                 div()
                     .id(SharedString::from(format!("{id}-{index}")))
-                    .h(px(22.))
+                    .h(rpx(22.))
                     .px_2()
                     .flex()
                     .items_center()

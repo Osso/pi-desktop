@@ -9,6 +9,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
+use super::rpx;
 use super::sidebar::section_label;
 use crate::server::InboxState;
 use crate::theme::tokens;
@@ -54,8 +55,8 @@ impl ChatView {
                     }))
                     .child(
                         Icon::new(Lucide::MessageCircleQuestionMark)
-                            .size(px(14.))
-                            .mt(px(2.))
+                            .size(rpx(14.))
+                            .mt(rpx(2.))
                             .flex_none()
                             .text_color(match unavailable {
                                 true => theme.muted_foreground.opacity(0.5),

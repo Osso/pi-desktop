@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 use super::diffview;
 use super::rows::RowContext;
+use super::rpx;
 use crate::diff;
 use crate::theme::tokens;
 use crate::transcript::{ToolInput, ToolRow, ToolStatus};
@@ -35,7 +36,7 @@ fn detail_box(cx: &App) -> Div {
         .bg(theme.background.opacity(0.75))
         .font_family(theme.mono_font_family.clone())
         .text_size(rems(0.8125))
-        .line_height(px(16.))
+        .line_height(rpx(16.))
 }
 
 /// Preformatted lines in the detail box, `color` text.
@@ -317,7 +318,7 @@ fn render_questions(tool: &ToolRow, cx: &App) -> AnyElement {
     detail_box(cx)
         .font_family(theme.font_family.clone())
         .text_xs()
-        .line_height(px(18.))
+        .line_height(rpx(18.))
         .children(questions.iter().enumerate().map(|(ix, q)| {
             let question = q["question"].as_str().unwrap_or_default();
             let answer = answers[question].as_str();
@@ -371,7 +372,7 @@ fn render_spawn(tool: &ToolRow, cx: &App) -> AnyElement {
             block(head(prompt, EXPANDED_LINES), theme.foreground.opacity(0.85))
                 .font_family(theme.font_family.clone())
                 .text_xs()
-                .line_height(px(18.))
+                .line_height(rpx(18.))
                 .border_t_1()
                 .border_color(theme.border.opacity(0.55)),
         )

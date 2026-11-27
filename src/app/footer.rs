@@ -7,6 +7,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
+use super::rpx;
 use crate::footer::git_branch;
 
 impl ChatView {
@@ -64,7 +65,7 @@ impl ChatView {
         let statuses = self.footer.status_lines().join("  ·  ");
         h_flex()
             .flex_none()
-            .h(px(26.))
+            .h(rpx(26.))
             .px_3()
             .gap_4()
             .justify_between()
