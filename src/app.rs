@@ -803,6 +803,7 @@ impl ChatView {
                 })
                 .child(
                     div()
+                        .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(q.question.clone()),
                 )
@@ -817,7 +818,7 @@ impl ChatView {
                 .child(h_flex().flex_wrap().gap_2().children(options))
                 .children(
                     descriptions
-                        .map(|d| div().text_sm().text_color(theme.muted_foreground).child(d)),
+                        .map(|d| div().text_xs().text_color(theme.muted_foreground).child(d)),
                 )
                 .child(Input::new(&panel.inputs[qi]))
         });
@@ -1067,21 +1068,28 @@ impl Render for ChatView {
             .is_none()
             .then(|| self.render_working(cx))
             .flatten();
-        let bottom = v_flex()
-            .gap_2()
-            .children(working.map(rows::column))
-            .children(self.render_settings(cx))
-            .children(questions)
-            .children(dialog)
-            .children(picker)
-            .children(widgets_above)
-            .children(self.render_above_composer(cx))
-            .children(self.render_worker_stopped(cx));
-        let bottom = match show_composer && !self.worker_stopped {
-            true => bottom.child(self.render_composer(window, cx)),
-            false => bottom,
-        }
-        .children(widgets_below);
+        // The inbox and the sessions list take the full height: under them
+        // only the form of the inbox question being answered.
+        let body_view = self.inbox_view || self.sessions_view.is_some();
+        let bottom = v_flex().gap_2();
+        let bottom = if body_view {
+            bottom.children(questions)
+        } else {
+            let bottom = bottom
+                .children(working.map(rows::column))
+                .children(self.render_settings(cx))
+                .children(questions)
+                .children(dialog)
+                .children(picker)
+                .children(widgets_above)
+                .children(self.render_above_composer(cx))
+                .children(self.render_worker_stopped(cx));
+            match show_composer && !self.worker_stopped {
+                true => bottom.child(self.render_composer(window, cx)),
+                false => bottom,
+            }
+            .children(widgets_below)
+        };
         v_flex()
             .size_full()
             .key_context(picker::CHAT_CONTEXT)

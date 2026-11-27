@@ -61,6 +61,10 @@ fn main() {
             eprintln!("pi-desktop: text size: {err:#}");
             std::process::exit(1);
         }
+        if let Err(err) = theme::load_highlight(cx) {
+            eprintln!("pi-desktop: highlight: {err:#}");
+            std::process::exit(1);
+        }
         app::picker::bind_keys(cx);
         app::sessions_view::bind_keys(cx);
         cx.on_window_closed(|cx, _| {

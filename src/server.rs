@@ -1292,32 +1292,37 @@ impl Hosts {
                 host.questions
                     .values()
                     .filter(|q| q.is_for_user())
-                    .map(move |q| InboxItem {
-                        host: ix,
-                        host_id: host.host_id.clone(),
-                        question_id: q.id().to_owned(),
-                        session: host
-                            .session(&q.session_id)
-                            .map_or_else(|| short_id(&q.session_id), SessionSummary::label),
-                        agent_id: q.agent_id.clone(),
-                        title: q
-                            .request
-                            .questions
-                            .first()
-                            .map(|first| first.question.clone())
-                            .unwrap_or_default(),
-                        created_at: q.created_at,
-                        state: if q.review == "escalated" && store_offline {
-                            InboxState::Unavailable
-                        } else if !host.is_online() {
-                            InboxState::Offline
-                        } else if host.answering.contains(q.id()) {
-                            InboxState::Sending
-                        } else if q.review == "escalated" {
-                            InboxState::Escalated
-                        } else {
-                            InboxState::Waiting
-                        },
+                    .map(move |q| {
+                        // An escalated question lives on the Supervisor's machine;
+                        // its session runs elsewhere, so look on every machine.
+                        let origin = self.find_session(ix, &q.session_id, q.review == "escalated");
+                        InboxItem {
+                            host: ix,
+                            host_id: origin
+                                .map_or_else(|| host.host_id.clone(), |(h, _)| h.host_id.clone()),
+                            question_id: q.id().to_owned(),
+                            session: origin
+                                .map_or_else(|| short_id(&q.session_id), |(_, s)| s.label()),
+                            agent_id: q.agent_id.clone(),
+                            title: q
+                                .request
+                                .questions
+                                .first()
+                                .map(|first| first.question.clone())
+                                .unwrap_or_default(),
+                            created_at: q.created_at,
+                            state: if q.review == "escalated" && store_offline {
+                                InboxState::Unavailable
+                            } else if !host.is_online() {
+                                InboxState::Offline
+                            } else if host.answering.contains(q.id()) {
+                                InboxState::Sending
+                            } else if q.review == "escalated" {
+                                InboxState::Escalated
+                            } else {
+                                InboxState::Waiting
+                            },
+                        }
                     })
             })
             .collect();
@@ -1329,6 +1334,20 @@ impl Hosts {
             ))
         });
         items
+    }
+
+    /// `session_id`'s machine and summary: machine `first`, else (for an
+    /// escalated question, stored away from its session) any machine.
+    fn find_session(
+        &self,
+        first: usize,
+        session_id: &str,
+        anywhere: bool,
+    ) -> Option<(&Host, &SessionSummary)> {
+        let others = if anywhere { &self.list[..] } else { &[] };
+        std::iter::once(&self.list[first])
+            .chain(others)
+            .find_map(|host| Some((host, host.session(session_id)?)))
     }
 
     /// Whether the machine that owns the escalated-question store is
@@ -2101,6 +2120,26 @@ mod tests {
             ids,
             [("aso".into(), "q2".into()), ("aso".into(), "q1".into())]
         );
+    }
+
+    #[test]
+    fn an_escalated_question_names_its_session_and_machine_from_another_machine() {
+        let hosts = hub(
+            json!({"questionStoreHost": "agent-server"}),
+            vec![on(
+                "aso",
+                json!({"sessionId": "s1", "name": "Sidebar work", "cwd": "/p", "owner": "server", "runtimeInstanceId": "r1"}),
+            )],
+            // Stored on the hub (agent-server), asked by aso's session.
+            vec![question("q1", "s1", "escalated", "2026-11-26T10:00:00Z")],
+        );
+        let item = &hosts.inbox()[0];
+        assert_eq!(
+            (item.host_id.as_str(), item.session.as_str()),
+            ("aso", "Sidebar work")
+        );
+        // The answer still goes to the machine that stores the question.
+        assert_eq!(hosts.list[item.host].host_id, "agent-server");
     }
 
     #[test]

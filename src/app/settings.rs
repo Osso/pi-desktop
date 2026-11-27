@@ -35,6 +35,13 @@ impl ChatView {
             self.select_theme(command["name"].as_str().unwrap_or_default(), cx);
             return;
         }
+        if command["type"] == "select_highlight" {
+            let name = command["name"].as_str().unwrap_or_default();
+            if let Err(err) = crate::theme::set_highlight(name, cx) {
+                self.notice(format!("Highlight: {err:#}"), true, cx);
+            }
+            return;
+        }
         self.send(command, cx);
         self.send(json!({"type": "get_state"}), cx);
     }
@@ -50,6 +57,7 @@ impl ChatView {
             ThemeMode::Dark => Theme::global_mut(cx).dark_theme = theme,
         }
         Theme::change(mode, None, cx);
+        crate::theme::apply_highlight(cx);
     }
 
     pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -102,6 +110,16 @@ impl ChatView {
         let toggles = self.segmented("setting-compaction", compaction_choices, cx);
         let auto_retry = self.segmented("setting-auto-retry", auto_retry_choices, cx);
         let theme = self.segmented("setting-theme", theme_choices, cx);
+        let current_highlight = crate::theme::highlight(cx);
+        let highlight_choices = crate::theme::HIGHLIGHTS
+            .iter()
+            .map(|(name, _)| Choice {
+                label: (*name).into(),
+                selected: *name == current_highlight,
+                command: json!({"type": "select_highlight", "name": name}),
+            })
+            .collect();
+        let highlight = self.segmented("setting-highlight", highlight_choices, cx);
         Some(
             super::header::panel(cx)
                 .gap_2p5()
@@ -129,6 +147,7 @@ impl ChatView {
                 .child(row("Auto-compaction", toggles))
                 .child(row("Auto-retry", auto_retry))
                 .child(row("Theme", theme))
+                .child(row("Highlight", highlight))
                 .into_any_element(),
         )
     }

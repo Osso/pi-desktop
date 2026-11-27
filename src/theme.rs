@@ -106,6 +106,80 @@ pub fn zoom(steps: i32, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Highlight colors: the Answer button, picked options, and the sidebar's
+/// open Inbox / Search sessions. "Theme" keeps the theme's own primary.
+pub const HIGHLIGHTS: [(&str, Option<u32>); 6] = [
+    ("Theme", None),
+    ("Violet", Some(0x8b5cf6)),
+    ("Emerald", Some(0x10b981)),
+    ("Amber", Some(0xd97706)),
+    ("Rose", Some(0xe11d48)),
+    ("Slate", Some(0x64748b)),
+];
+
+/// The chosen highlight's name (a [`HIGHLIGHTS`] entry).
+struct Highlight(&'static str);
+impl gpui_kit::Global for Highlight {}
+
+/// The saved highlight, per computer: `$XDG_CONFIG_HOME/pi-desktop/highlight`.
+fn highlight_path() -> Option<PathBuf> {
+    Some(crate::hub::config_dir()?.join("highlight"))
+}
+
+fn find_highlight(name: &str) -> Option<(&'static str, Option<u32>)> {
+    HIGHLIGHTS.iter().copied().find(|(n, _)| *n == name)
+}
+
+/// The chosen highlight's name.
+pub fn highlight(cx: &App) -> &'static str {
+    cx.try_global::<Highlight>().map_or("Theme", |h| h.0)
+}
+
+/// Color the current theme's primary slots with the chosen highlight. A
+/// theme switch reloads the theme's own colors, so call it after one.
+pub fn apply_highlight(cx: &mut App) {
+    let Some((_, Some(rgb))) = find_highlight(highlight(cx)) else {
+        return;
+    };
+    let color: gpui_kit::Hsla = gpui_kit::rgb(rgb).into();
+    let theme = Theme::global_mut(cx);
+    theme.primary = color;
+    theme.primary_hover = color.opacity(0.9);
+    theme.primary_active = color.opacity(0.8);
+    theme.primary_foreground = gpui_kit::white();
+}
+
+/// Apply the saved highlight, if any; an unreadable file or unknown name is an error.
+pub fn load_highlight(cx: &mut App) -> Result<()> {
+    let Some(path) = highlight_path() else {
+        return Ok(());
+    };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err).with_context(|| format!("read {}", path.display())),
+    };
+    let (name, _) = find_highlight(text.trim())
+        .with_context(|| format!("{}: unknown highlight {:?}", path.display(), text.trim()))?;
+    cx.set_global(Highlight(name));
+    apply_highlight(cx);
+    Ok(())
+}
+
+/// Settings: choose and save a highlight. "Theme" restores the theme's colors.
+pub fn set_highlight(name: &str, cx: &mut App) -> Result<()> {
+    let (name, _) = find_highlight(name).with_context(|| format!("unknown highlight {name:?}"))?;
+    cx.set_global(Highlight(name));
+    let mode = Theme::global(cx).mode;
+    Theme::change(mode, None, cx);
+    apply_highlight(cx);
+    let path = highlight_path().context("no home directory for the highlight file")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    }
+    std::fs::write(&path, format!("{name}\n")).with_context(|| format!("write {}", path.display()))
+}
+
 /// T3 Code colors outside gpui-kit's theme slots (Tailwind v4 values, dark variants).
 pub mod tokens {
     use gpui_kit::{Hsla, rgba};
