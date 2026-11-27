@@ -213,7 +213,10 @@ impl ChatView {
 
     fn close_sessions_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sessions_view = None;
-        self.input.update(cx, |input, cx| input.focus(window, cx));
+        // A dialog that opened meanwhile was hidden under the list: it gets the keyboard.
+        if !self.focus_dialog(window, cx) {
+            self.input.update(cx, |input, cx| input.focus(window, cx));
+        }
         cx.notify();
     }
 

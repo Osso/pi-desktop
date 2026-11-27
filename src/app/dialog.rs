@@ -29,6 +29,22 @@ enum TextEntry {
 }
 
 impl ChatView {
+    /// Give the keyboard to the open dialog (its text field, else the panel);
+    /// false when none is open.
+    pub(super) fn focus_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(panel) = &self.dialog else {
+            return false;
+        };
+        match &panel.text {
+            Some(TextEntry::Input(input)) => input.update(cx, |input, cx| input.focus(window, cx)),
+            Some(TextEntry::Editor(editor)) => {
+                editor.update(cx, |editor, cx| editor.focus(window, cx))
+            }
+            None => panel.focus.focus(window, cx),
+        }
+        true
+    }
+
     /// Rebuild the dialog panel when the active dialog changed.
     pub(super) fn sync_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = self.main.active_dialog();
