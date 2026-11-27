@@ -18,13 +18,32 @@ impl ChatView {
     /// The sidebar's Inbox button: show the inbox in place of the transcript,
     /// or close it.
     pub(super) fn toggle_inbox_view(&mut self, cx: &mut Context<Self>) {
-        self.inbox_view = !self.inbox_view;
-        if self.inbox_view {
-            self.sessions_view = None;
-        } else {
-            // The question form belongs to the inbox.
-            self.inbox_open = None;
-        }
+        let open = !self.inbox_view;
+        self.close_body_views();
+        self.inbox_view = open;
+        cx.notify();
+    }
+
+    /// The inbox or the sessions list is shown in place of the transcript.
+    pub(super) fn body_view(&self) -> bool {
+        self.inbox_view || self.sessions_view.is_some()
+    }
+
+    /// Back to the transcript: close the inbox (and its question form), the
+    /// sessions list and the settings panel. The body shows one of them at
+    /// a time, so only that one's sidebar entry is highlighted.
+    pub(super) fn close_body_views(&mut self) {
+        self.inbox_view = false;
+        self.inbox_open = None;
+        self.sessions_view = None;
+        self.settings_open = false;
+    }
+
+    /// Ctrl+, and the sidebar's Settings entry.
+    pub(super) fn toggle_settings(&mut self, cx: &mut Context<Self>) {
+        let open = !self.settings_open;
+        self.close_body_views();
+        self.settings_open = open;
         cx.notify();
     }
 
@@ -162,10 +181,10 @@ impl ChatView {
             self.notice("No open questions".into(), false, cx);
             return;
         };
-        self.inbox_open = Some(next);
         // The form shows under the inbox, in place of the transcript.
+        self.close_body_views();
         self.inbox_view = true;
-        self.sessions_view = None;
+        self.inbox_open = Some(next);
         cx.notify();
     }
 

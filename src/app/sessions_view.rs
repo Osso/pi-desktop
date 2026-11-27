@@ -182,8 +182,7 @@ impl ChatView {
             },
         );
         filter.update(cx, |input, cx| input.focus(window, cx));
-        self.inbox_view = false;
-        self.inbox_open = None;
+        self.close_body_views();
         self.sessions_view = Some(SessionsView {
             filter,
             selected: 0,

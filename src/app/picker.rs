@@ -112,6 +112,7 @@ impl ChatView {
             "fork" => self.notice(NO_FORK.into(), true, cx),
             "tree" if argument.is_empty() => self.send(json!({"type": "get_tree"}), cx),
             "settings" if argument.is_empty() => {
+                self.close_body_views();
                 self.settings_open = true;
                 self.send(json!({"type": "get_state"}), cx);
                 cx.notify();
@@ -180,11 +181,27 @@ impl ChatView {
         let items = session_items(&listed, current, super::sidebar::unix_now());
         let mut picker = Picker::new(PickerKind::Session(scope), items, None);
         picker.set_query(query);
+        self.close_body_views();
         self.picker = Some(PickerState::Pending(picker));
     }
 
     /// The directory picker for a new session on machine `ix`: its known
     /// projects, or a typed path.
+    /// Ctrl+N: choose the new session's project on the open session's
+    /// machine, else this one.
+    pub(super) fn pick_new_session_project(&mut self, cx: &mut Context<Self>) {
+        let host = self.selected.as_ref().map(|s| s.host).or(self.local_host());
+        match host {
+            Some(ix) => self.open_directory_picker(ix, cx),
+            None => {
+                let why = self.hosts.require_hub().err().unwrap_or_else(|| {
+                    "This computer is not among the hub's machines: use a machine's New session button in the sidebar.".to_owned()
+                });
+                self.notice(why, true, cx);
+            }
+        }
+    }
+
     pub(super) fn open_directory_picker(&mut self, ix: usize, cx: &mut Context<Self>) {
         let host = &self.hosts.list[ix];
         let mut dirs: Vec<String> = Vec::new();
@@ -201,6 +218,7 @@ impl ChatView {
             directory_items(ix, &dirs),
             None,
         );
+        self.close_body_views();
         self.picker = Some(PickerState::Pending(picker));
         cx.notify();
     }
@@ -320,6 +338,7 @@ impl ChatView {
         {
             picker.set_query(query);
         }
+        self.close_body_views();
         self.picker = Some(PickerState::Pending(picker));
     }
 
@@ -335,6 +354,7 @@ impl ChatView {
         }
         let summary_prompt = data["branchSummarySkipPrompt"] != true;
         let picker = Picker::new(PickerKind::Tree { summary_prompt }, items, current);
+        self.close_body_views();
         self.picker = Some(PickerState::Pending(picker));
     }
 

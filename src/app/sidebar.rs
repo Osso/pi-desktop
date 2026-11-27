@@ -353,10 +353,7 @@ impl ChatView {
                         cx,
                     )
                     .tooltip(|window, cx| Tooltip::new("Settings (Ctrl+,)").build(window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.settings_open = !this.settings_open;
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx))),
                 ),
             )
             .into_any_element()
@@ -595,7 +592,7 @@ impl ChatView {
             (false, false) => Lead::None,
         };
         let look = RowLook {
-            selected: open && self.child.is_none(),
+            selected: open && self.child.is_none() && !self.body_view(),
             active: open,
             lead,
             muted: false,
@@ -645,7 +642,7 @@ impl ChatView {
                 };
                 let is_selected = selected.as_deref() == Some(agent.id.as_str());
                 let look = RowLook {
-                    selected: is_selected,
+                    selected: is_selected && !self.body_view(),
                     active: is_selected,
                     lead: agent_status(agent).map_or(Lead::None, Lead::Status),
                     ..Default::default()

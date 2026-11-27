@@ -1093,7 +1093,7 @@ impl Render for ChatView {
             .flatten();
         // The inbox and the sessions list take the full height: under them
         // only the form of the inbox question being answered.
-        let body_view = self.inbox_view || self.sessions_view.is_some();
+        let body_view = self.body_view();
         let bottom = v_flex().gap_2();
         let bottom = if body_view {
             bottom.children(questions)
@@ -1133,15 +1133,14 @@ impl Render for ChatView {
                 cx.listener(|this, _: &picker::ToggleDiff, _, cx| this.toggle_diff_panel(cx)),
             )
             .on_action(cx.listener(|this, _: &picker::NewSession, _, cx| {
-                this.new_session_here(cx);
+                this.pick_new_session_project(cx);
             }))
             .on_action(
                 cx.listener(|this, _: &picker::NextQuestion, _, cx| this.open_next_question(cx)),
             )
-            .on_action(cx.listener(|this, _: &picker::ToggleSettings, _, cx| {
-                this.settings_open = !this.settings_open;
-                cx.notify();
-            }))
+            .on_action(
+                cx.listener(|this, _: &picker::ToggleSettings, _, cx| this.toggle_settings(cx)),
+            )
             .on_action(cx.listener(|this, _: &picker::AllSessions, window, cx| {
                 this.toggle_sessions_view(window, cx)
             }))
