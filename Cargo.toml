@@ -13,6 +13,8 @@ fast = ["gpui-kit/gpui-fast"]
 anyhow = "1.0.105"
 # Decodes Claude thinking signatures to show public narration as text.
 base64 = "0.22"
+# Local date and time in the work log's duration tooltips (already built for gpui).
+chrono = "0.4"
 env_logger = "0.11.12"
 futures = "0.3.34"
 ignore = "0.4.35"

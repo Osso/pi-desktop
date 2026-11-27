@@ -20,6 +20,7 @@ use super::tools;
 use crate::theme::tokens;
 use crate::transcript::{Row, Splice, ToolRow, ToolStatus};
 use crate::worklog::{self, Slot, Tone};
+use gpui_kit::component::tooltip::Tooltip;
 
 /// Max width of the transcript column (T3 Code's `max-w-3xl`).
 pub(super) const COLUMN_WIDTH: f32 = 768.;
@@ -348,10 +349,18 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
     } else {
         theme.muted_foreground.opacity(0.7)
     };
-    let icon_color = if running {
-        tokens::working()
-    } else {
-        theme.foreground.opacity(0.92)
+    // Grey while running, green once done, red on failure.
+    let icon_color = match row {
+        Row::Tool(t) => match t.status {
+            ToolStatus::Done => tokens::completed(),
+            ToolStatus::Error => tokens::error(),
+            ToolStatus::Running | ToolStatus::Pending => theme.muted_foreground,
+        },
+        _ => theme.foreground.opacity(0.92),
+    };
+    let timing = match row {
+        Row::Tool(t) => worklog::timing_tooltip(t),
+        _ => None,
     };
     let is_command = matches!(row, Row::Tool(t) if t.name == "bash");
     let line = h_flex()
@@ -396,9 +405,13 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
         )
         .child(
             h_flex()
+                .id(("work-meta", ix))
                 .flex_none()
                 .gap_1p5()
                 .text_size(rems(0.8125))
+                .when_some(timing, |el, timing| {
+                    el.tooltip(move |window, cx| Tooltip::new(timing.clone()).build(window, cx))
+                })
                 .children(meta.into_iter().map(|(text, tone)| {
                     let color = match tone {
                         Tone::Muted => theme.muted_foreground.opacity(0.55),

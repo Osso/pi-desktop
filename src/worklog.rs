@@ -231,6 +231,26 @@ pub fn elapsed_ms(tool: &ToolRow, now_ms: u64) -> Option<u64> {
     Some(end.saturating_sub(start))
 }
 
+/// When the call started and finished, local time: the duration's tooltip.
+pub fn timing_tooltip(tool: &ToolRow) -> Option<String> {
+    let stamp = |ms: u64| {
+        let at = chrono::DateTime::from_timestamp_millis(ms as i64)?;
+        Some(
+            at.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string(),
+        )
+    };
+    let started = tool.started_at.and_then(stamp);
+    let finished = tool.finished_at.and_then(stamp);
+    match (started, finished) {
+        (Some(s), Some(f)) => Some(format!("Started {s}\nFinished {f}")),
+        (Some(s), None) => Some(format!("Started {s}")),
+        (None, Some(f)) => Some(format!("Finished {f}")),
+        (None, None) => None,
+    }
+}
+
 /// `0.4s`, `12.5s`, `3m 5s`, `1h 2m`.
 pub fn format_elapsed(ms: u64) -> String {
     let secs = ms / 1000;
@@ -382,6 +402,32 @@ mod tests {
 
     fn tool_row(name: &str) -> Row {
         Row::Tool(Box::new(tool(name, json!({}), ToolStatus::Done)))
+    }
+
+    #[test]
+    fn the_duration_tooltip_gives_local_start_and_finish() {
+        let mut tool = ToolRow::default();
+        assert_eq!(timing_tooltip(&tool), None);
+        tool.started_at = Some(1_795_804_221_000);
+        tool.finished_at = Some(1_795_804_225_500);
+        let local = |ms: i64| {
+            chrono::DateTime::from_timestamp_millis(ms)
+                .unwrap()
+                .with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        };
+        assert_eq!(
+            timing_tooltip(&tool).as_deref(),
+            Some(
+                format!(
+                    "Started {}\nFinished {}",
+                    local(1_795_804_221_000),
+                    local(1_795_804_225_500)
+                )
+                .as_str()
+            )
+        );
     }
 
     #[test]
