@@ -126,6 +126,20 @@ fn project_name(dir: &str) -> String {
         .map_or_else(|| dir.to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
+/// The running sessions of every machine (one session list per machine,
+/// in machine order), newest first.
+fn running_sessions<'a>(
+    machines: impl IntoIterator<Item = &'a [SessionSummary]>,
+) -> Vec<(usize, &'a SessionSummary)> {
+    let mut running: Vec<(usize, &SessionSummary)> = machines
+        .into_iter()
+        .enumerate()
+        .flat_map(|(ix, sessions)| sessions.iter().filter(|s| s.running).map(move |s| (ix, s)))
+        .collect();
+    running.sort_by_key(|(_, s)| std::cmp::Reverse(s.last_active_at));
+    running
+}
+
 pub(super) fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -250,6 +264,7 @@ impl ChatView {
                         ),
                     )
                     .children(inbox)
+                    .children(self.render_running(cx))
                     .child(
                         v_flex()
                             .px_2()
@@ -273,6 +288,29 @@ impl ChatView {
                 ),
             )
             .into_any_element()
+    }
+
+    /// Every running session on every machine, newest first, always shown,
+    /// so a running session is never folded away in its project.
+    fn render_running(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let running = running_sessions(self.hosts.list.iter().map(|h| h.sessions.as_slice()));
+        if running.is_empty() {
+            return None;
+        }
+        let rows = running.into_iter().map(|(host, session)| {
+            let label = format!("{} · {}", session.label(), self.hosts.list[host].host_id);
+            self.render_session(host, session, label, cx)
+        });
+        Some(
+            v_flex()
+                .id("running-sessions")
+                .px_2()
+                .pt_2()
+                .gap_px()
+                .child(section_label("RUNNING", cx))
+                .children(rows)
+                .into_any_element(),
+        )
     }
 
     /// Above the machines while the hub is not connected: connecting, or
@@ -535,7 +573,7 @@ impl ChatView {
         };
         let mut threads: Vec<AnyElement> = Vec::new();
         for session in &sessions[..shown] {
-            threads.push(self.render_session(host, session, cx));
+            threads.push(self.render_session(host, session, session.label(), cx));
             if self.is_open(host, &session.session_id) {
                 threads.extend(self.render_agent_rows(cx));
             }
@@ -595,10 +633,10 @@ impl ChatView {
         &self,
         host: usize,
         session: &SessionSummary,
+        label: String,
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = SharedString::from(format!("session:{host}:{}", session.session_id));
-        let label = session.label();
         if session.in_terminal() {
             let session_id = session.session_id.clone();
             return thread_row(
@@ -900,7 +938,7 @@ fn status_label(status: Status) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{SidebarState, group_projects, project_name};
+    use super::{SidebarState, group_projects, project_name, running_sessions};
     use crate::server::SessionSummary;
     use gpui_kit::px;
     use serde_json::json;
@@ -914,6 +952,25 @@ mod tests {
         sidebar.toggle(px(1280.));
         assert!(sidebar.is_shown(px(700.)));
         assert!(!sidebar.is_shown(px(1280.)));
+    }
+
+    #[test]
+    fn running_sessions_of_every_machine_are_listed_newest_first() {
+        let session = |id: &str, status: &str, at: &str| {
+            SessionSummary::from_value(&json!({"sessionId": id, "cwd": "/p", "owner": "external",
+                "status": status, "lastActiveAt": at}))
+            .unwrap()
+        };
+        let aso = vec![
+            session("a-old", "running", "2026-11-26T08:00:00Z"),
+            session("a-ended", "ended", "2026-11-26T12:00:00Z"),
+        ];
+        let laptop = vec![session("l-new", "running", "2026-11-26T10:00:00Z")];
+        let running: Vec<(usize, &str)> = running_sessions([aso.as_slice(), laptop.as_slice()])
+            .into_iter()
+            .map(|(ix, s)| (ix, s.session_id.as_str()))
+            .collect();
+        assert_eq!(running, [(1, "l-new"), (0, "a-old")]);
     }
 
     #[test]
