@@ -55,6 +55,10 @@ fn main() {
             eprintln!("pi-desktop: theme: {err:#}");
             std::process::exit(1);
         }
+        if let Err(err) = theme::load_text_size(cx) {
+            eprintln!("pi-desktop: text size: {err:#}");
+            std::process::exit(1);
+        }
         app::picker::bind_keys(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

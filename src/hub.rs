@@ -23,12 +23,17 @@ pub struct Hub {
     pub argv: Vec<String>,
 }
 
-pub fn config_path() -> Option<PathBuf> {
+/// `$XDG_CONFIG_HOME/pi-desktop` (default `~/.config/pi-desktop`).
+pub fn config_dir() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
-    Some(base.join("pi-desktop").join("hub"))
+    Some(base.join("pi-desktop"))
+}
+
+pub fn config_path() -> Option<PathBuf> {
+    Some(config_dir()?.join("hub"))
 }
 
 /// This computer's hostname, which a machine's host id names when it is here.

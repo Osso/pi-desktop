@@ -5,6 +5,7 @@
 //! DM Sans ships in `assets/fonts` (SIL OFL, `assets/fonts/OFL.txt`).
 
 use std::borrow::Cow;
+use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
 use gpui_kit::App;
@@ -52,13 +53,55 @@ pub fn zoomed_size(current: f32, steps: i32) -> f32 {
     (current + steps as f32).clamp(12., 24.)
 }
 
-/// Ctrl+= / Ctrl+- / Ctrl+0: change the base text size by `steps` (0 resets).
-pub fn zoom(steps: i32, cx: &mut App) {
+/// The saved base text size, per computer: `$XDG_CONFIG_HOME/pi-desktop/text-size`.
+fn text_size_path() -> Option<PathBuf> {
+    Some(crate::hub::config_dir()?.join("text-size"))
+}
+
+/// The base text size in a text-size file: a number of px within 12–24.
+fn parse_text_size(text: &str) -> Result<f32> {
+    let size: f32 = text.trim().parse().context("not a number of px")?;
+    anyhow::ensure!((12. ..=24.).contains(&size), "{size} px is outside 12–24");
+    Ok(size)
+}
+
+fn set_text_size(size: f32, cx: &mut App) {
     let theme = Theme::global_mut(cx);
-    let size = zoomed_size(theme.font_size.into(), steps);
     theme.font_size = gpui_kit::px(size);
     theme.mono_font_size = gpui_kit::px(size - (FONT_SIZE - MONO_FONT_SIZE));
+}
+
+/// Apply the saved text size, if any; an unreadable or invalid file is an error.
+pub fn load_text_size(cx: &mut App) -> Result<()> {
+    let Some(path) = text_size_path() else {
+        return Ok(());
+    };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err).with_context(|| format!("read {}", path.display())),
+    };
+    let size = parse_text_size(&text).with_context(|| format!("in {}", path.display()))?;
+    set_text_size(size, cx);
+    Ok(())
+}
+
+fn save_text_size(size: f32) -> Result<()> {
+    let path = text_size_path().context("no home directory for the text-size file")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    }
+    std::fs::write(&path, format!("{size}\n")).with_context(|| format!("write {}", path.display()))
+}
+
+/// Ctrl+= / Ctrl+- / Ctrl+0: change the base text size by `steps` (0 resets) and save it.
+pub fn zoom(steps: i32, cx: &mut App) {
+    let size = zoomed_size(Theme::global(cx).font_size.into(), steps);
+    set_text_size(size, cx);
     log::debug!("zoom: base text {size} px");
+    if let Err(err) = save_text_size(size) {
+        log::error!("save the text size: {err:#}");
+    }
     cx.refresh_windows();
 }
 
@@ -94,7 +137,7 @@ pub mod tokens {
 
 #[cfg(test)]
 mod tests {
-    use super::{FONT_SIZE, MONO_FONT_SIZE, THEME_JSON, THEME_NAME, zoomed_size};
+    use super::{FONT_SIZE, MONO_FONT_SIZE, THEME_JSON, THEME_NAME, parse_text_size, zoomed_size};
 
     #[test]
     fn zoom_steps_by_a_pixel_within_bounds_and_resets() {
@@ -102,6 +145,14 @@ mod tests {
         assert_eq!(zoomed_size(12., -1), 12.);
         assert_eq!(zoomed_size(24., 1), 24.);
         assert_eq!(zoomed_size(20., 0), FONT_SIZE);
+    }
+
+    #[test]
+    fn a_text_size_file_holds_px_within_bounds() {
+        assert_eq!(parse_text_size("19\n").unwrap(), 19.);
+        assert_eq!(parse_text_size(" 24 ").unwrap(), 24.);
+        assert!(parse_text_size("30").is_err());
+        assert!(parse_text_size("big").is_err());
     }
 
     #[test]
