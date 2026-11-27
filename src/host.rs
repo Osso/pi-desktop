@@ -173,4 +173,259 @@ mod tests {
             ["line 3", "line 4", "line 5", "line 6", "line 7"]
         );
     }
+
+    use crate::server::{Event, Hosts, Machine, Status};
+    use futures::channel::mpsc::TryRecvError;
+    use serde_json::json;
+    use std::time::{Duration, Instant};
+
+    /// A fake `pi server --stdio` (tests/fixtures/fake_pi_server.py) behind a
+    /// real connection.
+    struct Fake {
+        hosts: Hosts,
+        conn: HostConnection,
+        lines: UnboundedReceiver<Incoming>,
+        _state: tempfile_path::TempFile,
+    }
+
+    mod tempfile_path {
+        /// A file removed on drop.
+        pub struct TempFile(pub std::path::PathBuf);
+        impl Drop for TempFile {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+    }
+
+    impl Fake {
+        fn start(host_id: &str, state: serde_json::Value) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "pi-desktop-fake-{}-{host_id}.json",
+                std::process::id()
+            ));
+            std::fs::write(&path, state.to_string()).unwrap();
+            let script = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/fake_pi_server.py"
+            );
+            let argv: Vec<String> = [
+                "env".to_owned(),
+                format!("FAKE_PI_HOST_ID={host_id}"),
+                format!("FAKE_PI_STATE={}", path.display()),
+                "python3".to_owned(),
+                script.to_owned(),
+                "server".to_owned(),
+                "--stdio".to_owned(),
+            ]
+            .into();
+            let (conn, lines) = HostConnection::spawn(host_id, &argv).unwrap();
+            let mut hosts = Hosts::new(vec![Machine {
+                name: host_id.to_owned(),
+                argv,
+                local: false,
+            }]);
+            hosts.list[0].connected();
+            let mut fake = Self {
+                hosts,
+                conn,
+                lines,
+                _state: tempfile_path::TempFile(path),
+            };
+            // Both snapshots are in: the fixtures have sessions and questions.
+            fake.until(|hosts, _| {
+                let host = &hosts.list[0];
+                host.is_online() && !host.sessions.is_empty() && !host.questions.is_empty()
+            });
+            fake
+        }
+
+        /// Write queued commands and apply lines until `done`; the events seen.
+        fn until(&mut self, done: impl Fn(&Hosts, &[Event]) -> bool) -> Vec<Event> {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut events = Vec::new();
+            loop {
+                for command in self.hosts.list[0].take_outbox() {
+                    self.conn.send(&command).unwrap();
+                }
+                if done(&self.hosts, &events) {
+                    return events;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out; events so far: {events:?}"
+                );
+                match self.lines.try_recv() {
+                    Ok(Incoming::Event(message)) => {
+                        events.extend(self.hosts.receive(0, message));
+                    }
+                    Ok(Incoming::Malformed { line, error }) => panic!("{error}: {line}"),
+                    Ok(Incoming::Closed(reason)) => panic!("closed: {reason}"),
+                    Err(TryRecvError::Closed) => panic!("stream ended"),
+                    Err(TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(5)),
+                }
+            }
+        }
+    }
+
+    fn rpc_events(events: &[Event]) -> Vec<&serde_json::Value> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Rpc(v) => Some(v),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn has_rpc(events: &[Event], kind: &str) -> bool {
+        rpc_events(events)
+            .iter()
+            .any(|e| e["type"] == kind || e["command"] == kind)
+    }
+
+    fn state() -> serde_json::Value {
+        let session = |id: &str, owner: &str, attachment: &str, runtime: Option<&str>| {
+            json!({"sessionId": id, "name": id, "cwd": "/work/app", "status": "running", "owner": owner,
+                "attachment": attachment, "runtimeInstanceId": runtime, "lastActiveAt": "2026-11-26T10:00:00.000Z"})
+        };
+        let question = |id: &str, review: &str| {
+            json!({"questionId": id, "sessionId": "live", "originSessionId": "live", "agentId": null,
+                "toolCallId": "t", "blocking": true, "createdAt": "2026-11-26T10:00:00.000Z", "state": "pending",
+                "review": review, "answerable": true,
+                "questions": [{"question": "Ship it?", "options": [{"label": "Yes"}, {"label": "No"}]}]})
+        };
+        json!({
+            "sessions": [
+                session("live", "server", "rpc", Some("rt-1")),
+                session("ended", "server", "none", None),
+                session("tui", "external", "terminal", None),
+            ],
+            "questions": [question("q-user", "none"), question("q-parent", "parent")],
+            "messages": {"live": [{"role": "user", "content": [{"type": "text", "text": "earlier"}]}]},
+        })
+    }
+
+    #[test]
+    fn a_session_round_trip_through_a_fake_pi_server() {
+        let mut fake = Fake::start("test-host", state());
+        assert_eq!(fake.hosts.list[0].host_id.as_deref(), Some("test-host"));
+        let inbox: Vec<_> = fake
+            .hosts
+            .inbox()
+            .into_iter()
+            .map(|i| i.question_id)
+            .collect();
+        assert_eq!(inbox, ["q-user"], "parent-reviewed questions stay out");
+
+        fake.hosts.list[0].attach("live").unwrap();
+        fake.until(|_, events| events.iter().any(|e| matches!(e, Event::Attached { .. })));
+
+        fake.hosts.list[0]
+            .session_rpc(json!({"type": "get_messages"}))
+            .unwrap();
+        let events = fake.until(|_, events| has_rpc(events, "get_messages"));
+        assert_eq!(
+            rpc_events(&events)[0]["data"]["messages"][0]["content"][0]["text"],
+            "earlier"
+        );
+
+        fake.hosts.list[0]
+            .session_rpc(json!({"type": "new_session"}))
+            .unwrap();
+        let events = fake.until(|_, events| has_rpc(events, "new_session"));
+        let refused = rpc_events(&events)[0];
+        assert_eq!(refused["success"], false);
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .ends_with("(identity_change)")
+        );
+
+        fake.hosts.list[0]
+            .session_rpc(
+                json!({"type": "prompt", "message": "hello", "streamingBehavior": "steer"}),
+            )
+            .unwrap();
+        let events = fake.until(|_, events| has_rpc(events, "agent_settled"));
+        let kinds: Vec<_> = rpc_events(&events)
+            .iter()
+            .map(|e| e["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "response",
+                "agent_start",
+                "message_start",
+                "message_end",
+                "message_start",
+                "message_end",
+                "agent_end",
+                "agent_settled"
+            ]
+        );
+        assert_eq!(
+            rpc_events(&events)[5]["message"]["content"][0]["text"],
+            "Echo from test-host: hello"
+        );
+
+        let mut answers = serde_json::Map::new();
+        answers.insert("Ship it?".into(), json!("Yes"));
+        fake.hosts.list[0].answer("q-user", answers).unwrap();
+        let events =
+            fake.until(|_, events| events.iter().any(|e| matches!(e, Event::Answered { .. })));
+        assert!(events.contains(&Event::Answered {
+            question_id: "q-user".into(),
+            delivery: "delivered".into()
+        }));
+        assert!(fake.hosts.inbox().is_empty());
+
+        fake.hosts.list[0]
+            .start_session("/work/app", Some("ended"))
+            .unwrap();
+        let events =
+            fake.until(|_, events| events.iter().any(|e| matches!(e, Event::Started { .. })));
+        assert!(events.contains(&Event::Started {
+            session_id: "ended".into()
+        }));
+        assert!(fake.hosts.list[0].session("ended").unwrap().is_live());
+
+        fake.hosts.list[0].stop_session("live").unwrap();
+        let events = fake.until(|_, events| {
+            events
+                .iter()
+                .any(|e| matches!(e, Event::AttachmentEnded { .. }))
+        });
+        assert!(events.contains(&Event::AttachmentEnded {
+            session_id: "live".into()
+        }));
+        assert!(fake.hosts.list[0].attachment().is_none());
+
+        fake.hosts.list[0].attach("tui").unwrap();
+        let events = fake.until(|_, events| events.iter().any(|e| matches!(e, Event::Failed(_))));
+        let refused = events
+            .iter()
+            .any(|e| matches!(e, Event::Failed(text) if text.contains("not_attachable")));
+        assert!(refused, "{events:?}");
+        assert!(fake.hosts.list[0].attachment().is_none());
+    }
+
+    #[test]
+    fn a_dropped_connection_reports_closed_and_keeps_the_last_known_sessions() {
+        let mut fake = Fake::start("gone", state());
+        drop(fake.conn);
+        let reason = loop {
+            match futures::executor::block_on(fake.lines.next()) {
+                Some(Incoming::Closed(reason)) => break reason,
+                Some(_) => {}
+                None => panic!("no close"),
+            }
+        };
+        fake.hosts.list[0].disconnected(reason);
+        assert!(matches!(fake.hosts.list[0].status, Status::Offline(_)));
+        assert_eq!(fake.hosts.list[0].sessions.len(), 3);
+        assert_eq!(fake.hosts.inbox().len(), 1);
+    }
 }
