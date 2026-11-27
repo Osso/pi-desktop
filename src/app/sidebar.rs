@@ -2,7 +2,8 @@
 //! row (the session picker over every machine), the questions inbox
 //! (`app/inbox.rs`), then the hub's machines (hub first) with their status
 //! (online, offline, unknown) and their running sessions (numbered for
-//! Ctrl+1-9, the open one with its agents), and a Settings entry. Ctrl+L
+//! Ctrl+1-9, each with its active agents: the open one's live list, the
+//! others' from their summaries), and a Settings entry. Ctrl+L
 //! lists every session. While the hub is
 //! unreachable, one error above the machines says why and when the next
 //! attempt starts.
@@ -23,7 +24,7 @@ use gpui_kit::*;
 use super::ChatView;
 use super::header::HEADER_HEIGHT;
 use super::rpx;
-use crate::agents::Agent;
+use crate::agents::{self, Agent};
 use crate::picker::age;
 use crate::server::Host;
 use crate::server::{SessionSummary, Status as HostStatus};
@@ -537,6 +538,7 @@ impl ChatView {
                     // The open session's agents, nested under it.
                     rows.extend(self.render_agent_rows(cx));
                 }
+                rows.extend(self.render_summary_agent_rows(ix, session, open, cx));
                 rows
             })
             .collect();
@@ -549,7 +551,7 @@ impl ChatView {
             .into_any_element()
     }
 
-    fn is_open(&self, host: usize, session_id: &str) -> bool {
+    pub(super) fn is_open(&self, host: usize, session_id: &str) -> bool {
         self.selected
             .as_ref()
             .is_some_and(|s| s.host == host && s.session_id == session_id)
@@ -635,34 +637,75 @@ impl ChatView {
             .visible(selected.as_deref())
             .map(|agent| {
                 let id = agent.id.clone();
-                let label = if agent.activity.is_empty() {
-                    agent.name.clone()
-                } else {
-                    format!("{} · {}", agent.name, agent.activity)
-                };
                 let is_selected = selected.as_deref() == Some(agent.id.as_str());
                 let look = RowLook {
                     selected: is_selected && !self.body_view(),
                     active: is_selected,
-                    lead: agent_status(agent).map_or(Lead::None, Lead::Status),
                     ..Default::default()
                 };
-                thread_row(
-                    SharedString::from(format!("agent:{id}")),
-                    look,
-                    label,
-                    agent.agent_type.clone(),
-                    cx,
-                )
-                .cursor_pointer()
-                .pl(rpx(8. + 12. * (1 + self.depth(agent)) as f32))
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.select_agent(Some(id.clone()), cx)),
-                )
-                .into_any_element()
+                let depth = agents::depth(agent, self.agents.list());
+                agent_row(format!("agent:{id}"), agent, depth, look, cx)
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.select_agent(Some(id.clone()), cx)),
+                    )
+                    .into_any_element()
             })
             .collect()
     }
+
+    /// The agents of a running session that is not open, from its summary;
+    /// a click opens the session and shows the agent.
+    fn render_summary_agent_rows(
+        &self,
+        host: usize,
+        session: &SessionSummary,
+        open: bool,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        summary_agent_rows(session, open)
+            .into_iter()
+            .map(|(agent, depth)| {
+                let id = format!("agent:{host}:{}:{}", session.session_id, agent.id);
+                let session_id = session.session_id.clone();
+                let agent_id = agent.id.clone();
+                agent_row(id, agent, depth, RowLook::default(), cx)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_session_agent(host, &session_id, agent_id.clone(), cx)
+                    }))
+                    .into_any_element()
+            })
+            .collect()
+    }
+}
+
+/// The agent rows under a running session that is not open, with their
+/// nesting depth: the agents its summary lists. The open session shows
+/// its live list instead.
+fn summary_agent_rows(session: &SessionSummary, open: bool) -> Vec<(&Agent, usize)> {
+    if open || !session.running {
+        return Vec::new();
+    }
+    session
+        .agents
+        .iter()
+        .map(|agent| (agent, agents::depth(agent, &session.agents)))
+        .collect()
+}
+
+/// An agent row, indented by `depth`: status dot, "name · activity", type.
+fn agent_row(id: String, agent: &Agent, depth: usize, look: RowLook, cx: &App) -> Stateful<Div> {
+    let label = if agent.activity.is_empty() {
+        agent.name.clone()
+    } else {
+        format!("{} · {}", agent.name, agent.activity)
+    };
+    let look = RowLook {
+        lead: agent_status(agent).map_or(Lead::None, Lead::Status),
+        ..look
+    };
+    thread_row(id.into(), look, label, agent.agent_type.clone(), cx)
+        .cursor_pointer()
+        .pl(rpx(8. + 12. * (1 + depth) as f32))
 }
 
 /// `SidebarGroupLabel`: small muted caps above a section.
@@ -865,7 +908,7 @@ fn status_label(status: Status) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{SidebarState, running_sessions};
+    use super::{SidebarState, running_sessions, summary_agent_rows};
     use crate::server::SessionSummary;
     use gpui_kit::px;
     use serde_json::json;
@@ -915,6 +958,37 @@ mod tests {
             .map(|(ix, s)| (ix, s.session_id.as_str()))
             .collect();
         assert_eq!(running, [(0, "a-old"), (1, "l-new")]);
+    }
+
+    #[test]
+    fn agents_show_under_running_sessions_that_are_not_open() {
+        let session = |id: &str, status: &str| {
+            SessionSummary::from_value(&json!({"sessionId": id, "cwd": "/p", "owner": "server",
+            "status": status, "runtimeInstanceId": "rt-1", "agents": [
+                {"id": "agent_1", "parentId": null, "displayName": "fix-footer",
+                 "agentType": "implement", "lifecycle": "running", "activity": "bash: cargo test"},
+                {"id": "agent_2", "parentId": "agent_1", "displayName": "Explore",
+                 "agentType": "explore", "lifecycle": "waiting_for_input", "activity": ""},
+            ]}))
+            .unwrap()
+        };
+        let rows = |session: &SessionSummary, open| {
+            summary_agent_rows(session, open)
+                .into_iter()
+                .map(|(agent, depth)| (agent.id.clone(), agent.name.clone(), depth))
+                .collect::<Vec<_>>()
+        };
+        let running = session("s-run", "running");
+        assert_eq!(
+            rows(&running, false),
+            [
+                ("agent_1".to_owned(), "fix-footer".to_owned(), 0),
+                ("agent_2".to_owned(), "Explore".to_owned(), 1),
+            ]
+        );
+        // The open session shows its live list; ended sessions show none.
+        assert_eq!(rows(&running, true), []);
+        assert_eq!(rows(&session("s-ended", "ended"), false), []);
     }
 
     #[test]

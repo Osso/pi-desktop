@@ -68,6 +68,10 @@ impl ChatView {
             self.child_loaded(event, cx);
             return true;
         }
+        let pending_agent = match command {
+            "get_agents" => self.pending_agent.take(),
+            _ => None,
+        };
         if event["success"].as_bool() != Some(true) {
             let error = event["error"].as_str().unwrap_or("unknown error");
             self.notice(format!("{command} failed: {error}"), true, cx);
@@ -76,6 +80,12 @@ impl ChatView {
         if command == "get_agents" {
             let agents = event["data"]["agents"].as_array().map(Vec::as_slice);
             self.agents.load(agents.unwrap_or_default());
+            if let Some(id) = pending_agent {
+                match self.agents.get(&id) {
+                    Some(_) => self.select_agent(Some(id), cx),
+                    None => self.notice(format!("Agent {id} is no longer listed."), false, cx),
+                }
+            }
         }
         true
     }
@@ -198,18 +208,19 @@ impl ChatView {
         )
     }
 
-    /// Nesting level of `agent` under other listed agents.
-    pub(super) fn depth(&self, agent: &Agent) -> usize {
-        let mut depth = 0;
-        let mut parent = agent.parent_id.as_deref();
-        while let Some(found) = parent.and_then(|id| self.agents.get(id)) {
-            depth += 1;
-            parent = found.parent_id.as_deref();
-            if depth > self.agents.list().len() {
-                break;
-            }
+    /// Open session `session_id` of machine `host`, then show agent
+    /// `agent_id` once the session's agents load.
+    pub(super) fn open_session_agent(
+        &mut self,
+        host: usize,
+        session_id: &str,
+        agent_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_session(host, session_id, cx);
+        if self.is_open(host, session_id) {
+            self.pending_agent = Some(agent_id);
         }
-        depth
     }
 }
 

@@ -19,15 +19,25 @@ pub struct Agent {
 }
 
 impl Agent {
-    fn from_snapshot(snapshot: &Value) -> Option<Self> {
-        let text = |key: &str| snapshot[key].as_str().unwrap_or_default().to_owned();
-        let id = snapshot["id"].as_str()?.to_owned();
+    /// An entry of a session summary's `agents` (the session's active
+    /// sub-agents, as the hub lists them).
+    pub fn from_summary(summary: &Value) -> Option<Self> {
+        let text = |key: &str| summary[key].as_str().unwrap_or_default().to_owned();
         Some(Self {
-            id,
-            parent_id: snapshot["parentId"].as_str().map(str::to_owned),
+            id: summary["id"].as_str()?.to_owned(),
+            parent_id: summary["parentId"].as_str().map(str::to_owned),
             name: text("displayName"),
             agent_type: text("agentType"),
             lifecycle: text("lifecycle"),
+            activity: text("activity"),
+            model: None,
+            slot: None,
+            revision: 0,
+        })
+    }
+
+    fn from_snapshot(snapshot: &Value) -> Option<Self> {
+        Some(Self {
             activity: activity(snapshot),
             model: snapshot["model"]["modelId"].as_str().map(|model_id| {
                 match snapshot["model"]["providerId"].as_str() {
@@ -37,6 +47,7 @@ impl Agent {
             }),
             slot: snapshot["slot"]["index"].as_u64(),
             revision: snapshot["revision"].as_u64().unwrap_or(0),
+            ..Self::from_summary(snapshot)?
         })
     }
 
@@ -66,6 +77,20 @@ fn activity(snapshot: &Value) -> String {
         .as_str()
         .unwrap_or_default()
         .to_owned()
+}
+
+/// Nesting level of `agent` under the other agents of `list`.
+pub fn depth(agent: &Agent, list: &[Agent]) -> usize {
+    let mut depth = 0;
+    let mut parent = agent.parent_id.as_deref();
+    while let Some(found) = parent.and_then(|id| list.iter().find(|a| a.id == id)) {
+        depth += 1;
+        parent = found.parent_id.as_deref();
+        if depth > list.len() {
+            break;
+        }
+    }
+    depth
 }
 
 /// Agents in creation order.

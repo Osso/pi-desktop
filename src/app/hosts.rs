@@ -309,6 +309,7 @@ impl ChatView {
     /// sessions are not attached.
     pub(super) fn open_session(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
         self.pending_command = None;
+        self.pending_agent = None;
         // The chosen session shows in place of the inbox or the sessions
         // list; a picker (Ctrl+N's projects) belonged to the previous one.
         self.view = super::View::Transcript;

@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
+use crate::agents::Agent;
 use crate::questions::QuestionsRequest;
 
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -55,6 +56,8 @@ pub struct SessionSummary {
     /// Unix seconds.
     pub last_active_at: Option<i64>,
     pub session_path: Option<String>,
+    /// The session's active sub-agents; the hub omits `agents` when there are none.
+    pub agents: Vec<Agent>,
 }
 
 impl SessionSummary {
@@ -78,6 +81,10 @@ impl SessionSummary {
             runtime_instance_id: value["runtimeInstanceId"].as_str().map(str::to_owned),
             last_active_at: unix_seconds_of(&value["lastActiveAt"]),
             session_path: value["sessionPath"].as_str().map(str::to_owned),
+            agents: value["agents"]
+                .as_array()
+                .map(|agents| agents.iter().filter_map(Agent::from_summary).collect())
+                .unwrap_or_default(),
         })
     }
 
@@ -1381,6 +1388,62 @@ fn short_id(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_summary_lists_its_active_agents_and_none_without_the_field() {
+        let summary = |extra: Value| {
+            let mut value = json!({"sessionId": "s1", "cwd": "/p", "status": "running",
+                "owner": "server", "runtimeInstanceId": "rt-1"});
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            SessionSummary::from_value(&value).unwrap()
+        };
+        assert_eq!(summary(json!({})).agents, []);
+
+        let with_agents = summary(json!({"agents": [
+            {"id": "agent_1", "parentId": null, "displayName": "fix-footer",
+             "agentType": "implement", "lifecycle": "running", "activity": "bash: cargo test"},
+            {"id": "agent_2", "parentId": "agent_1", "displayName": "Explore",
+             "agentType": "explore", "lifecycle": "waiting_for_input", "activity": "thinking"},
+        ]}));
+        let agents: Vec<_> = with_agents
+            .agents
+            .iter()
+            .map(|a| {
+                (
+                    a.id.as_str(),
+                    a.parent_id.as_deref(),
+                    a.name.as_str(),
+                    a.agent_type.as_str(),
+                    a.lifecycle.as_str(),
+                    a.activity.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            agents,
+            [
+                (
+                    "agent_1",
+                    None,
+                    "fix-footer",
+                    "implement",
+                    "running",
+                    "bash: cargo test"
+                ),
+                (
+                    "agent_2",
+                    Some("agent_1"),
+                    "Explore",
+                    "explore",
+                    "waiting_for_input",
+                    "thinking"
+                ),
+            ]
+        );
+    }
 
     #[test]
     fn an_unnamed_session_is_labelled_by_its_first_message() {

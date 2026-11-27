@@ -64,6 +64,9 @@ pub struct ChatView {
     selected: Option<hosts::Selected>,
     /// A command given with no session open (a prompt, Ctrl+M), sent once the session started for it opens.
     pending_command: Option<Value>,
+    /// An agent picked in the sidebar under a session that was not open:
+    /// shown once that session's agents load.
+    pending_agent: Option<String>,
     /// `--session <machine>:<id>`, opened once its machine lists it.
     open_on_start: Option<(String, String)>,
     /// The main session's transcript.
@@ -171,6 +174,7 @@ impl ChatView {
             link: hosts::Link::default(),
             selected: None,
             pending_command: None,
+            pending_agent: None,
             open_on_start: open,
             root_focus: cx.focus_handle(),
             main: Transcript::default(),
