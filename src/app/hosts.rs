@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::ChatView;
 use crate::host::{HostConnection, Incoming};
-use crate::server::{Event, Host, HostEvent, Owner, SessionSummary};
+use crate::server::{Event, Host, HostEvent, SessionSummary};
 
 /// The open session: a machine index and a session id.
 #[derive(Clone, Debug, PartialEq)]
@@ -279,7 +279,8 @@ impl ChatView {
     }
 
     /// Open `session_id` on machine `ix`: attach to a running worker, resume
-    /// an ended session under the server. Terminal sessions are not attached.
+    /// an ended session (TUI ones too) under the server. Running terminal
+    /// sessions are not attached.
     pub(super) fn open_session(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
         let Some(session) = self.hosts.list[ix].session(session_id).cloned() else {
             self.notice(
@@ -289,7 +290,7 @@ impl ChatView {
             );
             return;
         };
-        if session.owner == Owner::External {
+        if session.in_terminal() {
             self.notice(
                 format!(
                     "\"{}\" is a terminal session: it runs in a pi TUI and opens there, not here.",

@@ -25,7 +25,7 @@ use super::header::HEADER_HEIGHT;
 use crate::agents::Agent;
 use crate::picker::{SessionScope, age};
 use crate::server::Host;
-use crate::server::{Owner, SessionSummary, Status as HostStatus};
+use crate::server::{SessionSummary, Status as HostStatus};
 use crate::theme::tokens;
 
 const SIDEBAR_WIDTH: f32 = 272.;
@@ -598,7 +598,7 @@ impl ChatView {
     ) -> AnyElement {
         let id = SharedString::from(format!("session:{host}:{}", session.session_id));
         let label = session.label();
-        if session.owner == Owner::External {
+        if session.in_terminal() {
             return thread_row(
                 id,
                 RowLook {

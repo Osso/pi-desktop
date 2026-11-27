@@ -34,7 +34,8 @@ pub enum Status {
 pub enum Owner {
     /// A worker of `pi server`: attachable while it runs.
     Server,
-    /// A terminal (TUI) session: listed, never attached.
+    /// A terminal (TUI) session. Running: opens in its TUI; ended: resumed
+    /// under the server when opened.
     External,
 }
 
@@ -45,6 +46,8 @@ pub struct SessionSummary {
     pub name: Option<String>,
     pub cwd: String,
     pub owner: Owner,
+    /// `status` is `running` (a worker or a TUI process has it open).
+    pub running: bool,
     /// Set while a server worker runs the session.
     pub runtime_instance_id: Option<String>,
     /// Unix seconds.
@@ -65,6 +68,7 @@ impl SessionSummary {
                 Some("server") => Owner::Server,
                 _ => Owner::External,
             },
+            running: value["status"].as_str() == Some("running"),
             runtime_instance_id: value["runtimeInstanceId"].as_str().map(str::to_owned),
             last_active_at: unix_seconds_of(&value["lastActiveAt"]),
             session_path: value["sessionPath"].as_str().map(str::to_owned),
@@ -74,6 +78,11 @@ impl SessionSummary {
     /// A server worker runs it: it can be attached and stopped.
     pub fn is_live(&self) -> bool {
         self.owner == Owner::Server && self.runtime_instance_id.is_some()
+    }
+
+    /// A TUI process runs it: it cannot be opened here.
+    pub fn in_terminal(&self) -> bool {
+        self.owner == Owner::External && self.running
     }
 
     /// The session name, else a short form of its id.
@@ -1256,6 +1265,22 @@ fn short_id(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_running_tui_sessions_stay_in_their_terminal() {
+        let tui = |status: &str| {
+            SessionSummary::from_value(&json!({"sessionId": "t1", "cwd": "/p",
+                "status": status, "owner": "external", "attachment": "terminal"}))
+            .unwrap()
+        };
+        assert!(tui("running").in_terminal());
+        let ended = tui("ended");
+        assert!(!ended.in_terminal());
+        assert!(
+            !ended.is_live(),
+            "an ended TUI session is resumed, not attached"
+        );
+    }
 
     fn session(id: &str, cwd: &str, runtime: Option<&str>) -> Value {
         json!({"sessionId": id, "name": null, "cwd": cwd, "status": "running", "owner": "server",
