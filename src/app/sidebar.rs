@@ -357,8 +357,14 @@ impl ChatView {
             .child(
                 div().p_2().child(
                     menu_button("sidebar-settings", Lucide::Settings, "Settings", cx)
+                        .tooltip(|window, cx| Tooltip::new("Settings (Ctrl+,)").build(window, cx))
                         .when(self.settings_open, |el| {
-                            el.bg(theme.accent).text_color(theme.foreground)
+                            el.bg(theme.primary)
+                                .text_color(theme.primary_foreground)
+                                .hover(|el| {
+                                    el.bg(theme.primary_hover)
+                                        .text_color(theme.primary_foreground)
+                                })
                         })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.settings_open = !this.settings_open;

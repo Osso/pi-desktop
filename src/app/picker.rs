@@ -50,7 +50,8 @@ actions!(
         NextRunning,
         PreviousRunning,
         NextQuestion,
-        AllSessions
+        AllSessions,
+        ToggleSettings
     ]
 );
 
@@ -81,6 +82,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-pageup", PreviousRunning, Some(CHAT_CONTEXT)),
         KeyBinding::new("ctrl-i", NextQuestion, Some(CHAT_CONTEXT)),
         KeyBinding::new("ctrl-l", AllSessions, Some(CHAT_CONTEXT)),
+        KeyBinding::new("ctrl-,", ToggleSettings, Some(CHAT_CONTEXT)),
         KeyBinding::new("tab", ToggleSessionScope, Some(PICKER_CONTEXT)),
     ]);
 }

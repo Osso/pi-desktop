@@ -1120,6 +1120,10 @@ impl Render for ChatView {
             .on_action(
                 cx.listener(|this, _: &picker::NextQuestion, _, cx| this.open_next_question(cx)),
             )
+            .on_action(cx.listener(|this, _: &picker::ToggleSettings, _, cx| {
+                this.settings_open = !this.settings_open;
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &picker::AllSessions, window, cx| {
                 this.toggle_sessions_view(window, cx)
             }))
