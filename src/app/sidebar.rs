@@ -128,7 +128,8 @@ fn project_name(dir: &str) -> String {
 }
 
 /// The running sessions of every machine (one session list per machine,
-/// in machine order), newest first.
+/// in machine order), newest started first. Start order never changes
+/// while they run, unlike `last_active_at`, so rows keep their place.
 fn running_sessions<'a>(
     machines: impl IntoIterator<Item = &'a [SessionSummary]>,
 ) -> Vec<(usize, &'a SessionSummary)> {
@@ -137,8 +138,19 @@ fn running_sessions<'a>(
         .enumerate()
         .flat_map(|(ix, sessions)| sessions.iter().filter(|s| s.running).map(move |s| (ix, s)))
         .collect();
-    running.sort_by_key(|(_, s)| std::cmp::Reverse(s.last_active_at));
+    running.sort_by(|(_, a), (_, b)| started_at(b).cmp(&started_at(a)));
     running
+}
+
+/// When the session started: pi names session files
+/// `<start time>_<session id>.jsonl`, and that time sorts as text.
+fn started_at(session: &SessionSummary) -> &str {
+    session
+        .session_path
+        .as_deref()
+        .and_then(|path| path.rsplit('/').next())
+        .and_then(|file| file.split_once('_'))
+        .map_or("", |(start, _)| start)
 }
 
 pub(super) fn unix_now() -> i64 {
@@ -956,17 +968,34 @@ mod tests {
     }
 
     #[test]
-    fn running_sessions_of_every_machine_are_listed_newest_first() {
-        let session = |id: &str, status: &str, at: &str| {
+    fn running_sessions_keep_start_order_whatever_their_activity() {
+        let session = |id: &str, status: &str, started: &str, active: &str| {
             SessionSummary::from_value(&json!({"sessionId": id, "cwd": "/p", "owner": "external",
-                "status": status, "lastActiveAt": at}))
+                "status": status, "lastActiveAt": active,
+                "sessionPath": format!("/s/--p--/{started}_{id}.jsonl")}))
             .unwrap()
         };
+        // a-old started first but was active last; l-new started last.
         let aso = vec![
-            session("a-old", "running", "2026-11-26T08:00:00Z"),
-            session("a-ended", "ended", "2026-11-26T12:00:00Z"),
+            session(
+                "a-old",
+                "running",
+                "2026-11-26T08-00-00-000Z",
+                "2026-11-26T12:00:00Z",
+            ),
+            session(
+                "a-ended",
+                "ended",
+                "2026-11-26T11-00-00-000Z",
+                "2026-11-26T11:30:00Z",
+            ),
         ];
-        let laptop = vec![session("l-new", "running", "2026-11-26T10:00:00Z")];
+        let laptop = vec![session(
+            "l-new",
+            "running",
+            "2026-11-26T10-00-00-000Z",
+            "2026-11-26T10:00:01Z",
+        )];
         let running: Vec<(usize, &str)> = running_sessions([aso.as_slice(), laptop.as_slice()])
             .into_iter()
             .map(|(ix, s)| (ix, s.session_id.as_str()))
