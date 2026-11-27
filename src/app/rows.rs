@@ -107,6 +107,9 @@ pub(super) fn render_row(
             .child(markdown_or_plain(text, markdown))
             .into_any_element(),
         Row::Notice { text, error } => render_notice(text, *error, cx),
+        Row::Supervisor {
+            message, review_at, ..
+        } => render_supervisor(message, *review_at, rcx.now_ms / 1000, cx),
         // Work entries outside a group: a successful end_turn shows nothing.
         Row::Tool(_) | Row::Thinking(_) => return div().into_any_element(),
     };
@@ -147,6 +150,35 @@ fn render_user(content: AnyElement, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// A `[Supervisor]` line as the TUI draws it: the bold label, the message,
+/// and on the latest line the time to the next review.
+fn render_supervisor(message: &str, review_at: Option<i64>, now: u64, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    v_flex()
+        .px_3()
+        .py_1p5()
+        .rounded_lg()
+        .bg(theme.secondary)
+        .text_size(rems(0.8125))
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tokens::awaiting_input())
+                .child("[Supervisor]"),
+        )
+        .child(
+            div()
+                .text_color(theme.foreground.opacity(0.85))
+                .child(message.to_owned()),
+        )
+        .children(review_at.map(|at| {
+            div()
+                .text_color(theme.muted_foreground)
+                .child(crate::transcript::review_countdown(at, now as i64))
+        }))
+        .into_any_element()
+}
+
 fn render_notice(text: &str, error: bool, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (icon, color) = if error {
@@ -158,7 +190,7 @@ fn render_notice(text: &str, error: bool, cx: &App) -> AnyElement {
         .items_start()
         .gap_2()
         .px_1()
-        .text_xs()
+        .text_size(rems(0.8125))
         .text_color(color)
         .when(error, |el| {
             el.px_3()
@@ -234,7 +266,7 @@ fn render_group_header(
         .mb(rpx(6.))
         .px(rpx(2.))
         .justify_between()
-        .text_size(rems(0.6875))
+        .text_size(rems(0.75))
         .text_color(label_color)
         .child(slot.label().to_uppercase())
         .when(slot.has_overflow(), |el| {
@@ -327,15 +359,15 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Icon::new(icon).size(rpx(12.)).text_color(icon_color)),
+                .child(Icon::new(icon).size(rpx(13.)).text_color(icon_color)),
         )
         .child(
             h_flex()
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .text_size(rpx(if is_command { 12. } else { 11. }))
-                .line_height(rpx(20.))
+                .text_size(rpx(if is_command { 13. } else { 12.5 }))
+                .line_height(rpx(22.))
                 .child(div().flex_none().text_color(text_color).child(heading))
                 .when(!preview.is_empty(), |el| {
                     el.child(
@@ -355,7 +387,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
             h_flex()
                 .flex_none()
                 .gap_1p5()
-                .text_size(rems(0.75))
+                .text_size(rems(0.8125))
                 .children(meta.into_iter().map(|(text, tone)| {
                     let color = match tone {
                         Tone::Muted => theme.muted_foreground.opacity(0.55),

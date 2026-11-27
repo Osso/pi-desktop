@@ -207,7 +207,7 @@ impl ChatView {
                     .timer(std::time::Duration::from_secs(1))
                     .await;
                 let alive = this.update(cx, |this, cx| {
-                    if this.run_started.is_some() {
+                    if this.run_started.is_some() || this.has_review_countdown() {
                         this.refresh_running_tools(cx);
                         cx.notify();
                     } else if this.link.retry_at.is_some() {
@@ -223,14 +223,31 @@ impl ChatView {
         .detach();
     }
 
-    /// Re-render the shown transcript's running tool calls.
+    /// The latest `[Supervisor]` line counts down to the next review.
+    fn has_review_countdown(&self) -> bool {
+        self.shown().rows().iter().any(|row| {
+            matches!(
+                row,
+                Row::Supervisor {
+                    review_at: Some(_),
+                    ..
+                }
+            )
+        })
+    }
+
+    /// Re-render the shown transcript's running tool calls and review countdown.
     fn refresh_running_tools(&mut self, cx: &mut Context<Self>) {
         let running: Vec<usize> = self
             .shown()
             .rows()
             .iter()
             .enumerate()
-            .filter(|(_, row)| matches!(row, Row::Tool(t) if t.status == ToolStatus::Running))
+            .filter(|(_, row)| match row {
+                Row::Tool(t) => t.status == ToolStatus::Running,
+                Row::Supervisor { review_at, .. } => review_at.is_some(),
+                _ => false,
+            })
             .map(|(ix, _)| ix)
             .collect();
         let splices = running
@@ -830,6 +847,39 @@ impl ChatView {
         )
     }
 
+    /// Typing while the keyboard is elsewhere (the transcript, a click on
+    /// the window) goes to the prompt box, which takes the focus. Panels
+    /// with their own fields (questions, dialogs, pickers) keep it.
+    fn type_into_composer(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let m = &keystroke.modifiers;
+        let Some(text) = keystroke.key_char.as_deref() else {
+            return false;
+        };
+        if m.control || m.alt || m.platform || text.chars().any(char::is_control) {
+            return false;
+        }
+        let composer_shown = self.selected.is_some()
+            && self.sessions_view.is_none()
+            && !self.loading
+            && self.questions.is_none()
+            && self.dialog.is_none()
+            && self.picker.is_none();
+        if !composer_shown || self.input.read(cx).focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        let text = text.to_owned();
+        self.input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.insert(text, window, cx);
+        });
+        true
+    }
+
     fn abort(&mut self, cx: &mut Context<Self>) {
         self.send(json!({"type": "abort"}), cx);
     }
@@ -1049,6 +1099,7 @@ impl Render for ChatView {
                 } else if this.select_slot(&event.keystroke, cx)
                     || this.select_running_slot(&event.keystroke, cx)
                     || this.on_model_key(&event.keystroke, cx)
+                    || this.type_into_composer(&event.keystroke, window, cx)
                 {
                     cx.stop_propagation();
                 }

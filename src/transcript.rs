@@ -24,6 +24,22 @@ pub enum Row {
         text: String,
         error: bool,
     },
+    /// A `[Supervisor]` status line; `key` is its display group. Only the
+    /// latest line keeps `review_at` (Unix s), for its countdown.
+    Supervisor {
+        key: String,
+        message: String,
+        review_at: Option<i64>,
+    },
+}
+
+/// The countdown after the latest `[Supervisor]` line, as the TUI's.
+pub fn review_countdown(review_at: i64, now: i64) -> String {
+    let left = review_at - now;
+    if left <= 0 {
+        return "Review due…".to_owned();
+    }
+    format!("Next review in {}:{:02}", left / 60, left % 60)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -100,8 +116,6 @@ pub struct Transcript {
     /// The session's `supervisor-status` entries (`get_entries`, then live
     /// `entry_appended`), placed among the messages at every history load.
     statuses: Vec<Status>,
-    /// The `[Supervisor]` row text of each live display group, by key.
-    status_rows: HashMap<String, String>,
 }
 
 /// One `supervisor-status` entry: the TUI's `[Supervisor]` line. Entries
@@ -111,6 +125,7 @@ struct Status {
     key: String,
     message: String,
     at: Option<i64>,
+    review_at: Option<i64>,
 }
 
 const STATUS_TYPE: &str = "supervisor-status";
@@ -131,11 +146,18 @@ impl Status {
             at: entry["timestamp"]
                 .as_str()
                 .and_then(crate::picker::unix_seconds),
+            review_at: data["reviewAt"]
+                .as_str()
+                .and_then(crate::picker::unix_seconds),
         })
     }
 
-    fn text(&self) -> String {
-        format!("[Supervisor] {}", self.message)
+    fn row(&self) -> Row {
+        Row::Supervisor {
+            key: self.key.clone(),
+            message: self.message.clone(),
+            review_at: self.review_at,
+        }
     }
 }
 
@@ -145,7 +167,10 @@ fn status_groups(statuses: &[Status]) -> Vec<Status> {
     let mut groups: Vec<Status> = Vec::new();
     for status in statuses {
         match groups.iter_mut().find(|g| g.key == status.key) {
-            Some(group) => group.message = status.message.clone(),
+            Some(group) => {
+                group.message = status.message.clone();
+                group.review_at = status.review_at;
+            }
             None => groups.push(status.clone()),
         }
     }
@@ -235,30 +260,54 @@ impl Transcript {
         self.record_result(id, status, Some(&output), (None, None))
     }
 
+    /// A new `[Supervisor]` line; earlier lines lose their countdown, as
+    /// a new status replaces the TUI's.
     fn push_status(&mut self, status: &Status) -> Vec<Splice> {
-        let text = status.text();
-        self.status_rows.insert(status.key.clone(), text.clone());
-        self.push_notice(text, false)
+        let mut splices = self.clear_countdowns(None);
+        let start = self.rows.len();
+        self.rows.push(status.row());
+        splices.push(Splice {
+            range: start..start,
+            count: 1,
+        });
+        splices
+    }
+
+    /// Drop `review_at` from every `[Supervisor]` line except group `keep`.
+    fn clear_countdowns(&mut self, keep: Option<&str>) -> Vec<Splice> {
+        let mut splices = Vec::new();
+        for (ix, row) in self.rows.iter_mut().enumerate() {
+            if let Row::Supervisor { key, review_at, .. } = row
+                && review_at.is_some()
+                && Some(key.as_str()) != keep
+            {
+                *review_at = None;
+                splices.push(Splice {
+                    range: ix..ix + 1,
+                    count: 1,
+                });
+            }
+        }
+        splices
     }
 
     /// A live status entry: a new line, or the new message of its group's line.
     fn update_status(&mut self, status: &Status) -> Vec<Splice> {
         self.statuses.push(status.clone());
-        let old = self.status_rows.get(&status.key).and_then(|text| {
-            self.rows
-                .iter()
-                .rposition(|row| matches!(row, Row::Notice { text: t, .. } if t == text))
-        });
+        let old = self
+            .rows
+            .iter()
+            .rposition(|row| matches!(row, Row::Supervisor { key, .. } if *key == status.key));
         let Some(ix) = old else {
             return self.push_status(status);
         };
-        let text = status.text();
-        self.status_rows.insert(status.key.clone(), text.clone());
-        self.rows[ix] = Row::Notice { text, error: false };
-        vec![Splice {
+        let mut splices = self.clear_countdowns(Some(&status.key));
+        self.rows[ix] = status.row();
+        splices.push(Splice {
             range: ix..ix + 1,
             count: 1,
-        }]
+        });
+        splices
     }
 
     pub fn push_notice(&mut self, text: impl Into<String>, error: bool) -> Vec<Splice> {
@@ -348,7 +397,6 @@ impl Transcript {
         let old = self.rows.len();
         self.rows.clear();
         self.results.clear();
-        self.status_rows.clear();
         self.open = None;
         self.user_open = false;
         let first_at = messages
@@ -369,6 +417,19 @@ impl Transcript {
         }
         for status in statuses {
             self.push_status(&status);
+        }
+        // As the TUI's restore: the latest line counts down only to a review still ahead.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        if let Some(Row::Supervisor { review_at, .. }) = self
+            .rows
+            .iter_mut()
+            .rev()
+            .find(|row| matches!(row, Row::Supervisor { .. }))
+            && review_at.is_some_and(|at| at <= now)
+        {
+            *review_at = None;
         }
         vec![Splice {
             range: 0..old,
@@ -1122,13 +1183,38 @@ mod tests {
                 .map(|row| match row {
                     Row::User(text) => text.clone(),
                     Row::Notice { text, .. } => text.clone(),
+                    Row::Supervisor { message, .. } => format!("[Supervisor] {message}"),
                     other => format!("{other:?}"),
                 })
                 .collect()
         };
         assert_eq!(rows(&t), ["first", "[Supervisor] Continue.", "second"]);
         t.apply(&json!({"type": "entry_appended", "entry": status("e3", "d2", "Reviewing…", "2026-11-27T05:02:00.000Z")}));
-        t.apply(&json!({"type": "entry_appended", "entry": status("e4", "d2", "Done.", "2026-11-27T05:02:10.000Z")}));
+        let mut done = status("e4", "d2", "Done.", "2026-11-27T05:02:10.000Z");
+        done["data"]["reviewAt"] = json!("2026-11-27T05:07:10.000Z");
+        t.apply(&json!({"type": "entry_appended", "entry": done}));
+        // Only the latest line counts down: 5 min after 05:02:10.
+        let countdowns: Vec<_> = t
+            .rows()
+            .iter()
+            .filter_map(|row| match row {
+                Row::Supervisor { review_at, .. } => Some(*review_at),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(countdowns, [None, Some(1_795_756_030)]);
+        assert_eq!(
+            review_countdown(1_795_756_030, 1_795_755_730),
+            "Next review in 5:00"
+        );
+        assert_eq!(
+            review_countdown(1_795_756_030, 1_795_756_021),
+            "Next review in 0:09"
+        );
+        assert_eq!(
+            review_countdown(1_795_756_030, 1_795_756_031),
+            "Review due…"
+        );
         assert_eq!(
             rows(&t),
             [

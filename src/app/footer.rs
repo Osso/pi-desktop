@@ -2,12 +2,12 @@
 //! context usage, running agents and extension status lines (goal, mission, ...).
 //! The model shows in the composer.
 
-use gpui_kit::component::{ActiveTheme as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
-use super::rpx;
 use crate::footer::git_branch;
 
 impl ChatView {
@@ -47,42 +47,45 @@ impl ChatView {
             None => cwd,
         };
         let running = self.agents.list().iter().filter(|a| a.is_active()).count();
-        let mut left = self.footer.stats();
+        let mut stats = self.footer.stats();
         if running > 0 {
             let agents = format!(
                 "{running} agent{} running",
                 if running == 1 { "" } else { "s" }
             );
-            left = if left.is_empty() {
+            stats = if stats.is_empty() {
                 agents
             } else {
-                format!("{left}  {agents}")
+                format!("{stats}  {agents}")
             };
         }
-        let left = if left.is_empty() {
-            place
-        } else {
-            format!("{place}  ·  {left}")
-        };
-        let statuses = self.footer.status_lines().join("  ·  ");
-        h_flex()
+        let statuses = self.footer.status_lines();
+        // As the TUI's footer: the place and the numbers on the first line,
+        // the extensions' statuses below, wrapped rather than cut.
+        v_flex()
             .flex_none()
-            .h(rpx(26.))
             .px_3()
-            .gap_4()
-            .justify_between()
+            .py_1()
+            .gap_0p5()
             .border_t_1()
             .border_color(theme.status_bar_border)
             .bg(theme.status_bar)
             .text_xs()
             .text_color(theme.muted_foreground)
             .child(
-                div()
-                    .flex_none()
-                    .max_w(relative(0.5))
-                    .truncate()
-                    .child(left),
+                h_flex()
+                    .gap_4()
+                    .justify_between()
+                    .child(div().min_w_0().truncate().child(place))
+                    .child(div().flex_none().child(stats)),
             )
-            .child(div().min_w_0().truncate().child(statuses))
+            .when(!statuses.is_empty(), |el| {
+                el.child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_x_4()
+                        .children(statuses.into_iter().map(|status| div().child(status))),
+                )
+            })
     }
 }
