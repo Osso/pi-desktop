@@ -183,3 +183,9 @@ agent-server is the hub. pi-desktop opens one connection, to the hub only; the h
 - pi-desktop config: the hub's name only (default `agent-server`); it runs `ssh -T <hub> pi server --stdio`, or the local socket when it runs on the hub. The machines file is removed.
 - When the hub is down, pi-desktop shows that one error; nothing else is reachable (accepted trade-off).
 - Slice two (relay replacement) carries mailbox/channel frames over the same spoke links.
+
+## 8. Rollout state and later decisions (verified: 2026-11-27)
+
+- Deployed: pi `85e93e3f8` on aso and agent-server (osso); travel-laptop runs the same revision built with `bun build --target=bun-linux-x64-baseline` on aso, because the aso build reuses Arch's bun and needs glibc 2.44 (the laptop has 2.43). `server.hub=agent-server` on all three; `pi-server` user service on all three, linger only on aso and agent-server. The hub lists all three machines online.
+- Session list: ended sessions only when `pi -r` offers them (indexed, not archived, not a sub-agent, with messages), plus every running session; entries carry `firstMessage`; the unnamed configured Supervisor session is named `Supervisor`. `delete_session` deletes an ended session as `pi -r` does.
+- Terminal (TUI) sessions (user decision 2026-11-27, supersedes the slice-one "no attach" in §6): an ended one is resumed under the server when opened; a running one opens in a terminal with `remote-agent --host <machine> attach <name>` (name from `remote-agent list`). No pi change. aso sessions cannot open this way from aso itself: aso has no SSH access to itself, and the user declined to add it.
