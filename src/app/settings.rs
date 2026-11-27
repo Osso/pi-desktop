@@ -14,23 +14,7 @@ use super::rpx;
 
 impl ChatView {
     /// Send a settings command, then reload the state the panel shows.
-    fn change_setting(&mut self, mut command: Value, cx: &mut Context<Self>) {
-        if command["type"] == "set_auto_retry" {
-            let Some(enabled) = command["enabled"].as_bool() else {
-                self.notice(
-                    "The auto-retry choice has no enabled value".into(),
-                    true,
-                    cx,
-                );
-                return;
-            };
-            command["id"] = json!(format!(
-                "settings-auto-retry-{}",
-                if enabled { "on" } else { "off" }
-            ));
-            self.send(command, cx);
-            return;
-        }
+    fn change_setting(&mut self, command: Value, cx: &mut Context<Self>) {
         if command["type"] == "select_theme" {
             self.select_theme(command["name"].as_str().unwrap_or_default(), cx);
             return;
@@ -83,7 +67,6 @@ impl ChatView {
             .collect();
         let compaction = self.footer.auto_compaction();
         let compaction_choices = boolean_choices("set_auto_compaction", compaction);
-        let auto_retry_choices = boolean_choices("set_auto_retry", self.footer.auto_retry());
         let current_theme = Theme::global(cx);
         let current_theme_name = match current_theme.mode {
             ThemeMode::Light => current_theme.light_theme.name.clone(),
@@ -100,7 +83,6 @@ impl ChatView {
             .collect();
         let thinking = self.segmented("setting-thinking", levels, cx);
         let toggles = self.segmented("setting-compaction", compaction_choices, cx);
-        let auto_retry = self.segmented("setting-auto-retry", auto_retry_choices, cx);
         let theme = self.segmented("setting-theme", theme_choices, cx);
         let current_highlight = crate::theme::highlight(cx);
         let highlight_choices = crate::theme::HIGHLIGHTS
@@ -137,7 +119,6 @@ impl ChatView {
                 )
                 .child(row("Thinking level", thinking))
                 .child(row("Auto-compaction", toggles))
-                .child(row("Auto-retry", auto_retry))
                 .child(row("Theme", theme))
                 .child(row("Highlight", highlight))
                 .into_any_element(),

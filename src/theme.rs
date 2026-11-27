@@ -181,13 +181,16 @@ pub fn highlight(cx: &App) -> &'static str {
     cx.try_global::<Highlight>().map_or("Theme", |h| h.0)
 }
 
-/// Color the current theme's primary slots with the chosen highlight. A
-/// theme switch reloads the theme's own colors, so call it after one.
+/// Color the current theme's primary slots with the chosen highlight.
+/// Unchanged colors are left alone, so it can run on every theme change.
 pub fn apply_highlight(cx: &mut App) {
     let Some((_, Some(rgb))) = find_highlight(highlight(cx)) else {
         return;
     };
     let color: gpui_kit::Hsla = gpui_kit::rgb(rgb).into();
+    if Theme::global(cx).primary == color {
+        return;
+    }
     let theme = Theme::global_mut(cx);
     theme.primary = color;
     // Lighter on hover, darker when pressed, as the bundled theme's blue.
@@ -198,6 +201,10 @@ pub fn apply_highlight(cx: &mut App) {
 
 /// Apply the saved highlight, if any; an unreadable file or unknown name is an error.
 pub fn load_highlight(cx: &mut App) -> Result<()> {
+    // gpui-component reloads the theme's own colors on a theme change, also
+    // once after startup (its theme-registry observer): put the highlight
+    // back each time.
+    cx.observe_global::<Theme>(apply_highlight).detach();
     let Some(text) = read_setting(highlight_path())? else {
         return Ok(());
     };

@@ -61,9 +61,8 @@ pub struct Footer {
     thinking: Option<String>,
     /// Thinking levels the model offers, lowest first.
     thinking_levels: Vec<String>,
-    /// `get_state` queue and compaction settings, for the settings panel.
+    /// `get_state` compaction setting, for the settings panel.
     auto_compaction: Option<bool>,
-    auto_retry: Option<bool>,
     cost: f64,
     /// Context percent (unknown right after compaction) and window size.
     context: Option<(Option<f64>, u64)>,
@@ -106,9 +105,6 @@ impl Footer {
                 self.session_file = data["sessionFile"].as_str().map(str::to_owned);
                 self.thinking_levels = thinking_levels(&data["model"]);
                 self.auto_compaction = data["autoCompactionEnabled"].as_bool();
-                if let Some(enabled) = data["autoRetryEnabled"].as_bool() {
-                    self.auto_retry = Some(enabled);
-                }
                 true
             }
             // `/effort` and other extension changes of the thinking level.
@@ -229,14 +225,6 @@ impl Footer {
 
     pub fn auto_compaction(&self) -> Option<bool> {
         self.auto_compaction
-    }
-
-    pub fn auto_retry(&self) -> Option<bool> {
-        self.auto_retry
-    }
-
-    pub fn set_auto_retry(&mut self, enabled: bool) {
-        self.auto_retry = Some(enabled);
     }
 }
 
@@ -392,7 +380,7 @@ mod tests {
     fn thinking_levels_follow_the_model_map() {
         let state = |model: Value| {
             json!({"type": "response", "command": "get_state", "success": true,
-            "data": {"model": model, "thinkingLevel": "high", "autoCompactionEnabled": true, "autoRetryEnabled": true}})
+            "data": {"model": model, "thinkingLevel": "high", "autoCompactionEnabled": true}})
         };
         let mut footer = Footer::default();
         footer.apply(&state(json!({"id": "m", "reasoning": true, "thinkingLevelMap": {"minimal": null, "xhigh": "xhigh"}})));
@@ -401,7 +389,6 @@ mod tests {
             ["off", "low", "medium", "high", "xhigh"]
         );
         assert_eq!(footer.auto_compaction(), Some(true));
-        assert_eq!(footer.auto_retry(), Some(true));
         footer.apply(&state(json!({"id": "m", "reasoning": false})));
         assert_eq!(footer.thinking_levels(), ["off"]);
     }
