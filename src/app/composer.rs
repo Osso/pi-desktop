@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use futures::channel::oneshot;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::{ActiveTheme as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -210,7 +211,7 @@ impl ChatView {
     /// Enter on a partial `/command` completes it instead of sending; true when it did.
     pub(super) fn complete_command(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let text = self.input.read(cx).value().trim().to_owned();
-        let completed = self.commands.complete(&text).or_else(|| {
+        let completed = self.commands.complete(&text, self.suggestion).or_else(|| {
             let (start, token) = file_token(&text)?;
             let query = token.strip_prefix('@')?;
             if query.chars().count() < 2 {
@@ -229,7 +230,45 @@ impl ChatView {
         true
     }
 
-    pub(super) fn render_above_composer(&self, cx: &App) -> Option<AnyElement> {
+    /// While slash-command suggestions show in the focused prompt box:
+    /// Up/Down move the highlight, Tab completes the highlighted one. True
+    /// when handled.
+    pub(super) fn on_suggestion_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let m = &keystroke.modifiers;
+        if m.control || m.alt || m.platform || m.shift {
+            return false;
+        }
+        if !self.input.read(cx).focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        let text = self.input.read(cx).value().trim_start().to_owned();
+        let count = self.commands.suggestions(&text).len();
+        if count == 0 {
+            return false;
+        }
+        match keystroke.key.as_str() {
+            "down" => self.suggestion = (self.suggestion + 1) % count,
+            "up" => self.suggestion = (self.suggestion + count - 1) % count,
+            "tab" => return self.complete_command(window, cx),
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    /// A click on a suggestion: complete it.
+    fn pick_suggestion(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.suggestion = ix;
+        self.complete_command(window, cx);
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    pub(super) fn render_above_composer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
         let text = self.input.read(cx).value();
         // A trailing space ends completion: `/loop ` shows no suggestions.
@@ -250,49 +289,61 @@ impl ChatView {
             .iter()
             .map(|t| ("steer", t))
             .chain(self.queue.follow_up.iter().map(|t| ("follow-up", t)));
-        let lines: Vec<AnyElement> = suggestions
-            .iter()
-            .map(|c| {
-                h_flex()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_family(theme.mono_font_family.clone())
-                            .text_color(theme.foreground)
-                            .child(format!("/{}", c.name)),
-                    )
-                    .child(
-                        div()
-                            .text_color(theme.muted_foreground)
-                            .truncate()
-                            .child(c.description.clone()),
-                    )
-                    .into_any_element()
-            })
-            .chain(queued.map(|(kind, text)| {
-                div()
-                    .text_color(theme.muted_foreground)
-                    .truncate()
-                    .child(format!(
-                        "{kind}: {}",
-                        text.lines().next().unwrap_or_default()
-                    ))
-                    .into_any_element()
-            }))
-            .chain(file_suggestions.iter().map(|path| {
-                h_flex()
-                    .gap_3()
-                    .child(
-                        div()
-                            .font_family(theme.mono_font_family.clone())
-                            .text_color(theme.foreground)
-                            .child(format!("@{path}")),
-                    )
-                    .child(div().text_color(theme.muted_foreground).child("file"))
-                    .into_any_element()
-            }))
-            .collect();
+        let highlighted = self.suggestion.min(suggestions.len().saturating_sub(1));
+        let lines: Vec<AnyElement> =
+            suggestions
+                .iter()
+                .enumerate()
+                .map(|(ix, c)| {
+                    h_flex()
+                        .id(("suggestion", ix))
+                        .gap_3()
+                        .px_1()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .when(ix == highlighted, |el| el.bg(theme.accent))
+                        .hover(|el| el.bg(theme.accent))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.pick_suggestion(ix, window, cx)
+                        }))
+                        .child(
+                            div()
+                                .flex_none()
+                                .font_family(theme.mono_font_family.clone())
+                                .text_color(theme.foreground)
+                                .child(format!("/{}", c.name)),
+                        )
+                        .child(
+                            div()
+                                .text_color(theme.muted_foreground)
+                                .truncate()
+                                .child(c.description.clone()),
+                        )
+                        .into_any_element()
+                })
+                .chain(queued.map(|(kind, text)| {
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .truncate()
+                        .child(format!(
+                            "{kind}: {}",
+                            text.lines().next().unwrap_or_default()
+                        ))
+                        .into_any_element()
+                }))
+                .chain(file_suggestions.iter().map(|path| {
+                    h_flex()
+                        .gap_3()
+                        .child(
+                            div()
+                                .font_family(theme.mono_font_family.clone())
+                                .text_color(theme.foreground)
+                                .child(format!("@{path}")),
+                        )
+                        .child(div().text_color(theme.muted_foreground).child("file"))
+                        .into_any_element()
+                }))
+                .collect();
         if lines.is_empty() {
             return None;
         }

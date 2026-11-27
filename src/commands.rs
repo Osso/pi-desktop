@@ -99,15 +99,17 @@ impl Commands {
         prefix.chain(inner).take(MAX_SUGGESTIONS).collect()
     }
 
-    /// The completed text for Enter on a partial command; `None` sends the
-    /// text as is (not a command, or already a full command name).
-    pub fn complete(&self, text: &str) -> Option<String> {
+    /// The completed text for Enter or Tab on a partial command, using the
+    /// `selected` suggestion; `None` sends the text as is (not a command, or a
+    /// full command name while the first suggestion is selected).
+    pub fn complete(&self, text: &str, selected: usize) -> Option<String> {
         let partial = text.strip_prefix('/')?;
-        if self.list.iter().any(|c| c.name == partial) {
+        if selected == 0 && self.list.iter().any(|c| c.name == partial) {
             return None;
         }
-        let best = self.suggestions(text).into_iter().next()?;
-        Some(format!("/{} ", best.name))
+        let suggestions = self.suggestions(text);
+        let pick = suggestions.get(selected).or(suggestions.first())?;
+        Some(format!("/{} ", pick.name))
     }
 }
 
@@ -130,6 +132,24 @@ mod tests {
             })
             .collect(),
         }
+    }
+
+    #[test]
+    fn complete_uses_the_selected_suggestion_even_past_an_exact_name() {
+        let mut commands = commands();
+        commands.list.push(Command {
+            name: "model-info".into(),
+            description: String::new(),
+        });
+        // `/model` is a full name: Enter on the first suggestion runs it.
+        assert_eq!(commands.complete("/model", 0), None);
+        // Down selected the second one: it completes instead.
+        assert_eq!(
+            commands.complete("/model", 1).as_deref(),
+            Some("/model-info ")
+        );
+        assert_eq!(commands.complete("/mo", 0).as_deref(), Some("/model "));
+        assert_eq!(commands.complete("hello", 0), None);
     }
 
     #[test]
@@ -207,9 +227,9 @@ mod tests {
     #[test]
     fn enter_completes_a_partial_command_but_sends_a_full_one() {
         let commands = commands();
-        assert_eq!(commands.complete("/lo").as_deref(), Some("/loop "));
-        assert_eq!(commands.complete("/loop"), None);
-        assert_eq!(commands.complete("/zzz"), None);
-        assert_eq!(commands.complete("plain text"), None);
+        assert_eq!(commands.complete("/lo", 0).as_deref(), Some("/loop "));
+        assert_eq!(commands.complete("/loop", 0), None);
+        assert_eq!(commands.complete("/zzz", 0), None);
+        assert_eq!(commands.complete("plain text", 0), None);
     }
 }

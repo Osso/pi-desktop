@@ -65,6 +65,8 @@ pub struct ChatView {
     sessions_view: Option<sessions_view::SessionsView>,
     /// A session is opening: set until its history arrives or it fails.
     loading: bool,
+    /// The highlighted slash-command suggestion (Up/Down), 0 when the text changes.
+    suggestion: usize,
     /// While `loading`: the open's responses still to come (see `reload_session`).
     awaiting: Vec<&'static str>,
     /// The open session's worker stopped: a Resume button replaces the composer.
@@ -140,7 +142,10 @@ impl ChatView {
                 match event {
                     InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
                     // Re-render the command suggestions.
-                    InputEvent::Change => cx.notify(),
+                    InputEvent::Change => {
+                        this.suggestion = 0;
+                        cx.notify()
+                    }
                     _ => {}
                 }
             });
@@ -165,6 +170,7 @@ impl ChatView {
             agent_updates: Vec::new(),
             sessions_view: None,
             loading: false,
+            suggestion: 0,
             awaiting: Vec::new(),
             worker_stopped: false,
             footer: Footer::default(),
@@ -1150,7 +1156,8 @@ impl Render for ChatView {
                 } else if event.keystroke.key == "escape" && this.main.is_running() {
                     this.abort(cx);
                     cx.stop_propagation();
-                } else if this.select_slot(&event.keystroke, cx)
+                } else if this.on_suggestion_key(&event.keystroke, window, cx)
+                    || this.select_slot(&event.keystroke, cx)
                     || this.select_running_slot(&event.keystroke, cx)
                     || this.on_model_key(&event.keystroke, cx)
                     || this.type_into_composer(&event.keystroke, window, cx)
