@@ -42,15 +42,15 @@ pub fn apply(cx: &mut App) -> Result<()> {
 
 /// Base text sizes (`assets/theme.json`); the rem size follows `font_size`,
 /// so zooming it scales all rem-based text.
-const FONT_SIZE: f32 = 16.;
-const MONO_FONT_SIZE: f32 = 14.;
+const FONT_SIZE: f32 = 24.;
+const MONO_FONT_SIZE: f32 = 22.;
 
-/// The zoomed base text size: `steps` of 1 px from the default, within 12–24 px.
+/// The zoomed base text size: `steps` of 1 px from the default, within 12–36 px.
 pub fn zoomed_size(current: f32, steps: i32) -> f32 {
     if steps == 0 {
         return FONT_SIZE;
     }
-    (current + steps as f32).clamp(12., 24.)
+    (current + steps as f32).clamp(12., 36.)
 }
 
 /// The saved base text size, per computer: `$XDG_CONFIG_HOME/pi-desktop/text-size`.
@@ -58,10 +58,10 @@ fn text_size_path() -> Option<PathBuf> {
     Some(crate::hub::config_dir()?.join("text-size"))
 }
 
-/// The base text size in a text-size file: a number of px within 12–24.
+/// The base text size in a text-size file: a number of px within 12–36.
 fn parse_text_size(text: &str) -> Result<f32> {
     let size: f32 = text.trim().parse().context("not a number of px")?;
-    anyhow::ensure!((12. ..=24.).contains(&size), "{size} px is outside 12–24");
+    anyhow::ensure!((12. ..=36.).contains(&size), "{size} px is outside 12–36");
     Ok(size)
 }
 
@@ -143,7 +143,7 @@ mod tests {
     fn zoom_steps_by_a_pixel_within_bounds_and_resets() {
         assert_eq!(zoomed_size(16., 1), 17.);
         assert_eq!(zoomed_size(12., -1), 12.);
-        assert_eq!(zoomed_size(24., 1), 24.);
+        assert_eq!(zoomed_size(36., 1), 36.);
         assert_eq!(zoomed_size(20., 0), FONT_SIZE);
     }
 
@@ -151,7 +151,7 @@ mod tests {
     fn a_text_size_file_holds_px_within_bounds() {
         assert_eq!(parse_text_size("19\n").unwrap(), 19.);
         assert_eq!(parse_text_size(" 24 ").unwrap(), 24.);
-        assert!(parse_text_size("30").is_err());
+        assert!(parse_text_size("40").is_err());
         assert!(parse_text_size("big").is_err());
     }
 

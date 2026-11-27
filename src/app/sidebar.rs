@@ -28,7 +28,8 @@ use crate::server::Host;
 use crate::server::{SessionSummary, Status as HostStatus};
 use crate::theme::tokens;
 
-const SIDEBAR_WIDTH: f32 = 272.;
+/// In rems, so the sidebar grows with the zoomed text.
+const SIDEBAR_WIDTH: f32 = 17.;
 /// Sessions a project lists before "Show more".
 const THREAD_PREVIEW_COUNT: usize = 6;
 
@@ -204,7 +205,7 @@ impl ChatView {
         let inbox = self.render_inbox(cx);
         let theme = cx.theme();
         v_flex()
-            .w(px(SIDEBAR_WIDTH))
+            .w(rems(SIDEBAR_WIDTH))
             .flex_none()
             .h_full()
             .border_r_1()
