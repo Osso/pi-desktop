@@ -242,17 +242,24 @@ impl ChatView {
         self.open_session(entry.host, &entry.session_id, cx);
     }
 
-    fn on_sessions_key(
+    /// The sessions list's keys, ahead of every other key handler (the
+    /// root's questions form and Esc abort among them): Esc ends a rename,
+    /// Up/Down move the selection. True when handled.
+    pub(super) fn on_sessions_key(
         &mut self,
-        event: &KeyDownEvent,
+        keystroke: &Keystroke,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let count = self.filtered_entries(cx).len();
         let Some(view) = self.sessions_view.as_mut() else {
-            return;
+            return false;
         };
-        match event.keystroke.key.as_str() {
+        let m = &keystroke.modifiers;
+        if m.control || m.alt || m.platform || m.shift {
+            return false;
+        }
+        match keystroke.key.as_str() {
             "escape" if view.rename.is_some() => {
                 view.rename = None;
                 view.filter.update(cx, |input, cx| input.focus(window, cx));
@@ -267,10 +274,10 @@ impl ChatView {
                 view.armed = None;
                 view.scroll.scroll_to_item(view.selected);
             }
-            _ => return,
+            _ => return false,
         }
-        cx.stop_propagation();
         cx.notify();
+        true
     }
 
     fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -440,7 +447,6 @@ impl ChatView {
                 .pt_4()
                 .gap_3()
                 .key_context(SESSIONS_CONTEXT)
-                .capture_key_down(cx.listener(Self::on_sessions_key))
                 .on_action(
                     cx.listener(|this, _: &RenameSelected, window, cx| {
                         this.start_rename(window, cx)

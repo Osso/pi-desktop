@@ -1106,7 +1106,9 @@ impl Render for ChatView {
                 // Esc closes the sessions list or the inbox shown in place of
                 // the transcript; else it aborts the branch summary or the
                 // running turn, as in the TUI.
-                if event.keystroke.key == "escape" && this.close_body_view(window, cx) {
+                if this.on_sessions_key(&event.keystroke, window, cx)
+                    || (event.keystroke.key == "escape" && this.close_body_view(window, cx))
+                {
                     cx.stop_propagation();
                 } else if this.on_questions_key(&event.keystroke, window, cx) {
                     cx.stop_propagation();
