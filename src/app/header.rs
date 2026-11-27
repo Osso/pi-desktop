@@ -11,20 +11,19 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
-use crate::picker::session_label;
+use crate::theme::tokens;
+use gpui_kit::component::tooltip::Tooltip;
 
 /// Height of the transcript, sidebar and diff panel headers (T3 Code's 52 px), so their borders line up.
 pub(super) const HEADER_HEIGHT: f32 = 52.;
 
 impl ChatView {
-    /// The current session's label from the sidebar list.
+    /// The open session's label from its machine's list.
     fn session_title(&self) -> String {
-        let current = self.footer.session_file();
-        self.sessions
-            .iter()
-            .find(|s| current.is_some() && s["path"].as_str() == current)
-            .map(session_label)
-            .unwrap_or_else(|| "New session".to_owned())
+        match self.selected_session() {
+            Some(session) => session.label(),
+            None => "New session".to_owned(),
+        }
     }
 
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -35,10 +34,13 @@ impl ChatView {
             None => self.session_title(),
         };
         let detail = agent.map(|a| format!("{} agent · {}", a.agent_type, a.lifecycle));
-        let project = std::env::current_dir()
-            .ok()
-            .and_then(|dir| dir.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let cwd = self.session_cwd();
+        let project = std::path::Path::new(&cwd)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned());
+        let machine = self.selected_host().map(|h| h.host_id.clone());
         let diff_open = self.diff.open;
+        let hub_error = self.render_hub_error(cx);
         h_flex()
             .h(px(HEADER_HEIGHT))
             .flex_none()
@@ -78,10 +80,14 @@ impl ChatView {
                                 .child(detail),
                         )
                     })
+                    .when_some(machine.filter(|_| agent.is_none()), |el, machine| {
+                        el.child(badge(machine, cx))
+                    })
                     .when_some(project.filter(|_| agent.is_none()), |el, project| {
                         el.child(badge(project, cx))
                     }),
             )
+            .children(hub_error)
             .when(agent.is_some(), |el| {
                 el.child(
                     Button::new("show-main")
@@ -103,6 +109,38 @@ impl ChatView {
             )
     }
 
+    /// "Hub unreachable" while the hub connection is down; the sidebar has
+    /// the details, the tooltip the reason.
+    fn render_hub_error(&self, cx: &App) -> Option<AnyElement> {
+        let crate::server::Status::Offline(reason) = &self.hosts.status else {
+            return None;
+        };
+        let tip = format!("{} — {reason}\n{}", self.hosts.hub, self.hub_retry_text());
+        Some(
+            h_flex()
+                .id("hub-unreachable")
+                .flex_none()
+                .h(px(22.))
+                .px(px(8.))
+                .gap_1p5()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(tokens::error().opacity(0.35))
+                .bg(tokens::error().opacity(0.08))
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(cx.theme().foreground)
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .child(
+                    Icon::new(Lucide::ServerOff)
+                        .size(px(12.))
+                        .text_color(tokens::error()),
+                )
+                .child("Hub unreachable")
+                .into_any_element(),
+        )
+    }
+
     /// Toggles the sidebar for the current window size (see [`super::sidebar::SidebarState`]).
     pub(super) fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.sidebar.toggle(window.viewport_size().width);
@@ -112,12 +150,14 @@ impl ChatView {
     /// Shown instead of the transcript while the session has no messages.
     pub(super) fn render_empty_state(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
-        let cwd = std::env::current_dir()
-            .map(|dir| dir.display().to_string())
+        let machine = self
+            .selected_host()
+            .map(|h| format!("{}:", h.host_id))
             .unwrap_or_default();
+        let cwd = format!("{machine}{}", self.session_cwd());
         let hints = [
             ("/", "commands, skills and prompts"),
-            ("/resume", "open an earlier session"),
+            ("/resume", "open a session on this machine"),
             ("Ctrl+L", "pick a model"),
             ("Shift+Tab", "change thinking level"),
         ];

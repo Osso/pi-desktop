@@ -16,10 +16,7 @@ impl ChatView {
             return true;
         }
         match event["type"].as_str() {
-            Some("agent_settled") => {
-                self.refresh_footer(cx);
-                self.refresh_sessions(cx);
-            }
+            Some("agent_settled") => self.refresh_footer(cx),
             Some("message_end") if event["message"]["role"] == "assistant" => {
                 self.send(json!({"type": "get_session_stats"}), cx);
             }
@@ -29,18 +26,19 @@ impl ChatView {
     }
 
     pub(super) fn refresh_footer(&mut self, cx: &mut Context<Self>) {
-        self.branch = std::env::current_dir()
-            .ok()
-            .and_then(|dir| git_branch(&dir));
+        // The branch is read from disk, so only for a session on this computer.
+        self.branch = self.local_cwd().and_then(|dir| git_branch(&dir));
         self.send(json!({"type": "get_state"}), cx);
         self.send(json!({"type": "get_session_stats"}), cx);
     }
 
     pub(super) fn render_footer(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
-        let cwd = std::env::current_dir()
-            .map(|dir| dir.display().to_string())
+        let machine = self
+            .selected_host()
+            .map(|h| format!("{}:", h.host_id))
             .unwrap_or_default();
+        let cwd = format!("{machine}{}", self.session_cwd());
         let place = match &self.branch {
             Some(branch) => format!("{cwd} ({branch})"),
             None => cwd,

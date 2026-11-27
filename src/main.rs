@@ -7,10 +7,12 @@ mod dialog;
 mod diff;
 mod files;
 mod footer;
+mod host;
+mod hub;
 mod narration;
-mod pi;
 mod picker;
 mod questions;
+mod server;
 mod theme;
 mod transcript;
 mod tree;
@@ -19,10 +21,29 @@ mod worklog;
 
 use gpui_kit::*;
 
+const USAGE: &str = "usage: pi-desktop [--session <machine>:<session-id>]";
+
+/// `--session <machine>:<id>`: the session to open once its machine lists it.
+fn parse_args(args: &[String]) -> Result<Option<(String, String)>, String> {
+    match args {
+        [] => Ok(None),
+        [flag, target] if flag == "--session" => match target.split_once(':') {
+            Some((machine, id)) if !machine.is_empty() && !id.is_empty() => {
+                Ok(Some((machine.to_owned(), id.to_owned())))
+            }
+            _ => Err(USAGE.to_owned()),
+        },
+        _ => Err(USAGE.to_owned()),
+    }
+}
+
 fn main() {
     env_logger::init();
-    // Arguments pass through to `pi --mode rpc` (e.g. `--continue`, `--session <id>`).
-    let pi_args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let open = parse_args(&args).unwrap_or_else(|usage| {
+        eprintln!("{usage}");
+        std::process::exit(2);
+    });
     let bench = bench::Mode::from_env().unwrap_or_else(|err| {
         eprintln!("pi-desktop: {err:#}");
         std::process::exit(2);
@@ -50,7 +71,7 @@ fn main() {
             ..Default::default()
         };
         if let Err(err) = gpui_kit::open_window(options, cx, |window, cx| {
-            let view = cx.new(|cx| app::ChatView::new(pi_args, window, cx));
+            let view = cx.new(|cx| app::ChatView::new(open, window, cx));
             if let Some(mode) = bench {
                 bench::start(mode, view.clone(), window, cx);
             }

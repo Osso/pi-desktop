@@ -8,6 +8,8 @@ mod dialog;
 mod diffview;
 mod footer;
 mod header;
+mod hosts;
+mod inbox;
 mod paste;
 pub mod picker;
 mod rows;
@@ -17,8 +19,6 @@ mod sidebar;
 mod tools;
 mod workflows;
 
-use futures::StreamExt as _;
-use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
@@ -32,12 +32,24 @@ use serde_json::{Value, json};
 use crate::agents::Agents;
 use crate::commands::Commands;
 use crate::footer::Footer;
-use crate::pi::{Incoming, Pi};
 use crate::questions::QuestionsForm;
+use crate::server::Hosts;
 use crate::transcript::{Row, Splice, ToolStatus, Transcript};
 
 pub struct ChatView {
-    pi: Option<Pi>,
+    /// The hub connection's state and the machines it reports: status,
+    /// sessions and questions.
+    hosts: Hosts,
+    /// The hub transport.
+    link: hosts::Link,
+    /// The open session, attached or attaching.
+    selected: Option<hosts::Selected>,
+    /// A prompt typed with no session open, sent once the session started for it opens.
+    pending_prompt: Option<Value>,
+    /// `--session <machine>:<id>`, opened once its machine lists it.
+    open_on_start: Option<(String, String)>,
+    /// The inbox question whose form is open: machine index and question id.
+    inbox_open: Option<(usize, String)>,
     /// The main session's transcript.
     main: Transcript,
     agents: Agents,
@@ -50,8 +62,6 @@ pub struct ChatView {
     /// A `/tree` branch summary is running; Esc stops it.
     summarizing: bool,
     pasted_images: paste::PastedImages,
-    /// This project's sessions (`list_sessions`), newest first, for the sidebar.
-    sessions: Vec<Value>,
     /// Expanded rows: tool calls by id, thinking blocks as `thinking:<row>`.
     expanded: std::collections::HashSet<String>,
     /// Ctrl+B hides the sidebar.
@@ -94,7 +104,12 @@ pub struct ChatView {
 }
 
 impl ChatView {
-    pub fn new(pi_args: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `open`: a machine and session id to open once the machine lists it.
+    pub fn new(
+        open: Option<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -118,7 +133,12 @@ impl ChatView {
         })
         .detach();
         let mut view = Self {
-            pi: None,
+            hosts: Hosts::new("", ""),
+            link: hosts::Link::default(),
+            selected: None,
+            pending_prompt: None,
+            open_on_start: open,
+            inbox_open: None,
             main: Transcript::default(),
             agents: Agents::default(),
             footer: Footer::default(),
@@ -127,7 +147,6 @@ impl ChatView {
             composer_restore: None,
             summarizing: false,
             pasted_images: paste::PastedImages::default(),
-            sessions: Vec::new(),
             expanded: Default::default(),
             sidebar: Default::default(),
             settings_open: false,
@@ -151,39 +170,22 @@ impl ChatView {
             _subscriptions: vec![subscription],
         };
         view.tick(cx);
-        match Pi::spawn(&pi_args) {
-            Ok((pi, events)) => {
-                view.pi = Some(pi);
-                view.listen(events, cx);
-                view.send(json!({"type": "get_messages"}), cx);
-                view.send(json!({"type": "get_agents"}), cx);
-                view.send(json!({"type": "get_commands"}), cx);
-                view.refresh_footer(cx);
-                view.refresh_sessions(cx);
+        match crate::hub::load().and_then(|hub| Ok((hub, crate::hub::hostname()?))) {
+            Ok((hub, hostname)) => {
+                view.hosts = Hosts::new(&hub.name, &hostname);
+                view.link.argv = hub.argv;
+                view.connect_hub(cx);
             }
-            Err(err) => view.notice(format!("{err:#}"), true, cx),
+            Err(err) => {
+                view.hosts.status = crate::server::Status::Offline(format!("hub file: {err:#}"))
+            }
         }
         view
     }
 
-    fn listen(&mut self, mut events: UnboundedReceiver<Incoming>, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            while let Some(first) = events.next().await {
-                // Apply everything already queued in one update.
-                let mut batch = vec![first];
-                while let Ok(next) = events.try_recv() {
-                    batch.push(next);
-                }
-                if this.update(cx, |this, cx| this.receive(batch, cx)).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
     /// Once a second while a turn runs: advance "Working for" and the
-    /// elapsed time of running tool calls.
+    /// elapsed time of running tool calls; while the hub is down, its retry
+    /// countdown.
     fn tick(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -193,6 +195,9 @@ impl ChatView {
                 let alive = this.update(cx, |this, cx| {
                     if this.run_started.is_some() {
                         this.refresh_running_tools(cx);
+                        cx.notify();
+                    } else if this.link.retry_at.is_some() {
+                        // The hub error counts down to the next attempt.
                         cx.notify();
                     }
                 });
@@ -224,50 +229,46 @@ impl ChatView {
         self.refresh_rows(splices, cx);
     }
 
-    fn receive(&mut self, batch: Vec<Incoming>, cx: &mut Context<Self>) {
-        for incoming in batch {
-            match incoming {
-                Incoming::Event(event) => {
-                    match event["type"].as_str() {
-                        Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
-                        Some("agent_settled") => self.run_started = None,
-                        Some("working_status") => {
-                            self.working_message = event["message"].as_str().map(str::to_owned);
-                            continue;
-                        }
-                        _ => {}
+    /// Apply an RPC event or response of the open session.
+    fn apply_rpc(&mut self, event: Value, cx: &mut Context<Self>) {
+        match event["type"].as_str() {
+            Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
+            Some("agent_settled") => self.run_started = None,
+            Some("working_status") => {
+                self.working_message = event["message"].as_str().map(str::to_owned);
+                return;
+            }
+            // Attached mid-turn: the turn is already running.
+            Some("response") if event["command"] == "get_state" && event["success"] == true => {
+                let streaming = event["data"]["isStreaming"] == true;
+                self.main.set_running(streaming);
+                match streaming {
+                    true => {
+                        self.run_started.get_or_insert_with(std::time::Instant::now);
                     }
-                    if self.on_workflow_event(&event, cx)
-                        || self.on_footer_event(&event, cx)
-                        || self.on_agent_event(&event, cx)
-                        || self.on_picker_event(&event, cx)
-                        || self.on_builtin_response(&event, cx)
-                        || self.on_composer_event(&event)
-                    {
-                        continue;
-                    }
-                    let splices = self.main.apply(&event);
-                    if self.child.is_none() {
-                        self.sync_rows(splices, cx);
-                        // A loaded or reloaded session opens at its latest message.
-                        if event["command"] == "get_messages" {
-                            self.scroller
-                                .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
-                        }
-                    }
-                }
-                Incoming::Malformed { line, error } => self.notice(
-                    format!("Unreadable line from pi ({error}): {line}"),
-                    true,
-                    cx,
-                ),
-                Incoming::Closed(reason) => {
-                    self.pi = None;
-                    self.notice(reason, true, cx);
+                    false => self.run_started = None,
                 }
             }
+            _ => {}
         }
-        cx.notify();
+        if self.on_workflow_event(&event, cx)
+            || self.on_footer_event(&event, cx)
+            || self.on_agent_event(&event, cx)
+            || self.on_picker_event(&event, cx)
+            || self.on_builtin_response(&event, cx)
+            || self.on_composer_event(&event)
+        {
+            return;
+        }
+        let splices = self.main.apply(&event);
+        if self.child.is_none() {
+            self.sync_rows(splices, cx);
+            // A loaded or reloaded session opens at its latest message.
+            if event["command"] == "get_messages" {
+                self.scroller
+                    .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+            }
+        }
     }
 
     fn notice(&mut self, text: String, error: bool, cx: &mut Context<Self>) {
@@ -276,13 +277,20 @@ impl ChatView {
         self.sync_rows(splices, cx);
     }
 
+    /// Send an RPC command to the open session, in a `session_rpc` envelope.
     fn send(&mut self, command: Value, cx: &mut Context<Self>) {
-        let Some(pi) = self.pi.as_mut() else {
-            self.notice("pi is not running".into(), true, cx);
+        let Some(host) = self.selected.as_ref().map(|s| s.host) else {
+            self.notice(
+                "No session is open: pick one in the sidebar, or type a message to start one."
+                    .into(),
+                true,
+                cx,
+            );
             return;
         };
-        if let Err(err) = pi.send(&command) {
-            self.notice(format!("{err:#}"), true, cx);
+        match self.hosts.session_rpc(host, command) {
+            Ok(()) => self.flush(cx),
+            Err(error) => self.notice(error, true, cx),
         }
     }
 
@@ -396,13 +404,22 @@ impl ChatView {
             self.run_shell(command, cx);
             return;
         }
-        let text = paste::with_attachments(&typed, &std::mem::take(&mut self.attachments));
         // pi decides between prompting and steering: the client's running
         // flag lags behind a prompt that was just sent.
-        let command = match &self.child {
-            Some(child) => json!({"type": "steer_agent", "agentId": child.id, "message": text}),
-            None => json!({"type": "prompt", "message": text, "streamingBehavior": "steer"}),
+        let command = match self.child.as_ref().map(|child| child.id.clone()) {
+            Some(agent) => {
+                let text = paste::with_attachments(&typed, &std::mem::take(&mut self.attachments));
+                json!({"type": "steer_agent", "agentId": agent, "message": text})
+            }
+            None => match self.prompt_command(&typed, "steer", cx) {
+                Some(command) => command,
+                None => return,
+            },
         };
+        if self.selected.is_none() {
+            self.start_with_prompt(command, cx);
+            return;
+        }
         self.send(command, cx);
         self.scroller
             .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
@@ -439,14 +456,37 @@ impl ChatView {
         self.main.rows().len()
     }
 
-    /// Rebuild the questions panel when the active request changed.
+    /// The questions the form should show: an inbox question the user
+    /// opened, else the open session's active request.
+    fn wanted_questions(&mut self) -> Option<(Option<usize>, &crate::questions::QuestionsRequest)> {
+        if let Some((host, id)) = &self.inbox_open
+            && self.hosts.question(*host, id).is_none()
+        {
+            // Answered elsewhere, or no longer asked.
+            self.inbox_open = None;
+        }
+        match &self.inbox_open {
+            Some((host, id)) => self
+                .hosts
+                .question(*host, id)
+                .map(|q| (Some(*host), &q.request)),
+            None => self.main.active_questions().map(|r| (None, r)),
+        }
+    }
+
+    /// Rebuild the questions panel when the wanted request changed.
     fn sync_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let active = self.main.active_questions();
-        if active.map(|r| &r.id) == self.questions.as_ref().map(|p| &p.form.request.id) {
+        let shown = self
+            .questions
+            .as_ref()
+            .map(|p| (p.inbox, p.form.request.id.clone()));
+        let wanted = self.wanted_questions();
+        if wanted.map(|(inbox, r)| (inbox, r.id.clone())) == shown {
             return;
         }
+        let wanted = wanted.map(|(inbox, request)| (inbox, request.clone()));
         let closed = self.questions.is_some();
-        self.questions = active.cloned().map(|request| {
+        self.questions = wanted.map(|(inbox, request)| {
             let inputs: Vec<_> = request
                 .questions
                 .iter()
@@ -475,6 +515,7 @@ impl ChatView {
             }
             QuestionsPanel {
                 form: QuestionsForm::new(request),
+                inbox,
                 inputs,
                 _subscriptions: subscriptions,
             }
@@ -516,6 +557,20 @@ impl ChatView {
             return;
         };
         self.input.update(cx, |input, cx| input.focus(window, cx));
+        if let Some(host) = panel.inbox {
+            // An inbox question: the answer goes to its machine; closing
+            // the form leaves it open there.
+            self.inbox_open = None;
+            if answered {
+                let id = &panel.form.request.id;
+                match self.hosts.answer(host, id, panel.form.answers()) {
+                    Ok(()) => self.flush(cx),
+                    Err(error) => self.notice(error, true, cx),
+                }
+            }
+            cx.notify();
+            return;
+        }
         let response = if answered {
             panel.form.response()
         } else {
@@ -579,15 +634,31 @@ impl ChatView {
                 .child(Input::new(&panel.inputs[qi]))
         });
         let complete = form.is_complete();
+        let source = panel
+            .inbox
+            .map(|host| self.inbox_source(host, &form.request.id));
+        let dismiss = if panel.inbox.is_some() {
+            "Close"
+        } else {
+            "Cancel"
+        };
         Some(
             header::panel(cx)
                 .gap_3()
+                .when_some(source, |el, source| {
+                    el.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(source),
+                    )
+                })
                 .children(questions)
                 .child(
                     h_flex()
                         .gap_2()
                         .justify_end()
-                        .child(Button::new("questions-cancel").label("Cancel").on_click(
+                        .child(Button::new("questions-cancel").label(dismiss).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.finish_questions(false, window, cx)
                             }),
@@ -614,6 +685,8 @@ impl ChatView {
 /// The open `ask_questions` request with one text input per question.
 struct QuestionsPanel {
     form: QuestionsForm,
+    /// The machine of an inbox question; None for the open session's request.
+    inbox: Option<usize>,
     inputs: Vec<Entity<InputState>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -639,7 +712,7 @@ impl Render for ChatView {
             view: cx.entity().downgrade(),
             expanded: self.expanded.clone(),
             slots: crate::worklog::slots(&rows),
-            cwd: std::env::current_dir().unwrap_or_default(),
+            cwd: self.session_cwd().into(),
             now_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64),

@@ -118,10 +118,10 @@ impl QuestionsForm {
         (0..self.request.questions.len()).all(|i| self.answer(i).is_some())
     }
 
-    /// The `extension_ui_response` carrying the answers.
-    pub fn response(&self) -> Value {
-        let answers: Map<String, Value> = self
-            .request
+    /// Answers by exact question text, as `ask_questions` and the server's
+    /// `answer_question` take them.
+    pub fn answers(&self) -> Map<String, Value> {
+        self.request
             .questions
             .iter()
             .enumerate()
@@ -131,8 +131,12 @@ impl QuestionsForm {
                     Value::String(self.answer(i).unwrap_or_default()),
                 )
             })
-            .collect();
-        json!({"type": "extension_ui_response", "id": self.request.id, "answers": answers})
+            .collect()
+    }
+
+    /// The `extension_ui_response` carrying the answers.
+    pub fn response(&self) -> Value {
+        json!({"type": "extension_ui_response", "id": self.request.id, "answers": self.answers()})
     }
 
     pub fn cancel_response(&self) -> Value {

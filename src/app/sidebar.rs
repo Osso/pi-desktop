@@ -1,44 +1,53 @@
-//! The left sidebar, as T3 Code's `Sidebar.tsx`: the wordmark, a search row
-//! (the all-projects session picker), "Projects" with each project's sessions
-//! grouped by working directory, and a Settings entry. The current project is
-//! expanded and offers a new thread; the current thread shows its status
-//! (Working, Awaiting Input, Pending Approval) and its agents beneath it.
-//! Ctrl+B hides the sidebar.
+//! The left sidebar, after T3 Code's `Sidebar.tsx`: the wordmark, a search
+//! row (the session picker over every machine), the questions inbox
+//! (`app/inbox.rs`), then the hub's machines (hub first) with their status
+//! (online, offline, unknown), their projects (sessions grouped by working
+//! directory) and sessions, and a Settings entry. While the hub is
+//! unreachable, one error above the machines says why and when the next
+//! attempt starts.
+//!
+//! A machine that went offline keeps its last known sessions. Server sessions
+//! open here; terminal (TUI) sessions are listed muted and read-only. Each
+//! machine and project offers a new session; the open session's row stops
+//! its worker. Ctrl+B hides the sidebar.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use serde_json::{Value, json};
 
 use super::ChatView;
 use super::header::HEADER_HEIGHT;
 use crate::agents::Agent;
-use crate::picker::{SessionScope, session_age, session_label};
+use crate::picker::{SessionScope, age};
+use crate::server::Host;
+use crate::server::{Owner, SessionSummary, Status as HostStatus};
 use crate::theme::tokens;
 
-const SIDEBAR_WIDTH: f32 = 256.;
-/// Threads a project lists before "Show more".
+const SIDEBAR_WIDTH: f32 = 272.;
+/// Sessions a project lists before "Show more".
 const THREAD_PREVIEW_COUNT: usize = 6;
-/// Request id of the sidebar's `list_sessions`, so its response does not open the picker.
-pub(super) const SESSIONS_REQUEST: &str = "sessions-sidebar";
 
 /// Below this window width the sidebar is hidden unless opened explicitly.
 const NARROW_WINDOW: f32 = 900.;
 
-/// Whether the sidebar shows, and which projects and thread lists the user
-/// opened or closed.
+/// Whether the sidebar shows, and which machines, projects and session
+/// lists the user opened or closed.
 #[derive(Debug, Default)]
 pub(super) struct SidebarState {
     /// Wide and narrow windows keep separate choices, so a narrow window starts without it.
     hidden_wide: bool,
     shown_narrow: bool,
-    /// Projects toggled away from their default (current project open, others closed).
-    toggled: HashSet<String>,
-    /// Projects listing all their threads.
+    /// Machines the user closed (all start open).
+    closed_machines: HashSet<usize>,
+    /// Projects the user opened (true) or closed, by [`project_key`];
+    /// others follow the default: the pinned project open, the rest closed.
+    projects: HashMap<String, bool>,
+    /// Projects listing all their sessions, by [`project_key`].
     show_all: HashSet<String>,
 }
 
@@ -63,6 +72,10 @@ fn is_narrow(window_width: Pixels) -> bool {
     window_width < px(NARROW_WINDOW)
 }
 
+fn project_key(host: usize, dir: &str) -> String {
+    format!("{host}\u{0}{dir}")
+}
+
 /// A colored status: dot, label, and whether it pulses.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Status {
@@ -81,18 +94,23 @@ impl Status {
     }
 }
 
-/// Sessions grouped by working directory, newest project first; the current
-/// project (`cwd`) comes first and is always listed.
+/// One machine's sessions grouped by working directory, newest session
+/// first. `pinned` (the open session's project, or this computer's working
+/// directory) comes first and is listed even without sessions; the other
+/// projects follow by their newest session.
 pub(super) fn group_projects<'a>(
-    sessions: &'a [Value],
-    cwd: &str,
-) -> Vec<(String, Vec<&'a Value>)> {
-    let mut projects: Vec<(String, Vec<&Value>)> = vec![(cwd.to_owned(), Vec::new())];
-    for session in sessions {
-        let dir = session["cwd"].as_str().unwrap_or_default().to_owned();
-        match projects.iter_mut().find(|(d, _)| *d == dir) {
+    sessions: &'a [SessionSummary],
+    pinned: Option<&str>,
+) -> Vec<(String, Vec<&'a SessionSummary>)> {
+    let mut sorted: Vec<&SessionSummary> = sessions.iter().collect();
+    sorted.sort_by_key(|s| std::cmp::Reverse(s.last_active_at));
+    let mut projects: Vec<(String, Vec<&SessionSummary>)> = pinned
+        .map(|dir| vec![(dir.to_owned(), Vec::new())])
+        .unwrap_or_default();
+    for session in sorted {
+        match projects.iter_mut().find(|(dir, _)| *dir == session.cwd) {
             Some((_, list)) => list.push(session),
-            None => projects.push((dir, vec![session])),
+            None => projects.push((session.cwd.clone(), vec![session])),
         }
     }
     projects
@@ -107,7 +125,7 @@ fn project_name(dir: &str) -> String {
         .map_or_else(|| dir.to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
-fn unix_now() -> i64 {
+pub(super) fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
@@ -129,16 +147,38 @@ fn agent_status(agent: &Agent) -> Option<Status> {
     })
 }
 
-impl ChatView {
-    /// Reload the session list: at startup, after a session change and after each run.
-    pub(super) fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
-        self.send(
-            json!({"type": "list_sessions", "scope": SessionScope::All.as_str(), "id": SESSIONS_REQUEST}),
-            cx,
-        );
+/// A machine's status label, dot color and why it is offline.
+fn machine_status(host: &Host, cx: &App) -> (&'static str, Hsla, Option<String>) {
+    match &host.status {
+        HostStatus::Online => ("Online", tokens::completed(), None),
+        HostStatus::Unknown => ("Unknown", cx.theme().muted_foreground.opacity(0.6), None),
+        HostStatus::Offline(reason) => {
+            let seen = match age(host.last_seen_at, unix_now()).as_str() {
+                "" => String::new(),
+                "now" => " · last seen just now".to_owned(),
+                seen if seen.contains('-') => format!(" · last seen {seen}"),
+                seen => format!(" · last seen {seen} ago"),
+            };
+            ("Offline", tokens::error(), Some(format!("{reason}{seen}")))
+        }
     }
+}
 
-    /// The main session's status, as T3 Code's thread status pill.
+/// What leads a session row.
+#[derive(Default)]
+enum Lead {
+    #[default]
+    None,
+    /// The open session's status label.
+    Status(Status),
+    /// A worker runs this session.
+    Live,
+    /// A terminal session.
+    Terminal,
+}
+
+impl ChatView {
+    /// The open session's status, as T3 Code's thread status pill.
     fn session_status(&self) -> Option<Status> {
         if self.main.active_dialog().is_some() {
             return Some(Status {
@@ -158,15 +198,10 @@ impl ChatView {
     }
 
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let cwd = std::env::current_dir()
-            .map(|d| d.display().to_string())
-            .unwrap_or_default();
-        let projects = group_projects(&self.sessions, &cwd);
-        let project_rows: Vec<AnyElement> = projects
-            .iter()
-            .enumerate()
-            .map(|(ix, (dir, sessions))| self.render_project(ix, dir, sessions, dir == &cwd, cx))
+        let machines: Vec<AnyElement> = (0..self.hosts.list.len())
+            .map(|ix| self.render_machine(ix, cx))
             .collect();
+        let inbox = self.render_inbox(cx);
         let theme = cx.theme();
         v_flex()
             .w(px(SIDEBAR_WIDTH))
@@ -208,24 +243,20 @@ impl ChatView {
                         div().px_2().pt_2().pb_1().child(
                             menu_button("sidebar-search", Lucide::Search, "Search sessions", cx)
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.list_sessions(SessionScope::All, cx)
+                                    this.open_session_picker(SessionScope::All, "");
+                                    cx.notify();
                                 })),
                         ),
                     )
+                    .children(inbox)
                     .child(
                         v_flex()
                             .px_2()
                             .py_2()
-                            .child(
-                                div()
-                                    .mb_1()
-                                    .pl_2()
-                                    .text_size(rems(0.75))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme.muted_foreground.opacity(0.6))
-                                    .child("PROJECTS"),
-                            )
-                            .children(project_rows),
+                            .gap_1()
+                            .child(section_label("MACHINES", cx))
+                            .children(self.render_hub_status(cx))
+                            .children(machines),
                     ),
             )
             .child(
@@ -243,21 +274,214 @@ impl ChatView {
             .into_any_element()
     }
 
+    /// Above the machines while the hub is not connected: connecting, or
+    /// the one hub error with its reason and the next attempt.
+    fn render_hub_status(&self, cx: &App) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let hub = &self.hosts.hub;
+        let reason = match &self.hosts.status {
+            HostStatus::Online => return None,
+            HostStatus::Unknown if self.hosts.list.is_empty() => {
+                return Some(
+                    div()
+                        .h(px(24.))
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .text_size(rems(0.75))
+                        .text_color(theme.muted_foreground.opacity(0.6))
+                        .child(format!("Connecting to {hub}…"))
+                        .into_any_element(),
+                );
+            }
+            HostStatus::Unknown => return None,
+            HostStatus::Offline(reason) => reason,
+        };
+        // ssh puts the cause on its last line; the tooltip has all of it.
+        let cause = reason
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or(reason);
+        let full = reason.clone();
+        Some(
+            h_flex()
+                .id("hub-error")
+                .mx_1()
+                .mb_1()
+                .px_2()
+                .py(px(6.))
+                .gap_2()
+                .items_start()
+                .rounded_md()
+                .border_1()
+                .border_color(tokens::error().opacity(0.35))
+                .bg(tokens::error().opacity(0.08))
+                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                .child(
+                    Icon::new(Lucide::ServerOff)
+                        .size(px(14.))
+                        .mt(px(2.))
+                        .flex_none()
+                        .text_color(tokens::error()),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.foreground)
+                                .child(format!("Can't reach the hub {hub}").trim_end().to_owned()),
+                        )
+                        .child(
+                            div()
+                                .text_size(rems(0.75))
+                                .text_color(theme.muted_foreground)
+                                .line_clamp(3)
+                                .child(cause.trim().to_owned()),
+                        )
+                        .child(
+                            div()
+                                .text_size(rems(0.75))
+                                .text_color(theme.muted_foreground.opacity(0.7))
+                                .child(self.hub_retry_text()),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The project listed first on machine `ix`.
+    fn pinned_project(&self, ix: usize) -> Option<String> {
+        match &self.selected {
+            Some(selected) if selected.host == ix => Some(self.session_cwd()),
+            _ => self.hosts.list[ix].local.then(super::hosts::app_cwd),
+        }
+    }
+
+    fn render_machine(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let host = &self.hosts.list[ix];
+        let expanded = !self.sidebar.closed_machines.contains(&ix);
+        let (status, color, reason) = machine_status(host, cx);
+        let is_hub = self.hosts.hub_host_id.as_deref() == Some(host.host_id.as_str());
+        let online = host.is_online();
+        let theme = cx.theme();
+        let header = h_flex()
+            .id(("machine", ix))
+            .h(px(30.))
+            .px_2()
+            .gap_2()
+            .rounded_lg()
+            .cursor_pointer()
+            .hover(|el| el.bg(theme.accent))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.sidebar.closed_machines.remove(&ix) {
+                    this.sidebar.closed_machines.insert(ix);
+                }
+                cx.notify();
+            }))
+            .child(chevron(expanded, cx))
+            .child(
+                // The hub gets its own icon: a word would crowd out its name.
+                div()
+                    .id(("machine-kind", ix))
+                    .flex_none()
+                    .child(
+                        Icon::new(if is_hub {
+                            Lucide::ServerCog
+                        } else {
+                            Lucide::Server
+                        })
+                        .size(px(14.))
+                        .text_color(theme.muted_foreground.opacity(0.8)),
+                    )
+                    .when(is_hub, |el| {
+                        el.tooltip(|window, cx| {
+                            Tooltip::new("The hub: pi-desktop reaches every machine through it")
+                                .build(window, cx)
+                        })
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.foreground)
+                    .child(host.host_id.clone()),
+            )
+            .child(
+                h_flex()
+                    .id(("machine-status", ix))
+                    .flex_none()
+                    .gap_1()
+                    .text_size(rems(0.75))
+                    .text_color(theme.muted_foreground.opacity(0.8))
+                    .child(div().size(px(6.)).rounded_full().bg(color))
+                    .child(status)
+                    .when_some(reason, |el, reason| {
+                        el.tooltip(move |window, cx| {
+                            Tooltip::new(format!("Offline: {reason}")).build(window, cx)
+                        })
+                    }),
+            )
+            .when(online, |el| {
+                el.child(
+                    icon_button(("new-session-machine", ix), Lucide::SquarePen, cx)
+                        .tooltip(|window, cx| {
+                            Tooltip::new("New session on this machine").build(window, cx)
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_directory_picker(ix, cx);
+                        })),
+                )
+            });
+        if !expanded {
+            return v_flex().child(header).into_any_element();
+        }
+        let pinned = self.pinned_project(ix);
+        let projects = group_projects(&host.sessions, pinned.as_deref());
+        let mut rows: Vec<AnyElement> = projects
+            .iter()
+            .map(|(dir, sessions)| self.render_project(ix, dir, sessions, cx))
+            .collect();
+        if rows.is_empty() {
+            let text = match host.status {
+                HostStatus::Online => "No sessions",
+                HostStatus::Unknown | HostStatus::Offline(_) => "No sessions known",
+            };
+            rows.push(hint_row(text, cx));
+        }
+        v_flex()
+            .child(header)
+            .child(v_flex().pl_2().children(rows))
+            .into_any_element()
+    }
+
     fn render_project(
         &self,
-        ix: usize,
+        host: usize,
         dir: &str,
-        sessions: &[&Value],
-        is_current: bool,
+        sessions: &[&SessionSummary],
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let expanded = is_current != self.sidebar.toggled.contains(dir);
-        let show_all = self.sidebar.show_all.contains(dir);
-        let current_file = self.footer.session_file();
+        let key = project_key(host, dir);
+        let pinned = self.pinned_project(host).as_deref() == Some(dir);
+        let expanded = self.sidebar.projects.get(&key).copied().unwrap_or(pinned);
+        let show_all = self.sidebar.show_all.contains(&key);
+        let online = self.hosts.list[host].is_online();
         let theme = cx.theme();
-        let toggle_dir = dir.to_owned();
+        let toggle_key = key.clone();
+        let new_dir = dir.to_owned();
         let header = h_flex()
-            .id(("project", ix))
+            .id(SharedString::from(format!("project:{key}")))
             .h(px(28.))
             .px_2()
             .gap_2()
@@ -265,20 +489,10 @@ impl ChatView {
             .cursor_pointer()
             .hover(|el| el.bg(theme.accent))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.sidebar.toggled.remove(&toggle_dir) {
-                    this.sidebar.toggled.insert(toggle_dir.clone());
-                }
+                this.sidebar.projects.insert(toggle_key.clone(), !expanded);
                 cx.notify();
             }))
-            .child(
-                Icon::new(if expanded {
-                    Lucide::ChevronDown
-                } else {
-                    Lucide::ChevronRight
-                })
-                .size(px(14.))
-                .text_color(theme.muted_foreground.opacity(0.7)),
-            )
+            .child(chevron(expanded, cx))
             .child(
                 Icon::new(Lucide::Folder)
                     .size(px(14.))
@@ -294,58 +508,42 @@ impl ChatView {
                     .text_color(theme.foreground.opacity(0.9))
                     .child(project_name(dir)),
             )
-            .when(is_current, |el| {
+            .when(online && !dir.is_empty(), |el| {
                 el.child(
-                    div()
-                        .id("new-thread")
-                        .size(px(20.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_md()
-                        .text_color(theme.muted_foreground.opacity(0.6))
-                        .hover(|el| el.bg(theme.secondary).text_color(theme.foreground))
-                        .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("New thread (/new)")
-                                .build(window, cx)
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.replace_session(json!({"type": "new_session"}), cx);
-                        }))
-                        .child(Icon::new(Lucide::SquarePen).size(px(14.))),
+                    icon_button(
+                        SharedString::from(format!("new:{key}")),
+                        Lucide::SquarePen,
+                        cx,
+                    )
+                    .tooltip(|window, cx| {
+                        Tooltip::new("New session in this project").build(window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.new_session(host, &new_dir, cx);
+                    })),
                 )
             });
         if !expanded {
             return v_flex().child(header).into_any_element();
         }
-        let listed = current_file.is_some_and(|f| sessions.iter().any(|s| s["path"] == f));
         let shown = if show_all {
             sessions.len()
         } else {
             THREAD_PREVIEW_COUNT.min(sessions.len())
         };
         let mut threads: Vec<AnyElement> = Vec::new();
-        if is_current && !listed {
-            // A session without messages is not saved yet, so not listed.
-            threads.push(self.render_thread(None, "New thread".into(), String::new(), cx));
-            threads.extend(self.render_agent_rows(cx));
-        }
         for session in &sessions[..shown] {
-            let path = session["path"].as_str().unwrap_or_default().to_owned();
-            let active = current_file == Some(path.as_str());
-            let label = session_label(session);
-            let age = session_age(session, unix_now());
-            threads.push(self.render_thread(Some(path), label, age, cx));
-            if active {
+            threads.push(self.render_session(host, session, cx));
+            if self.is_open(host, &session.session_id) {
                 threads.extend(self.render_agent_rows(cx));
             }
         }
         if sessions.len() > THREAD_PREVIEW_COUNT {
-            let more_dir = dir.to_owned();
+            let more_key = key.clone();
             threads.push(
                 div()
-                    .id(("show-more", ix))
+                    .id(SharedString::from(format!("show-more:{key}")))
                     .h(px(24.))
                     .px_2()
                     .flex()
@@ -359,8 +557,8 @@ impl ChatView {
                             .text_color(theme.muted_foreground.opacity(0.8))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.sidebar.show_all.remove(&more_dir) {
-                            this.sidebar.show_all.insert(more_dir.clone());
+                        if !this.sidebar.show_all.remove(&more_key) {
+                            this.sidebar.show_all.insert(more_key.clone());
                         }
                         cx.notify();
                     }))
@@ -369,17 +567,7 @@ impl ChatView {
             );
         }
         if threads.is_empty() {
-            threads.push(
-                div()
-                    .h(px(24.))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .text_size(rems(0.75))
-                    .text_color(theme.muted_foreground.opacity(0.6))
-                    .child("No threads yet")
-                    .into_any_element(),
-            );
+            threads.push(hint_row("No sessions yet", cx));
         }
         v_flex()
             .child(header)
@@ -396,36 +584,75 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// A thread row; `path` is `None` for the unsaved current session.
-    fn render_thread(
-        &self,
-        path: Option<String>,
-        label: String,
-        age: String,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let current = self.footer.session_file();
-        let active = match &path {
-            Some(path) => current == Some(path.as_str()),
-            None => true,
-        };
-        let status = active.then(|| self.session_status()).flatten();
-        let selected = active && self.child.is_none();
-        let id = SharedString::from(format!("thread:{}", path.as_deref().unwrap_or("new")));
-        thread_row(id, selected, active, status, label, age, cx)
-            .on_click(cx.listener(move |this, _, _, cx| match &path {
-                Some(path) if !active => {
-                    this.replace_session(
-                        json!({"type": "switch_session", "sessionPath": path}),
-                        cx,
-                    );
-                }
-                _ => this.select_main(cx),
-            }))
-            .into_any_element()
+    fn is_open(&self, host: usize, session_id: &str) -> bool {
+        self.selected
+            .as_ref()
+            .is_some_and(|s| s.host == host && s.session_id == session_id)
     }
 
-    /// The current thread's agents, indented under it.
+    fn render_session(
+        &self,
+        host: usize,
+        session: &SessionSummary,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let id = SharedString::from(format!("session:{host}:{}", session.session_id));
+        let label = session.label();
+        if session.owner == Owner::External {
+            return thread_row(
+                id,
+                RowLook {
+                    lead: Lead::Terminal,
+                    muted: true,
+                    ..Default::default()
+                },
+                label,
+                "terminal".into(),
+                cx,
+            )
+            .tooltip(|window, cx| {
+                Tooltip::new(
+                    "Terminal session: it runs in a pi TUI and opens there. Read-only here.",
+                )
+                .build(window, cx)
+            })
+            .into_any_element();
+        }
+        let open = self.is_open(host, &session.session_id);
+        let lead = match (open, session.is_live()) {
+            (true, _) => self.session_status().map_or(Lead::None, Lead::Status),
+            (false, true) => Lead::Live,
+            (false, false) => Lead::None,
+        };
+        let look = RowLook {
+            selected: open && self.child.is_none(),
+            active: open,
+            lead,
+            muted: false,
+        };
+        let session_id = session.session_id.clone();
+        let row = thread_row(id, look, label, age(session.last_active_at, unix_now()), cx)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.open_session(host, &session_id, cx)));
+        if !(open && session.is_live()) {
+            return row.into_any_element();
+        }
+        let stop_id = session.session_id.clone();
+        row.child(
+            icon_button(("stop-session", host), Lucide::CircleStop, cx)
+                .tooltip(|window, cx| {
+                    Tooltip::new("Stop session (ends its worker; resume it later)")
+                        .build(window, cx)
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.stop_session(host, &stop_id, cx);
+                })),
+        )
+        .into_any_element()
+    }
+
+    /// The open session's agents, indented under it.
     fn render_agent_rows(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let selected = self.child.as_ref().map(|c| c.id.clone());
         self.agents
@@ -439,15 +666,20 @@ impl ChatView {
                     format!("{} · {}", agent.name, agent.activity)
                 };
                 let is_selected = selected.as_deref() == Some(agent.id.as_str());
+                let look = RowLook {
+                    selected: is_selected,
+                    active: is_selected,
+                    lead: agent_status(agent).map_or(Lead::None, Lead::Status),
+                    muted: false,
+                };
                 thread_row(
                     SharedString::from(format!("agent:{id}")),
-                    is_selected,
-                    is_selected,
-                    agent_status(agent),
+                    look,
                     label,
                     agent.agent_type.clone(),
                     cx,
                 )
+                .cursor_pointer()
                 .pl(px(8. + 12. * (1 + self.depth(agent)) as f32))
                 .on_click(
                     cx.listener(move |this, _, _, cx| this.select_agent(Some(id.clone()), cx)),
@@ -456,6 +688,57 @@ impl ChatView {
             })
             .collect()
     }
+}
+
+/// `SidebarGroupLabel`: small muted caps above a section.
+pub(super) fn section_label(text: &'static str, cx: &App) -> Div {
+    div()
+        .mb_1()
+        .pl_2()
+        .text_size(rems(0.75))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(cx.theme().muted_foreground.opacity(0.6))
+        .child(text)
+}
+
+fn chevron(expanded: bool, cx: &App) -> Icon {
+    Icon::new(if expanded {
+        Lucide::ChevronDown
+    } else {
+        Lucide::ChevronRight
+    })
+    .size(px(14.))
+    .text_color(cx.theme().muted_foreground.opacity(0.7))
+}
+
+/// A muted one-line note inside a group.
+fn hint_row(text: &'static str, cx: &App) -> AnyElement {
+    div()
+        .h(px(24.))
+        .px_2()
+        .flex()
+        .items_center()
+        .text_size(rems(0.75))
+        .text_color(cx.theme().muted_foreground.opacity(0.6))
+        .child(text)
+        .into_any_element()
+}
+
+/// A 20 px icon button inside a row.
+fn icon_button(id: impl Into<ElementId>, icon: Lucide, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(20.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .cursor_pointer()
+        .text_color(theme.muted_foreground.opacity(0.6))
+        .hover(|el| el.bg(theme.secondary).text_color(theme.foreground))
+        .child(Icon::new(icon).size(px(14.)))
 }
 
 /// A sidebar menu button (`SidebarMenuButton size="sm"`): icon and label.
@@ -475,17 +758,45 @@ fn menu_button(id: &'static str, icon: Lucide, label: &'static str, cx: &App) ->
         .child(div().flex_1().truncate().child(label))
 }
 
-/// A thread row (`resolveThreadRowClassName`): status label, title, and age.
+/// How a session or agent row looks.
+#[derive(Default)]
+struct RowLook {
+    /// Shown in the transcript now.
+    selected: bool,
+    /// The open session (or the shown agent): a brighter trailing text.
+    active: bool,
+    lead: Lead,
+    /// Read-only (terminal sessions).
+    muted: bool,
+}
+
+/// A session row (`resolveThreadRowClassName`): lead, title, and trailing text.
 fn thread_row(
     id: SharedString,
-    selected: bool,
-    active: bool,
-    status: Option<Status>,
+    look: RowLook,
     label: String,
-    age: String,
+    trailing: String,
     cx: &App,
 ) -> Stateful<Div> {
     let theme = cx.theme();
+    let lead = match look.lead {
+        Lead::None => None,
+        Lead::Status(status) => Some(status_label(status)),
+        Lead::Live => Some(
+            div()
+                .flex_none()
+                .size(px(6.))
+                .rounded_full()
+                .bg(tokens::completed())
+                .into_any_element(),
+        ),
+        Lead::Terminal => Some(
+            Icon::new(Lucide::SquareTerminal)
+                .size(px(12.))
+                .flex_none()
+                .into_any_element(),
+        ),
+    };
     h_flex()
         .id(id)
         .h(px(28.))
@@ -493,10 +804,11 @@ fn thread_row(
         .px_2()
         .gap_1p5()
         .rounded_md()
-        .cursor_pointer()
         .text_xs()
         .map(|el| {
-            if selected {
+            if look.muted {
+                el.text_color(theme.muted_foreground.opacity(0.5))
+            } else if look.selected {
                 el.bg(theme.accent.opacity(0.55))
                     .text_color(theme.foreground)
                     .font_weight(FontWeight::MEDIUM)
@@ -506,18 +818,18 @@ fn thread_row(
                     .hover(|el| el.bg(theme.accent).text_color(theme.foreground))
             }
         })
-        .when_some(status, |el, status| el.child(status_label(status)))
+        .children(lead)
         .child(div().flex_1().min_w_0().truncate().child(label))
         .child(
             div()
                 .flex_none()
                 .text_size(rems(0.75))
-                .text_color(if active {
+                .text_color(if look.active {
                     theme.foreground.opacity(0.72)
                 } else {
                     theme.muted_foreground.opacity(0.4)
                 })
-                .child(age),
+                .child(trailing),
         )
 }
 
@@ -549,6 +861,7 @@ fn status_label(status: Status) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::{SidebarState, group_projects, project_name};
+    use crate::server::SessionSummary;
     use gpui_kit::px;
     use serde_json::json;
 
@@ -564,33 +877,46 @@ mod tests {
     }
 
     #[test]
-    fn sessions_group_by_cwd_with_the_current_project_first() {
+    fn sessions_group_by_cwd_pinned_first_then_by_newest_session() {
+        let session = |id: &str, cwd: &str, at: &str| {
+            SessionSummary::from_value(
+                &json!({"sessionId": id, "cwd": cwd, "owner": "server", "lastActiveAt": at}),
+            )
+            .unwrap()
+        };
         let sessions = vec![
-            json!({"path": "1", "cwd": "/p/other"}),
-            json!({"path": "2", "cwd": "/p/here"}),
-            json!({"path": "3", "cwd": "/p/other"}),
-            json!({"path": "4", "cwd": ""}),
+            session("1", "/p/other", "2026-11-26T09:00:00Z"),
+            session("2", "/p/here", "2026-11-26T08:00:00Z"),
+            session("3", "/p/other", "2026-11-26T11:00:00Z"),
+            session("4", "/p/third", "2026-11-26T10:00:00Z"),
+            session("5", "", "2026-11-26T07:00:00Z"),
         ];
-        let projects = group_projects(&sessions, "/p/here");
-        let summary: Vec<(&str, Vec<&str>)> = projects
-            .iter()
-            .map(|(dir, list)| {
-                (
-                    dir.as_str(),
-                    list.iter().map(|s| s["path"].as_str().unwrap()).collect(),
-                )
-            })
-            .collect();
+        let summary = |pinned| -> Vec<(String, Vec<String>)> {
+            group_projects(&sessions, pinned)
+                .into_iter()
+                .map(|(dir, list)| (dir, list.iter().map(|s| s.session_id.clone()).collect()))
+                .collect()
+        };
+        let row = |dir: &str, ids: &[&str]| {
+            (
+                dir.to_owned(),
+                ids.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            )
+        };
         assert_eq!(
-            summary,
+            summary(Some("/p/here")),
             [
-                ("/p/here", vec!["2"]),
-                ("/p/other", vec!["1", "3"]),
-                ("", vec!["4"])
+                row("/p/here", &["2"]),
+                row("/p/other", &["3", "1"]),
+                row("/p/third", &["4"]),
+                row("", &["5"]),
             ]
         );
-        // The current project is listed even before its first saved session.
-        assert_eq!(group_projects(&[], "/p/new")[0].0, "/p/new");
+        // Without a pinned project the newest project leads.
+        assert_eq!(summary(None)[0], row("/p/other", &["3", "1"]));
+        // The pinned project is listed before its first session.
+        assert_eq!(group_projects(&[], Some("/p/new"))[0].0, "/p/new");
+        assert!(group_projects(&[], None).is_empty());
         assert_eq!(project_name("/p/other"), "other");
         assert_eq!(project_name(""), "Other sessions");
     }
