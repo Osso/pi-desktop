@@ -170,3 +170,16 @@ Generic response `{type:"response",id,command,success:true,data}` or `{type:"res
 - Service lifetime: systemd linger on aso and agent-server; on travel-laptop pi server runs only while the user is logged in.
 - Machines: aso, agent-server, travel-laptop, reached by a local socket or `ssh <host> pi server --stdio`.
 - Relay replacement (slice two, after slice one works): keep `host-relay-store` and its hello/ack/mailbox/channel frame model; move the transport into `pi server` (each daemon holds one outbound `ssh <peer> pi server --stdio` link and pushes its queue over it); then delete `pi relay serve`/`connect`, the resident autostart and the `relay` settings block, which the machines list replaces. Cutover is coordinated with the rollout owner.
+
+## 7. Hub topology (user decision 2026-11-26, replaces direct per-machine connections)
+
+agent-server is the hub. pi-desktop opens one connection, to the hub only; the hub reaches every other machine.
+
+- Setting `server.hub` (pi settings) names the hub machine, an SSH destination (`agent-server`). On the hub it equals the local host; elsewhere the local `pi server` keeps one outbound link: `ssh -T <hub> pi server --link`, reconnecting with backoff. Spokes dial out, so the laptop works behind NAT and while it roams.
+- The link starts with `{type:"link_hello",version:1,hostId,serverInstanceId}`; the hub registers the spoke under `hostId` (a second link with the same hostId replaces the first only when the first is dead; otherwise it is refused).
+- Client frames take an optional `hostId` (absent = the hub itself). The hub forwards a frame for a spoke over its link with an id remapped per link, and tags every response and event from the spoke with `hostId`. All section 4 commands and events work this way unchanged.
+- New hub command `list_machines` → `{machines:[{hostId,status:"online"|"offline",lastSeenAt,serverInstanceId?}]}`; event `machine_updated`. The hub lists itself first. A spoke that is offline keeps its last session/question snapshot on the hub, marked stale.
+- `list_sessions` / `list_questions` with no hostId on the hub return every machine's entries, each with `hostId`; the hub keeps them current from the spokes' events.
+- pi-desktop config: the hub's name only (default `agent-server`); it runs `ssh -T <hub> pi server --stdio`, or the local socket when it runs on the hub. The machines file is removed.
+- When the hub is down, pi-desktop shows that one error; nothing else is reachable (accepted trade-off).
+- Slice two (relay replacement) carries mailbox/channel frames over the same spoke links.
