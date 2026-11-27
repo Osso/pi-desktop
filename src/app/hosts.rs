@@ -133,6 +133,10 @@ impl ChatView {
             self.main.set_running(false);
             self.run_started = None;
         }
+        // A pending resume has no session to reattach: it is lost with the link.
+        if self.selected.is_none() {
+            self.loading = false;
+        }
         self.schedule_reconnect(cx);
     }
 

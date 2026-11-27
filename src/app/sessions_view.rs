@@ -43,6 +43,13 @@ pub(super) struct Entry {
     pub detail: String,
 }
 
+impl Entry {
+    /// Machine and session id: what stays the same while the list refreshes.
+    fn key(&self) -> (usize, String) {
+        (self.host, self.session_id.clone())
+    }
+}
+
 /// What the next press of a destructive key confirms.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Removal {
@@ -54,10 +61,10 @@ pub(super) struct SessionsView {
     filter: Entity<InputState>,
     /// Index into the filtered entries.
     selected: usize,
-    /// The selected entry's new name being typed.
-    rename: Option<(Entry, Entity<InputState>)>,
-    /// A delete or archive asked for once on this entry.
-    armed: Option<(Entry, Removal)>,
+    /// The new name being typed for a session: (machine, session id).
+    rename: Option<((usize, String), Entity<InputState>)>,
+    /// A delete or archive asked for once on a session.
+    armed: Option<((usize, String), Removal)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -220,7 +227,7 @@ impl ChatView {
         input.update(cx, |input, cx| input.focus(window, cx));
         if let Some(view) = self.sessions_view.as_mut() {
             view.armed = None;
-            view.rename = Some((entry, input));
+            view.rename = Some((entry.key(), input));
             view._subscriptions.push(subscription);
         }
         cx.notify();
@@ -230,13 +237,11 @@ impl ChatView {
         let Some(view) = self.sessions_view.as_mut() else {
             return;
         };
-        let Some((entry, _)) = view.rename.take() else {
+        let Some(((host, session_id), _)) = view.rename.take() else {
             return;
         };
         view.filter.update(cx, |input, cx| input.focus(window, cx));
-        let renamed = self
-            .hosts
-            .rename_session(entry.host, &entry.session_id, name);
+        let renamed = self.hosts.rename_session(host, &session_id, name);
         self.after_request(renamed, cx);
         cx.notify();
     }
@@ -250,7 +255,7 @@ impl ChatView {
         let Some(view) = self.sessions_view.as_mut() else {
             return;
         };
-        let target = (entry.clone(), removal);
+        let target = (entry.key(), removal);
         if view.armed.as_ref() != Some(&target) {
             view.armed = Some(target);
             cx.notify();
@@ -280,12 +285,12 @@ impl ChatView {
                 let renaming = view
                     .rename
                     .as_ref()
-                    .filter(|(e, _)| is_selected && e == entry)
+                    .filter(|(key, _)| is_selected && *key == entry.key())
                     .map(|(_, input)| input.clone());
                 let armed = view
                     .armed
                     .as_ref()
-                    .filter(|(e, _)| is_selected && e == entry)
+                    .filter(|(key, _)| is_selected && *key == entry.key())
                     .map(|(_, removal)| *removal);
                 let title = match renaming {
                     Some(input) => Input::new(&input).into_any_element(),
