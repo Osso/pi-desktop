@@ -36,9 +36,9 @@ impl ChatView {
         let theme = cx.theme();
         let machine = self
             .selected_host()
-            .map(|h| h.host_id.clone())
+            .map(|h| format!("{}:", h.host_id))
             .unwrap_or_default();
-        let cwd = format!("{machine}:{}", self.session_cwd());
+        let cwd = format!("{machine}{}", self.session_cwd());
         let place = match &self.branch {
             Some(branch) => format!("{cwd} ({branch})"),
             None => cwd,
