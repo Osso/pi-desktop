@@ -44,8 +44,8 @@ pub struct ChatView {
     link: hosts::Link,
     /// The open session, attached or attaching.
     selected: Option<hosts::Selected>,
-    /// A prompt typed with no session open, sent once the session started for it opens.
-    pending_prompt: Option<Value>,
+    /// A command given with no session open (a prompt, Ctrl+M), sent once the session started for it opens.
+    pending_command: Option<Value>,
     /// `--session <machine>:<id>`, opened once its machine lists it.
     open_on_start: Option<(String, String)>,
     /// The inbox question whose form is open: machine index and question id.
@@ -140,7 +140,7 @@ impl ChatView {
             hosts: Hosts::new("", ""),
             link: hosts::Link::default(),
             selected: None,
-            pending_prompt: None,
+            pending_command: None,
             open_on_start: open,
             inbox_open: None,
             main: Transcript::default(),
@@ -423,7 +423,7 @@ impl ChatView {
             },
         };
         if self.selected.is_none() {
-            self.start_with_prompt(command, cx);
+            self.start_with_command(command, cx);
             return;
         }
         self.send(command, cx);

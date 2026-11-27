@@ -112,12 +112,20 @@ impl ChatView {
         true
     }
 
-    fn request_model_picker(&mut self, query: &str, cx: &mut Context<Self>) {
+    pub(super) fn request_model_picker(&mut self, query: &str, cx: &mut Context<Self>) {
         let mut request = json!({"type": "get_available_models"});
         if !query.is_empty() {
             request["id"] = json!(format!("models-query:{query}"));
         }
-        self.send(request, cx);
+        self.send_or_start(request, cx);
+    }
+
+    /// Send to the open session; with none open, start one here and send it there.
+    fn send_or_start(&mut self, command: Value, cx: &mut Context<Self>) {
+        match self.selected {
+            Some(_) => self.send(command, cx),
+            None => self.start_with_command(command, cx),
+        }
     }
 
     fn request_session_picker(&mut self, query: &str) {
@@ -192,9 +200,8 @@ impl ChatView {
     pub(super) fn on_model_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
         let m = &keystroke.modifiers;
         match keystroke.key.as_str() {
-            "l" if m.control && !m.shift && !m.alt => {
-                self.send(json!({"type": "get_available_models"}), cx);
-            }
+            // Ctrl+M as Ctrl+L (the TUI's key); with no session open it starts one for the model.
+            "l" | "m" if m.control && !m.shift && !m.alt => self.request_model_picker("", cx),
             "p" if m.control && !m.shift && !m.alt => {
                 self.send(json!({"type": "cycle_model"}), cx);
             }

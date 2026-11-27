@@ -390,9 +390,10 @@ impl ChatView {
         }
     }
 
-    /// Text typed with no session open starts one here and is sent once it opens.
-    pub(super) fn start_with_prompt(&mut self, prompt: Value, cx: &mut Context<Self>) {
-        self.pending_prompt = Some(prompt);
+    /// A command for a session when none is open (typed text, Ctrl+M's
+    /// model list): start one here and send it once it opens.
+    pub(super) fn start_with_command(&mut self, command: Value, cx: &mut Context<Self>) {
+        self.pending_command = Some(command);
         self.new_session_here(cx);
     }
 
@@ -417,8 +418,8 @@ impl ChatView {
                 cx,
             );
         }
-        if let Some(prompt) = self.pending_prompt.take() {
-            self.send(prompt, cx);
+        if let Some(command) = self.pending_command.take() {
+            self.send(command, cx);
         }
     }
 

@@ -24,6 +24,10 @@ const HOTKEYS: &[(&str, &str)] = &[
     ("Ctrl+D", "Show or hide the diff panel"),
     ("Ctrl+G", "Edit the prompt in $EDITOR"),
     ("Ctrl+N", "New session next to the open one"),
+    (
+        "Ctrl+M / Ctrl+L",
+        "Pick the model (starts a session when none is open)",
+    ),
     ("Ctrl+1 … Ctrl+9", "Open that row of the Running section"),
     (
         "Ctrl+PageDown / Ctrl+PageUp",

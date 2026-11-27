@@ -231,17 +231,14 @@ impl ChatView {
             !self.input.read(cx).value().trim().is_empty() || !self.attachments.is_empty();
         let muted = cx.theme().muted_foreground.opacity(0.7);
         let model = self.footer.model_id().unwrap_or("No model").to_owned();
-        let model_button =
-            Button::new("composer-model")
-                .ghost()
-                .small()
-                .label(model)
-                .dropdown_caret(true)
-                .text_color(muted)
-                .tooltip("Pick a model (Ctrl+L)")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.send(json!({"type": "get_available_models"}), cx)
-                }));
+        let model_button = Button::new("composer-model")
+            .ghost()
+            .small()
+            .label(model)
+            .dropdown_caret(true)
+            .text_color(muted)
+            .tooltip("Pick a model (Ctrl+L)")
+            .on_click(cx.listener(|this, _, _, cx| this.request_model_picker("", cx)));
         let levels = self.footer.thinking_levels().to_vec();
         let current = self.footer.thinking().unwrap_or("off").to_owned();
         let view = cx.entity().downgrade();
