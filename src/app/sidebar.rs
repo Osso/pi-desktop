@@ -305,7 +305,12 @@ impl ChatView {
                             .child(
                                 menu_button("sidebar-inbox", Lucide::Inbox, "Inbox", cx)
                                     .when(self.inbox_view, |el| {
-                                        el.bg(theme.primary).text_color(theme.primary_foreground)
+                                        el.bg(theme.primary)
+                                            .text_color(theme.primary_foreground)
+                                            .hover(|el| {
+                                                el.bg(theme.primary_hover)
+                                                    .text_color(theme.primary_foreground)
+                                            })
                                     })
                                     .when(pending > 0, |el| {
                                         el.child(
@@ -327,7 +332,12 @@ impl ChatView {
                                     cx,
                                 )
                                 .when(self.sessions_view.is_some(), |el| {
-                                    el.bg(theme.primary).text_color(theme.primary_foreground)
+                                    el.bg(theme.primary)
+                                        .text_color(theme.primary_foreground)
+                                        .hover(|el| {
+                                            el.bg(theme.primary_hover)
+                                                .text_color(theme.primary_foreground)
+                                        })
                                 })
                                 .on_click(cx.listener(
                                     |this, _, window, cx| this.toggle_sessions_view(window, cx),

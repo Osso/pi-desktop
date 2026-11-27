@@ -144,8 +144,9 @@ pub fn apply_highlight(cx: &mut App) {
     let color: gpui_kit::Hsla = gpui_kit::rgb(rgb).into();
     let theme = Theme::global_mut(cx);
     theme.primary = color;
-    theme.primary_hover = color.opacity(0.9);
-    theme.primary_active = color.opacity(0.8);
+    // Lighter on hover, darker when pressed, as the bundled theme's blue.
+    theme.primary_hover = gpui_kit::hsla(color.h, color.s, (color.l + 0.06).min(1.), 1.);
+    theme.primary_active = gpui_kit::hsla(color.h, color.s, (color.l - 0.05).max(0.), 1.);
     theme.primary_foreground = gpui_kit::white();
 }
 
