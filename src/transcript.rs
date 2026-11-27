@@ -16,6 +16,8 @@ use crate::questions::QuestionsRequest;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     User(String),
+    /// An image the user sent, under their message.
+    UserImage(std::sync::Arc<gpui_kit::Image>),
     Text(String),
     Thinking(String),
     /// Boxed: a tool row is far larger than the other rows.
@@ -493,16 +495,20 @@ impl Transcript {
             return Vec::new();
         }
         let start = self.rows.len();
-        let text = content_text(&message["content"]);
+        let text = text_blocks(&message["content"]);
         let text = if message["inputSource"].as_str() == Some("extension") {
             format_coordination_message(&text).unwrap_or(text)
         } else {
             text
         };
-        self.rows.push(Row::User(text));
+        if !text.is_empty() {
+            self.rows.push(Row::User(text));
+        }
+        self.rows
+            .extend(user_images(&message["content"]).map(Row::UserImage));
         vec![Splice {
             range: start..start,
-            count: 1,
+            count: self.rows.len() - start,
         }]
     }
 
@@ -743,6 +749,45 @@ fn format_coordination_message(text: &str) -> Option<String> {
         sender.push_str(&format!(" / {session}"));
     }
     Some(format!("From {sender}:\n{}", body.trim_end()))
+}
+
+/// The text blocks of a user message's `content`; its images are rows of their own.
+fn text_blocks(content: &Value) -> String {
+    match content.as_array() {
+        Some(blocks) => blocks
+            .iter()
+            .filter(|block| block["type"] == "text")
+            .map(|block| str_field(block, "text"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        None => content_text(content),
+    }
+}
+
+/// The images of a message `content` (`{type: "image", data: <base64>, mimeType}`);
+/// one that does not decode is left out with a log line.
+fn user_images(content: &Value) -> impl Iterator<Item = std::sync::Arc<gpui_kit::Image>> + '_ {
+    use base64::Engine as _;
+    let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+    blocks
+        .iter()
+        .filter(|b| b["type"] == "image")
+        .filter_map(|block| {
+            let mime = str_field(block, "mimeType");
+            let Some(format) = gpui_kit::ImageFormat::from_mime_type(mime) else {
+                log::warn!("user image: unsupported type {mime:?}");
+                return None;
+            };
+            match base64::engine::general_purpose::STANDARD.decode(str_field(block, "data")) {
+                Ok(bytes) => Some(std::sync::Arc::new(gpui_kit::Image::from_bytes(
+                    format, bytes,
+                ))),
+                Err(err) => {
+                    log::warn!("user image: {err}");
+                    None
+                }
+            }
+        })
 }
 
 /// Text of a message `content`: a string or an array of content blocks.
@@ -1090,6 +1135,25 @@ mod tests {
     }
 
     #[test]
+    fn a_user_message_shows_its_images_under_its_text() {
+        use base64::Engine as _;
+        let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nfake");
+        let mut t = Transcript::default();
+        t.load_messages(&[json!({"role": "user", "content": [
+            {"type": "text", "text": "can you also fix this"},
+            {"type": "image", "data": png, "mimeType": "image/png"},
+            {"type": "image", "data": "not base64!", "mimeType": "image/png"},
+        ]})]);
+        assert_eq!(t.rows().len(), 2);
+        assert_eq!(t.rows()[0], Row::User("can you also fix this".into()));
+        let Row::UserImage(image) = &t.rows()[1] else {
+            panic!("expected an image row, got {:?}", t.rows()[1]);
+        };
+        assert_eq!(image.format, gpui_kit::ImageFormat::Png);
+        assert!(image.bytes.starts_with(b"\x89PNG"));
+    }
+
+    #[test]
     fn load_messages_pairs_tool_results_from_history() {
         let mut t = Transcript::default();
         t.push_notice("old", false);
@@ -1106,7 +1170,7 @@ mod tests {
                 count: 2
             }]
         );
-        assert_eq!(t.rows()[0], Row::User("read it\n[image]".into()));
+        assert_eq!(t.rows()[0], Row::User("read it".into()));
         assert_eq!(
             t.rows()[1],
             Row::Tool(Box::new(ToolRow {

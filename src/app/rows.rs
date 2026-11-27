@@ -100,6 +100,17 @@ pub(super) fn render_row(
     }
     let content = match row {
         Row::User(text) => render_user(markdown_or_plain(text, markdown), cx),
+        Row::UserImage(image) => h_flex()
+            .justify_end()
+            .child(
+                img(image.clone())
+                    .max_w(rpx(360.))
+                    .max_h(rpx(280.))
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(cx.theme().border),
+            )
+            .into_any_element(),
         // Answers use the user bubble's size, not the base text size.
         Row::Text(text) => div()
             .px_1()
