@@ -34,21 +34,19 @@ pub struct Notification {
 
 #[derive(Debug, Default)]
 pub struct Workflows {
-    goal: Option<String>,
-    mission: Option<String>,
     widgets: BTreeMap<String, Widget>,
     notifications: Vec<Notification>,
     next_notification_id: u64,
 }
 
 impl Workflows {
-    /// Apply a `setStatus`, `setWidget`, or `notify` RPC event.
+    /// Apply a `setWidget` or `notify` RPC event (statuses, goal and
+    /// mission included, belong to the footer data).
     pub fn apply(&mut self, event: &Value) -> bool {
         if event["type"].as_str() != Some("extension_ui_request") {
             return false;
         }
         match event["method"].as_str() {
-            Some("setStatus") => self.apply_status(event),
             Some("setWidget") => self.apply_widget(event),
             Some("notify") => {
                 self.push_notification(event);
@@ -56,20 +54,6 @@ impl Workflows {
             }
             _ => false,
         }
-    }
-
-    fn apply_status(&mut self, event: &Value) -> bool {
-        let status = event["statusText"]
-            .as_str()
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned);
-        match event["statusKey"].as_str().unwrap_or_default() {
-            "goal" => self.goal = status,
-            "mission" => self.mission = status,
-            _ => return false,
-        }
-        true
     }
 
     fn apply_widget(&mut self, event: &Value) -> bool {
@@ -115,14 +99,6 @@ impl Workflows {
         });
     }
 
-    pub fn goal(&self) -> Option<&str> {
-        self.goal.as_deref()
-    }
-
-    pub fn mission(&self) -> Option<&str> {
-        self.mission.as_deref()
-    }
-
     pub fn widgets(&self, placement: WidgetPlacement) -> impl Iterator<Item = &Widget> {
         self.widgets
             .values()
@@ -143,21 +119,6 @@ impl Workflows {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn updates_goal_status_and_clears_it() {
-        let mut workflows = Workflows::default();
-        assert!(workflows.apply(&json!({
-            "type":"extension_ui_request", "method":"setStatus",
-            "statusKey":"goal", "statusText":"goal: finish release"
-        })));
-        assert_eq!(workflows.goal(), Some("goal: finish release"));
-        workflows.apply(&json!({
-            "type":"extension_ui_request", "method":"setStatus",
-            "statusKey":"goal", "statusText":null
-        }));
-        assert_eq!(workflows.goal(), None);
-    }
 
     #[test]
     fn widgets_update_clear_and_keep_placement() {

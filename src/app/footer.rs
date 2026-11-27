@@ -1,8 +1,8 @@
-//! The status bar along the window's bottom edge: cwd (branch), cost and
-//! context usage, running agents and extension status lines (goal, mission, ...).
-//! The model shows in the composer.
+//! The status bar under the main body: cost, running agents and extension
+//! status lines. The header shows the machine, cwd and branch; the composer
+//! the model and the context; cards above the footer the goal and mission.
 
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -35,17 +35,9 @@ impl ChatView {
         self.send(json!({"type": "get_session_stats"}), cx);
     }
 
-    pub(super) fn render_footer(&self, cx: &App) -> impl IntoElement {
+    /// None when there is nothing to show.
+    pub(super) fn render_footer(&self, cx: &App) -> Option<AnyElement> {
         let theme = cx.theme();
-        let machine = self
-            .selected_host()
-            .map(|h| format!("{}:", h.host_id))
-            .unwrap_or_default();
-        let cwd = format!("{machine}{}", self.session_cwd());
-        let place = match &self.branch {
-            Some(branch) => format!("{cwd} ({branch})"),
-            None => cwd,
-        };
         let running = self.agents.list().iter().filter(|a| a.is_active()).count();
         let mut stats = self.footer.stats();
         if running > 0 {
@@ -59,10 +51,13 @@ impl ChatView {
                 format!("{stats}  {agents}")
             };
         }
-        let statuses = self.footer.status_lines();
-        // As the TUI's footer: the place and the numbers on the first line,
-        // the extensions' statuses below, wrapped rather than cut.
-        v_flex()
+        let statuses = self.footer.status_line();
+        if stats.is_empty() && statuses.is_none() {
+            return None;
+        }
+        // The numbers on the first line, the extensions' statuses below,
+        // wrapped rather than cut.
+        let footer = v_flex()
             .flex_none()
             .px_3()
             .py_1()
@@ -72,20 +67,8 @@ impl ChatView {
             .bg(theme.status_bar)
             .text_xs()
             .text_color(theme.muted_foreground)
-            .child(
-                h_flex()
-                    .gap_4()
-                    .justify_between()
-                    .child(div().min_w_0().truncate().child(place))
-                    .child(div().flex_none().child(stats)),
-            )
-            .when(!statuses.is_empty(), |el| {
-                el.child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap_x_4()
-                        .children(statuses.into_iter().map(|status| div().child(status))),
-                )
-            })
+            .when(!stats.is_empty(), |el| el.child(div().child(stats)))
+            .children(statuses.map(|line| div().child(line)));
+        Some(footer.into_any_element())
     }
 }

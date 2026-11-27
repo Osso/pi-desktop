@@ -124,37 +124,39 @@ impl Footer {
         })
     }
 
-    /// Extension status lines: other statuses joined on one line, then mission, then goal.
-    pub fn status_lines(&self) -> Vec<String> {
+    /// Extension statuses except the goal and the mission, on one line.
+    pub fn status_line(&self) -> Option<String> {
         let others: Vec<&str> = self
             .statuses
             .iter()
             .filter(|(key, _)| *key != GOAL_STATUS_KEY && *key != MISSION_STATUS_KEY)
             .map(|(_, text)| text.as_str())
             .collect();
-        let others = (!others.is_empty()).then(|| others.join(" "));
-        [
-            others,
-            self.statuses.get(MISSION_STATUS_KEY).cloned(),
-            self.statuses.get(GOAL_STATUS_KEY).cloned(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
+        (!others.is_empty()).then(|| others.join(" "))
     }
 
-    /// Cost and context usage, e.g. `cost $0.45  ctx 30.0%/200k`.
+    /// The goal extension's status (`goal` key), shown under the transcript.
+    pub fn goal(&self) -> Option<&str> {
+        self.statuses.get(GOAL_STATUS_KEY).map(String::as_str)
+    }
+
+    /// The mission extension's status (`mission` key), shown under the transcript.
+    pub fn mission(&self) -> Option<&str> {
+        self.statuses.get(MISSION_STATUS_KEY).map(String::as_str)
+    }
+
+    /// The latest reply's output speed, e.g. `100 tok/s` (shown on the
+    /// open session's sidebar row).
+    pub fn reply_speed(&self) -> Option<String> {
+        self.reply_speed
+            .map(|speed| format!("{} tok/s", speed.round()))
+    }
+
+    /// The session's cost, e.g. `cost $0.45` (the prompt box shows the context).
     pub fn stats(&self) -> String {
         let mut parts = Vec::new();
-        if let Some(speed) = self.reply_speed {
-            parts.push(format!("{} tok/s", speed.round()));
-        }
         if self.cost > 0.0 {
             parts.push(format!("cost ${:.2}", self.cost));
-        }
-        if let Some((percent, window)) = self.context {
-            let percent = percent.map_or("?".to_owned(), |p| format!("{p:.1}%"));
-            parts.push(format!("ctx {percent}/{}", format_tokens(window)));
         }
         parts.join("  ")
     }
@@ -243,14 +245,6 @@ fn sanitize(text: &str) -> String {
     plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn format_tokens(tokens: u64) -> String {
-    match tokens {
-        0..1_000 => tokens.to_string(),
-        1_000..1_000_000 => format!("{}k", tokens / 1_000),
-        _ => format!("{:.1}M", tokens as f64 / 1_000_000.0),
-    }
-}
-
 /// The git branch checked out in `dir` or a parent; "detached" for a detached HEAD.
 pub fn git_branch(dir: &Path) -> Option<String> {
     let dot_git = dir
@@ -293,19 +287,15 @@ mod tests {
             assert!(footer.apply(&event));
         }
         assert_eq!(
-            footer.status_lines(),
-            [
-                "multi-agent active bwrap: read-only",
-                "mission: replace the TUI",
-                "goal: ship it"
-            ]
+            footer.status_line().as_deref(),
+            Some("multi-agent active bwrap: read-only")
         );
+        assert_eq!(footer.mission(), Some("mission: replace the TUI"));
+        assert_eq!(footer.goal(), Some("goal: ship it"));
         footer.apply(&status("goal", None));
         footer.apply(&status("effort", Some("  ")));
-        assert_eq!(
-            footer.status_lines(),
-            ["bwrap: read-only", "mission: replace the TUI"]
-        );
+        assert_eq!(footer.status_line().as_deref(), Some("bwrap: read-only"));
+        assert_eq!(footer.goal(), None);
     }
 
     #[test]
@@ -316,12 +306,13 @@ mod tests {
             "data": {"cost": 0.4567, "contextUsage": {"tokens": 60000, "contextWindow": 200000, "percent": 30}}}));
         footer.apply(&json!({"type": "response", "command": "get_state", "success": true,
             "data": {"model": {"id": "claude-opus-5", "provider": "proxy"}, "thinkingLevel": "high"}}));
-        assert_eq!(footer.stats(), "cost $0.46  ctx 30.0%/200k");
+        assert_eq!(footer.stats(), "cost $0.46");
         assert_eq!(footer.model_id(), Some("claude-opus-5"));
         assert_eq!(footer.thinking(), Some("high"));
         footer.apply(&json!({"type": "response", "command": "get_session_stats", "success": true,
             "data": {"cost": 0, "contextUsage": {"tokens": null, "contextWindow": 1048576, "percent": null}}}));
-        assert_eq!(footer.stats(), "ctx ?/1.0M");
+        assert_eq!(footer.stats(), "");
+        assert_eq!(footer.context_percent(), None);
         assert!(!footer.apply(&json!({"type": "response", "command": "prompt"})));
     }
 
@@ -366,7 +357,8 @@ mod tests {
         footer.apply(&json!({"type": "response", "command": "get_state", "data": {
             "model": {"id": "claude-opus-5", "provider": "proxy"}, "thinkingLevel": "high",
             "extensionStatuses": {"goal": "Goal: \u{1b}[2mship\u{1b}[22m", "bwrap": "bwrap: workspace", "empty": ""}}}));
-        assert_eq!(footer.status_lines(), ["bwrap: workspace", "Goal: ship"]);
+        assert_eq!(footer.status_line().as_deref(), Some("bwrap: workspace"));
+        assert_eq!(footer.goal(), Some("Goal: ship"));
         assert_eq!(
             footer.model_label().as_deref(),
             Some("(proxy) claude-opus-5")
@@ -387,7 +379,7 @@ mod tests {
             &json!({"type": "message_end", "message": message("stop")}),
             3_000,
         );
-        assert!(footer.stats().starts_with("100 tok/s"));
+        assert_eq!(footer.reply_speed().as_deref(), Some("100 tok/s"));
         // An aborted reply keeps the last measured speed.
         footer.record_reply(
             &json!({"type": "message_update", "message": message("aborted")}),
@@ -397,6 +389,6 @@ mod tests {
             &json!({"type": "message_end", "message": message("aborted")}),
             4_100,
         );
-        assert!(footer.stats().starts_with("100 tok/s"));
+        assert_eq!(footer.reply_speed().as_deref(), Some("100 tok/s"));
     }
 }

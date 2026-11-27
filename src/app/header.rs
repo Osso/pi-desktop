@@ -37,9 +37,6 @@ impl ChatView {
         };
         let detail = agent.map(|a| format!("{} agent · {}", a.agent_type, a.lifecycle));
         let cwd = self.session_cwd();
-        let project = std::path::Path::new(&cwd)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned());
         let machine = self.selected_host().map(|h| h.host_id.clone());
         let diff_open = self.diff.open;
         let hub_error = self.render_hub_error(cx);
@@ -60,33 +57,36 @@ impl ChatView {
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx))),
             )
             .child(
-                h_flex()
+                // The title, and under it where the session runs: its
+                // machine and its full working directory.
+                v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_3()
                     .overflow_hidden()
                     .child(
-                        div()
+                        h_flex()
                             .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(title),
+                            .gap_3()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(title),
+                            )
+                            .when_some(detail, |el, detail| {
+                                el.child(
+                                    div()
+                                        .flex_none()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child(detail),
+                                )
+                            }),
                     )
-                    .when_some(detail, |el, detail| {
-                        el.child(
-                            div()
-                                .flex_none()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(detail),
-                        )
-                    })
                     .when_some(machine.filter(|_| agent.is_none()), |el, machine| {
-                        el.child(badge(Lucide::Server, machine, cx))
-                    })
-                    .when_some(project.filter(|_| agent.is_none()), |el, project| {
-                        el.child(badge(Lucide::Folder, project, cx))
+                        el.child(place_line(machine, cwd, self.branch.clone(), cx))
                     }),
             )
             .children(hub_error)
@@ -202,29 +202,23 @@ impl ChatView {
     }
 }
 
-/// An outline badge (`Badge variant="outline"`) in the header: a server
-/// icon before the machine name, a folder icon before the project name.
-fn badge(icon: Lucide, text: String, cx: &App) -> Div {
+/// `machine  /folder/path (branch)` under the header's title, small and muted.
+fn place_line(machine: String, cwd: String, branch: Option<String>, cx: &App) -> Div {
     let theme = cx.theme();
+    let icon = |name: Lucide| Icon::new(name).size(rpx(11.)).flex_none();
     h_flex()
-        .flex_none()
-        .max_w(rpx(220.))
-        .h(rpx(20.))
-        .px(rpx(6.))
+        .min_w_0()
         .gap_1()
-        .rounded(px(6.))
-        .border_1()
-        .border_color(theme.input)
         .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.foreground)
-        .child(
-            Icon::new(icon)
-                .flex_none()
-                .size(rpx(12.))
-                .text_color(theme.muted_foreground),
-        )
-        .child(div().min_w_0().truncate().child(text))
+        .text_color(theme.muted_foreground)
+        .child(icon(Lucide::Server))
+        .child(div().flex_none().child(machine))
+        .child(div().w(rpx(6.)))
+        .child(icon(Lucide::Folder))
+        .child(div().min_w_0().truncate().child(match branch {
+            Some(branch) => format!("{cwd} ({branch})"),
+            None => cwd,
+        }))
 }
 
 /// A floating card above the composer: pickers, dialogs, questions, suggestions.

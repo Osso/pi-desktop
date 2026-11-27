@@ -2,8 +2,7 @@
 
 use std::time::Duration;
 
-use gpui_kit::component::{ActiveTheme as _, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 use serde_json::Value;
 
@@ -37,36 +36,17 @@ impl ChatView {
         event["method"].as_str() == Some("notify") && handled
     }
 
-    pub(super) fn render_goal_panel(&self, cx: &App) -> Option<AnyElement> {
-        let goal = self.workflows.goal()?;
-        let theme = cx.theme();
-        Some(
-            v_flex()
-                .gap_1()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.secondary)
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.muted_foreground)
-                        .child("ACTIVE GOAL"),
-                )
-                .child(div().text_sm().child(goal.to_owned()))
-                .when_some(self.workflows.mission(), |panel, mission| {
-                    panel.child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(mission.to_owned()),
-                    )
-                })
-                .into_any_element(),
-        )
+    /// The goal and the mission, each its own card, at the bottom of the
+    /// main body under the prompt box.
+    pub(super) fn render_goal_and_mission(&self, cx: &App) -> Option<AnyElement> {
+        let cards: Vec<_> = [
+            ("GOAL", self.footer.goal()),
+            ("MISSION", self.footer.mission()),
+        ]
+        .into_iter()
+        .filter_map(|(title, text)| Some(workflow_card(title, text?, cx)))
+        .collect();
+        (!cards.is_empty()).then(|| v_flex().gap_2().children(cards).into_any_element())
     }
 
     pub(super) fn render_widgets(
@@ -139,4 +119,29 @@ impl ChatView {
                 .into_any_element(),
         )
     }
+}
+
+/// One compact card: a small title and the status text.
+fn workflow_card(title: &'static str, text: &str, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .items_start()
+        .gap_3()
+        .px_3()
+        .py_1p5()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.secondary)
+        .child(
+            div()
+                .flex_none()
+                .pt(rems(0.125))
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.muted_foreground)
+                .child(title),
+        )
+        .child(div().min_w_0().text_sm().child(text.to_owned()))
+        .into_any_element()
 }

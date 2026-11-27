@@ -568,7 +568,13 @@ impl ChatView {
             muted: false,
         };
         let session_id = session.session_id.clone();
-        let row = thread_row(id, look, label, age(session.last_active_at, unix_now()), cx)
+        // The open session's row shows its latest reply speed instead of its age.
+        let trailing = match open {
+            true => self.footer.reply_speed(),
+            false => None,
+        }
+        .unwrap_or_else(|| age(session.last_active_at, unix_now()));
+        let row = thread_row(id, look, label, trailing, cx)
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| this.open_session(host, &session_id, cx)));
         if !(open && session.is_live()) {

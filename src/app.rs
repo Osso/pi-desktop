@@ -954,7 +954,7 @@ impl Render for ChatView {
         let questions = self.render_questions(cx);
         let dialog = self.render_dialog(cx);
         let picker = self.render_picker(cx);
-        let goal = self.render_goal_panel(cx);
+        let goal = self.render_goal_and_mission(cx);
         let agent_details = self.render_agent_details(cx);
         let notifications = self.render_notifications(cx);
         let widgets_above = self.render_widgets(crate::workflows::WidgetPlacement::AboveEditor, cx);
@@ -1046,7 +1046,6 @@ impl Render for ChatView {
             .children(dialog)
             .children(picker)
             .children(widgets_above)
-            .children(goal)
             .children(self.render_above_composer(cx));
         let bottom = match show_composer {
             true => bottom.child(self.render_composer(window, cx)),
@@ -1127,11 +1126,19 @@ impl Render for ChatView {
                                     .pt_2()
                                     .pb_4()
                                     .child(rows::column_of(composer_card::COMPOSER_WIDTH, bottom)),
-                            ),
+                            )
+                            // Goal and mission under the prompt box, then the
+                            // footer: both belong to the main body, not the sidebar.
+                            .children(goal.map(|goal| {
+                                div()
+                                    .px_5()
+                                    .pb_3()
+                                    .child(rows::column_of(composer_card::COMPOSER_WIDTH, goal))
+                            }))
+                            .children(self.render_footer(cx)),
                     )
                     .children(diff_panel),
             )
-            .child(self.render_footer(cx))
     }
 }
 
