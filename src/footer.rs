@@ -9,6 +9,43 @@ use serde_json::Value;
 
 const GOAL_STATUS_KEY: &str = "goal";
 const MISSION_STATUS_KEY: &str = "mission";
+/// pi's default footer extension in RPC mode: `<url> <state> ✓ <passed> ○ <running> ✗ <failed>`.
+const PULL_REQUEST_STATUS_KEY: &str = "pull-request";
+
+/// The session branch's GitHub pull request (the TUI footer's `#123 ✓ 4`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequest {
+    pub number: u64,
+    pub url: String,
+    /// `open`, `closed` or `merged`.
+    pub state: String,
+    pub passed: u64,
+    pub running: u64,
+    pub failed: u64,
+}
+
+impl PullRequest {
+    fn parse(text: &str) -> Option<Self> {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let [url, state, "✓", passed, "○", running, "✗", failed] = words[..] else {
+            return None;
+        };
+        let number = url
+            .strip_prefix("https://github.com/")?
+            .rsplit_once("/pull/")?
+            .1
+            .parse()
+            .ok()?;
+        Some(Self {
+            number,
+            url: url.to_owned(),
+            state: state.to_owned(),
+            passed: passed.parse().ok()?,
+            running: running.parse().ok()?,
+            failed: failed.parse().ok()?,
+        })
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct Footer {
@@ -129,7 +166,10 @@ impl Footer {
         let others: Vec<&str> = self
             .statuses
             .iter()
-            .filter(|(key, _)| *key != GOAL_STATUS_KEY && *key != MISSION_STATUS_KEY)
+            .filter(|(key, _)| {
+                ![GOAL_STATUS_KEY, MISSION_STATUS_KEY, PULL_REQUEST_STATUS_KEY]
+                    .contains(&key.as_str())
+            })
             .map(|(_, text)| text.as_str())
             .collect();
         (!others.is_empty()).then(|| others.join(" "))
@@ -138,6 +178,11 @@ impl Footer {
     /// The goal extension's status (`goal` key), shown under the transcript.
     pub fn goal(&self) -> Option<&str> {
         self.statuses.get(GOAL_STATUS_KEY).map(String::as_str)
+    }
+
+    /// The branch's pull request, shown in the header.
+    pub fn pull_request(&self) -> Option<PullRequest> {
+        PullRequest::parse(self.statuses.get(PULL_REQUEST_STATUS_KEY)?)
     }
 
     /// The mission extension's status (`mission` key), shown under the transcript.
@@ -273,6 +318,33 @@ mod tests {
 
     fn status(key: &str, text: Option<&str>) -> Value {
         json!({"type": "extension_ui_request", "id": "s", "method": "setStatus", "statusKey": key, "statusText": text})
+    }
+
+    #[test]
+    fn pull_request_status_parses_and_stays_off_the_status_line() {
+        let mut footer = Footer::default();
+        footer.apply(&status(
+            "pull-request",
+            Some("https://github.com/Globalcomix/gc/pull/4087 open ✓ 4 ○ 1 ✗ 0"),
+        ));
+        assert_eq!(
+            footer.pull_request(),
+            Some(PullRequest {
+                number: 4087,
+                url: "https://github.com/Globalcomix/gc/pull/4087".into(),
+                state: "open".into(),
+                passed: 4,
+                running: 1,
+                failed: 0,
+            })
+        );
+        assert_eq!(footer.status_line(), None);
+        // Not a GitHub pull URL: no link.
+        footer.apply(&status(
+            "pull-request",
+            Some("https://evil.test/a/b/pull/1 open ✓ 1 ○ 0 ✗ 0"),
+        ));
+        assert_eq!(footer.pull_request(), None);
     }
 
     #[test]

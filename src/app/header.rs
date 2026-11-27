@@ -16,6 +16,7 @@ use super::rpx;
 use crate::theme::tokens;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
+use serde_json::json;
 
 /// Height of the transcript, sidebar and diff panel headers (T3 Code's 52 px), so their borders line up.
 pub(super) const HEADER_HEIGHT: f32 = 52.;
@@ -91,6 +92,7 @@ impl ChatView {
                     }),
             )
             .children(hub_error)
+            .children(self.render_pull_request(cx))
             .when(agent.is_some(), |el| {
                 el.child(
                     Button::new("show-main")
@@ -110,6 +112,65 @@ impl ChatView {
                     .tooltip("Toggle diff panel")
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_diff_panel(cx))),
             )
+    }
+
+    /// The branch's pull request (`#4087 ✓ 4 ○ 1`, opens on GitHub) and,
+    /// while it is open and the session idle, Ship PR, which runs `/ship`.
+    fn render_pull_request(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.shown_agent().is_some() {
+            return None;
+        }
+        let pr = self.footer.pull_request()?;
+        let theme = cx.theme();
+        let color = match pr.state.as_str() {
+            "open" => tokens::completed(),
+            "merged" => theme.primary,
+            _ => tokens::error(),
+        };
+        let checks = [
+            ("✓", pr.passed, tokens::completed()),
+            ("○", pr.running, tokens::working()),
+            ("✗", pr.failed, tokens::error()),
+        ];
+        let url = pr.url.clone();
+        let link = h_flex()
+            .id("pull-request")
+            .flex_none()
+            .gap_2()
+            .text_xs()
+            .cursor_pointer()
+            .tooltip(move |window, cx| Tooltip::new(format!("Open {}", pr.url)).build(window, cx))
+            .on_click(move |_, _, cx| cx.open_url(&url))
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(color)
+                    .child(format!("#{}", pr.number)),
+            )
+            .children(
+                checks
+                    .into_iter()
+                    .filter(|(_, n, _)| *n > 0)
+                    .map(|(glyph, n, color)| div().text_color(color).child(format!("{glyph} {n}"))),
+            );
+        let ship = (pr.state == "open" && !self.main.is_running()).then(|| {
+            Button::new("ship-pr")
+                .label("Ship PR")
+                .outline()
+                .xsmall()
+                .tooltip("/ship: CI green, merge, deploy, smoke test")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.send(json!({"type": "prompt", "message": "/ship"}), cx)
+                }))
+        });
+        Some(
+            h_flex()
+                .flex_none()
+                .gap_2()
+                .child(link)
+                .children(ship)
+                .into_any_element(),
+        )
     }
 
     /// "Hub unreachable" while the hub connection is down; the sidebar has
