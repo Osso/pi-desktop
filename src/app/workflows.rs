@@ -43,6 +43,13 @@ impl ChatView {
         (!cards.is_empty()).then(|| v_flex().gap_2().children(cards).into_any_element())
     }
 
+    fn toggle_workflow(&mut self, command: &'static str, cx: &mut Context<Self>) {
+        if !self.expanded_workflows.remove(command) {
+            self.expanded_workflows.insert(command);
+        }
+        cx.notify();
+    }
+
     fn workflow_card(
         &self,
         command: &'static str,
@@ -79,6 +86,9 @@ impl ChatView {
             .border_1()
             .border_color(theme.border)
             .bg(theme.secondary)
+            .cursor_pointer()
+            // A click anywhere on the card expands or collapses it.
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_workflow(command, cx)))
             .child(
                 button(
                     format!("workflow-expand-{command}"),
@@ -94,10 +104,8 @@ impl ChatView {
                     },
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.expanded_workflows.remove(command) {
-                        this.expanded_workflows.insert(command);
-                    }
-                    cx.notify();
+                    cx.stop_propagation();
+                    this.toggle_workflow(command, cx);
                 })),
             )
             .child(
@@ -124,6 +132,7 @@ impl ChatView {
                     format!("Edit the {command} (/{command} set)"),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
                     let text = edit_text.clone();
                     this.input.update(cx, |input, cx| {
                         super::composer::set_value_at_end(input, text, window, cx);
@@ -142,6 +151,7 @@ impl ChatView {
                     format!("/{command} {toggle}"),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
                     let message = format!("/{command} {toggle}");
                     this.send(
                         serde_json::json!({"type": "prompt", "message": message}),
