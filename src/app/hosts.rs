@@ -225,7 +225,12 @@ impl ChatView {
                     );
                 }
             }
-            HostEvent::Started { session_id } => self.open_session(ix, &session_id, cx),
+            HostEvent::Started { session_id } => {
+                // The command waits for this session's attachment, not another one's.
+                let command = self.pending_command.take();
+                self.open_session(ix, &session_id, cx);
+                self.pending_command = command;
+            }
             HostEvent::Answered { .. } => {}
             HostEvent::Failed(text) => self.notice(text, true, cx),
         }
@@ -300,6 +305,7 @@ impl ChatView {
     /// an ended session (TUI ones too) under the server. Running terminal
     /// sessions are not attached.
     pub(super) fn open_session(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
+        self.pending_command = None;
         let Some(session) = self.hosts.list[ix].session(session_id).cloned() else {
             self.notice(
                 format!("{session_id} is not listed on this machine"),
@@ -368,24 +374,30 @@ impl ChatView {
     }
 
     /// Start a new session on machine `ix` in `cwd`; it opens once started.
-    pub(super) fn new_session(&mut self, ix: usize, cwd: &str, cx: &mut Context<Self>) {
+    /// True when the start request was queued.
+    pub(super) fn new_session(&mut self, ix: usize, cwd: &str, cx: &mut Context<Self>) -> bool {
         let started = self.hosts.start_session(ix, cwd, None);
+        let queued = started.is_ok();
         self.after_request(started, cx);
+        queued
     }
 
-    /// `/new`: a new session next to the open one, else here.
-    pub(super) fn new_session_here(&mut self, cx: &mut Context<Self>) {
+    /// `/new`: a new session next to the open one, else here. True when
+    /// the start request was queued. A command left for an earlier start is dropped.
+    pub(super) fn new_session_here(&mut self, cx: &mut Context<Self>) -> bool {
+        self.pending_command = None;
         let host = self.selected.as_ref().map(|s| s.host).or(self.local_host());
         match host {
             Some(ix) => {
                 let cwd = self.session_cwd();
-                self.new_session(ix, &cwd, cx);
+                self.new_session(ix, &cwd, cx)
             }
             None => {
                 let why = self.hosts.require_hub().err().unwrap_or_else(|| {
                     "This computer is not among the hub's machines: pick a project in the sidebar and use its New session button.".to_owned()
                 });
                 self.notice(why, true, cx);
+                false
             }
         }
     }
@@ -393,8 +405,9 @@ impl ChatView {
     /// A command for a session when none is open (typed text, Ctrl+M's
     /// model list): start one here and send it once it opens.
     pub(super) fn start_with_command(&mut self, command: Value, cx: &mut Context<Self>) {
-        self.pending_command = Some(command);
-        self.new_session_here(cx);
+        if self.new_session_here(cx) {
+            self.pending_command = Some(command);
+        }
     }
 
     pub(super) fn stop_session(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {

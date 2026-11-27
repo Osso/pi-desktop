@@ -810,7 +810,9 @@ impl Render for ChatView {
             .on_action(
                 cx.listener(|this, _: &picker::ToggleDiff, _, cx| this.toggle_diff_panel(cx)),
             )
-            .on_action(cx.listener(|this, _: &picker::NewSession, _, cx| this.new_session_here(cx)))
+            .on_action(cx.listener(|this, _: &picker::NewSession, _, cx| {
+                this.new_session_here(cx);
+            }))
             .on_action(
                 cx.listener(|this, _: &picker::NextQuestion, _, cx| this.open_next_question(cx)),
             )

@@ -104,7 +104,9 @@ impl ChatView {
         match command {
             "model" => self.request_model_picker(argument, cx),
             "resume" => self.request_session_picker(argument),
-            "new" if argument.is_empty() => self.new_session_here(cx),
+            "new" if argument.is_empty() => {
+                self.new_session_here(cx);
+            }
             "fork" => self.notice(NO_FORK.into(), true, cx),
             "tree" if argument.is_empty() => self.send(json!({"type": "get_tree"}), cx),
             "settings" if argument.is_empty() => {
