@@ -1057,9 +1057,12 @@ impl Render for ChatView {
             && self.sessions_view().is_none()
             && !self.inbox_shown()
             && !self.loading;
+        // An open picker owns the keyboard: its filter is not in the focus
+        // tree until this frame is drawn, so it would look unfocused here.
         if !show_composer
             && self.questions.is_none()
             && self.sessions_view().is_none()
+            && self.picker.is_none()
             && !self.root_focus.contains_focused(window, cx)
         {
             self.root_focus.focus(window, cx);

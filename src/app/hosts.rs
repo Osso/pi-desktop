@@ -309,8 +309,10 @@ impl ChatView {
     /// sessions are not attached.
     pub(super) fn open_session(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
         self.pending_command = None;
-        // The chosen session shows in place of the inbox or the sessions list.
+        // The chosen session shows in place of the inbox or the sessions
+        // list; a picker (Ctrl+N's projects) belonged to the previous one.
         self.view = super::View::Transcript;
+        self.picker = None;
         let Some(session) = self.hosts.list[ix].session(session_id).cloned() else {
             self.notice(
                 format!("{session_id} is not listed on this machine"),
