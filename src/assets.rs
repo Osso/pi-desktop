@@ -11,6 +11,7 @@ use gpui_kit::{AssetSource, Result, SharedString};
 gpui_kit::assets::icon_assets!(
     ExtraIcons,
     [
+        Archive,
         Brain,
         CircleStop,
         Columns2,
@@ -20,6 +21,7 @@ gpui_kit::assets::icon_assets!(
         ListEnd,
         MessageCircle,
         MessageCircleQuestionMark,
+        Pencil,
         Rows3,
         Server,
         ServerCog,
@@ -59,6 +61,7 @@ mod tests {
     use gpui_kit::assets::IconName;
 
     #[test]
+    /// Every Lucide icon the app draws.
     fn extra_and_default_icons_both_load() {
         for icon in [
             IconName::SquarePen,
@@ -66,6 +69,34 @@ mod tests {
             IconName::Diff,
             IconName::Hammer,
             IconName::Trash,
+            IconName::Pencil,
+            IconName::Archive,
+            IconName::Rows3,
+            IconName::Columns2,
+            IconName::X,
+            IconName::ChevronRight,
+            IconName::ChevronDown,
+            IconName::Brain,
+            IconName::ListEnd,
+            IconName::CornerDownRight,
+            IconName::Square,
+            IconName::ArrowUp,
+            IconName::Search,
+            IconName::Settings,
+            IconName::ServerOff,
+            IconName::ServerCog,
+            IconName::Server,
+            IconName::CircleStop,
+            IconName::SquareTerminal,
+            IconName::CircleAlert,
+            IconName::Terminal,
+            IconName::Eye,
+            IconName::Globe,
+            IconName::MessageCircle,
+            IconName::Zap,
+            IconName::Bot,
+            IconName::MessageCircleQuestionMark,
+            IconName::Diff,
         ] {
             let path = icon.path();
             assert!(AppAssets.load(&path).unwrap().is_some(), "{path} missing");
