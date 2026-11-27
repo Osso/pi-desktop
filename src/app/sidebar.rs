@@ -93,7 +93,7 @@ fn running_sessions<'a>(
         .enumerate()
         .flat_map(|(ix, sessions)| sessions.iter().filter(|s| s.running).map(move |s| (ix, s)))
         .collect();
-    running.sort_by(|(ha, a), (hb, b)| ha.cmp(hb).then(started_at(b).cmp(&started_at(a))));
+    running.sort_by(|(ha, a), (hb, b)| ha.cmp(hb).then(started_at(b).cmp(started_at(a))));
     running
 }
 

@@ -1121,9 +1121,8 @@ impl Render for ChatView {
                 // running turn, as in the TUI.
                 if this.on_sessions_key(&event.keystroke, window, cx)
                     || (event.keystroke.key == "escape" && this.close_body_view(window, cx))
+                    || this.on_questions_key(&event.keystroke, window, cx)
                 {
-                    cx.stop_propagation();
-                } else if this.on_questions_key(&event.keystroke, window, cx) {
                     cx.stop_propagation();
                 } else if event.keystroke.key == "escape" && this.summarizing {
                     this.send(json!({"type": "abort_branch_summary"}), cx);
