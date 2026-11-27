@@ -53,7 +53,7 @@ impl ChatView {
     }
 
     pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.settings_open {
+        if !matches!(self.view, super::View::Settings) {
             return None;
         }
         let label_color = cx.theme().muted_foreground;
@@ -130,7 +130,7 @@ impl ChatView {
                                 .ghost()
                                 .xsmall()
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.settings_open = false;
+                                    this.view = super::View::Transcript;
                                     cx.notify();
                                 })),
                         ),

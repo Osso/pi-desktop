@@ -34,7 +34,7 @@ impl ChatView {
         let theme = cx.theme();
         let agent = self.shown_agent();
         // The inbox and the sessions list replace the session: their own title only.
-        let body_view = match (self.inbox_view, self.sessions_view.is_some()) {
+        let body_view = match (self.inbox_shown(), self.sessions_view().is_some()) {
             (true, _) => Some("Inbox"),
             (_, true) => Some("Sessions"),
             _ => None,

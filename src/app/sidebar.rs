@@ -307,7 +307,7 @@ impl ChatView {
                                     "sidebar-inbox",
                                     Lucide::Inbox,
                                     "Inbox",
-                                    self.inbox_view,
+                                    self.inbox_shown(),
                                     cx,
                                 )
                                 .when(pending > 0, |el| {
@@ -325,7 +325,7 @@ impl ChatView {
                                     "sidebar-search",
                                     Lucide::Search,
                                     "Search sessions",
-                                    self.sessions_view.is_some(),
+                                    self.sessions_view().is_some(),
                                     cx,
                                 )
                                 .on_click(cx.listener(
@@ -349,7 +349,7 @@ impl ChatView {
                         "sidebar-settings",
                         Lucide::Settings,
                         "Settings",
-                        self.settings_open,
+                        matches!(self.view, super::View::Settings),
                         cx,
                     )
                     .tooltip(|window, cx| Tooltip::new("Settings (Ctrl+,)").build(window, cx))

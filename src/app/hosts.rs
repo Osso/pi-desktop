@@ -310,9 +310,7 @@ impl ChatView {
     pub(super) fn open_session(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
         self.pending_command = None;
         // The chosen session shows in place of the inbox or the sessions list.
-        self.inbox_view = false;
-        self.inbox_open = None;
-        self.sessions_view = None;
+        self.view = super::View::Transcript;
         let Some(session) = self.hosts.list[ix].session(session_id).cloned() else {
             self.notice(
                 format!("{session_id} is not listed on this machine"),

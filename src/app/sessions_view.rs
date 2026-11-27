@@ -161,7 +161,7 @@ fn project_name(cwd: &str) -> &str {
 impl ChatView {
     /// Ctrl+L: show the session list, or close it when shown.
     pub(super) fn toggle_sessions_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sessions_view.is_some() {
+        if self.sessions_view().is_some() {
             self.close_sessions_view(window, cx);
             return;
         }
@@ -171,7 +171,7 @@ impl ChatView {
             window,
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    if let Some(view) = this.sessions_view.as_mut() {
+                    if let Some(view) = this.sessions_view_mut() {
                         view.selected = 0;
                         view.armed = None;
                     }
@@ -182,8 +182,7 @@ impl ChatView {
             },
         );
         filter.update(cx, |input, cx| input.focus(window, cx));
-        self.close_body_views();
-        self.sessions_view = Some(SessionsView {
+        self.view = super::View::Sessions(SessionsView {
             filter,
             selected: 0,
             rename: None,
@@ -197,15 +196,15 @@ impl ChatView {
     /// Esc: close the sessions list (not while renaming: Esc then ends the
     /// rename) or the inbox. False when neither is shown.
     pub(super) fn close_body_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.inbox_view {
+        if let super::View::Inbox { open } = &mut self.view {
             // Esc closes the open question's form, then the inbox.
-            if self.inbox_open.take().is_none() {
-                self.inbox_view = false;
+            if open.take().is_none() {
+                self.view = super::View::Transcript;
             }
             cx.notify();
             return true;
         }
-        match &self.sessions_view {
+        match self.sessions_view() {
             Some(view) if view.rename.is_none() => {
                 self.close_sessions_view(window, cx);
                 true
@@ -215,7 +214,7 @@ impl ChatView {
     }
 
     fn close_sessions_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sessions_view = None;
+        self.view = super::View::Transcript;
         // A dialog that opened meanwhile was hidden under the list: it gets the keyboard.
         if !self.focus_dialog(window, cx) {
             self.input.update(cx, |input, cx| input.focus(window, cx));
@@ -225,15 +224,14 @@ impl ChatView {
 
     fn filtered_entries(&self, cx: &App) -> Vec<Entry> {
         let query = self
-            .sessions_view
-            .as_ref()
+            .sessions_view()
             .map(|view| view.filter.read(cx).value().to_string())
             .unwrap_or_default();
         session_entries(&self.hosts.list, &query, super::sidebar::unix_now())
     }
 
     fn selected_entry(&self, cx: &App) -> Option<Entry> {
-        let view = self.sessions_view.as_ref()?;
+        let view = self.sessions_view()?;
         let entries = self.filtered_entries(cx);
         entries
             .get(view.selected.min(entries.len().checked_sub(1)?))
@@ -258,7 +256,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> bool {
         let count = self.filtered_entries(cx).len();
-        let Some(view) = self.sessions_view.as_mut() else {
+        let Some(view) = self.sessions_view_mut() else {
             return false;
         };
         let m = &keystroke.modifiers;
@@ -310,7 +308,7 @@ impl ChatView {
             },
         );
         input.update(cx, |input, cx| input.focus(window, cx));
-        if let Some(view) = self.sessions_view.as_mut() {
+        if let Some(view) = self.sessions_view_mut() {
             view.armed = None;
             view.rename = Some((entry.key(), input));
             view._subscriptions.push(subscription);
@@ -319,7 +317,7 @@ impl ChatView {
     }
 
     fn finish_rename(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.sessions_view.as_mut() else {
+        let Some(view) = self.sessions_view_mut() else {
             return;
         };
         let Some(((host, session_id), _)) = view.rename.take() else {
@@ -337,7 +335,7 @@ impl ChatView {
         let Some(entry) = self.selected_entry(cx) else {
             return;
         };
-        let Some(view) = self.sessions_view.as_mut() else {
+        let Some(view) = self.sessions_view_mut() else {
             return;
         };
         let target = (entry.key(), removal);
@@ -357,7 +355,7 @@ impl ChatView {
 
     /// The list in place of the transcript.
     pub(super) fn render_sessions_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let view = self.sessions_view.as_ref()?;
+        let view = self.sessions_view()?;
         let accent = cx.theme().accent;
         let muted = cx.theme().muted_foreground;
         let entries = self.filtered_entries(cx);
@@ -413,7 +411,7 @@ impl ChatView {
                     })
                     // A click selects; Enter opens.
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(view) = this.sessions_view.as_mut() {
+                        if let Some(view) = this.sessions_view_mut() {
                             view.selected = ix;
                             view.armed = None;
                         }

@@ -38,6 +38,20 @@ use crate::questions::QuestionsForm;
 use crate::server::Hosts;
 use crate::transcript::{Row, Splice, ToolStatus, Transcript};
 
+/// What the main body shows, one at a time; only its sidebar entry is
+/// highlighted. Settings and pickers show above the transcript's composer.
+enum View {
+    Transcript,
+    Settings,
+    /// The questions inbox, with the question whose form is open (machine
+    /// index and question id).
+    Inbox {
+        open: Option<(usize, String)>,
+    },
+    /// Ctrl+L's list of every session.
+    Sessions(sessions_view::SessionsView),
+}
+
 pub struct ChatView {
     /// The hub connection's state and the machines it reports: status,
     /// sessions and questions.
@@ -52,17 +66,13 @@ pub struct ChatView {
     pending_command: Option<Value>,
     /// `--session <machine>:<id>`, opened once its machine lists it.
     open_on_start: Option<(String, String)>,
-    /// The inbox question whose form is open: machine index and question id.
-    inbox_open: Option<(usize, String)>,
-    /// The inbox is shown in place of the transcript (sidebar's Inbox button).
-    inbox_view: bool,
     /// The main session's transcript.
     main: Transcript,
     agents: Agents,
     /// `agent_updated` snapshots not yet applied; flushed every 3 s.
     agent_updates: Vec<serde_json::Value>,
-    /// Ctrl+L's list of every session, shown in place of the transcript.
-    sessions_view: Option<sessions_view::SessionsView>,
+    /// What the main body shows.
+    view: View,
     /// A session is opening: set until its history arrives or it fails.
     loading: bool,
     /// The highlighted slash-command suggestion (Up/Down), 0 when the text changes.
@@ -84,8 +94,6 @@ pub struct ChatView {
     expanded: std::collections::HashSet<String>,
     /// Ctrl+B hides the sidebar.
     sidebar: sidebar::SidebarState,
-    /// The sidebar's Settings entry opened the settings panel.
-    settings_open: bool,
     /// The right-side diff panel (header toggle).
     diff: diffview::DiffPanel,
     /// Pasted images waiting to be sent with the next message.
@@ -162,13 +170,11 @@ impl ChatView {
             selected: None,
             pending_command: None,
             open_on_start: open,
-            inbox_open: None,
-            inbox_view: false,
             root_focus: cx.focus_handle(),
             main: Transcript::default(),
             agents: Agents::default(),
             agent_updates: Vec::new(),
-            sessions_view: None,
+            view: View::Transcript,
             loading: false,
             suggestion: 0,
             awaiting: Vec::new(),
@@ -181,7 +187,6 @@ impl ChatView {
             pasted_images: paste::PastedImages::default(),
             expanded: Default::default(),
             sidebar: Default::default(),
-            settings_open: false,
             diff: Default::default(),
             attachments: Vec::new(),
             enter_queues: false,
@@ -538,16 +543,47 @@ impl ChatView {
         self.main.rows().len()
     }
 
+    fn inbox_shown(&self) -> bool {
+        matches!(self.view, View::Inbox { .. })
+    }
+
+    fn inbox_open(&self) -> Option<&(usize, String)> {
+        match &self.view {
+            View::Inbox { open } => open.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn sessions_view(&self) -> Option<&sessions_view::SessionsView> {
+        match &self.view {
+            View::Sessions(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    fn sessions_view_mut(&mut self) -> Option<&mut sessions_view::SessionsView> {
+        match &mut self.view {
+            View::Sessions(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    /// The inbox or the sessions list is shown in place of the transcript.
+    fn body_view(&self) -> bool {
+        matches!(self.view, View::Inbox { .. } | View::Sessions(_))
+    }
+
     /// The questions the form should show: an inbox question the user
     /// opened, else the open session's active request.
     fn wanted_questions(&mut self) -> Option<(Option<usize>, &crate::questions::QuestionsRequest)> {
-        if let Some((host, id)) = &self.inbox_open
+        if let View::Inbox { open } = &mut self.view
+            && let Some((host, id)) = open
             && self.hosts.question(*host, id).is_none()
         {
             // Answered elsewhere, or no longer asked.
-            self.inbox_open = None;
+            *open = None;
         }
-        match &self.inbox_open {
+        match self.inbox_open() {
             Some((host, id)) => self
                 .hosts
                 .question(*host, id)
@@ -741,7 +777,9 @@ impl ChatView {
         if let Some(host) = panel.inbox {
             // An inbox question: the answer goes to its machine; closing
             // the form leaves it open there.
-            self.inbox_open = None;
+            if let View::Inbox { open } = &mut self.view {
+                *open = None;
+            }
             if answered {
                 let id = &panel.form.request.id;
                 match self.hosts.answer(host, id, panel.form.answers()) {
@@ -914,8 +952,8 @@ impl ChatView {
             return false;
         }
         let composer_shown = self.selected.is_some()
-            && self.sessions_view.is_none()
-            && !self.inbox_view
+            && self.sessions_view().is_none()
+            && !self.inbox_shown()
             && !self.loading
             && self.questions.is_none()
             && self.dialog.is_none()
@@ -1014,12 +1052,12 @@ impl Render for ChatView {
         let inbox_shown = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
         let show_composer = self.selected.is_some()
             && !inbox_shown
-            && self.sessions_view.is_none()
-            && !self.inbox_view
+            && self.sessions_view().is_none()
+            && !self.inbox_shown()
             && !self.loading;
         if !show_composer
             && self.questions.is_none()
-            && self.sessions_view.is_none()
+            && self.sessions_view().is_none()
             && !self.root_focus.contains_focused(window, cx)
         {
             self.root_focus.focus(window, cx);

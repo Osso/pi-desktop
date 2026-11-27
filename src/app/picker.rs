@@ -112,8 +112,7 @@ impl ChatView {
             "fork" => self.notice(NO_FORK.into(), true, cx),
             "tree" if argument.is_empty() => self.send(json!({"type": "get_tree"}), cx),
             "settings" if argument.is_empty() => {
-                self.close_body_views();
-                self.settings_open = true;
+                self.view = super::View::Settings;
                 self.send(json!({"type": "get_state"}), cx);
                 cx.notify();
             }
@@ -181,7 +180,7 @@ impl ChatView {
         let items = session_items(&listed, current, super::sidebar::unix_now());
         let mut picker = Picker::new(PickerKind::Session(scope), items, None);
         picker.set_query(query);
-        self.close_body_views();
+        self.view = super::View::Transcript;
         self.picker = Some(PickerState::Pending(picker));
     }
 
@@ -218,7 +217,7 @@ impl ChatView {
             directory_items(ix, &dirs),
             None,
         );
-        self.close_body_views();
+        self.view = super::View::Transcript;
         self.picker = Some(PickerState::Pending(picker));
         cx.notify();
     }
@@ -338,7 +337,7 @@ impl ChatView {
         {
             picker.set_query(query);
         }
-        self.close_body_views();
+        self.view = super::View::Transcript;
         self.picker = Some(PickerState::Pending(picker));
     }
 
@@ -354,7 +353,7 @@ impl ChatView {
         }
         let summary_prompt = data["branchSummarySkipPrompt"] != true;
         let picker = Picker::new(PickerKind::Tree { summary_prompt }, items, current);
-        self.close_body_views();
+        self.view = super::View::Transcript;
         self.picker = Some(PickerState::Pending(picker));
     }
 

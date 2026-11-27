@@ -9,8 +9,8 @@ use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::ChatView;
 use super::rpx;
+use super::{ChatView, View};
 use crate::server::InboxState;
 use crate::theme::tokens;
 
@@ -18,37 +18,24 @@ impl ChatView {
     /// The sidebar's Inbox button: show the inbox in place of the transcript,
     /// or close it.
     pub(super) fn toggle_inbox_view(&mut self, cx: &mut Context<Self>) {
-        let open = !self.inbox_view;
-        self.close_body_views();
-        self.inbox_view = open;
+        self.view = match self.view {
+            View::Inbox { .. } => View::Transcript,
+            _ => View::Inbox { open: None },
+        };
         cx.notify();
-    }
-
-    /// The inbox or the sessions list is shown in place of the transcript.
-    pub(super) fn body_view(&self) -> bool {
-        self.inbox_view || self.sessions_view.is_some()
-    }
-
-    /// Back to the transcript: close the inbox (and its question form), the
-    /// sessions list and the settings panel. The body shows one of them at
-    /// a time, so only that one's sidebar entry is highlighted.
-    pub(super) fn close_body_views(&mut self) {
-        self.inbox_view = false;
-        self.inbox_open = None;
-        self.sessions_view = None;
-        self.settings_open = false;
     }
 
     /// Ctrl+, and the sidebar's Settings entry.
     pub(super) fn toggle_settings(&mut self, cx: &mut Context<Self>) {
-        let open = !self.settings_open;
-        self.close_body_views();
-        self.settings_open = open;
+        self.view = match self.view {
+            View::Settings => View::Transcript,
+            _ => View::Settings,
+        };
         cx.notify();
     }
 
     pub(super) fn render_inbox_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.inbox_view {
+        if !self.inbox_shown() {
             return None;
         }
         let items = self.hosts.inbox();
@@ -60,7 +47,7 @@ impl ChatView {
             .enumerate()
             .map(|(n, item)| {
                 let theme = cx.theme();
-                let open = self.inbox_open.as_ref() == Some(&(item.host, item.question_id.clone()));
+                let open = self.inbox_open() == Some(&(item.host, item.question_id.clone()));
                 let unavailable =
                     matches!(item.state, InboxState::Offline | InboxState::Unavailable);
                 let source = match &item.agent_id {
@@ -82,7 +69,9 @@ impl ChatView {
                         false => el.hover(|el| el.bg(theme.accent)),
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.inbox_open = Some((host, question_id.clone()));
+                        this.view = View::Inbox {
+                            open: Some((host, question_id.clone())),
+                        };
                         cx.notify();
                     }))
                     .child(
@@ -177,14 +166,10 @@ impl ChatView {
             .into_iter()
             .map(|item| (item.host, item.question_id))
             .collect();
-        let Some(next) = next_question(&items, self.inbox_open.as_ref()) else {
-            self.notice("No open questions".into(), false, cx);
-            return;
-        };
-        // The form shows under the inbox, in place of the transcript.
-        self.close_body_views();
-        self.inbox_view = true;
-        self.inbox_open = Some(next);
+        // The form shows under the inbox, in place of the transcript; with
+        // no question pending, the (empty) inbox.
+        let open = next_question(&items, self.inbox_open());
+        self.view = View::Inbox { open };
         cx.notify();
     }
 
