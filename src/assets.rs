@@ -26,6 +26,7 @@ gpui_kit::assets::icon_assets!(
         ServerOff,
         SquarePen,
         Terminal,
+        Trash,
         X,
         Zap,
     ]
@@ -64,6 +65,7 @@ mod tests {
             IconName::Terminal,
             IconName::Diff,
             IconName::Hammer,
+            IconName::Trash,
         ] {
             let path = icon.path();
             assert!(AppAssets.load(&path).unwrap().is_some(), "{path} missing");

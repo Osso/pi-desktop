@@ -375,6 +375,11 @@ impl ChatView {
         self.after_request(stopped, cx);
     }
 
+    pub(super) fn delete_session(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
+        let deleted = self.hosts.delete_session(ix, session_id);
+        self.after_request(deleted, cx);
+    }
+
     /// The machine is attached: load the session as `/resume` did.
     fn session_attached(&mut self, read_only: bool, cx: &mut Context<Self>) {
         self.reload_session(cx);

@@ -635,6 +635,11 @@ impl ChatView {
         let row = thread_row(id, look, label, age(session.last_active_at, unix_now()), cx)
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| this.open_session(host, &session_id, cx)));
+        if !session.running {
+            return row
+                .child(self.delete_button(host, &session.session_id, cx))
+                .into_any_element();
+        }
         if !(open && session.is_live()) {
             return row.into_any_element();
         }
@@ -651,6 +656,39 @@ impl ChatView {
                 })),
         )
         .into_any_element()
+    }
+
+    /// Deletes an ended session on the second click; the first arms it.
+    fn delete_button(&self, host: usize, session_id: &str, cx: &Context<Self>) -> impl IntoElement {
+        let armed = self.armed_delete.as_ref() == Some(&(host, session_id.to_owned()));
+        let session_id = session_id.to_owned();
+        let id = SharedString::from(format!("delete-session:{host}:{session_id}"));
+        let button = icon_button(id, Lucide::Trash, cx);
+        let button = if armed {
+            button.text_color(tokens::error())
+        } else {
+            button
+        };
+        button
+            .tooltip(move |window, cx| {
+                let text = if armed {
+                    "Click again to delete this session"
+                } else {
+                    "Delete session (as pi -r does)"
+                };
+                Tooltip::new(text).build(window, cx)
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                let target = (host, session_id.clone());
+                if this.armed_delete.as_ref() == Some(&target) {
+                    this.armed_delete = None;
+                    this.delete_session(host, &session_id, cx);
+                } else {
+                    this.armed_delete = Some(target);
+                    cx.notify();
+                }
+            }))
     }
 
     /// The open session's agents, indented under it.

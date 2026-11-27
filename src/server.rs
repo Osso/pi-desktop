@@ -223,6 +223,9 @@ enum Pending {
     ListQuestions,
     Start,
     Stop,
+    Delete {
+        session_id: String,
+    },
     Attach {
         session_id: String,
         observe: bool,
@@ -350,6 +353,24 @@ impl Host {
         self.request(
             json!({"type": "stop_session", "sessionId": session_id, "runtimeInstanceId": runtime}),
             Pending::Stop,
+        );
+        Ok(())
+    }
+
+    /// Delete an ended session, as `pi -r` does.
+    fn delete_session(&mut self, session_id: &str) -> Result<(), String> {
+        self.require_online()?;
+        let session = self
+            .session(session_id)
+            .ok_or_else(|| format!("{session_id} is not listed on {}", self.host_id))?;
+        if session.running {
+            return Err("Stop the session before deleting it".to_owned());
+        }
+        self.request(
+            json!({"type": "delete_session", "sessionId": session_id}),
+            Pending::Delete {
+                session_id: session_id.to_owned(),
+            },
         );
         Ok(())
     }
@@ -487,6 +508,10 @@ impl Host {
                 }
                 events
             }
+            Pending::Delete { session_id } => {
+                self.sessions.retain(|s| s.session_id != session_id);
+                vec![HostEvent::Changed]
+            }
             Pending::Attach { session_id, .. } => self.on_attached(session_id, data),
             Pending::Rpc { session_id, .. } => {
                 let current = self.attached.as_ref().map(|a| a.session_id.as_str());
@@ -570,6 +595,9 @@ impl Host {
             ))],
             Pending::Stop => vec![HostEvent::Failed(format!(
                 "Could not stop the session on {machine}: {text}"
+            ))],
+            Pending::Delete { .. } => vec![HostEvent::Failed(format!(
+                "Could not delete the session on {machine}: {text}"
             ))],
             Pending::ListSessions
             | Pending::ListQuestions
@@ -964,6 +992,10 @@ impl Hosts {
 
     pub fn stop_session(&mut self, ix: usize, session_id: &str) -> Result<(), String> {
         self.on_host(ix, |host| host.stop_session(session_id))
+    }
+
+    pub fn delete_session(&mut self, ix: usize, session_id: &str) -> Result<(), String> {
+        self.on_host(ix, |host| host.delete_session(session_id))
     }
 
     pub fn attach(&mut self, ix: usize, session_id: &str) -> Result<(), String> {
@@ -1654,6 +1686,42 @@ mod tests {
                 ]
             )
         );
+    }
+
+    #[test]
+    fn delete_removes_an_ended_session_on_its_machine_and_refuses_a_running_one() {
+        let mut ended = session("old", "/p", None);
+        ended["status"] = json!("ended");
+        let mut hosts = hub(
+            json!({}),
+            vec![
+                on("aso", ended),
+                on("aso", session("live", "/p", Some("r1"))),
+            ],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        assert_eq!(
+            hosts.delete_session(aso, "live"),
+            Err("Stop the session before deleting it".to_owned())
+        );
+        hosts.delete_session(aso, "old").unwrap();
+        let command = sent(&mut hosts).remove(0);
+        assert_eq!(
+            (&command["type"], &command["hostId"], &command["sessionId"]),
+            (&json!("delete_session"), &json!("aso"), &json!("old"))
+        );
+        let events = hosts.receive(on(
+            "aso",
+            ok(
+                &command["id"],
+                "delete_session",
+                json!({"sessionId": "old"}),
+            ),
+        ));
+        assert_eq!(events, [Event::Host(aso, HostEvent::Changed)]);
+        assert!(hosts.list[aso].session("old").is_none());
+        assert!(hosts.list[aso].session("live").is_some());
     }
 
     #[test]

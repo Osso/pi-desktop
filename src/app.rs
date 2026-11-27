@@ -55,6 +55,8 @@ pub struct ChatView {
     agents: Agents,
     /// `agent_updated` snapshots not yet applied; flushed every 3 s.
     agent_updates: Vec<serde_json::Value>,
+    /// A session's delete button was clicked once: (machine, session id).
+    armed_delete: Option<(usize, String)>,
     footer: Footer,
     /// Slash commands for completion.
     commands: Commands,
@@ -144,6 +146,7 @@ impl ChatView {
             main: Transcript::default(),
             agents: Agents::default(),
             agent_updates: Vec::new(),
+            armed_delete: None,
             footer: Footer::default(),
             commands: Commands::default(),
             queue: composer::Queue::default(),
