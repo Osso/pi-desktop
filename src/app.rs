@@ -23,7 +23,7 @@ mod workflows;
 use crate::theme::tokens;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{ActiveTheme as _, IconName, h_flex, v_flex};
@@ -560,7 +560,13 @@ impl ChatView {
                     } else {
                         "Other"
                     };
-                    cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
+                    // Shift+Enter adds a line; Enter stays the form's key.
+                    cx.new(|cx| {
+                        TextareaState::new(window, cx)
+                            .auto_grow(1, 8)
+                            .submit_on_enter(true)
+                            .placeholder(placeholder)
+                    })
                 })
                 .collect();
             let subscriptions = inputs
@@ -820,7 +826,7 @@ impl ChatView {
                     descriptions
                         .map(|d| div().text_xs().text_color(theme.muted_foreground).child(d)),
                 )
-                .child(Input::new(&panel.inputs[qi]))
+                .child(Textarea::new(&panel.inputs[qi]))
         });
         let complete = form.is_complete();
         let source = panel
@@ -917,7 +923,7 @@ struct QuestionsPanel {
     form: QuestionsForm,
     /// The machine of an inbox question; None for the open session's request.
     inbox: Option<usize>,
-    inputs: Vec<Entity<InputState>>,
+    inputs: Vec<Entity<TextareaState>>,
     /// The option Up/Down highlights and Enter picks: (question, option).
     cursor: Option<(usize, usize)>,
     _subscriptions: Vec<Subscription>,
