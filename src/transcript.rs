@@ -116,6 +116,8 @@ pub struct Transcript {
     /// The session's `supervisor-status` entries (`get_entries`, then live
     /// `entry_appended`), placed among the messages at every history load.
     statuses: Vec<Status>,
+    /// `get_messages`' `toolCallStarts`: when each history tool call started, Unix ms.
+    tool_starts: HashMap<String, u64>,
 }
 
 /// One `supervisor-status` entry: the TUI's `[Supervisor]` line. Entries
@@ -447,14 +449,12 @@ impl Transcript {
                 } else {
                     ToolStatus::Done
                 };
-                // A history message knows when the result arrived, not when the call started.
-                let timing = (None, message["timestamp"].as_u64());
-                self.record_result(
-                    str_field(message, "toolCallId"),
-                    status,
-                    Some(message),
-                    timing,
-                )
+                let id = str_field(message, "toolCallId");
+                let timing = (
+                    self.tool_starts.get(id).copied(),
+                    message["timestamp"].as_u64(),
+                );
+                self.record_result(id, status, Some(message), timing)
             }
             "toolResult" => Vec::new(),
             "bashExecution" if end => {
@@ -650,6 +650,12 @@ impl Transcript {
                 return Vec::new();
             }
             if str_field(event, "command") == "get_messages" {
+                self.tool_starts = event["data"]["toolCallStarts"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(id, at)| Some((id.clone(), at.as_u64()?)))
+                    .collect();
                 let messages = event["data"]["messages"]
                     .as_array()
                     .map(Vec::as_slice)
@@ -1092,7 +1098,7 @@ mod tests {
             assistant(json!([{"type": "toolCall", "id": "c9", "name": "read", "arguments": {"path": "/etc/hosts"}}])),
             {"role": "toolResult", "toolCallId": "c9", "toolName": "read", "content": [{"type": "text", "text": "no such file"}], "details": {"truncation": null}, "isError": true, "timestamp": 7000},
         ]);
-        let splices = t.apply(&json!({"type": "response", "command": "get_messages", "success": true, "data": {"messages": messages}}));
+        let splices = t.apply(&json!({"type": "response", "command": "get_messages", "success": true, "data": {"messages": messages, "toolCallStarts": {"c9": 5000}}}));
         assert_eq!(
             splices,
             vec![Splice {
@@ -1112,7 +1118,7 @@ mod tests {
                 status: ToolStatus::Error,
                 args: json!({"path": "/etc/hosts"}),
                 details: json!({"truncation": null}),
-                started_at: None,
+                started_at: Some(5000),
                 finished_at: Some(7000),
             }))
         );
