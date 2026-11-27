@@ -5,7 +5,7 @@
 //!
 //! On the hub itself (the name is this computer's hostname) pi-desktop runs
 //! `pi server --stdio` (`PI_DESKTOP_PI` names another pi executable);
-//! elsewhere `ssh -T -o BatchMode=yes <hub> pi server --stdio`. The hub
+//! elsewhere `ssh -T -o BatchMode=yes -o ConnectTimeout=10 <hub> ~/.local/bin/pi server --stdio`. The hub
 //! reaches every other machine.
 
 use std::path::PathBuf;
@@ -57,6 +57,9 @@ pub fn load() -> Result<Hub> {
     parse(&text, &hostname()?, &pi).with_context(|| format!("in {}", path.display()))
 }
 
+/// pi on the hub, as its non-interactive shell resolves it (installed by deploy.sh).
+const REMOTE_PI: &str = "~/.local/bin/pi";
+
 fn parse(text: &str, hostname: &str, pi: &str) -> Result<Hub> {
     let mut words = text.lines().flat_map(|line| {
         line.split('#')
@@ -72,9 +75,19 @@ fn parse(text: &str, hostname: &str, pi: &str) -> Result<Hub> {
     }
     let mut argv: Vec<String> = match is_this_computer(name, hostname) {
         true => vec![pi.to_owned()],
-        false => ["ssh", "-T", "-o", "BatchMode=yes", name, "pi"]
-            .map(str::to_owned)
-            .into(),
+        // ~/.local/bin (the pi install) is not on a non-interactive SSH PATH; the remote shell expands `~`.
+        false => [
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=10",
+            name,
+            REMOTE_PI,
+        ]
+        .map(str::to_owned)
+        .into(),
     };
     argv.extend(["server".to_owned(), "--stdio".to_owned()]);
     Ok(Hub {
@@ -93,7 +106,7 @@ mod tests {
         assert_eq!(hub.name, "agent-server");
         assert_eq!(
             hub.argv.join(" "),
-            "ssh -T -o BatchMode=yes agent-server pi server --stdio"
+            "ssh -T -o BatchMode=yes -o ConnectTimeout=10 agent-server ~/.local/bin/pi server --stdio"
         );
     }
 

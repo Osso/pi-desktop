@@ -1,5 +1,5 @@
 //! The connection to the hub's `pi server`: a child process (`pi server
-//! --stdio` on the hub, `ssh -T -o BatchMode=yes <hub> pi server --stdio`
+//! --stdio` on the hub, `ssh -T -o BatchMode=yes -o ConnectTimeout=10 <hub> ~/.local/bin/pi server --stdio`
 //! elsewhere) whose stdin/stdout carry the protocol's JSON lines. Dropping
 //! the handle ends only the transport; the servers keep their sessions
 //! running.
