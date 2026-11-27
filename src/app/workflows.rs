@@ -77,6 +77,16 @@ impl ChatView {
         )
     }
 
+    /// Esc: close the command output cards; false when none is shown.
+    pub(super) fn close_notifications(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.workflows.notifications().is_empty() {
+            return false;
+        }
+        self.workflows.clear_notifications();
+        cx.notify();
+        true
+    }
+
     /// Command and extension output (`notify`, e.g. `/periodic-checks status`):
     /// bordered cards above the prompt box, until closed or the next prompt.
     pub(super) fn render_notifications(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

@@ -1136,11 +1136,12 @@ impl Render for ChatView {
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // Esc closes the sessions list or the inbox shown in place of
-                // the transcript; else it aborts the branch summary or the
-                // running turn, as in the TUI.
+                // the transcript, then the command output cards; else it
+                // aborts the branch summary or the running turn, as in the TUI.
                 if this.on_sessions_key(&event.keystroke, window, cx)
                     || (event.keystroke.key == "escape" && this.close_body_view(window, cx))
                     || this.on_questions_key(&event.keystroke, window, cx)
+                    || (event.keystroke.key == "escape" && this.close_notifications(cx))
                 {
                     cx.stop_propagation();
                 } else if event.keystroke.key == "escape" && this.summarizing {
