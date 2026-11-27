@@ -1,5 +1,6 @@
 //! The bar above the transcript, as T3 Code's `ChatHeader.tsx`: sidebar
-//! toggle, session or agent title, project badge, and the diff panel toggle;
+//! toggle, session or agent title, machine and project badges, and the diff
+//! panel toggle;
 //! also the empty-session placeholder and the card style of the panels above
 //! the composer.
 
@@ -82,10 +83,10 @@ impl ChatView {
                         )
                     })
                     .when_some(machine.filter(|_| agent.is_none()), |el, machine| {
-                        el.child(badge(machine, cx))
+                        el.child(badge(Lucide::Server, machine, cx))
                     })
                     .when_some(project.filter(|_| agent.is_none()), |el, project| {
-                        el.child(badge(project, cx))
+                        el.child(badge(Lucide::Folder, project, cx))
                     }),
             )
             .children(hub_error)
@@ -201,23 +202,29 @@ impl ChatView {
     }
 }
 
-/// An outline badge (`Badge variant="outline"`): the project name in the header.
-fn badge(text: String, cx: &App) -> Div {
+/// An outline badge (`Badge variant="outline"`) in the header: a server
+/// icon before the machine name, a folder icon before the project name.
+fn badge(icon: Lucide, text: String, cx: &App) -> Div {
     let theme = cx.theme();
-    div()
+    h_flex()
         .flex_none()
         .max_w(rpx(220.))
-        .truncate()
         .h(rpx(20.))
         .px(rpx(6.))
+        .gap_1()
         .rounded(px(6.))
         .border_1()
         .border_color(theme.input)
         .text_xs()
-        .line_height(rpx(18.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.foreground)
-        .child(text)
+        .child(
+            Icon::new(icon)
+                .flex_none()
+                .size(rpx(12.))
+                .text_color(theme.muted_foreground),
+        )
+        .child(div().min_w_0().truncate().child(text))
 }
 
 /// A floating card above the composer: pickers, dialogs, questions, suggestions.

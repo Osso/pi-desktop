@@ -1,8 +1,12 @@
 //! Ctrl+L: every session on every machine as the main body, as `pi -r`
-//! lists them, grouped by project. Type to filter; Up/Down or a click
+//! lists them, grouped by machine, then by project under each machine.
+//! Type to filter; Up/Down or a click
 //! select; Enter opens; Ctrl+R renames (Enter saves, Esc cancels); Ctrl+D
 //! deletes and Ctrl+A archives an ended session (each asks for the same
 //! key again); Esc or Ctrl+L closes.
+
+use std::cmp::Reverse;
+use std::collections::HashMap;
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::Sizable as _;
@@ -21,6 +25,11 @@ actions!(
     pi_sessions,
     [RenameSelected, DeleteSelected, ArchiveSelected]
 );
+
+/// Left padding of a project header: its folder icon is under the machine name.
+const PROJECT_INDENT: f32 = 34.;
+/// Left margin of a session row: its dot is under the project name.
+const SESSION_INDENT: f32 = 40.;
 
 /// Deeper than the chat context, so Ctrl+D here is not the diff toggle.
 const SESSIONS_CONTEXT: &str = "PiSessions";
@@ -44,8 +53,10 @@ pub(super) struct Entry {
     pub session_id: String,
     pub label: String,
     pub running: bool,
-    /// `machine:cwd`: entries are grouped under it.
-    pub project: String,
+    /// The machine's host id: the first grouping level.
+    pub machine: String,
+    /// The session's directory: the second grouping level, under the machine.
+    pub cwd: String,
     /// Age and state.
     pub detail: String,
 }
@@ -78,8 +89,10 @@ pub(super) struct SessionsView {
 }
 
 /// Every machine's sessions whose label, machine or directory contain every
-/// word of `query` (ignoring case), grouped by project (`machine:cwd`):
-/// the project with the newest session first, newest first inside it.
+/// word of `query` (ignoring case), grouped by machine, then by directory
+/// in each machine. The machine with the newest session is first, the
+/// directory with the newest session is first in its machine, and the
+/// newest session is first in its directory.
 pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64) -> Vec<Entry> {
     let query = query.to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
@@ -98,35 +111,51 @@ pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64) -> Vec<Entr
                 session_id: session.session_id.clone(),
                 label: session.label(),
                 running: session.running,
-                project: format!("{}:{}", host.host_id, session.cwd),
+                machine: host.host_id.clone(),
+                cwd: session.cwd.clone(),
                 detail: format!("{}  ·  {state}", age(session.last_active_at, now)),
             };
             (session.last_active_at, entry)
         })
         .filter(|(_, entry)| {
-            let text = format!("{} {}", entry.label, entry.project).to_lowercase();
+            let text = format!("{} {} {}", entry.label, entry.machine, entry.cwd);
+            let text = text.to_lowercase();
             words.iter().all(|word| text.contains(word))
         })
         .collect();
-    let mut newest: std::collections::HashMap<&str, Option<i64>> = Default::default();
+    let mut machine_newest: HashMap<usize, Option<i64>> = HashMap::new();
+    let mut project_newest: HashMap<(usize, &str), Option<i64>> = HashMap::new();
     for (at, entry) in &listed {
-        let top = newest.entry(entry.project.as_str()).or_default();
-        *top = (*top).max(*at);
+        let machine = machine_newest.entry(entry.host).or_default();
+        *machine = (*machine).max(*at);
+        let project = project_newest
+            .entry((entry.host, entry.cwd.as_str()))
+            .or_default();
+        *project = (*project).max(*at);
     }
     let mut keyed: Vec<_> = listed
         .iter()
         .map(|(at, entry)| {
-            let group = newest[entry.project.as_str()];
-            (
-                std::cmp::Reverse(group),
-                entry.project.clone(),
-                std::cmp::Reverse(*at),
-                entry.clone(),
-            )
+            let key = (
+                Reverse(machine_newest[&entry.host]),
+                entry.host,
+                Reverse(project_newest[&(entry.host, entry.cwd.as_str())]),
+                entry.cwd.as_str(),
+                Reverse(*at),
+            );
+            (key, entry)
         })
         .collect();
-    keyed.sort_by(|a, b| (&a.0, &a.1, &a.2).cmp(&(&b.0, &b.1, &b.2)));
-    keyed.into_iter().map(|(.., entry)| entry).collect()
+    keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    keyed.into_iter().map(|(_, entry)| entry.clone()).collect()
+}
+
+/// The last component of `cwd`, or all of it when it has none (`/`).
+fn project_name(cwd: &str) -> &str {
+    std::path::Path::new(cwd)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(cwd)
 }
 
 impl ChatView {
@@ -325,26 +354,20 @@ impl ChatView {
                         .child(entry.label.clone())
                         .into_any_element(),
                 };
-                // A project's name above its first session.
-                let header = (ix == 0 || entries[ix - 1].project != entry.project).then(|| {
-                    div()
-                        .pt(if ix == 0 { rpx(0.) } else { rpx(10.) })
-                        .pb_1()
-                        .px_3()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(muted)
-                        .truncate()
-                        .child(entry.project.clone())
-                        .into_any_element()
-                });
+                // A machine's name above its first session, and a project's
+                // name above its first session in that machine.
+                let previous = ix.checked_sub(1).map(|ix| &entries[ix]);
+                let new_machine = previous.is_none_or(|p| p.host != entry.host);
+                let new_project = new_machine || previous.is_some_and(|p| p.cwd != entry.cwd);
+                let machine = new_machine.then(|| machine_header(entry, ix == 0, cx));
+                let project = new_project.then(|| project_header(entry, new_machine, cx));
                 let note = armed.map(|removal| match removal {
                     Removal::Delete => "Ctrl+D again deletes this session",
                     Removal::Archive => "Ctrl+A again archives this session",
                 });
                 let row = h_flex()
                     .id(("session-entry", ix))
-                    .w_full()
+                    .ml(rpx(SESSION_INDENT))
                     .px_3()
                     .py_1()
                     .gap_2()
@@ -387,7 +410,7 @@ impl ChatView {
                     )
                     .when(is_selected, |el| el.child(self.entry_actions(entry, cx)));
                 // One child per entry, so the scroll handle's item index is the entry's.
-                v_flex().children(header).child(row)
+                v_flex().children(machine).children(project).child(row)
             })
             .collect::<Vec<_>>();
         let count = format!("{} sessions", entries.len());
@@ -498,9 +521,77 @@ impl ChatView {
     }
 }
 
+/// The first level above a machine's sessions: a server icon and the
+/// machine name. A line above it separates it from the previous machine.
+fn machine_header(entry: &Entry, first: bool, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .h(rpx(28.))
+        .px_3()
+        .gap_2()
+        .when(!first, |el| {
+            el.mt(rpx(10.))
+                .pt(rpx(4.))
+                .border_t_1()
+                .border_color(theme.border)
+        })
+        .child(
+            Icon::new(Lucide::Server)
+                .size(rpx(14.))
+                .text_color(theme.muted_foreground),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.foreground)
+                .child(entry.machine.clone()),
+        )
+        .into_any_element()
+}
+
+/// The second level, under the machine: a folder icon, the last component
+/// of the directory, then the full directory in a muted color.
+fn project_header(entry: &Entry, first_in_machine: bool, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let name = project_name(&entry.cwd);
+    h_flex()
+        .pl(rpx(PROJECT_INDENT))
+        .pr_3()
+        .pt(if first_in_machine { rpx(0.) } else { rpx(6.) })
+        .pb(rpx(2.))
+        .gap(rpx(6.))
+        .child(
+            Icon::new(Lucide::Folder)
+                .size(rpx(12.))
+                .text_color(theme.muted_foreground),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.foreground)
+                .child(name.to_owned()),
+        )
+        .when(name != entry.cwd, |el| {
+            el.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(entry.cwd.clone()),
+            )
+        })
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::session_entries;
+    use super::{project_name, session_entries};
     use crate::server::{Host, SessionSummary};
     use serde_json::json;
 
@@ -514,20 +605,27 @@ mod tests {
     }
 
     #[test]
-    fn groups_every_machine_by_project_newest_first_and_filters_by_every_word() {
+    fn groups_by_machine_then_project_newest_first_and_filters_by_every_word() {
         let hosts = [
             host(
                 "aso",
                 &[
                     json!({"sessionId": "a1", "name": "Footer fix", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-11-01T00:00:00Z"}),
-                    json!({"sessionId": "a2", "firstMessage": "deploy the hub", "cwd": "/p/pi", "status": "running", "owner": "server", "runtimeInstanceId": "r", "lastActiveAt": "2026-11-03T00:00:00Z"}),
-                    json!({"sessionId": "a3", "name": "Theme", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-11-04T00:00:00Z"}),
+                    json!({"sessionId": "a2", "firstMessage": "deploy the hub", "cwd": "/p/pi", "status": "running", "owner": "server", "runtimeInstanceId": "r", "lastActiveAt": "2026-11-02T00:00:00Z"}),
+                    json!({"sessionId": "a3", "name": "Theme", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-11-05T00:00:00Z"}),
                 ],
             ),
             host(
                 "laptop",
                 &[
-                    json!({"sessionId": "l1", "name": "Sidebar", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-11-02T00:00:00Z"}),
+                    json!({"sessionId": "l1", "name": "Sidebar", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-11-03T00:00:00Z"}),
+                    json!({"sessionId": "l2", "name": "Notes", "cwd": "/p/notes", "status": "ended", "lastActiveAt": "2026-11-04T00:00:00Z"}),
+                ],
+            ),
+            host(
+                "agent-server",
+                &[
+                    json!({"sessionId": "s1", "name": "Relay", "cwd": "/home/osso/Repos/pi", "status": "ended", "lastActiveAt": "2026-11-06T00:00:00Z"}),
                 ],
             ),
         ];
@@ -535,18 +633,32 @@ mod tests {
         let all = session_entries(&hosts, "", now);
         let order: Vec<_> = all
             .iter()
-            .map(|e| (e.host, e.session_id.as_str()))
+            .map(|e| (e.machine.as_str(), e.cwd.as_str(), e.session_id.as_str()))
             .collect();
-        // aso:/p/desk holds the newest session, so its older one follows it.
-        assert_eq!(order, [(0, "a3"), (0, "a1"), (0, "a2"), (1, "l1")]);
-        assert_eq!(all[2].label, "deploy the hub");
-        assert!(all[2].running);
-        assert_eq!(all[2].project, "aso:/p/pi");
-        assert!(all[2].detail.ends_with("running"));
+        // agent-server holds the newest session, then aso (11-05), then laptop
+        // (11-04). In aso, /p/desk (11-05) comes before /p/pi (11-02), although
+        // laptop's sessions are newer than /p/pi's: a machine stays together.
+        assert_eq!(
+            order,
+            [
+                ("agent-server", "/home/osso/Repos/pi", "s1"),
+                ("aso", "/p/desk", "a3"),
+                ("aso", "/p/desk", "a1"),
+                ("aso", "/p/pi", "a2"),
+                ("laptop", "/p/notes", "l2"),
+                ("laptop", "/p/desk", "l1"),
+            ]
+        );
+        assert_eq!(all[3].host, 0);
+        assert_eq!(all[3].label, "deploy the hub");
+        assert!(all[3].running);
+        assert!(all[3].detail.ends_with("running"));
         let desk: Vec<_> = session_entries(&hosts, "DESK laptop", now)
             .into_iter()
             .map(|e| e.session_id)
             .collect();
         assert_eq!(desk, ["l1"]);
+        assert_eq!(project_name("/home/osso/Repos/pi"), "pi");
+        assert_eq!(project_name("/"), "/");
     }
 }
