@@ -558,6 +558,10 @@ impl Host {
                     return Vec::new();
                 }
                 self.attaching = None;
+                if code == "not_running" {
+                    // Its worker ended while the link was down: it resumes on a click.
+                    return vec![HostEvent::AttachmentEnded { session_id }];
+                }
                 vec![HostEvent::Failed(format!(
                     "Could not open the session: {text}"
                 ))]
@@ -1684,6 +1688,31 @@ mod tests {
                     },
                     HostEvent::Rpc(json!({"type": "agent_start"})),
                 ]
+            )
+        );
+    }
+
+    #[test]
+    fn a_worker_that_ended_while_away_ends_the_attachment_instead_of_failing() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", Some("r1")))],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        hosts.attach(aso, "s1").unwrap();
+        let request = sent(&mut hosts).remove(0);
+        let events = hosts.receive(
+            json!({"type": "response", "id": request["id"], "command": "attach_session", "success": false,
+            "hostId": "aso", "error": {"code": "not_running", "message": "Session is not running"}}),
+        );
+        assert_eq!(
+            events,
+            at(
+                aso,
+                vec![HostEvent::AttachmentEnded {
+                    session_id: "s1".into()
+                }]
             )
         );
     }

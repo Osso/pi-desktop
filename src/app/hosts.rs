@@ -193,7 +193,10 @@ impl ChatView {
                     );
                 }
             }
-            HostEvent::Changed => self.open_requested_session(cx),
+            HostEvent::Changed => {
+                self.close_vanished_session(ix, cx);
+                self.open_requested_session(cx);
+            }
             HostEvent::Attached {
                 session_id,
                 read_only,
@@ -226,6 +229,21 @@ impl ChatView {
             HostEvent::Answered { .. } => {}
             HostEvent::Failed(text) => self.notice(text, true, cx),
         }
+    }
+
+    /// The open session left its machine's list (`/delete`, `/archive`, or
+    /// deleted elsewhere): close it.
+    fn close_vanished_session(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let host = &self.hosts.list[ix];
+        let vanished = self.selected.as_ref().is_some_and(|s| {
+            s.host == ix && host.is_online() && host.session(&s.session_id).is_none()
+        });
+        if !vanished {
+            return;
+        }
+        self.leave_session(cx);
+        self.reset_session_view(cx);
+        self.notice("The session was deleted or archived.".into(), false, cx);
     }
 
     /// When the hub is down: when the next attempt starts.
