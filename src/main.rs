@@ -11,6 +11,7 @@ mod host;
 mod hub;
 mod narration;
 mod picker;
+mod project_icons;
 mod questions;
 mod server;
 mod terminal_attach;

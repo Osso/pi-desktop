@@ -570,6 +570,7 @@ impl ChatView {
                 RowLook {
                     lead: Lead::Terminal,
                     muted: true,
+                    project: Some(project_image(self.project_icons.for_cwd(&session.cwd), cx)),
                     ..Default::default()
                 },
                 label,
@@ -595,6 +596,7 @@ impl ChatView {
             active: open,
             lead,
             muted: false,
+            project: Some(project_image(self.project_icons.for_cwd(&session.cwd), cx)),
         };
         let session_id = session.session_id.clone();
         // The open session's row shows its latest reply speed instead of its age.
@@ -643,7 +645,7 @@ impl ChatView {
                     selected: is_selected,
                     active: is_selected,
                     lead: agent_status(agent).map_or(Lead::None, Lead::Status),
-                    muted: false,
+                    ..Default::default()
                 };
                 thread_row(
                     SharedString::from(format!("agent:{id}")),
@@ -731,6 +733,8 @@ struct RowLook {
     lead: Lead,
     /// Read-only (terminal sessions).
     muted: bool,
+    /// A session's project image ([`project_image`]).
+    project: Option<AnyElement>,
 }
 
 /// A session row (`resolveThreadRowClassName`): lead, title, and trailing text.
@@ -781,6 +785,7 @@ fn thread_row(
                     .hover(|el| el.bg(theme.accent).text_color(theme.foreground))
             }
         })
+        .children(look.project)
         .children(lead)
         .child(div().flex_1().min_w_0().truncate().child(label))
         .child(
@@ -794,6 +799,26 @@ fn thread_row(
                 })
                 .child(trailing),
         )
+}
+
+/// A session's project image, 20 px; a folder icon for a project without
+/// one (see [`crate::project_icons`]).
+pub(super) fn project_image(path: Option<std::path::PathBuf>, cx: &App) -> AnyElement {
+    let slot = div()
+        .flex_none()
+        .size(rpx(20.))
+        .flex()
+        .items_center()
+        .justify_center();
+    match path {
+        Some(path) => slot
+            .child(img(path).size(rpx(20.)).rounded(rpx(4.)))
+            .into_any_element(),
+        None => slot
+            .text_color(cx.theme().muted_foreground.opacity(0.6))
+            .child(Icon::new(Lucide::Folder).size(rpx(16.)))
+            .into_any_element(),
+    }
 }
 
 /// `ThreadStatusLabel`: a 6 px dot (pulsing while working) and the status name.

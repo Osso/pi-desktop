@@ -42,6 +42,8 @@ pub struct ChatView {
     /// The hub connection's state and the machines it reports: status,
     /// sessions and questions.
     hosts: Hosts,
+    /// The sidebar's project images (see [`crate::project_icons`]).
+    project_icons: crate::project_icons::ProjectIcons,
     /// The hub transport.
     link: hosts::Link,
     /// The open session, attached or attaching.
@@ -150,6 +152,7 @@ impl ChatView {
         .detach();
         let mut view = Self {
             hosts: Hosts::new("", ""),
+            project_icons: crate::project_icons::ProjectIcons::load(),
             link: hosts::Link::default(),
             selected: None,
             pending_command: None,

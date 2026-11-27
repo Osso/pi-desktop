@@ -384,7 +384,10 @@ impl ChatView {
                 let new_machine = previous.is_none_or(|p| p.host != entry.host);
                 let new_project = new_machine || previous.is_some_and(|p| p.cwd != entry.cwd);
                 let machine = new_machine.then(|| machine_header(entry, ix == 0, cx));
-                let project = new_project.then(|| project_header(entry, new_machine, cx));
+                let project = new_project.then(|| {
+                    let image = self.project_icons.for_cwd(&entry.cwd);
+                    project_header(entry, image, new_machine, cx)
+                });
                 let note = armed.map(|removal| match removal {
                     Removal::Delete => "Ctrl+D again deletes this session",
                     Removal::Archive => "Ctrl+A again archives this session",
@@ -575,9 +578,14 @@ fn machine_header(entry: &Entry, first: bool, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The second level, under the machine: a folder icon, the last component
-/// of the directory, then the full directory in a muted color.
-fn project_header(entry: &Entry, first_in_machine: bool, cx: &App) -> AnyElement {
+/// The second level, under the machine: the project image, the last
+/// component of the directory, then the full directory in a muted color.
+fn project_header(
+    entry: &Entry,
+    image: Option<std::path::PathBuf>,
+    first_in_machine: bool,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let name = project_name(&entry.cwd);
     h_flex()
@@ -586,11 +594,7 @@ fn project_header(entry: &Entry, first_in_machine: bool, cx: &App) -> AnyElement
         .pt(if first_in_machine { rpx(0.) } else { rpx(6.) })
         .pb(rpx(2.))
         .gap(rpx(6.))
-        .child(
-            Icon::new(Lucide::Folder)
-                .size(rpx(12.))
-                .text_color(theme.muted_foreground),
-        )
+        .child(super::sidebar::project_image(image, cx))
         .child(
             div()
                 .flex_none()
