@@ -277,6 +277,14 @@ impl ChatView {
         let host = &self.hosts.list[ix];
         let expanded = !self.sidebar.closed_machines.contains(&ix);
         let (status, color, reason) = machine_status(&host.status, cx);
+        let reason = match (&reason, &host.question_error) {
+            (Some(connection), Some(questions)) => {
+                Some(format!("{connection}\nQuestions: {questions}"))
+            }
+            (Some(connection), None) => Some(connection.clone()),
+            (None, Some(questions)) => Some(format!("Questions unavailable: {questions}")),
+            (None, None) => None,
+        };
         let online = host.is_online();
         let theme = cx.theme();
         let header = h_flex()

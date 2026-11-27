@@ -16,7 +16,12 @@ use crate::theme::tokens;
 impl ChatView {
     pub(super) fn render_inbox(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let items = self.hosts.inbox();
-        if items.is_empty() {
+        let escalated_unavailable = self
+            .hosts
+            .list
+            .iter()
+            .any(|host| self.hosts.question_store_offline(host));
+        if items.is_empty() && !escalated_unavailable {
             return None;
         }
         let count = items.len();
@@ -26,7 +31,8 @@ impl ChatView {
             .map(|(n, item)| {
                 let theme = cx.theme();
                 let open = self.inbox_open.as_ref() == Some(&(item.host, item.question_id.clone()));
-                let offline = item.state == InboxState::Offline;
+                let unavailable =
+                    matches!(item.state, InboxState::Offline | InboxState::Unavailable);
                 let source = match &item.agent_id {
                     Some(agent) => format!("{} · {} · {agent}", item.machine, item.session),
                     None => format!("{} · {}", item.machine, item.session),
@@ -54,7 +60,7 @@ impl ChatView {
                             .size(px(14.))
                             .mt(px(2.))
                             .flex_none()
-                            .text_color(match offline {
+                            .text_color(match unavailable {
                                 true => theme.muted_foreground.opacity(0.5),
                                 false => tokens::awaiting_input(),
                             }),
@@ -67,7 +73,7 @@ impl ChatView {
                                 div()
                                     .truncate()
                                     .text_xs()
-                                    .text_color(match offline {
+                                    .text_color(match unavailable {
                                         true => theme.muted_foreground,
                                         false => theme.foreground,
                                     })
@@ -104,6 +110,16 @@ impl ChatView {
                                 .child(count.to_string()),
                         ),
                 )
+                .when(escalated_unavailable, |el| {
+                    el.child(
+                        div()
+                            .px_2()
+                            .pb_1()
+                            .text_size(rems(0.75))
+                            .text_color(tokens::error())
+                            .child("Escalated questions are unavailable while their machine is offline."),
+                    )
+                })
                 .children(rows)
                 .pb_1()
                 .into_any_element(),
@@ -120,6 +136,10 @@ impl ChatView {
         match item {
             Some(item) if item.state == InboxState::Offline => format!(
                 "From {} · {} (machine offline: answer when it is back)",
+                item.machine, item.session
+            ),
+            Some(item) if item.state == InboxState::Unavailable => format!(
+                "From {} · {} (escalated question store is offline)",
                 item.machine, item.session
             ),
             Some(item) => format!("From {} · {}", item.machine, item.session),

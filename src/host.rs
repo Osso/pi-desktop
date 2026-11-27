@@ -160,6 +160,37 @@ mod tests {
     }
 
     #[test]
+    fn an_immediate_remote_command_failure_is_retained_as_the_machine_offline_reason() {
+        let argv = vec![
+            "python3".into(),
+            "-c".into(),
+            "import sys; print('bash: /nonexistent/pi: No such file or directory', file=sys.stderr); sys.exit(127)".into(),
+        ];
+        let (conn, mut lines) = HostConnection::spawn("broken-machine", &argv).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let reason = loop {
+            assert!(Instant::now() < deadline, "connection did not close");
+            match lines.try_recv() {
+                Ok(Incoming::Closed(reason)) => break reason,
+                Ok(Incoming::Event(_)) | Ok(Incoming::Malformed { .. }) => {
+                    panic!("unexpected protocol data from failed command")
+                }
+                Err(TryRecvError::Closed) => panic!("connection closed without a reason"),
+                Err(TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        };
+        let mut host = crate::server::Host::new(Machine {
+            name: "broken-machine".into(),
+            argv,
+            local: false,
+        });
+        host.disconnected(reason.clone());
+        assert_eq!(host.status, Status::Offline(reason.clone()));
+        assert!(reason.contains("No such file or directory"));
+        drop(conn);
+    }
+
+    #[test]
     fn stderr_is_forwarded_and_its_last_lines_kept() {
         let input = (1..=7).map(|n| format!("line {n}\n")).collect::<String>();
         let mut forwarded = Vec::new();

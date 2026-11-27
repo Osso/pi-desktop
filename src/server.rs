@@ -217,6 +217,10 @@ pub struct Host {
     pub status: Status,
     /// From `hello`; kept while offline.
     pub host_id: Option<String>,
+    /// Host whose question center owns escalated questions, from `hello`.
+    pub question_store_host: Option<String>,
+    /// Last list_questions error, shown on this machine's row.
+    pub question_error: Option<String>,
     /// The last known sessions; kept while offline.
     pub sessions: Vec<SessionSummary>,
     /// Open questions by id; kept while offline.
@@ -239,6 +243,8 @@ impl Host {
             machine,
             status: Status::Unknown,
             host_id: None,
+            question_store_host: None,
+            question_error: None,
             sessions: Vec::new(),
             questions: BTreeMap::new(),
             answering: HashSet::new(),
@@ -457,6 +463,7 @@ impl Host {
                 events
             }
             Pending::ListQuestions => {
+                self.question_error = None;
                 self.questions_revision = data["revision"].as_u64();
                 self.questions = parse_list(&data["questions"], QuestionSummary::from_value)
                     .into_iter()
@@ -519,6 +526,8 @@ impl Host {
             return vec![Event::Rejected(reason)];
         }
         self.host_id = data["hostId"].as_str().map(str::to_owned);
+        self.question_store_host = data["questionStoreHost"].as_str().map(str::to_owned);
+        self.question_error = None;
         self.status = Status::Online;
         self.request(
             json!({"type": "list_sessions", "includeEnded": true}),
@@ -588,7 +597,11 @@ impl Host {
             Pending::Stop => vec![Event::Failed(format!(
                 "Could not stop the session on {machine}: {text}"
             ))],
-            Pending::ListSessions | Pending::ListQuestions | Pending::Detach => {
+            Pending::ListQuestions => {
+                self.question_error = Some(text);
+                vec![Event::Changed]
+            }
+            Pending::ListSessions | Pending::Detach => {
                 vec![Event::Failed(format!("{machine}: {text}"))]
             }
         }
@@ -738,12 +751,19 @@ impl Host {
     }
 
     fn upsert_session(&mut self, session: SessionSummary) {
-        match self
-            .sessions
-            .iter_mut()
-            .find(|s| s.session_id == session.session_id)
-        {
-            Some(existing) => *existing = session,
+        let existing = self.sessions.iter_mut().find(|existing| {
+            existing.session_id == session.session_id
+                || matches!(
+                    (&existing.session_path, &session.session_path),
+                    (Some(existing), Some(incoming)) if existing == incoming
+                )
+        });
+        match existing {
+            Some(existing) => {
+                let session_id = existing.session_id.clone();
+                *existing = session;
+                existing.session_id = session_id;
+            }
             None => self.sessions.push(session),
         }
     }
@@ -821,6 +841,8 @@ pub enum InboxState {
     Sending,
     /// Last known while the machine is offline; not answerable now.
     Offline,
+    /// Escalated question center is owned by an offline machine.
+    Unavailable,
 }
 
 impl InboxState {
@@ -830,6 +852,7 @@ impl InboxState {
             Self::Escalated => "Escalated",
             Self::Sending => "Sending",
             Self::Offline => "Machine offline",
+            Self::Unavailable => "Unavailable",
         }
     }
 }
@@ -906,7 +929,9 @@ impl Hosts {
                             .map(|first| first.question.clone())
                             .unwrap_or_default(),
                         created_at: q.created_at,
-                        state: if !host.is_online() {
+                        state: if q.review == "escalated" && self.question_store_offline(host) {
+                            InboxState::Unavailable
+                        } else if !host.is_online() {
                             InboxState::Offline
                         } else if host.answering.contains(q.id()) {
                             InboxState::Sending
@@ -926,6 +951,16 @@ impl Hosts {
             ))
         });
         items
+    }
+
+    /// Whether the host that owns the escalated-question store is offline.
+    pub fn question_store_offline(&self, host: &Host) -> bool {
+        let Some(store_host) = host.question_store_host.as_deref() else {
+            return false;
+        };
+        self.list.iter().any(|candidate| {
+            candidate.host_id.as_deref() == Some(store_host) && !candidate.is_online()
+        })
     }
 
     /// The question behind an inbox row, if it is still open.
@@ -1232,6 +1267,59 @@ mod tests {
     }
 
     #[test]
+    fn start_response_and_update_for_the_same_transcript_keep_one_sidebar_session() {
+        let mut host = Host::new(machine("aso"));
+        host.connected();
+        let (hello_id, _) = sent(&mut host).remove(0);
+        host.receive(ok(
+            &hello_id,
+            "hello",
+            json!({"version": 1, "hostId": "aso"}),
+        ));
+        sent(&mut host);
+        host.start_session("/p", None).unwrap();
+        let (start_id, _) = sent(&mut host).remove(0);
+        let mut response_session = session("reserved-id", "/p", Some("runtime"));
+        response_session["sessionPath"] = json!("/sessions/actual.jsonl");
+        host.receive(ok(
+            &start_id,
+            "start_session",
+            json!({"session": response_session}),
+        ));
+        let mut event_session = session("actual-id", "/p", Some("runtime"));
+        event_session["sessionPath"] = json!("/sessions/actual.jsonl");
+        host.receive(json!({"type": "session_updated", "revision": 1, "session": event_session}));
+        assert_eq!(host.sessions.len(), 1);
+        assert_eq!(host.sessions[0].session_id, "reserved-id");
+    }
+
+    #[test]
+    fn a_question_list_error_stays_on_the_host_and_hello_records_question_store() {
+        let mut host = Host::new(machine("aso"));
+        host.connected();
+        let (hello_id, _) = sent(&mut host).remove(0);
+        host.receive(ok(
+            &hello_id,
+            "hello",
+            json!({
+                "version": 1, "hostId": "aso", "questionStoreHost": "agent-server"
+            }),
+        ));
+        let requests = sent(&mut host);
+        let question_request = &requests[1];
+        let events = host.receive(json!({
+            "type": "response", "id": &question_request.0, "command": "list_questions",
+            "success": false, "error": {"code": "store_offline", "message": "store is offline"}
+        }));
+        assert_eq!(host.question_store_host.as_deref(), Some("agent-server"));
+        assert_eq!(
+            host.question_error.as_deref(),
+            Some("store is offline (store_offline)")
+        );
+        assert_eq!(events, [Event::Changed]);
+    }
+
+    #[test]
     fn a_lost_connection_keeps_the_last_known_sessions_and_questions() {
         let mut hosts = Hosts::new(vec![machine("aso")]);
         online(
@@ -1329,6 +1417,22 @@ mod tests {
             ids,
             [("aso".into(), "q2".into()), ("aso".into(), "q1".into())]
         );
+    }
+
+    #[test]
+    fn cached_escalated_questions_are_unavailable_when_the_question_store_host_is_offline() {
+        let mut hosts = Hosts::new(vec![machine("supervisor-host")]);
+        online(
+            &mut hosts,
+            0,
+            "supervisor-host",
+            vec![],
+            vec![question("q1", "s1", "escalated", "2026-11-26T10:00:00Z")],
+        );
+        hosts.list[0].question_store_host = Some("supervisor-host".into());
+        hosts.list[0].disconnected("connection refused".into());
+        assert!(hosts.question_store_offline(&hosts.list[0]));
+        assert_eq!(hosts.inbox()[0].state, InboxState::Unavailable);
     }
 
     #[test]
