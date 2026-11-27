@@ -1,10 +1,11 @@
 //! Ctrl+L: every session on every machine as the main body, as `pi -r`
-//! lists them. Type to filter; Up/Down move; Enter or a click opens;
-//! Ctrl+R renames (Enter saves, Esc cancels); Ctrl+D deletes and
-//! Ctrl+Shift+A archives an ended session (each asks for the same key
-//! again); Esc or Ctrl+L closes.
+//! lists them, grouped by project. Type to filter; Up/Down or a click
+//! select; Enter opens; Ctrl+R renames (Enter saves, Esc cancels); Ctrl+D
+//! deletes and Ctrl+A archives an ended session (each asks for the same
+//! key again); Esc or Ctrl+L closes.
 
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
@@ -23,12 +24,16 @@ actions!(
 
 /// Deeper than the chat context, so Ctrl+D here is not the diff toggle.
 const SESSIONS_CONTEXT: &str = "PiSessions";
+/// Around the search field: Ctrl+A there archives (as in `pi -r`) instead
+/// of the text field's own Ctrl+A. The rename field keeps its Ctrl+A.
+const FILTER_CONTEXT: &str = "PiSessionsFilter";
 
+/// Bound after gpui-kit's keys, so at the text field's depth these win.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-r", RenameSelected, Some(SESSIONS_CONTEXT)),
         KeyBinding::new("ctrl-d", DeleteSelected, Some(SESSIONS_CONTEXT)),
-        KeyBinding::new("ctrl-shift-a", ArchiveSelected, Some(SESSIONS_CONTEXT)),
+        KeyBinding::new("ctrl-a", ArchiveSelected, Some("PiSessionsFilter > Input")),
     ]);
 }
 
@@ -39,7 +44,9 @@ pub(super) struct Entry {
     pub session_id: String,
     pub label: String,
     pub running: bool,
-    /// Age, state and `machine:cwd`.
+    /// `machine:cwd`: entries are grouped under it.
+    pub project: String,
+    /// Age and state.
     pub detail: String,
 }
 
@@ -65,15 +72,18 @@ pub(super) struct SessionsView {
     rename: Option<((usize, String), Entity<InputState>)>,
     /// A delete or archive asked for once on a session.
     armed: Option<((usize, String), Removal)>,
+    /// Keeps the selected entry in view.
+    scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 /// Every machine's sessions whose label, machine or directory contain every
-/// word of `query` (ignoring case), newest first.
+/// word of `query` (ignoring case), grouped by project (`machine:cwd`):
+/// the project with the newest session first, newest first inside it.
 pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64) -> Vec<Entry> {
     let query = query.to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
-    let mut listed: Vec<(Option<i64>, Entry)> = hosts
+    let listed: Vec<(Option<i64>, Entry)> = hosts
         .iter()
         .enumerate()
         .flat_map(|(ix, host)| host.sessions.iter().map(move |s| (ix, host, s)))
@@ -88,22 +98,35 @@ pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64) -> Vec<Entr
                 session_id: session.session_id.clone(),
                 label: session.label(),
                 running: session.running,
-                detail: format!(
-                    "{}  ·  {state}  ·  {}:{}",
-                    age(session.last_active_at, now),
-                    host.host_id,
-                    session.cwd
-                ),
+                project: format!("{}:{}", host.host_id, session.cwd),
+                detail: format!("{}  ·  {state}", age(session.last_active_at, now)),
             };
             (session.last_active_at, entry)
         })
         .filter(|(_, entry)| {
-            let text = format!("{} {}", entry.label, entry.detail).to_lowercase();
+            let text = format!("{} {}", entry.label, entry.project).to_lowercase();
             words.iter().all(|word| text.contains(word))
         })
         .collect();
-    listed.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    listed.into_iter().map(|(_, entry)| entry).collect()
+    let mut newest: std::collections::HashMap<&str, Option<i64>> = Default::default();
+    for (at, entry) in &listed {
+        let top = newest.entry(entry.project.as_str()).or_default();
+        *top = (*top).max(*at);
+    }
+    let mut keyed: Vec<_> = listed
+        .iter()
+        .map(|(at, entry)| {
+            let group = newest[entry.project.as_str()];
+            (
+                std::cmp::Reverse(group),
+                entry.project.clone(),
+                std::cmp::Reverse(*at),
+                entry.clone(),
+            )
+        })
+        .collect();
+    keyed.sort_by(|a, b| (&a.0, &a.1, &a.2).cmp(&(&b.0, &b.1, &b.2)));
+    keyed.into_iter().map(|(.., entry)| entry).collect()
 }
 
 impl ChatView {
@@ -135,6 +158,7 @@ impl ChatView {
             selected: 0,
             rename: None,
             armed: None,
+            scroll: ScrollHandle::new(),
             _subscriptions: vec![subscription],
         });
         cx.notify();
@@ -190,10 +214,12 @@ impl ChatView {
             "up" if view.rename.is_none() => {
                 view.selected = view.selected.saturating_sub(1);
                 view.armed = None;
+                view.scroll.scroll_to_item(view.selected);
             }
             "down" if view.rename.is_none() => {
                 view.selected = (view.selected + 1).min(count.saturating_sub(1));
                 view.armed = None;
+                view.scroll.scroll_to_item(view.selected);
             }
             _ => return,
         }
@@ -293,34 +319,49 @@ impl ChatView {
                     .filter(|(key, _)| is_selected && *key == entry.key())
                     .map(|(_, removal)| *removal);
                 let title = match renaming {
-                    Some(input) => Input::new(&input).into_any_element(),
+                    Some(input) => Input::new(&input).small().into_any_element(),
                     None => div()
                         .truncate()
-                        .font_weight(FontWeight::MEDIUM)
                         .child(entry.label.clone())
                         .into_any_element(),
                 };
+                // A project's name above its first session.
+                let header = (ix == 0 || entries[ix - 1].project != entry.project).then(|| {
+                    div()
+                        .pt(if ix == 0 { rpx(0.) } else { rpx(10.) })
+                        .pb_1()
+                        .px_3()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(muted)
+                        .truncate()
+                        .child(entry.project.clone())
+                        .into_any_element()
+                });
                 let note = armed.map(|removal| match removal {
                     Removal::Delete => "Ctrl+D again deletes this session",
-                    Removal::Archive => "Ctrl+Shift+A again archives this session",
+                    Removal::Archive => "Ctrl+A again archives this session",
                 });
-                h_flex()
+                let row = h_flex()
                     .id(("session-entry", ix))
                     .w_full()
                     .px_3()
-                    .py_2()
-                    .gap_3()
+                    .py_1()
+                    .gap_2()
                     .rounded_md()
+                    .text_sm()
                     .cursor_pointer()
                     .map(|el| match is_selected {
                         true => el.bg(accent),
                         false => el.hover(|el| el.bg(accent.opacity(0.5))),
                     })
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    // A click selects; Enter opens.
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(view) = this.sessions_view.as_mut() {
                             view.selected = ix;
+                            view.armed = None;
                         }
-                        this.open_selected_entry(window, cx);
+                        cx.notify();
                     }))
                     .child(
                         div()
@@ -329,28 +370,28 @@ impl ChatView {
                             .rounded_full()
                             .when(entry.running, |el| el.bg(tokens::completed())),
                     )
+                    .child(div().flex_1().min_w_0().child(title))
+                    .children(note.map(|note| {
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(tokens::error())
+                            .child(note)
+                    }))
                     .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_0p5()
-                            .child(title)
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .truncate()
-                                    .text_color(muted)
-                                    .child(entry.detail.clone()),
-                            )
-                            .children(note.map(|note| {
-                                div().text_xs().text_color(tokens::error()).child(note)
-                            })),
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(entry.detail.clone()),
                     )
-                    .when(is_selected, |el| el.child(self.entry_actions(entry, cx)))
+                    .when(is_selected, |el| el.child(self.entry_actions(entry, cx)));
+                // One child per entry, so the scroll handle's item index is the entry's.
+                v_flex().children(header).child(row)
             })
             .collect::<Vec<_>>();
         let count = format!("{} sessions", entries.len());
-        let keys = "↑↓ move  ·  Enter open  ·  Ctrl+R rename  ·  Ctrl+D delete  ·  Ctrl+Shift+A archive  ·  Esc close";
+        let keys = "↑↓ or click select  ·  Enter open  ·  Ctrl+R rename  ·  Ctrl+D delete  ·  Ctrl+A archive  ·  Esc close";
         Some(
             v_flex()
                 .flex_1()
@@ -376,20 +417,27 @@ impl ChatView {
                         .justify_between()
                         .child(
                             div()
-                                .text_xl()
+                                .text_base()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child("Sessions"),
                         )
-                        .child(div().text_sm().text_color(muted).child(count)),
+                        .child(div().text_xs().text_color(muted).child(count)),
                 )
-                .child(Input::new(&view.filter))
+                .child(
+                    div()
+                        .key_context(FILTER_CONTEXT)
+                        .child(Input::new(&view.filter).small()),
+                )
                 .child(
                     div()
                         .id("session-entries")
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .child(v_flex().gap_px().children(rows)),
+                        .track_scroll(&view.scroll)
+                        .flex()
+                        .flex_col()
+                        .children(rows),
                 )
                 .child(div().pb_3().text_xs().text_color(muted).child(keys))
                 .into_any_element(),
@@ -407,7 +455,7 @@ impl ChatView {
             div()
                 .id(id)
                 .flex_none()
-                .size(rpx(28.))
+                .size(rpx(22.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -416,7 +464,7 @@ impl ChatView {
                 .text_color(muted)
                 .hover(move |el| el.bg(secondary).text_color(foreground))
                 .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
-                .child(Icon::new(icon).size(rpx(16.)))
+                .child(Icon::new(icon).size(rpx(14.)))
         };
         h_flex()
             .flex_none()
@@ -431,15 +479,12 @@ impl ChatView {
             )
             .when(!entry.running, |el| {
                 el.child(
-                    button(
-                        "entry-archive",
-                        Lucide::Archive,
-                        "Archive (Ctrl+Shift+A, twice)",
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.remove_selected(Removal::Archive, cx);
-                    })),
+                    button("entry-archive", Lucide::Archive, "Archive (Ctrl+A, twice)").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.remove_selected(Removal::Archive, cx);
+                        }),
+                    ),
                 )
                 .child(
                     button("entry-delete", Lucide::Trash, "Delete (Ctrl+D, twice)").on_click(
@@ -469,13 +514,14 @@ mod tests {
     }
 
     #[test]
-    fn lists_every_machine_newest_first_and_filters_by_every_word() {
+    fn groups_every_machine_by_project_newest_first_and_filters_by_every_word() {
         let hosts = [
             host(
                 "aso",
                 &[
                     json!({"sessionId": "a1", "name": "Footer fix", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-11-01T00:00:00Z"}),
                     json!({"sessionId": "a2", "firstMessage": "deploy the hub", "cwd": "/p/pi", "status": "running", "owner": "server", "runtimeInstanceId": "r", "lastActiveAt": "2026-11-03T00:00:00Z"}),
+                    json!({"sessionId": "a3", "name": "Theme", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-11-04T00:00:00Z"}),
                 ],
             ),
             host(
@@ -491,10 +537,12 @@ mod tests {
             .iter()
             .map(|e| (e.host, e.session_id.as_str()))
             .collect();
-        assert_eq!(order, [(0, "a2"), (1, "l1"), (0, "a1")]);
-        assert_eq!(all[0].label, "deploy the hub");
-        assert!(all[0].running);
-        assert!(all[0].detail.contains("running  ·  aso:/p/pi"));
+        // aso:/p/desk holds the newest session, so its older one follows it.
+        assert_eq!(order, [(0, "a3"), (0, "a1"), (0, "a2"), (1, "l1")]);
+        assert_eq!(all[2].label, "deploy the hub");
+        assert!(all[2].running);
+        assert_eq!(all[2].project, "aso:/p/pi");
+        assert!(all[2].detail.ends_with("running"));
         let desk: Vec<_> = session_entries(&hosts, "DESK laptop", now)
             .into_iter()
             .map(|e| e.session_id)
