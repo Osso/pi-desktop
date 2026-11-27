@@ -821,7 +821,7 @@ pub(super) fn project_image(path: Option<std::path::PathBuf>, cx: &App) -> AnyEl
     }
 }
 
-/// `ThreadStatusLabel`: a 6 px dot (pulsing while working) and the status name.
+/// `ThreadStatusLabel`'s dot, 6 px and pulsing while working; its color says the status.
 fn status_label(status: Status) -> AnyElement {
     let dot = div().size(rpx(6.)).rounded_full().bg(status.color);
     let dot = if status.pulse {
@@ -836,14 +836,7 @@ fn status_label(status: Status) -> AnyElement {
     } else {
         dot.into_any_element()
     };
-    h_flex()
-        .flex_none()
-        .gap_1()
-        .text_size(rems(0.75))
-        .text_color(status.color)
-        .child(dot)
-        .child(status.label)
-        .into_any_element()
+    div().flex_none().child(dot).into_any_element()
 }
 
 #[cfg(test)]
