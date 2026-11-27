@@ -23,6 +23,12 @@ const HOTKEYS: &[(&str, &str)] = &[
     ("Ctrl+B", "Show or hide the sidebar"),
     ("Ctrl+D", "Show or hide the diff panel"),
     ("Ctrl+G", "Edit the prompt in $EDITOR"),
+    ("Ctrl+N", "New session next to the open one"),
+    ("Ctrl+1 … Ctrl+9", "Open that row of the Running section"),
+    (
+        "Ctrl+PageDown / Ctrl+PageUp",
+        "Next / previous running session",
+    ),
     (
         "Ctrl+= / Ctrl+- / Ctrl+0",
         "Larger / smaller / default text",

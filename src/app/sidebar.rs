@@ -153,6 +153,73 @@ fn started_at(session: &SessionSummary) -> &str {
         .map_or("", |(start, _)| start)
 }
 
+/// Which running session a shortcut opens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum RunningTarget {
+    /// Ctrl+1-9: the nth row of the Running section.
+    Nth(usize),
+    /// Ctrl+PageDown / Ctrl+PageUp: the next or previous row, wrapping.
+    Step(isize),
+}
+
+/// The Running row `target` picks, given the open session's row.
+fn running_index(target: RunningTarget, current: Option<usize>, len: usize) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    match target {
+        RunningTarget::Nth(n) => (n < len).then_some(n),
+        RunningTarget::Step(step) => {
+            let from = match current {
+                Some(ix) => ix as isize,
+                // Nothing running is open: Next starts at the first row, Previous at the last.
+                None if step > 0 => -1,
+                None => len as isize,
+            };
+            Some((from + step).rem_euclid(len as isize) as usize)
+        }
+    }
+}
+
+impl ChatView {
+    /// Open a running session by its place in the Running section.
+    pub(super) fn switch_running(&mut self, target: RunningTarget, cx: &mut Context<Self>) {
+        let running: Vec<(usize, String)> =
+            running_sessions(self.hosts.list.iter().map(|h| h.sessions.as_slice()))
+                .into_iter()
+                .map(|(host, s)| (host, s.session_id.clone()))
+                .collect();
+        let current = self.selected.as_ref().and_then(|selected| {
+            running
+                .iter()
+                .position(|(host, id)| *host == selected.host && *id == selected.session_id)
+        });
+        if let Some(ix) = running_index(target, current, running.len()) {
+            let (host, session_id) = running[ix].clone();
+            self.open_session(host, &session_id, cx);
+        }
+    }
+
+    /// Ctrl+1-9 opens that Running row; Ctrl+0 stays the zoom reset.
+    pub(super) fn select_running_slot(
+        &mut self,
+        keystroke: &Keystroke,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let m = &keystroke.modifiers;
+        if !m.control || m.alt || m.platform || m.shift {
+            return false;
+        }
+        match keystroke.key.parse::<usize>() {
+            Ok(n @ 1..=9) => {
+                self.switch_running(RunningTarget::Nth(n - 1), cx);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 pub(super) fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -310,10 +377,18 @@ impl ChatView {
         if running.is_empty() {
             return None;
         }
-        let rows = running.into_iter().map(|(host, session)| {
-            let label = format!("{} · {}", session.label(), self.hosts.list[host].host_id);
-            self.render_session(host, session, label, cx)
-        });
+        // The first nine carry their Ctrl+<number> shortcut.
+        let rows = running
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (host, session))| {
+                let machine = &self.hosts.list[host].host_id;
+                let label = match ix {
+                    0..9 => format!("{}  {} · {machine}", ix + 1, session.label()),
+                    _ => format!("{} · {machine}", session.label()),
+                };
+                self.render_session(host, session, label, cx)
+            });
         Some(
             v_flex()
                 .id("running-sessions")
@@ -1002,6 +1077,21 @@ mod tests {
             .map(|(ix, s)| (ix, s.session_id.as_str()))
             .collect();
         assert_eq!(running, [(1, "l-new"), (0, "a-old")]);
+    }
+
+    #[test]
+    fn running_shortcuts_pick_the_nth_row_or_step_with_wrap() {
+        use super::{
+            RunningTarget::{Nth, Step},
+            running_index,
+        };
+        assert_eq!(running_index(Nth(1), None, 3), Some(1));
+        assert_eq!(running_index(Nth(3), None, 3), None);
+        assert_eq!(running_index(Step(1), Some(2), 3), Some(0));
+        assert_eq!(running_index(Step(-1), Some(0), 3), Some(2));
+        assert_eq!(running_index(Step(1), None, 3), Some(0));
+        assert_eq!(running_index(Step(-1), None, 3), Some(2));
+        assert_eq!(running_index(Step(1), None, 0), None);
     }
 
     #[test]

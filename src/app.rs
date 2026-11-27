@@ -810,6 +810,13 @@ impl Render for ChatView {
             .on_action(
                 cx.listener(|this, _: &picker::ToggleDiff, _, cx| this.toggle_diff_panel(cx)),
             )
+            .on_action(cx.listener(|this, _: &picker::NewSession, _, cx| this.new_session_here(cx)))
+            .on_action(cx.listener(|this, _: &picker::NextRunning, _, cx| {
+                this.switch_running(sidebar::RunningTarget::Step(1), cx)
+            }))
+            .on_action(cx.listener(|this, _: &picker::PreviousRunning, _, cx| {
+                this.switch_running(sidebar::RunningTarget::Step(-1), cx)
+            }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 // Esc aborts the branch summary or the running turn, as in the TUI.
                 if event.keystroke.key == "escape" && this.summarizing {
@@ -819,6 +826,7 @@ impl Render for ChatView {
                     this.abort(cx);
                     cx.stop_propagation();
                 } else if this.select_slot(&event.keystroke, cx)
+                    || this.select_running_slot(&event.keystroke, cx)
                     || this.on_model_key(&event.keystroke, cx)
                 {
                     cx.stop_propagation();
