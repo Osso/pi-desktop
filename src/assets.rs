@@ -110,6 +110,8 @@ mod tests {
         for icon in [
             gpui_kit::component::IconName::Check,
             gpui_kit::component::IconName::Loader,
+            // The command output cards' Copy button.
+            gpui_kit::component::IconName::Copy,
         ] {
             let path = gpui_kit::component::IconNamed::path(icon);
             assert!(AppAssets.load(&path).unwrap().is_some(), "{path} missing");

@@ -76,6 +76,8 @@ const HANDLED: &[&str] = &[
 pub(super) enum Builtin {
     Send(Value),
     Session,
+    /// `/session-id`: copy the open session's id.
+    CopySessionId,
     Quit,
     /// Text shown in the transcript; `true` marks a refusal.
     Notice(String, bool),
@@ -110,6 +112,7 @@ pub(super) fn parse_builtin(text: &str) -> Option<Builtin> {
         ("name", _) => send(json!({"type": "set_session_name", "name": args})),
         ("unname", _) => send(json!({"type": "clear_session_name"})),
         ("copy", _) => send(json!({"type": "get_last_assistant_text"})),
+        ("session-id", _) => Some(Builtin::CopySessionId),
         ("export", _) if args.ends_with(".jsonl") => Some(Builtin::Notice(
             "pi-desktop exports HTML only (RPC export_html)".into(),
             true,
@@ -264,6 +267,14 @@ impl ChatView {
                 let text = format!("Session {place}\n{file}\n{}", self.footer.stats());
                 self.notice(text, false, cx);
             }
+            Builtin::CopySessionId => match &self.selected {
+                Some(selected) => {
+                    let id = selected.session_id.clone();
+                    cx.write_to_clipboard(ClipboardItem::new_string(id.clone()));
+                    self.notice(format!("Session ID {id} (copied)"), false, cx);
+                }
+                None => self.notice("No session open".into(), true, cx),
+            },
             Builtin::Quit => cx.quit(),
             Builtin::Notice(text, error) => self.notice(text, error, cx),
         }
@@ -377,6 +388,8 @@ mod tests {
         assert_eq!(sends("/unname"), json!({"type": "clear_session_name"}));
         assert_eq!(sends("/tools"), json!({"type": "get_tools"}));
         assert_eq!(sends("/share"), json!({"type": "share_session"}));
+        // The desktop knows the open session's id: it copies it itself.
+        assert_eq!(parse_builtin("/session-id"), Some(Builtin::CopySessionId));
         // Identity changes have no server mapping yet.
         for text in ["/import /tmp/a.jsonl", "/clone"] {
             assert!(
