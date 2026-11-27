@@ -148,20 +148,17 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Shown instead of the transcript while the session has no messages.
+    /// Shown instead of the transcript while the session has no messages,
+    /// or while no session is open.
     pub(super) fn render_empty_state(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
-        let machine = self
-            .selected_host()
-            .map(|h| format!("{}:", h.host_id))
-            .unwrap_or_default();
-        let cwd = format!("{machine}{}", self.session_cwd());
-        let hints = [
-            ("/", "commands, skills and prompts"),
-            ("/resume", "open a session on this machine"),
-            ("Ctrl+L", "pick a model"),
-            ("Shift+Tab", "change thinking level"),
-        ];
+        let (title, place) = match self.selected_host().filter(|_| self.selected.is_some()) {
+            Some(host) => (
+                "What should pi work on?",
+                Some(format!("{}:{}", host.host_id, self.session_cwd())),
+            ),
+            None => ("No session open", None),
+        };
         v_flex()
             .flex_1()
             .min_h_0()
@@ -173,35 +170,15 @@ impl ChatView {
                 div()
                     .text_2xl()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("What should pi work on?"),
+                    .child(title),
             )
-            .child(
+            .children(place.map(|place| {
                 div()
                     .text_sm()
                     .text_color(theme.muted_foreground)
                     .font_family(theme.mono_font_family.clone())
-                    .child(cwd),
-            )
-            .child(
-                v_flex()
-                    .mt_6()
-                    .gap_1p5()
-                    .text_sm()
-                    .children(hints.into_iter().map(|(key, what)| {
-                        h_flex()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .w(rpx(88.))
-                                    .flex_none()
-                                    .text_right()
-                                    .font_family(theme.mono_font_family.clone())
-                                    .text_xs()
-                                    .child(key),
-                            )
-                            .child(div().text_color(theme.muted_foreground).child(what))
-                    })),
-            )
+                    .child(place)
+            }))
     }
 }
 

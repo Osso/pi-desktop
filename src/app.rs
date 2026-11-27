@@ -105,6 +105,8 @@ pub struct ChatView {
     /// Form for the transcript's active `ask_questions` request.
     questions: Option<QuestionsPanel>,
     workflows: crate::workflows::Workflows,
+    /// Keeps the window's shortcuts working while no composer is shown.
+    root_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -144,6 +146,7 @@ impl ChatView {
             pending_command: None,
             open_on_start: open,
             inbox_open: None,
+            root_focus: cx.focus_handle(),
             main: Transcript::default(),
             agents: Agents::default(),
             agent_updates: Vec::new(),
@@ -524,12 +527,74 @@ impl ChatView {
                 form: QuestionsForm::new(request),
                 inbox,
                 inputs,
+                cursor: None,
                 _subscriptions: subscriptions,
             }
         });
         if closed && self.questions.is_none() {
             // pi dismissed the questions: give the keyboard back to the composer.
             self.input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    /// Answer questions from the keyboard: Up/Down highlight an option, Enter
+    /// picks it (and sends the answers once every question has one), Esc
+    /// closes. Typing goes to the Other field. True when handled.
+    fn on_questions_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(panel) = self.questions.as_mut() else {
+            return false;
+        };
+        let m = &keystroke.modifiers;
+        if m.control || m.alt || m.platform {
+            return false;
+        }
+        let counts: Vec<usize> = panel
+            .form
+            .request
+            .questions
+            .iter()
+            .map(|q| q.options.len())
+            .collect();
+        match keystroke.key.as_str() {
+            "up" | "down" => {
+                let step = if keystroke.key == "down" { 1 } else { -1 };
+                panel.cursor = step_option(&counts, panel.cursor, step);
+                cx.notify();
+                true
+            }
+            "enter" if !m.shift => {
+                let Some((qi, oi)) = panel.cursor else {
+                    return false;
+                };
+                let label = panel.form.request.questions[qi].options[oi].label.clone();
+                let last = qi + 1 == counts.len();
+                self.choose(qi, &label, cx);
+                self.read_question_inputs(cx);
+                let complete = self
+                    .questions
+                    .as_ref()
+                    .is_some_and(|p| p.form.is_complete());
+                if complete && last {
+                    self.finish_questions(true, window, cx);
+                } else if let Some(panel) = self.questions.as_mut() {
+                    // On to the next question's first option.
+                    panel.cursor = (qi + 1..counts.len())
+                        .find(|&next| counts[next] > 0)
+                        .map(|next| (next, 0))
+                        .or(panel.cursor);
+                }
+                true
+            }
+            "escape" => {
+                self.finish_questions(false, window, cx);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -597,15 +662,25 @@ impl ChatView {
         let questions = form.request.questions.iter().enumerate().map(|(qi, q)| {
             let options = q.options.iter().enumerate().map(|(oi, option)| {
                 let label = option.label.clone();
+                let highlighted = panel.cursor == Some((qi, oi));
                 let button = Button::new(("question-option", qi * 16 + oi))
                     .label(option.label.clone())
                     .on_click(cx.listener(move |this, _, _, cx| this.choose(qi, &label, cx)));
                 // The outline variant draws `selected` like hover: a picked
                 // option is a filled button with a check instead.
-                match form.is_selected(qi, &option.label) {
+                let button = match form.is_selected(qi, &option.label) {
                     true => button.primary().icon(IconName::Check),
                     false => button.outline(),
-                }
+                };
+                // The keyboard's option (Up/Down) carries a focus ring.
+                div()
+                    .rounded_lg()
+                    .border_2()
+                    .border_color(match highlighted {
+                        true => theme.ring,
+                        false => gpui_kit::transparent_black(),
+                    })
+                    .child(button)
             });
             let descriptions = q
                 .options
@@ -619,13 +694,16 @@ impl ChatView {
                 (None, 1) => String::new(),
                 (None, _) => format!("Question {} of {count}", qi + 1),
             };
+            // One question needs no box inside the panel's own.
             v_flex()
                 .gap_1()
-                .p_3()
-                .rounded_md()
-                .border_l_4()
-                .border_color(tokens::awaiting_input())
-                .bg(theme.foreground.opacity(0.04))
+                .when(count > 1, |el| {
+                    el.p_3()
+                        .rounded_md()
+                        .border_l_4()
+                        .border_color(tokens::awaiting_input())
+                        .bg(theme.foreground.opacity(0.04))
+                })
                 .when(!title.is_empty(), |el| {
                     el.child(
                         div()
@@ -710,7 +788,33 @@ struct QuestionsPanel {
     /// The machine of an inbox question; None for the open session's request.
     inbox: Option<usize>,
     inputs: Vec<Entity<InputState>>,
+    /// The option Up/Down highlights and Enter picks: (question, option).
+    cursor: Option<(usize, usize)>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The option after `cursor` (`step` 1) or before it (-1) over all the
+/// questions' options in order, wrapping; `counts` is each question's option count.
+fn step_option(
+    counts: &[usize],
+    cursor: Option<(usize, usize)>,
+    step: isize,
+) -> Option<(usize, usize)> {
+    let all: Vec<(usize, usize)> = counts
+        .iter()
+        .enumerate()
+        .flat_map(|(qi, &n)| (0..n).map(move |oi| (qi, oi)))
+        .collect();
+    if all.is_empty() {
+        return None;
+    }
+    let len = all.len() as isize;
+    let next = match cursor.and_then(|c| all.iter().position(|&o| o == c)) {
+        Some(ix) => (ix as isize + step).rem_euclid(len),
+        None if step > 0 => 0,
+        None => len - 1,
+    };
+    Some(all[next as usize])
 }
 
 /// A size designed in px at the 16 px base text, as rems, so it scales with
@@ -736,6 +840,16 @@ impl Render for ChatView {
         let notifications = self.render_notifications(cx);
         let widgets_above = self.render_widgets(crate::workflows::WidgetPlacement::AboveEditor, cx);
         let widgets_below = self.render_widgets(crate::workflows::WidgetPlacement::BelowEditor, cx);
+        // The composer belongs to a session: none open, or an inbox question
+        // shown, has no prompt box. The root then keeps the keyboard shortcuts.
+        let inbox_shown = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
+        let show_composer = self.selected.is_some() && !inbox_shown;
+        if !show_composer
+            && self.questions.is_none()
+            && !self.root_focus.contains_focused(window, cx)
+        {
+            self.root_focus.focus(window, cx);
+        }
         let rows = self.shown().rows().to_vec();
         let markdown = self.markdown.clone();
         let heights = self.row_heights.clone();
@@ -806,12 +920,16 @@ impl Render for ChatView {
             .children(picker)
             .children(widgets_above)
             .children(goal)
-            .children(self.render_above_composer(cx))
-            .child(self.render_composer(window, cx))
-            .children(widgets_below);
+            .children(self.render_above_composer(cx));
+        let bottom = match show_composer {
+            true => bottom.child(self.render_composer(window, cx)),
+            false => bottom,
+        }
+        .children(widgets_below);
         v_flex()
             .size_full()
             .key_context(picker::CHAT_CONTEXT)
+            .track_focus(&self.root_focus)
             .on_action(cx.listener(Self::cycle_thinking))
             .on_action(cx.listener(|this, _: &picker::QueueFollowUp, window, cx| {
                 this.submit_follow_up(window, cx)
@@ -842,9 +960,11 @@ impl Render for ChatView {
             .on_action(cx.listener(|this, _: &picker::PreviousRunning, _, cx| {
                 this.switch_running(sidebar::RunningTarget::Step(-1), cx)
             }))
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // Esc aborts the branch summary or the running turn, as in the TUI.
-                if event.keystroke.key == "escape" && this.summarizing {
+                if this.on_questions_key(&event.keystroke, window, cx) {
+                    cx.stop_propagation();
+                } else if event.keystroke.key == "escape" && this.summarizing {
                     this.send(json!({"type": "abort_branch_summary"}), cx);
                     cx.stop_propagation();
                 } else if event.keystroke.key == "escape" && this.main.is_running() {
@@ -885,5 +1005,21 @@ impl Render for ChatView {
                     .children(diff_panel),
             )
             .child(self.render_footer(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::step_option;
+
+    #[test]
+    fn up_down_walk_every_question_option_and_wrap() {
+        // Question 0 has two options, question 1 none (free text), question 2 one.
+        let counts = [2, 0, 1];
+        assert_eq!(step_option(&counts, None, 1), Some((0, 0)));
+        assert_eq!(step_option(&counts, None, -1), Some((2, 0)));
+        assert_eq!(step_option(&counts, Some((0, 1)), 1), Some((2, 0)));
+        assert_eq!(step_option(&counts, Some((2, 0)), 1), Some((0, 0)));
+        assert_eq!(step_option(&[0], None, 1), None);
     }
 }
