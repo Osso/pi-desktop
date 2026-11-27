@@ -61,6 +61,8 @@ pub struct ChatView {
     sessions_view: Option<sessions_view::SessionsView>,
     /// A session is opening: set until its history arrives or it fails.
     loading: bool,
+    /// The open session's worker stopped: a Resume button replaces the composer.
+    worker_stopped: bool,
     footer: Footer,
     /// Slash commands for completion.
     commands: Commands,
@@ -155,6 +157,7 @@ impl ChatView {
             agent_updates: Vec::new(),
             sessions_view: None,
             loading: false,
+            worker_stopped: false,
             footer: Footer::default(),
             commands: Commands::default(),
             queue: composer::Queue::default(),
@@ -1052,8 +1055,9 @@ impl Render for ChatView {
             .children(dialog)
             .children(picker)
             .children(widgets_above)
-            .children(self.render_above_composer(cx));
-        let bottom = match show_composer {
+            .children(self.render_above_composer(cx))
+            .children(self.render_worker_stopped(cx));
+        let bottom = match show_composer && !self.worker_stopped {
             true => bottom.child(self.render_composer(window, cx)),
             false => bottom,
         }

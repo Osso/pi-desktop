@@ -10,6 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -222,12 +224,8 @@ impl ChatView {
                     self.main.set_running(false);
                     self.run_started = None;
                     self.loading = false;
-                    self.notice(
-                        "This session's worker stopped. Click it in the sidebar to resume it."
-                            .into(),
-                        false,
-                        cx,
-                    );
+                    self.worker_stopped = true;
+                    cx.notify();
                 }
             }
             HostEvent::Started { session_id } => {
@@ -375,6 +373,40 @@ impl ChatView {
         }
     }
 
+    /// In place of the composer when the open session's worker stopped.
+    pub(super) fn render_worker_stopped(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.worker_stopped || self.child.is_some() {
+            return None;
+        }
+        let card = super::header::panel(cx).child(
+            h_flex()
+                .gap_3()
+                .justify_between()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("This session's worker stopped."),
+                )
+                .child(
+                    Button::new("resume-worker")
+                        .label("Resume session")
+                        .primary()
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| this.resume_stopped(cx))),
+                ),
+        );
+        Some(super::rows::column(card).into_any_element())
+    }
+
+    /// The Resume button: start the stopped session's worker again.
+    fn resume_stopped(&mut self, cx: &mut Context<Self>) {
+        if let Some(selected) = self.selected.clone() {
+            self.worker_stopped = false;
+            self.open_session(selected.host, &selected.session_id, cx);
+        }
+    }
+
     /// Detach from the open session; its worker keeps running.
     fn leave_session(&mut self, cx: &mut Context<Self>) {
         if let Some(selected) = self.selected.take() {
@@ -451,6 +483,7 @@ impl ChatView {
         self.workflows = Default::default();
         self.run_started = None;
         self.working_message = None;
+        self.worker_stopped = false;
         self.expanded.clear();
         let all = crate::transcript::Splice {
             range: 0..self.markdown.len(),
