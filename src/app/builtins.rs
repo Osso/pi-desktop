@@ -25,13 +25,22 @@ const HOTKEYS: &[(&str, &str)] = &[
     ("Ctrl+G", "Edit the prompt in $EDITOR"),
     ("Ctrl+N", "New session next to the open one"),
     (
-        "Ctrl+M / Ctrl+L",
+        "Ctrl+M",
         "Pick the model (starts a session when none is open)",
     ),
-    ("Ctrl+1 … Ctrl+9", "Open that row of the Running section"),
+    (
+        "Ctrl+1 … Ctrl+9",
+        "Open that numbered running session in the sidebar",
+    ),
     (
         "Ctrl+PageDown / Ctrl+PageUp",
         "Next / previous running session",
+    ),
+    ("Ctrl+I", "Next question in the inbox"),
+    ("Ctrl+L", "List and search all sessions on every machine"),
+    (
+        "Up / Down, Enter (questions)",
+        "Highlight and pick an answer",
     ),
     (
         "Ctrl+= / Ctrl+- / Ctrl+0",

@@ -7,7 +7,7 @@
 //! start or open sessions through the machine (`app/hosts.rs`); `/fork` and
 //! `/clone` have no server mapping yet and say so.
 //!
-//! Keys: Ctrl+L models, Ctrl+P next model, Shift+Tab next thinking level.
+//! Keys: Ctrl+M models, Ctrl+P next model, Shift+Tab next thinking level.
 //! Tab and Shift+Tab are key bindings ([`bind_keys`]) so they win over
 //! gpui-kit's focus navigation.
 //! In a picker: type to filter, ↑/↓, Enter picks, Esc closes, Tab switches
@@ -63,7 +63,7 @@ const PICKER_CONTEXT: &str = "PiPicker";
 /// Ctrl+B hides or shows the sidebar; Ctrl+D toggles the diff panel; Ctrl+G opens the editor;
 /// Ctrl+= / Ctrl+- / Ctrl+0 zoom the text; Ctrl+N starts a session; Ctrl+PageDown /
 /// Ctrl+PageUp step through running sessions (Ctrl+1-9: `app/sidebar.rs`); Ctrl+I opens
-/// the next inbox question; Ctrl+K lists every machine's sessions.
+/// the next inbox question; Ctrl+L lists every machine's sessions.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("shift-tab", CycleThinking, Some(CHAT_CONTEXT)),
@@ -80,7 +80,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-pagedown", NextRunning, Some(CHAT_CONTEXT)),
         KeyBinding::new("ctrl-pageup", PreviousRunning, Some(CHAT_CONTEXT)),
         KeyBinding::new("ctrl-i", NextQuestion, Some(CHAT_CONTEXT)),
-        KeyBinding::new("ctrl-k", AllSessions, Some(CHAT_CONTEXT)),
+        KeyBinding::new("ctrl-l", AllSessions, Some(CHAT_CONTEXT)),
         KeyBinding::new("tab", ToggleSessionScope, Some(PICKER_CONTEXT)),
     ]);
 }
@@ -207,8 +207,8 @@ impl ChatView {
     pub(super) fn on_model_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
         let m = &keystroke.modifiers;
         match keystroke.key.as_str() {
-            // Ctrl+M as Ctrl+L (the TUI's key); with no session open it starts one for the model.
-            "l" | "m" if m.control && !m.shift && !m.alt => self.request_model_picker("", cx),
+            // Ctrl+M (Ctrl+L lists sessions); with no session open it starts one for the model.
+            "m" if m.control && !m.shift && !m.alt => self.request_model_picker("", cx),
             "p" if m.control && !m.shift && !m.alt => {
                 self.send(json!({"type": "cycle_model"}), cx);
             }

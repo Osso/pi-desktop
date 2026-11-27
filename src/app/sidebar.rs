@@ -1,17 +1,17 @@
 //! The left sidebar, after T3 Code's `Sidebar.tsx`: the wordmark, a search
 //! row (the session picker over every machine), the questions inbox
 //! (`app/inbox.rs`), then the hub's machines (hub first) with their status
-//! (online, offline, unknown), their projects (sessions grouped by working
-//! directory) and sessions, and a Settings entry. While the hub is
+//! (online, offline, unknown) and their running sessions (numbered for
+//! Ctrl+1-9, the open one with its agents), and a Settings entry. Ctrl+L
+//! lists every session. While the hub is
 //! unreachable, one error above the machines says why and when the next
 //! attempt starts.
 //!
 //! A machine that went offline keeps its last known sessions. Server sessions
 //! open here; terminal (TUI) sessions are listed muted and read-only. Each
-//! machine and project offers a new session; the open session's row stops
+//! machine offers a new session; the open session's row stops
 //! its worker. Ctrl+B hides the sidebar.
 
-use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as Lucide;
@@ -31,26 +31,16 @@ use crate::theme::tokens;
 
 /// In rems, so the sidebar grows with the zoomed text.
 const SIDEBAR_WIDTH: f32 = 17.;
-/// Sessions a project lists before "Show more".
-const THREAD_PREVIEW_COUNT: usize = 6;
 
 /// Below this window width the sidebar is hidden unless opened explicitly.
 const NARROW_WINDOW: f32 = 900.;
 
-/// Whether the sidebar shows, and which machines, projects and session
-/// lists the user opened or closed.
+/// Whether the sidebar shows.
 #[derive(Debug, Default)]
 pub(super) struct SidebarState {
     /// Wide and narrow windows keep separate choices, so a narrow window starts without it.
     hidden_wide: bool,
     shown_narrow: bool,
-    /// Machines the user closed (all start open).
-    closed_machines: HashSet<usize>,
-    /// Projects the user opened (true) or closed, by [`project_key`];
-    /// others follow the default: the pinned project open, the rest closed.
-    projects: HashMap<String, bool>,
-    /// Projects listing all their sessions, by [`project_key`].
-    show_all: HashSet<String>,
 }
 
 impl SidebarState {
@@ -74,10 +64,6 @@ fn is_narrow(window_width: Pixels) -> bool {
     window_width < px(NARROW_WINDOW)
 }
 
-fn project_key(host: usize, dir: &str) -> String {
-    format!("{host}\u{0}{dir}")
-}
-
 /// A colored status: dot, label, and whether it pulses.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Status {
@@ -96,40 +82,9 @@ impl Status {
     }
 }
 
-/// One machine's sessions grouped by working directory, newest session
-/// first. `pinned` (the open session's project, or this computer's working
-/// directory) comes first and is listed even without sessions; the other
-/// projects follow by their newest session.
-pub(super) fn group_projects<'a>(
-    sessions: &'a [SessionSummary],
-    pinned: Option<&str>,
-) -> Vec<(String, Vec<&'a SessionSummary>)> {
-    let mut sorted: Vec<&SessionSummary> = sessions.iter().collect();
-    sorted.sort_by_key(|s| std::cmp::Reverse(s.last_active_at));
-    let mut projects: Vec<(String, Vec<&SessionSummary>)> = pinned
-        .map(|dir| vec![(dir.to_owned(), Vec::new())])
-        .unwrap_or_default();
-    for session in sorted {
-        match projects.iter_mut().find(|(dir, _)| *dir == session.cwd) {
-            Some((_, list)) => list.push(session),
-            None => projects.push((session.cwd.clone(), vec![session])),
-        }
-    }
-    projects
-}
-
-fn project_name(dir: &str) -> String {
-    if dir.is_empty() {
-        return "Other sessions".to_owned();
-    }
-    std::path::Path::new(dir)
-        .file_name()
-        .map_or_else(|| dir.to_owned(), |n| n.to_string_lossy().into_owned())
-}
-
 /// The running sessions of every machine (one session list per machine,
-/// in machine order), newest started first. Start order never changes
-/// while they run, unlike `last_active_at`, so rows keep their place.
+/// in machine order), by machine, then newest started first. Start order
+/// never changes while they run, unlike `last_active_at`, so rows keep their place.
 fn running_sessions<'a>(
     machines: impl IntoIterator<Item = &'a [SessionSummary]>,
 ) -> Vec<(usize, &'a SessionSummary)> {
@@ -138,7 +93,7 @@ fn running_sessions<'a>(
         .enumerate()
         .flat_map(|(ix, sessions)| sessions.iter().filter(|s| s.running).map(move |s| (ix, s)))
         .collect();
-    running.sort_by(|(_, a), (_, b)| started_at(b).cmp(&started_at(a)));
+    running.sort_by(|(ha, a), (hb, b)| ha.cmp(hb).then(started_at(b).cmp(&started_at(a))));
     running
 }
 
@@ -156,7 +111,7 @@ fn started_at(session: &SessionSummary) -> &str {
 /// Which running session a shortcut opens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum RunningTarget {
-    /// Ctrl+1-9: the nth row of the Running section.
+    /// Ctrl+1-9: the nth numbered running session in the sidebar.
     Nth(usize),
     /// Ctrl+PageDown / Ctrl+PageUp: the next or previous row, wrapping.
     Step(isize),
@@ -182,7 +137,7 @@ fn running_index(target: RunningTarget, current: Option<usize>, len: usize) -> O
 }
 
 impl ChatView {
-    /// Open a running session by its place in the Running section.
+    /// Open a running session by its number in the sidebar.
     pub(super) fn switch_running(&mut self, target: RunningTarget, cx: &mut Context<Self>) {
         let running: Vec<(usize, String)> =
             running_sessions(self.hosts.list.iter().map(|h| h.sessions.as_slice()))
@@ -299,8 +254,9 @@ impl ChatView {
     }
 
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let running = running_sessions(self.hosts.list.iter().map(|h| h.sessions.as_slice()));
         let machines: Vec<AnyElement> = (0..self.hosts.list.len())
-            .map(|ix| self.render_machine(ix, cx))
+            .map(|ix| self.render_machine(ix, &running, cx))
             .collect();
         let inbox = self.render_inbox(cx);
         let theme = cx.theme();
@@ -350,7 +306,6 @@ impl ChatView {
                         ),
                     )
                     .children(inbox)
-                    .children(self.render_running(cx))
                     .child(
                         v_flex()
                             .px_2()
@@ -374,37 +329,6 @@ impl ChatView {
                 ),
             )
             .into_any_element()
-    }
-
-    /// Every running session on every machine, newest first, always shown,
-    /// so a running session is never folded away in its project.
-    fn render_running(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let running = running_sessions(self.hosts.list.iter().map(|h| h.sessions.as_slice()));
-        if running.is_empty() {
-            return None;
-        }
-        // The first nine carry their Ctrl+<number> shortcut.
-        let rows = running
-            .into_iter()
-            .enumerate()
-            .map(|(ix, (host, session))| {
-                let machine = &self.hosts.list[host].host_id;
-                let label = match ix {
-                    0..9 => format!("{}  {} · {machine}", ix + 1, session.label()),
-                    _ => format!("{} · {machine}", session.label()),
-                };
-                self.render_session(host, session, label, cx)
-            });
-        Some(
-            v_flex()
-                .id("running-sessions")
-                .px_2()
-                .pt_2()
-                .gap_px()
-                .child(section_label("RUNNING", cx))
-                .children(rows)
-                .into_any_element(),
-        )
     }
 
     /// Above the machines while the hub is not connected: connecting, or
@@ -488,17 +412,16 @@ impl ChatView {
         )
     }
 
-    /// The project listed first on machine `ix`.
-    fn pinned_project(&self, ix: usize) -> Option<String> {
-        match &self.selected {
-            Some(selected) if selected.host == ix => Some(self.session_cwd()),
-            _ => self.hosts.list[ix].local.then(super::hosts::app_cwd),
-        }
-    }
-
-    fn render_machine(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    /// A machine and its running sessions, always open; `running` is every
+    /// machine's running sessions in sidebar order, so a row's place is its
+    /// Ctrl+<number>.
+    fn render_machine(
+        &self,
+        ix: usize,
+        running: &[(usize, &SessionSummary)],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let host = &self.hosts.list[ix];
-        let expanded = !self.sidebar.closed_machines.contains(&ix);
         let (status, color, reason) = machine_status(host, cx);
         let is_hub = self.hosts.hub_host_id.as_deref() == Some(host.host_id.as_str());
         let online = host.is_online();
@@ -509,15 +432,6 @@ impl ChatView {
             .px_2()
             .gap_2()
             .rounded_lg()
-            .cursor_pointer()
-            .hover(|el| el.bg(theme.accent))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.sidebar.closed_machines.remove(&ix) {
-                    this.sidebar.closed_machines.insert(ix);
-                }
-                cx.notify();
-            }))
-            .child(chevron(expanded, cx))
             .child(
                 // The hub gets its own icon: a word would crowd out its name.
                 div()
@@ -576,144 +490,34 @@ impl ChatView {
                         })),
                 )
             });
-        if !expanded {
-            return v_flex().child(header).into_any_element();
-        }
-        let pinned = self.pinned_project(ix);
-        let projects = group_projects(&host.sessions, pinned.as_deref());
-        let mut rows: Vec<AnyElement> = projects
+        // The first nine carry their Ctrl+<number> shortcut.
+        let mut rows: Vec<AnyElement> = running
             .iter()
-            .map(|(dir, sessions)| self.render_project(ix, dir, sessions, cx))
+            .enumerate()
+            .filter(|(_, (host, _))| *host == ix)
+            .flat_map(|(n, (_, session))| {
+                let label = match n {
+                    0..9 => format!("{}  {}", n + 1, session.label()),
+                    _ => session.label(),
+                };
+                let open = self
+                    .selected
+                    .as_ref()
+                    .is_some_and(|s| s.host == ix && s.session_id == session.session_id);
+                let mut rows = vec![self.render_session(ix, session, label, cx)];
+                if open {
+                    // The open session's agents, nested under it.
+                    rows.extend(self.render_agent_rows(cx));
+                }
+                rows
+            })
             .collect();
         if rows.is_empty() {
-            let text = match host.status {
-                HostStatus::Online => "No sessions",
-                HostStatus::Unknown | HostStatus::Offline(_) => "No sessions known",
-            };
-            rows.push(hint_row(text, cx));
+            rows.push(hint_row("No running sessions", cx));
         }
         v_flex()
             .child(header)
             .child(v_flex().pl_2().children(rows))
-            .into_any_element()
-    }
-
-    fn render_project(
-        &self,
-        host: usize,
-        dir: &str,
-        sessions: &[&SessionSummary],
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let key = project_key(host, dir);
-        let pinned = self.pinned_project(host).as_deref() == Some(dir);
-        let expanded = self.sidebar.projects.get(&key).copied().unwrap_or(pinned);
-        let show_all = self.sidebar.show_all.contains(&key);
-        let online = self.hosts.list[host].is_online();
-        let theme = cx.theme();
-        let toggle_key = key.clone();
-        let new_dir = dir.to_owned();
-        let header = h_flex()
-            .id(SharedString::from(format!("project:{key}")))
-            .h(rpx(28.))
-            .px_2()
-            .gap_2()
-            .rounded_lg()
-            .cursor_pointer()
-            .hover(|el| el.bg(theme.accent))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.sidebar.projects.insert(toggle_key.clone(), !expanded);
-                cx.notify();
-            }))
-            .child(chevron(expanded, cx))
-            .child(
-                Icon::new(Lucide::Folder)
-                    .size(rpx(14.))
-                    .text_color(theme.muted_foreground.opacity(0.8)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.foreground.opacity(0.9))
-                    .child(project_name(dir)),
-            )
-            .when(online && !dir.is_empty(), |el| {
-                el.child(
-                    icon_button(
-                        SharedString::from(format!("new:{key}")),
-                        Lucide::SquarePen,
-                        cx,
-                    )
-                    .tooltip(|window, cx| {
-                        Tooltip::new("New session in this project").build(window, cx)
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.new_session(host, &new_dir, cx);
-                    })),
-                )
-            });
-        if !expanded {
-            return v_flex().child(header).into_any_element();
-        }
-        let shown = if show_all {
-            sessions.len()
-        } else {
-            THREAD_PREVIEW_COUNT.min(sessions.len())
-        };
-        let mut threads: Vec<AnyElement> = Vec::new();
-        for session in &sessions[..shown] {
-            threads.push(self.render_session(host, session, session.label(), cx));
-            if self.is_open(host, &session.session_id) {
-                threads.extend(self.render_agent_rows(cx));
-            }
-        }
-        if sessions.len() > THREAD_PREVIEW_COUNT {
-            let more_key = key.clone();
-            threads.push(
-                div()
-                    .id(SharedString::from(format!("show-more:{key}")))
-                    .h(rpx(24.))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .rounded_md()
-                    .text_size(rems(0.75))
-                    .text_color(theme.muted_foreground.opacity(0.6))
-                    .cursor_pointer()
-                    .hover(|el| {
-                        el.bg(theme.accent)
-                            .text_color(theme.muted_foreground.opacity(0.8))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.sidebar.show_all.remove(&more_key) {
-                            this.sidebar.show_all.insert(more_key.clone());
-                        }
-                        cx.notify();
-                    }))
-                    .child(if show_all { "Show less" } else { "Show more" })
-                    .into_any_element(),
-            );
-        }
-        if threads.is_empty() {
-            threads.push(hint_row("No sessions yet", cx));
-        }
-        v_flex()
-            .child(header)
-            .child(
-                v_flex()
-                    .ml_1()
-                    .mr_1()
-                    .px(rpx(6.))
-                    .gap_0p5()
-                    .border_l_1()
-                    .border_color(theme.sidebar_border)
-                    .children(threads),
-            )
             .into_any_element()
     }
 
@@ -874,16 +678,6 @@ pub(super) fn section_label(text: &'static str, cx: &App) -> Div {
         .child(text)
 }
 
-fn chevron(expanded: bool, cx: &App) -> Icon {
-    Icon::new(if expanded {
-        Lucide::ChevronDown
-    } else {
-        Lucide::ChevronRight
-    })
-    .size(rpx(14.))
-    .text_color(cx.theme().muted_foreground.opacity(0.7))
-}
-
 /// A muted one-line note inside a group.
 fn hint_row(text: &'static str, cx: &App) -> AnyElement {
     div()
@@ -1033,7 +827,7 @@ fn status_label(status: Status) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{SidebarState, group_projects, project_name, running_sessions};
+    use super::{SidebarState, running_sessions};
     use crate::server::SessionSummary;
     use gpui_kit::px;
     use serde_json::json;
@@ -1082,7 +876,7 @@ mod tests {
             .into_iter()
             .map(|(ix, s)| (ix, s.session_id.as_str()))
             .collect();
-        assert_eq!(running, [(1, "l-new"), (0, "a-old")]);
+        assert_eq!(running, [(0, "a-old"), (1, "l-new")]);
     }
 
     #[test]
@@ -1098,50 +892,5 @@ mod tests {
         assert_eq!(running_index(Step(1), None, 3), Some(0));
         assert_eq!(running_index(Step(-1), None, 3), Some(2));
         assert_eq!(running_index(Step(1), None, 0), None);
-    }
-
-    #[test]
-    fn sessions_group_by_cwd_pinned_first_then_by_newest_session() {
-        let session = |id: &str, cwd: &str, at: &str| {
-            SessionSummary::from_value(
-                &json!({"sessionId": id, "cwd": cwd, "owner": "server", "lastActiveAt": at}),
-            )
-            .unwrap()
-        };
-        let sessions = vec![
-            session("1", "/p/other", "2026-11-26T09:00:00Z"),
-            session("2", "/p/here", "2026-11-26T08:00:00Z"),
-            session("3", "/p/other", "2026-11-26T11:00:00Z"),
-            session("4", "/p/third", "2026-11-26T10:00:00Z"),
-            session("5", "", "2026-11-26T07:00:00Z"),
-        ];
-        let summary = |pinned| -> Vec<(String, Vec<String>)> {
-            group_projects(&sessions, pinned)
-                .into_iter()
-                .map(|(dir, list)| (dir, list.iter().map(|s| s.session_id.clone()).collect()))
-                .collect()
-        };
-        let row = |dir: &str, ids: &[&str]| {
-            (
-                dir.to_owned(),
-                ids.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-            )
-        };
-        assert_eq!(
-            summary(Some("/p/here")),
-            [
-                row("/p/here", &["2"]),
-                row("/p/other", &["3", "1"]),
-                row("/p/third", &["4"]),
-                row("", &["5"]),
-            ]
-        );
-        // Without a pinned project the newest project leads.
-        assert_eq!(summary(None)[0], row("/p/other", &["3", "1"]));
-        // The pinned project is listed before its first session.
-        assert_eq!(group_projects(&[], Some("/p/new"))[0].0, "/p/new");
-        assert!(group_projects(&[], None).is_empty());
-        assert_eq!(project_name("/p/other"), "other");
-        assert_eq!(project_name(""), "Other sessions");
     }
 }

@@ -1,5 +1,5 @@
 //! A filterable list the user picks one entry from: models (`/model`,
-//! Ctrl+L), sessions (`/resume`), tree entries (`/tree`) and the directory
+//! Ctrl+M), sessions (`/resume`), tree entries (`/tree`) and the directory
 //! of a new session.
 
 use serde_json::Value;
