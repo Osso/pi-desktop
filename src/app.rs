@@ -275,6 +275,11 @@ impl ChatView {
             return;
         }
         let splices = self.main.apply(&event);
+        // The history follows the status entries it places (see `reload_session`);
+        // a pi without `customType` fails here and loads without them.
+        if event["type"] == "response" && event["command"] == "get_entries" {
+            self.send(json!({"type": "get_messages"}), cx);
+        }
         if self.child.is_none() {
             self.sync_rows(splices, cx);
             // A loaded or reloaded session opens at its latest message.

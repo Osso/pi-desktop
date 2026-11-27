@@ -100,8 +100,10 @@ pub(super) fn render_row(
     }
     let content = match row {
         Row::User(text) => render_user(markdown_or_plain(text, markdown), cx),
+        // Answers use the user bubble's size, not the base text size.
         Row::Text(text) => div()
             .px_1()
+            .text_sm()
             .child(markdown_or_plain(text, markdown))
             .into_any_element(),
         Row::Notice { text, error } => render_notice(text, *error, cx),

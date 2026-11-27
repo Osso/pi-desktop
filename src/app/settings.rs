@@ -1,5 +1,5 @@
 //! The settings panel the sidebar's Settings entry opens above the composer:
-//! RPC-controlled queue, retry, compaction and thinking settings, plus bundled themes.
+//! RPC-controlled retry, compaction and thinking settings, plus bundled themes.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{
@@ -11,8 +11,6 @@ use serde_json::{Value, json};
 
 use super::ChatView;
 use super::rpx;
-
-const QUEUE_MODES: [(&str, &str); 2] = [("all", "All at once"), ("one-at-a-time", "One at a time")];
 
 impl ChatView {
     /// Send a settings command, then reload the state the panel shows.
@@ -83,18 +81,6 @@ impl ChatView {
                 command: json!({"type": "set_thinking_level", "level": level}),
             })
             .collect();
-        let queue = |command: &'static str, current: Option<&str>| -> Vec<Choice> {
-            QUEUE_MODES
-                .iter()
-                .map(|(mode, label)| Choice {
-                    label: (*label).into(),
-                    selected: current == Some(*mode),
-                    command: json!({"type": command, "mode": mode}),
-                })
-                .collect()
-        };
-        let steering = queue("set_steering_mode", self.footer.steering_mode());
-        let follow_up = queue("set_follow_up_mode", self.footer.follow_up_mode());
         let compaction = self.footer.auto_compaction();
         let compaction_choices = boolean_choices("set_auto_compaction", compaction);
         let auto_retry_choices = boolean_choices("set_auto_retry", self.footer.auto_retry());
@@ -113,8 +99,6 @@ impl ChatView {
             })
             .collect();
         let thinking = self.segmented("setting-thinking", levels, cx);
-        let steering = self.segmented("setting-steering", steering, cx);
-        let follow_up = self.segmented("setting-follow-up", follow_up, cx);
         let toggles = self.segmented("setting-compaction", compaction_choices, cx);
         let auto_retry = self.segmented("setting-auto-retry", auto_retry_choices, cx);
         let theme = self.segmented("setting-theme", theme_choices, cx);
@@ -142,8 +126,6 @@ impl ChatView {
                         ),
                 )
                 .child(row("Thinking level", thinking))
-                .child(row("Steering messages", steering))
-                .child(row("Follow-up messages", follow_up))
                 .child(row("Auto-compaction", toggles))
                 .child(row("Auto-retry", auto_retry))
                 .child(row("Theme", theme))

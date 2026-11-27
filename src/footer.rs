@@ -25,8 +25,6 @@ pub struct Footer {
     /// Thinking levels the model offers, lowest first.
     thinking_levels: Vec<String>,
     /// `get_state` queue and compaction settings, for the settings panel.
-    steering_mode: Option<String>,
-    follow_up_mode: Option<String>,
     auto_compaction: Option<bool>,
     auto_retry: Option<bool>,
     cost: f64,
@@ -70,8 +68,6 @@ impl Footer {
                 self.thinking = data["thinkingLevel"].as_str().map(str::to_owned);
                 self.session_file = data["sessionFile"].as_str().map(str::to_owned);
                 self.thinking_levels = thinking_levels(&data["model"]);
-                self.steering_mode = data["steeringMode"].as_str().map(str::to_owned);
-                self.follow_up_mode = data["followUpMode"].as_str().map(str::to_owned);
                 self.auto_compaction = data["autoCompactionEnabled"].as_bool();
                 if let Some(enabled) = data["autoRetryEnabled"].as_bool() {
                     self.auto_retry = Some(enabled);
@@ -182,14 +178,6 @@ impl Footer {
 
     pub fn thinking_levels(&self) -> &[String] {
         &self.thinking_levels
-    }
-
-    pub fn steering_mode(&self) -> Option<&str> {
-        self.steering_mode.as_deref()
-    }
-
-    pub fn follow_up_mode(&self) -> Option<&str> {
-        self.follow_up_mode.as_deref()
     }
 
     pub fn auto_compaction(&self) -> Option<bool> {
@@ -341,7 +329,7 @@ mod tests {
     fn thinking_levels_follow_the_model_map() {
         let state = |model: Value| {
             json!({"type": "response", "command": "get_state", "success": true,
-            "data": {"model": model, "thinkingLevel": "high", "steeringMode": "all", "autoCompactionEnabled": true, "autoRetryEnabled": true}})
+            "data": {"model": model, "thinkingLevel": "high", "autoCompactionEnabled": true, "autoRetryEnabled": true}})
         };
         let mut footer = Footer::default();
         footer.apply(&state(json!({"id": "m", "reasoning": true, "thinkingLevelMap": {"minimal": null, "xhigh": "xhigh"}})));
@@ -349,7 +337,6 @@ mod tests {
             footer.thinking_levels(),
             ["off", "low", "medium", "high", "xhigh"]
         );
-        assert_eq!(footer.steering_mode(), Some("all"));
         assert_eq!(footer.auto_compaction(), Some(true));
         assert_eq!(footer.auto_retry(), Some(true));
         footer.apply(&state(json!({"id": "m", "reasoning": false})));

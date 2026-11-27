@@ -97,8 +97,8 @@ pub struct Transcript {
     questions: VecDeque<QuestionsRequest>,
     /// `!` commands run so far, for their row ids.
     shells: usize,
-    /// `supervisor-status` entries from `get_entries`, shown among the
-    /// history `get_messages` loads next.
+    /// The session's `supervisor-status` entries (`get_entries`, then live
+    /// `entry_appended`), placed among the messages at every history load.
     statuses: Vec<Status>,
     /// The `[Supervisor]` row text of each live display group, by key.
     status_rows: HashMap<String, String>,
@@ -243,6 +243,7 @@ impl Transcript {
 
     /// A live status entry: a new line, or the new message of its group's line.
     fn update_status(&mut self, status: &Status) -> Vec<Splice> {
+        self.statuses.push(status.clone());
         let old = self.status_rows.get(&status.key).and_then(|text| {
             self.rows
                 .iter()
@@ -355,7 +356,7 @@ impl Transcript {
             .and_then(|m| m["timestamp"].as_i64())
             .map(|ms| ms / 1000);
         // Lines from before the first kept message (compacted away) are left out, as their messages are.
-        let mut statuses = status_groups(&std::mem::take(&mut self.statuses))
+        let mut statuses = status_groups(&self.statuses)
             .into_iter()
             .filter(|s| s.at >= first_at)
             .peekable();
@@ -1135,6 +1136,22 @@ mod tests {
                 "[Supervisor] Continue.",
                 "second",
                 "[Supervisor] Done."
+            ]
+        );
+        // A later history load (compaction, /cwd) keeps every line, live ones too.
+        t.apply(&json!({"type": "response", "command": "get_messages", "success": true, "data": {"messages": [
+            user("first", 1_795_755_600_000),
+            user("second", 1_795_755_660_000),
+            user("third", 1_795_755_780_000),
+        ]}}));
+        assert_eq!(
+            rows(&t),
+            [
+                "first",
+                "[Supervisor] Continue.",
+                "second",
+                "[Supervisor] Done.",
+                "third"
             ]
         );
     }
