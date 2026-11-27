@@ -30,7 +30,7 @@ impl Agent {
             agent_type: text("agentType"),
             lifecycle: text("lifecycle"),
             activity: text("activity"),
-            model: None,
+            model: summary["model"].as_str().map(str::to_owned),
             slot: None,
             revision: 0,
         })

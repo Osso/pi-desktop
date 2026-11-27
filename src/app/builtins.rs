@@ -43,10 +43,7 @@ const HOTKEYS: &[(&str, &str)] = &[
     ),
     ("1-9, or Up/Down and Enter (questions)", "Pick an answer"),
     ("Ctrl+Enter (questions)", "Send the answers"),
-    (
-        "Ctrl+= / Ctrl+- / Ctrl+0",
-        "Larger / smaller / default text",
-    ),
+    ("Ctrl+= / Ctrl+-", "Larger / smaller text"),
     ("Ctrl+V", "Paste text or an image"),
     ("Tab (pickers)", "Switch session scope"),
 ];

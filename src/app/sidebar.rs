@@ -2,7 +2,7 @@
 //! row (the session picker over every machine), the questions inbox
 //! (`app/inbox.rs`), then the hub's machines (hub first) with their status
 //! (online, offline, unknown) and their running sessions (numbered for
-//! Ctrl+1-9, each with its active agents: the open one's live list, the
+//! Ctrl+1-9, the Supervisor Ctrl+0, each with its active agents: the open one's live list, the
 //! others' from their summaries), and a Settings entry. Ctrl+L
 //! lists every session. While the hub is
 //! unreachable, one error above the machines says why and when the next
@@ -109,54 +109,71 @@ fn started_at(session: &SessionSummary) -> &str {
         .map_or("", |(start, _)| start)
 }
 
+/// Each running row's Ctrl+<number>: the Supervisor is always 0, the
+/// others 1-9 in sidebar order; later rows have none.
+fn shortcut_numbers(running: &[(usize, &SessionSummary)]) -> Vec<Option<usize>> {
+    let mut next = 1;
+    running
+        .iter()
+        .map(|(_, session)| {
+            if session.supervisor {
+                return Some(0);
+            }
+            let n = (next <= 9).then_some(next);
+            next += 1;
+            n
+        })
+        .collect()
+}
+
 /// Which running session a shortcut opens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum RunningTarget {
-    /// Ctrl+1-9: the nth numbered running session in the sidebar.
-    Nth(usize),
+    /// Ctrl+0-9: the running session with that number in the sidebar.
+    Number(usize),
     /// Ctrl+PageDown / Ctrl+PageUp: the next or previous row, wrapping.
     Step(isize),
 }
 
-/// The Running row `target` picks, given the open session's row.
-fn running_index(target: RunningTarget, current: Option<usize>, len: usize) -> Option<usize> {
+/// The Running row `step` rows from the open session's row, wrapping.
+fn running_index(step: isize, current: Option<usize>, len: usize) -> Option<usize> {
     if len == 0 {
         return None;
     }
-    match target {
-        RunningTarget::Nth(n) => (n < len).then_some(n),
-        RunningTarget::Step(step) => {
-            let from = match current {
-                Some(ix) => ix as isize,
-                // Nothing running is open: Next starts at the first row, Previous at the last.
-                None if step > 0 => -1,
-                None => len as isize,
-            };
-            Some((from + step).rem_euclid(len as isize) as usize)
-        }
-    }
+    let from = match current {
+        Some(ix) => ix as isize,
+        // Nothing running is open: Next starts at the first row, Previous at the last.
+        None if step > 0 => -1,
+        None => len as isize,
+    };
+    Some((from + step).rem_euclid(len as isize) as usize)
 }
 
 impl ChatView {
     /// Open a running session by its number in the sidebar.
     pub(super) fn switch_running(&mut self, target: RunningTarget, cx: &mut Context<Self>) {
-        let running: Vec<(usize, String)> =
-            running_sessions(self.hosts.list.iter().map(|h| h.sessions.as_slice()))
-                .into_iter()
-                .map(|(host, s)| (host, s.session_id.clone()))
-                .collect();
-        let current = self.selected.as_ref().and_then(|selected| {
-            running
+        let summaries = running_sessions(self.hosts.list.iter().map(|h| h.sessions.as_slice()));
+        let ix = match target {
+            RunningTarget::Number(n) => shortcut_numbers(&summaries)
                 .iter()
-                .position(|(host, id)| *host == selected.host && *id == selected.session_id)
-        });
-        if let Some(ix) = running_index(target, current, running.len()) {
-            let (host, session_id) = running[ix].clone();
+                .position(|slot| *slot == Some(n)),
+            RunningTarget::Step(step) => {
+                let current = self.selected.as_ref().and_then(|selected| {
+                    summaries.iter().position(|(host, s)| {
+                        *host == selected.host && s.session_id == selected.session_id
+                    })
+                });
+                running_index(step, current, summaries.len())
+            }
+        };
+        if let Some((host, session_id)) =
+            ix.map(|ix| (summaries[ix].0, summaries[ix].1.session_id.clone()))
+        {
             self.open_session(host, &session_id, cx);
         }
     }
 
-    /// Ctrl+1-9 opens that Running row; Ctrl+0 stays the zoom reset.
+    /// Ctrl+1-9 opens that Running row; Ctrl+0 the Supervisor.
     pub(super) fn select_running_slot(
         &mut self,
         keystroke: &Keystroke,
@@ -167,8 +184,8 @@ impl ChatView {
             return false;
         }
         match keystroke.key.parse::<usize>() {
-            Ok(n @ 1..=9) => {
-                self.switch_running(RunningTarget::Nth(n - 1), cx);
+            Ok(n @ 0..=9) => {
+                self.switch_running(RunningTarget::Number(n), cx);
                 true
             }
             _ => false,
@@ -519,15 +536,16 @@ impl ChatView {
                         })),
                 )
             });
-        // The first nine carry their Ctrl+<number> shortcut.
+        // Rows carry their Ctrl+<number> shortcut.
+        let numbers = shortcut_numbers(running);
         let mut rows: Vec<AnyElement> = running
             .iter()
-            .enumerate()
-            .filter(|(_, (host, _))| *host == ix)
-            .flat_map(|(n, (_, session))| {
-                let label = match n {
-                    0..9 => format!("{}  {}", n + 1, session.label()),
-                    _ => session.label(),
+            .zip(numbers)
+            .filter(|((host, _), _)| *host == ix)
+            .flat_map(|((_, session), number)| {
+                let label = match number {
+                    Some(n) => format!("{n}  {}", session.label()),
+                    None => session.label(),
                 };
                 let open = self
                     .selected
@@ -703,7 +721,16 @@ fn agent_row(id: String, agent: &Agent, depth: usize, look: RowLook, cx: &App) -
         lead: agent_status(agent).map_or(Lead::None, Lead::Status),
         ..look
     };
-    thread_row(id.into(), look, label, agent.agent_type.clone(), cx)
+    // The model's id without its provider, after the agent type.
+    let trailing = match agent.model.as_deref() {
+        Some(model) => format!(
+            "{} · {}",
+            agent.agent_type,
+            model.rsplit('/').next().unwrap_or(model)
+        ),
+        None => agent.agent_type.clone(),
+    };
+    thread_row(id.into(), look, label, trailing, cx)
         .cursor_pointer()
         .pl(rpx(8. + 12. * (1 + depth) as f32))
 }
@@ -908,7 +935,7 @@ fn status_label(status: Status) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{SidebarState, running_sessions, summary_agent_rows};
+    use super::{SidebarState, running_sessions, shortcut_numbers, summary_agent_rows};
     use crate::server::SessionSummary;
     use gpui_kit::px;
     use serde_json::json;
@@ -961,6 +988,25 @@ mod tests {
     }
 
     #[test]
+    fn the_supervisor_is_always_number_zero() {
+        let session = |id: &str, supervisor: bool| {
+            SessionSummary::from_value(&json!({"sessionId": id, "cwd": "/p", "owner": "server",
+                "status": "running", "supervisor": supervisor}))
+            .unwrap()
+        };
+        let sessions: Vec<SessionSummary> =
+            (0..11).map(|n| session(&format!("s{n}"), n == 2)).collect();
+        let running: Vec<(usize, &SessionSummary)> = sessions.iter().map(|s| (0, s)).collect();
+        let numbers = shortcut_numbers(&running);
+        assert_eq!(numbers[0], Some(1));
+        assert_eq!(numbers[1], Some(2));
+        assert_eq!(numbers[2], Some(0));
+        assert_eq!(numbers[3], Some(3));
+        assert_eq!(numbers[9], Some(9));
+        assert_eq!(numbers[10], None);
+    }
+
+    #[test]
     fn agents_show_under_running_sessions_that_are_not_open() {
         let session = |id: &str, status: &str| {
             SessionSummary::from_value(&json!({"sessionId": id, "cwd": "/p", "owner": "server",
@@ -993,16 +1039,11 @@ mod tests {
 
     #[test]
     fn running_shortcuts_pick_the_nth_row_or_step_with_wrap() {
-        use super::{
-            RunningTarget::{Nth, Step},
-            running_index,
-        };
-        assert_eq!(running_index(Nth(1), None, 3), Some(1));
-        assert_eq!(running_index(Nth(3), None, 3), None);
-        assert_eq!(running_index(Step(1), Some(2), 3), Some(0));
-        assert_eq!(running_index(Step(-1), Some(0), 3), Some(2));
-        assert_eq!(running_index(Step(1), None, 3), Some(0));
-        assert_eq!(running_index(Step(-1), None, 3), Some(2));
-        assert_eq!(running_index(Step(1), None, 0), None);
+        use super::running_index;
+        assert_eq!(running_index(1, Some(2), 3), Some(0));
+        assert_eq!(running_index(-1, Some(0), 3), Some(2));
+        assert_eq!(running_index(1, None, 3), Some(0));
+        assert_eq!(running_index(-1, None, 3), Some(2));
+        assert_eq!(running_index(1, None, 0), None);
     }
 }

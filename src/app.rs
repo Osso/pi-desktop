@@ -1175,7 +1175,6 @@ impl Render for ChatView {
             .on_action(cx.listener(|this, _: &picker::Dequeue, _, cx| this.dequeue(cx)))
             .on_action(|_: &picker::ZoomIn, _, cx| crate::theme::zoom(1, cx))
             .on_action(|_: &picker::ZoomOut, _, cx| crate::theme::zoom(-1, cx))
-            .on_action(|_: &picker::ZoomReset, _, cx| crate::theme::zoom(0, cx))
             .on_action(cx.listener(|this, _: &picker::ToggleSidebar, window, cx| {
                 this.toggle_sidebar(window, cx)
             }))
@@ -1219,6 +1218,7 @@ impl Render for ChatView {
                 } else if this.select_slot(&event.keystroke, cx)
                     || this.select_running_slot(&event.keystroke, cx)
                     || this.on_model_key(&event.keystroke, cx)
+                    || this.on_page_key(&event.keystroke, window, cx)
                     || this.type_into_composer(&event.keystroke, window, cx)
                 {
                     cx.stop_propagation();

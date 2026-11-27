@@ -141,7 +141,7 @@ fn save_text_size(size: f32) -> Result<()> {
     std::fs::write(&path, format!("{size}\n")).with_context(|| format!("write {}", path.display()))
 }
 
-/// Ctrl+= / Ctrl+- / Ctrl+0: change the base text size by `steps` (0 resets) and save it.
+/// Ctrl+= / Ctrl+-: change the base text size by `steps` (0 resets) and save it.
 pub fn zoom(steps: i32, cx: &mut App) {
     let size = zoomed_size(Theme::global(cx).font_size.into(), steps);
     set_text_size(size, cx);

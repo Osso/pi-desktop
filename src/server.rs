@@ -58,6 +58,8 @@ pub struct SessionSummary {
     pub session_path: Option<String>,
     /// The session's active sub-agents; the hub omits `agents` when there are none.
     pub agents: Vec<Agent>,
+    /// The configured Supervisor session (Ctrl+0).
+    pub supervisor: bool,
 }
 
 impl SessionSummary {
@@ -85,6 +87,7 @@ impl SessionSummary {
                 .as_array()
                 .map(|agents| agents.iter().filter_map(Agent::from_summary).collect())
                 .unwrap_or_default(),
+            supervisor: value["supervisor"].as_bool() == Some(true),
         })
     }
 

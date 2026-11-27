@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::{Context, ListOffset, Pixels, Window, px};
+use gpui_kit::{Context, Focusable as _, ListOffset, Pixels, Window, px};
 
 use super::ChatView;
 
@@ -109,6 +109,31 @@ impl ChatView {
         let page = (window.viewport_size().height - px(NON_TRANSCRIPT_HEIGHT)).max(px(MIN_PAGE));
         let top = self.scroller.read(cx).logical_scroll_top();
         self.scroll_by(top, page * direction, window, cx);
+    }
+
+    /// PageUp/PageDown when the composer does not have the keyboard (an
+    /// agent's transcript, no session open, focus in the sidebar): the
+    /// composer handles them itself while focused.
+    pub(super) fn on_page_key(
+        &mut self,
+        keystroke: &gpui_kit::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let m = &keystroke.modifiers;
+        if m.control || m.alt || m.platform || m.shift || self.body_view() {
+            return false;
+        }
+        let direction = match keystroke.key.as_str() {
+            "pageup" => -1.,
+            "pagedown" => 1.,
+            _ => return false,
+        };
+        if self.input.read(cx).focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        self.scroll_page(direction, window, cx);
+        true
     }
 
     fn scroll_by(
