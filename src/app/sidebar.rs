@@ -9,7 +9,7 @@
 //! machine and project offers a new session; the open session's row stops
 //! its worker. Ctrl+B hides the sidebar.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as Lucide;
@@ -41,9 +41,9 @@ pub(super) struct SidebarState {
     shown_narrow: bool,
     /// Machines the user closed (all start open).
     closed_machines: HashSet<usize>,
-    /// Projects toggled away from their default (pinned project open,
-    /// others closed), by [`project_key`].
-    toggled: HashSet<String>,
+    /// Projects the user opened (true) or closed, by [`project_key`];
+    /// others follow the default: the pinned project open, the rest closed.
+    projects: HashMap<String, bool>,
     /// Projects listing all their sessions, by [`project_key`].
     show_all: HashSet<String>,
 }
@@ -368,7 +368,7 @@ impl ChatView {
     ) -> AnyElement {
         let key = project_key(host, dir);
         let pinned = self.pinned_project(host).as_deref() == Some(dir);
-        let expanded = pinned != self.sidebar.toggled.contains(&key);
+        let expanded = self.sidebar.projects.get(&key).copied().unwrap_or(pinned);
         let show_all = self.sidebar.show_all.contains(&key);
         let online = self.hosts.list[host].is_online();
         let theme = cx.theme();
@@ -383,9 +383,7 @@ impl ChatView {
             .cursor_pointer()
             .hover(|el| el.bg(theme.accent))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.sidebar.toggled.remove(&toggle_key) {
-                    this.sidebar.toggled.insert(toggle_key.clone());
-                }
+                this.sidebar.projects.insert(toggle_key.clone(), !expanded);
                 cx.notify();
             }))
             .child(chevron(expanded, cx))
