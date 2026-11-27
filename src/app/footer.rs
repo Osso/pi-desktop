@@ -16,6 +16,8 @@ impl ChatView {
         if self.footer.apply(event) {
             return true;
         }
+        self.footer
+            .record_reply(event, crate::app::sidebar::unix_now_ms());
         match event["type"].as_str() {
             Some("agent_settled") => self.refresh_footer(cx),
             Some("message_end") if event["message"]["role"] == "assistant" => {

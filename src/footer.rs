@@ -14,6 +14,12 @@ const MISSION_STATUS_KEY: &str = "mission";
 pub struct Footer {
     statuses: BTreeMap<String, String>,
     model: Option<String>,
+    provider: Option<String>,
+    /// Output speed of the latest finished reply (tokens/s), timed from its
+    /// first streamed update as the TUI's default footer does.
+    reply_speed: Option<f64>,
+    /// When the streaming reply's first update arrived, Unix ms.
+    reply_started_at: Option<u64>,
     session_file: Option<String>,
     thinking: Option<String>,
     /// Thinking levels the model offers, lowest first.
@@ -52,6 +58,15 @@ impl Footer {
             (Some("response"), _, Some("get_state")) => {
                 let data = &event["data"];
                 self.model = data["model"]["id"].as_str().map(str::to_owned);
+                self.provider = data["model"]["provider"].as_str().map(str::to_owned);
+                // A late attach gets the statuses set before it here; setStatus updates them.
+                if let Some(statuses) = data["extensionStatuses"].as_object() {
+                    self.statuses = statuses
+                        .iter()
+                        .filter_map(|(key, text)| Some((key.clone(), sanitize(text.as_str()?))))
+                        .filter(|(_, text)| !text.is_empty())
+                        .collect();
+                }
                 self.thinking = data["thinkingLevel"].as_str().map(str::to_owned);
                 self.session_file = data["sessionFile"].as_str().map(str::to_owned);
                 self.thinking_levels = thinking_levels(&data["model"]);
@@ -61,6 +76,11 @@ impl Footer {
                 if let Some(enabled) = data["autoRetryEnabled"].as_bool() {
                     self.auto_retry = Some(enabled);
                 }
+                true
+            }
+            // `/effort` and other extension changes of the thinking level.
+            (Some("thinking_level_changed"), _, _) => {
+                self.thinking = event["level"].as_str().map(str::to_owned);
                 true
             }
             (Some("response"), _, Some("get_session_stats")) => {
@@ -74,6 +94,38 @@ impl Footer {
             }
             _ => false,
         }
+    }
+
+    /// Time a streamed assistant reply: its first `message_update` starts the
+    /// clock, its `message_end` sets the speed. `now` is Unix ms.
+    pub fn record_reply(&mut self, event: &Value, now: u64) {
+        let message = &event["message"];
+        if message["role"] != "assistant" {
+            return;
+        }
+        match event["type"].as_str() {
+            Some("message_update") => {
+                self.reply_started_at.get_or_insert(now);
+            }
+            Some("message_end") => {
+                let started = self.reply_started_at.take();
+                let finished = !matches!(message["stopReason"].as_str(), Some("error" | "aborted"));
+                let output = message["usage"]["output"].as_f64().unwrap_or(0.0);
+                if let Some(started) = started.filter(|s| finished && output > 0.0 && now > *s) {
+                    self.reply_speed = Some(output / ((now - started) as f64 / 1000.0));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `(provider) model`, as the TUI's footer shows it.
+    pub fn model_label(&self) -> Option<String> {
+        let model = self.model.as_deref()?;
+        Some(match &self.provider {
+            Some(provider) => format!("({provider}) {model}"),
+            None => model.to_owned(),
+        })
     }
 
     /// Extension status lines: other statuses joined on one line, then mission, then goal.
@@ -98,6 +150,9 @@ impl Footer {
     /// Cost and context usage, e.g. `cost $0.45  ctx 30.0%/200k`.
     pub fn stats(&self) -> String {
         let mut parts = Vec::new();
+        if let Some(speed) = self.reply_speed {
+            parts.push(format!("{} tok/s", speed.round()));
+        }
         if self.cost > 0.0 {
             parts.push(format!("cost ${:.2}", self.cost));
         }
@@ -316,5 +371,45 @@ mod tests {
         assert_eq!(git_branch(&main.join("src")).as_deref(), Some("master"));
         assert_eq!(git_branch(&wt).as_deref(), Some("detached"));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn late_attach_statuses_effort_changes_provider_and_reply_speed() {
+        let mut footer = Footer::default();
+        footer.apply(&json!({"type": "response", "command": "get_state", "data": {
+            "model": {"id": "claude-opus-5", "provider": "proxy"}, "thinkingLevel": "high",
+            "extensionStatuses": {"goal": "Goal: \u{1b}[2mship\u{1b}[22m", "bwrap": "bwrap: workspace", "empty": ""}}}));
+        assert_eq!(footer.status_lines(), ["bwrap: workspace", "Goal: ship"]);
+        assert_eq!(
+            footer.model_label().as_deref(),
+            Some("(proxy) claude-opus-5")
+        );
+        assert!(footer.apply(&json!({"type": "thinking_level_changed", "level": "low"})));
+        assert_eq!(footer.thinking(), Some("low"));
+        let message =
+            |stop: &str| json!({"role": "assistant", "stopReason": stop, "usage": {"output": 200}});
+        footer.record_reply(
+            &json!({"type": "message_update", "message": message("stop")}),
+            1_000,
+        );
+        footer.record_reply(
+            &json!({"type": "message_update", "message": message("stop")}),
+            1_500,
+        );
+        footer.record_reply(
+            &json!({"type": "message_end", "message": message("stop")}),
+            3_000,
+        );
+        assert!(footer.stats().starts_with("100 tok/s"));
+        // An aborted reply keeps the last measured speed.
+        footer.record_reply(
+            &json!({"type": "message_update", "message": message("aborted")}),
+            4_000,
+        );
+        footer.record_reply(
+            &json!({"type": "message_end", "message": message("aborted")}),
+            4_100,
+        );
+        assert!(footer.stats().starts_with("100 tok/s"));
     }
 }
