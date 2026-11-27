@@ -2,6 +2,7 @@
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use serde_json::Value;
@@ -121,6 +122,11 @@ impl ChatView {
                                 .lines()
                                 .map(|line| div().child(line.to_owned())),
                         ),
+                    )
+                    .child(
+                        Clipboard::new(("notification-copy", id as usize))
+                            .value(notification.message.clone())
+                            .tooltip("Copy"),
                     )
                     .child(
                         Button::new(("notification-close", id as usize))
