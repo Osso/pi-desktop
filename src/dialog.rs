@@ -6,10 +6,21 @@ use serde_json::{Value, json};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DialogKind {
-    Select { options: Vec<String> },
-    Confirm { message: String },
-    Input { placeholder: String },
-    Editor { prefill: String },
+    Select {
+        options: Vec<String>,
+    },
+    Confirm {
+        message: String,
+    },
+    /// `secret`: mask the entry (a masked field also keeps it off the
+    /// clipboard).
+    Input {
+        placeholder: String,
+        secret: bool,
+    },
+    Editor {
+        prefill: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +47,7 @@ impl Dialog {
             },
             "input" => DialogKind::Input {
                 placeholder: text("placeholder"),
+                secret: event["secret"] == true,
             },
             "editor" => DialogKind::Editor {
                 prefill: text("prefill"),
@@ -137,5 +149,25 @@ mod tests {
             Dialog::from_event(&json!({"id": "n", "method": "notify"})),
             None
         );
+    }
+
+    #[test]
+    fn input_secret_flag() {
+        let input = |extra: Value| {
+            let mut event = json!({"type": "extension_ui_request", "id": "s", "method": "input",
+                "title": "OpenRouter API key", "placeholder": "Enter secret"});
+            event
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            Dialog::from_event(&event).unwrap().kind
+        };
+        let kind = |secret| DialogKind::Input {
+            placeholder: "Enter secret".into(),
+            secret,
+        };
+        assert_eq!(input(json!({"secret": true})), kind(true));
+        assert_eq!(input(json!({})), kind(false));
+        assert_eq!(input(json!({"secret": false})), kind(false));
     }
 }

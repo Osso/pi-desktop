@@ -225,9 +225,16 @@ fn open_panel(dialog: Dialog, window: &mut Window, cx: &mut Context<ChatView>) -
     let focus = cx.focus_handle();
     let mut subscriptions = Vec::new();
     let text = match &dialog.kind {
-        DialogKind::Input { placeholder } => {
-            let placeholder = placeholder.clone();
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        DialogKind::Input {
+            placeholder,
+            secret,
+        } => {
+            let (placeholder, secret) = (placeholder.clone(), *secret);
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(placeholder)
+                    .masked(secret)
+            });
             subscriptions.push(cx.subscribe_in(
                 &input,
                 window,
