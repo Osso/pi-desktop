@@ -11,6 +11,7 @@ mod footer;
 mod header;
 mod hosts;
 mod inbox;
+mod move_session;
 pub mod new_session;
 mod paste;
 pub mod picker;
