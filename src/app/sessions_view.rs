@@ -271,8 +271,9 @@ impl ChatView {
     }
 
     /// The sessions list's keys, ahead of every other key handler (the
-    /// root's questions form and Esc abort among them): Esc ends a rename,
-    /// Up/Down move the selection. True when handled.
+    /// root's questions form and Esc abort among them): Enter opens the
+    /// selected session, Esc ends a rename, Up/Down move the selection. True
+    /// when handled.
     pub(super) fn on_sessions_key(
         &mut self,
         keystroke: &Keystroke,
@@ -288,6 +289,12 @@ impl ChatView {
             return false;
         }
         match keystroke.key.as_str() {
+            // Wherever the focus is (a click on a row takes it from the search
+            // field), Enter opens the selected session, except while renaming.
+            "enter" if view.rename.is_none() => {
+                self.open_selected_entry(window, cx);
+                return true;
+            }
             "escape" if view.rename.is_some() => {
                 view.rename = None;
                 view.filter.update(cx, |input, cx| input.focus(window, cx));
@@ -433,12 +440,14 @@ impl ChatView {
                         true => el.bg(accent),
                         false => el.hover(|el| el.bg(accent.opacity(0.5))),
                     })
-                    // A click selects; Enter opens.
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    // A click selects; Enter opens. The click takes the focus
+                    // from the search field: give it back, so typing filters.
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(view) = this.sessions_view_mut() {
                             view.selected = ix;
                             view.armed = None;
                         }
+                        this.focus_sessions_filter(window, cx);
                         cx.notify();
                     }))
                     .child(
