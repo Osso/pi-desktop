@@ -238,6 +238,7 @@ impl ChatView {
                 self.pending_command = command;
             }
             HostEvent::Answered { .. } => {}
+            HostEvent::Listed { path, dirs } => self.directory_listed(ix, &path, dirs, cx),
             HostEvent::Failed(text) => self.notice(text, true, cx),
         }
     }

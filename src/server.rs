@@ -209,6 +209,12 @@ pub enum HostEvent {
         question_id: String,
         delivery: String,
     },
+    /// `list_directory` of `path` answered: its subdirectories' names, none
+    /// when it failed (a partly typed path does not exist).
+    Listed {
+        path: String,
+        dirs: Vec<String>,
+    },
     /// A command failed; the text is for a notice.
     Failed(String),
 }
@@ -254,6 +260,9 @@ enum Pending {
     Answer {
         question_id: String,
     },
+    ListDirectory {
+        path: String,
+    },
 }
 
 /// One machine behind the hub: its status and cached directory.
@@ -265,6 +274,9 @@ pub struct Host {
     pub status: Status,
     /// This computer: files under a session's cwd are readable here.
     pub local: bool,
+    /// The machine's home directory, from `list_machines` /
+    /// `machine_updated`; None from a pi server too old to report it.
+    pub home: Option<String>,
     /// Unix seconds, from the hub.
     pub last_seen_at: Option<i64>,
     /// The last known sessions; kept while offline.
@@ -294,6 +306,7 @@ impl Host {
             host_id,
             status: Status::Unknown,
             local,
+            home: None,
             last_seen_at: None,
             sessions: Vec::new(),
             questions: BTreeMap::new(),
@@ -503,6 +516,18 @@ impl Host {
         Ok(())
     }
 
+    /// List one level of directory `path` (absolute) on this machine.
+    fn list_directory(&mut self, path: &str) -> Result<(), String> {
+        self.require_online()?;
+        self.request(
+            json!({"type": "list_directory", "path": path}),
+            Pending::ListDirectory {
+                path: path.to_owned(),
+            },
+        );
+        Ok(())
+    }
+
     /// Apply an event the hub tagged with this machine.
     fn receive(&mut self, message: Value) -> Vec<HostEvent> {
         match message["type"].as_str() {
@@ -592,6 +617,10 @@ impl Host {
                     },
                 ]
             }
+            Pending::ListDirectory { path } => vec![HostEvent::Listed {
+                path,
+                dirs: subdirectories(&data["entries"]),
+            }],
             Pending::Detach | Pending::Hello | Pending::ListMachines => Vec::new(),
         }
     }
@@ -671,6 +700,16 @@ impl Host {
             Pending::Rename { .. } => vec![HostEvent::Failed(format!(
                 "Could not rename the session on {machine}: {text}"
             ))],
+            Pending::ListDirectory { path } => {
+                // Typing passes through paths that do not exist yet.
+                if !matches!(code, "not_found" | "not_a_directory") {
+                    log::warn!("{machine}: list_directory {path}: {text}");
+                }
+                vec![HostEvent::Listed {
+                    path,
+                    dirs: Vec::new(),
+                }]
+            }
             Pending::ListSessions
             | Pending::ListQuestions
             | Pending::Detach
@@ -713,10 +752,10 @@ impl Host {
         let waiting = std::mem::take(&mut self.outbox);
         for (target, command) in waiting {
             let attached = self.attached.as_ref().map(|a| a.session_id.as_str());
-            if attached == Some(target.as_str()) {
-                if let Err(error) = self.session_rpc(command) {
-                    log::warn!("{}: queued command not sent: {error}", self.host_id);
-                }
+            if attached == Some(target.as_str())
+                && let Err(error) = self.session_rpc(command)
+            {
+                log::warn!("{}: queued command not sent: {error}", self.host_id);
             }
         }
         events
@@ -881,6 +920,17 @@ fn parse_list<T>(value: &Value, parse: impl Fn(&Value) -> Option<T>) -> Vec<T> {
         .unwrap_or_default()
         .iter()
         .filter_map(parse)
+        .collect()
+}
+
+/// The names of the directories among `list_directory` entries `{name, dir}`.
+fn subdirectories(entries: &Value) -> Vec<String> {
+    entries
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["dir"] == true)
+        .filter_map(|entry| entry["name"].as_str().map(str::to_owned))
         .collect()
 }
 
@@ -1116,6 +1166,10 @@ impl Hosts {
         self.on_host(ix, |host| host.answer(question_id, answers))
     }
 
+    pub fn list_directory(&mut self, ix: usize, path: &str) -> Result<(), String> {
+        self.on_host(ix, |host| host.list_directory(path))
+    }
+
     /// The machine with `host_id`, added when the hub reports a new one.
     fn host_index(&mut self, host_id: &str) -> usize {
         match self.list.iter().position(|h| h.host_id == host_id) {
@@ -1284,7 +1338,7 @@ impl Hosts {
         vec![Event::HubOnline, Event::Changed]
     }
 
-    /// Apply one `{hostId, status, lastSeenAt}` of `list_machines` or
+    /// Apply one `{hostId, status, lastSeenAt, home?}` of `list_machines` or
     /// `machine_updated`.
     fn apply_machine(&mut self, machine: &Value) -> Vec<Event> {
         let Some(host_id) = machine["hostId"].as_str() else {
@@ -1296,6 +1350,7 @@ impl Hosts {
         let reason = format!("not linked to the hub {hub}");
         let host = &mut self.list[ix];
         host.last_seen_at = unix_seconds_of(&machine["lastSeenAt"]);
+        host.home = machine["home"].as_str().map(str::to_owned);
         let online = machine["status"] == "online";
         match (online, &host.status) {
             (true, Status::Online) | (false, Status::Offline(_)) => Vec::new(),
@@ -1586,7 +1641,8 @@ mod tests {
             "the hub's merged lists"
         );
         let machines = json!({"machines": [
-            {"hostId": "agent-server", "status": "online", "lastSeenAt": "2026-11-26T10:00:00.000Z"},
+            {"hostId": "agent-server", "status": "online", "lastSeenAt": "2026-11-26T10:00:00.000Z", "home": "/home/osso"},
+            // An older pi on aso reports no home.
             {"hostId": "aso", "status": "online", "lastSeenAt": "2026-11-26T10:00:00.000Z"},
             {"hostId": "travel-laptop", "status": "offline", "lastSeenAt": "2026-11-26T09:00:00.000Z"},
         ]});
@@ -2420,6 +2476,76 @@ mod tests {
         let ids: Vec<_> = hosts.list.iter().map(|h| h.host_id.as_str()).collect();
         assert_eq!(ids, ["agent-server", "aso", "travel-laptop", "build-box"]);
         assert!(hosts.list[3].is_online());
+    }
+
+    #[test]
+    fn each_machine_keeps_the_home_the_hub_reports_and_none_from_an_older_pi() {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        let aso = ix(&hosts, "aso");
+        assert_eq!(hosts.list[0].home.as_deref(), Some("/home/osso"));
+        assert_eq!(hosts.list[aso].home, None);
+        // aso's pi is updated: its next link reports its home.
+        hosts.receive(json!({"type": "machine_updated",
+            "machine": {"hostId": "aso", "status": "online", "home": "/home/ana"}}));
+        assert_eq!(hosts.list[aso].home.as_deref(), Some("/home/ana"));
+        hosts.receive(json!({"type": "machine_updated",
+            "machine": {"hostId": "build-box", "status": "online", "home": "/Users/ci"}}));
+        let build = ix(&hosts, "build-box");
+        assert_eq!(hosts.list[build].home.as_deref(), Some("/Users/ci"));
+        hosts.receive(json!({"type": "machine_updated",
+            "machine": {"hostId": "build-box", "status": "offline", "home": "/Users/ci"}}));
+        assert_eq!(hosts.list[build].home.as_deref(), Some("/Users/ci"));
+    }
+
+    #[test]
+    fn list_directory_goes_to_its_machine_and_answers_with_the_subdirectories() {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        let aso = ix(&hosts, "aso");
+        hosts.list_directory(aso, "/home/ana/").unwrap();
+        let command = sent(&mut hosts).remove(0);
+        assert_eq!(
+            (&command["type"], &command["hostId"], &command["path"]),
+            (
+                &json!("list_directory"),
+                &json!("aso"),
+                &json!("/home/ana/")
+            )
+        );
+        let entries = json!({"entries": [
+            {"name": ".config", "dir": true},
+            {"name": "Projects", "dir": true},
+            {"name": "notes.txt", "dir": false},
+        ]});
+        assert_eq!(
+            hosts.receive(on("aso", ok(&command["id"], "list_directory", entries))),
+            [Event::Host(
+                aso,
+                HostEvent::Listed {
+                    path: "/home/ana/".into(),
+                    dirs: vec![".config".into(), "Projects".into()]
+                }
+            )]
+        );
+
+        // A path typed halfway does not exist: no subdirectories, no notice.
+        hosts.list_directory(aso, "/home/ana/Pro/").unwrap();
+        let command = sent(&mut hosts).remove(0);
+        let missing = json!({"type": "response", "id": command["id"], "command": "list_directory",
+            "success": false, "hostId": "aso", "error": {"code": "not_found", "message": "No such directory"}});
+        assert_eq!(
+            hosts.receive(missing),
+            [Event::Host(
+                aso,
+                HostEvent::Listed {
+                    path: "/home/ana/Pro/".into(),
+                    dirs: vec![]
+                }
+            )]
+        );
+
+        let laptop = ix(&hosts, "travel-laptop");
+        assert!(hosts.list_directory(laptop, "/").is_err(), "offline");
+        assert!(sent(&mut hosts).is_empty());
     }
 
     #[test]

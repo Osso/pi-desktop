@@ -4,9 +4,12 @@
 //! directory, typed or picked from suggestions (`crate::new_session`).
 //!
 //! Type to filter the machine's projects or, for a path (`/…`, `~…`), to
-//! complete it; ↑/↓ highlight, Tab completes, a click picks; Enter or
-//! Create starts the session, which opens once started; Esc or Cancel
-//! returns to the previous view.
+//! see the folders that complete it, refreshed as you type (listed on this
+//! computer's disk, or with `list_directory` on another machine). ↑/↓
+//! highlight; Tab, or Enter on a highlighted folder, completes it with a
+//! trailing `/`; a click picks. Enter otherwise, or Create, starts the
+//! session, which opens once started; Esc or Cancel returns to the
+//! previous view.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -28,6 +31,10 @@ actions!(pi_new_session, [CompletePath]);
 
 /// Deeper than gpui-kit's `Root`, whose Tab moves focus.
 const NEW_SESSION_CONTEXT: &str = "PiNewSession";
+
+/// How long the typed directory must stay the same before another machine
+/// is asked to list it, so typing does not send a request per keystroke.
+const REMOTE_LISTING_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new(
@@ -63,6 +70,14 @@ impl SelectItem for MachineChoice {
 
 type MachineSelect = SelectState<Vec<MachineChoice>>;
 
+/// The directory being completed on machine `host` and its subdirectories'
+/// names (empty until another machine answers).
+struct Listing {
+    host: usize,
+    dir: String,
+    names: Vec<String>,
+}
+
 pub(super) struct NewSessionPage {
     /// The machine whose New session button opened the page.
     clicked: Option<usize>,
@@ -75,8 +90,7 @@ pub(super) struct NewSessionPage {
     /// The highlighted suggestion: the first while filtering projects, none
     /// while a path is typed until ↑/↓.
     highlight: Option<usize>,
-    /// The directory being completed on this computer and its subdirectories.
-    listing: Option<(String, Vec<String>)>,
+    listing: Option<Listing>,
     /// Why the last Create did not start a session.
     error: Option<String>,
     /// The view to return to on Esc or Cancel.
@@ -163,13 +177,14 @@ impl ChatView {
         self.hosts.list.iter().map(Host::is_online).collect()
     }
 
-    /// Machine `ix`'s home directory, where pi-desktop knows it: this
-    /// computer's. pi server does not report its machines' homes.
+    /// Machine `ix`'s home directory: this computer's `HOME`, else the one
+    /// the hub reports (none from an older pi server).
     fn machine_home(&self, ix: usize) -> Option<String> {
-        self.hosts.list[ix]
-            .local
-            .then(|| std::env::var("HOME").ok())
-            .flatten()
+        let host = &self.hosts.list[ix];
+        match host.local {
+            true => std::env::var("HOME").ok(),
+            false => host.home.clone(),
+        }
     }
 
     /// Machine `ix`'s projects: this directory on this computer, then the
@@ -227,7 +242,7 @@ impl ChatView {
                 window,
                 |this, _, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => this.path_changed(cx),
-                    InputEvent::PressEnter { .. } => this.create_new_session(window, cx),
+                    InputEvent::PressEnter { .. } => this.new_session_enter(window, cx),
                     _ => {}
                 },
             ),
@@ -309,29 +324,87 @@ impl ChatView {
     }
 
     /// The typed text changed: reset the highlight, list the directory
-    /// being completed when it is on this computer.
+    /// being completed when it is another one.
     fn path_changed(&mut self, cx: &mut Context<Self>) {
         let Some(page) = self.new_session_page() else {
             return;
         };
         let typed = page.path.read(cx).value().to_string();
-        let local = page.host.is_some_and(|ix| self.hosts.list[ix].local);
-        let home = page.host.and_then(|ix| self.machine_home(ix));
-        let dir = local
-            .then(|| listing_dir(&typed, home.as_deref()))
-            .flatten();
+        let wanted = page.host.and_then(|ix| {
+            let home = self.machine_home(ix);
+            listing_dir(&typed, home.as_deref()).map(|dir| (ix, dir))
+        });
         let Some(page) = self.new_session_page_mut() else {
             return;
         };
         page.highlight = (!is_path(&typed)).then_some(0);
         page.error = None;
-        if page.listing.as_ref().map(|(listed, _)| listed) != dir.as_ref() {
-            page.listing = dir.map(|dir| {
-                let names = read_subdirs(&dir);
-                (dir, names)
+        let current = page.listing.as_ref().map(|l| (l.host, l.dir.clone()));
+        if current != wanted {
+            page.listing = wanted.clone().map(|(host, dir)| Listing {
+                host,
+                dir,
+                names: Vec::new(),
             });
+            if let Some((ix, dir)) = wanted {
+                self.list_subdirs(ix, dir, cx);
+            }
         }
         cx.notify();
+    }
+
+    /// List `dir` on machine `ix`: at once on this computer, else with
+    /// `list_directory` once the typed directory has stayed the same for
+    /// [`REMOTE_LISTING_DELAY`].
+    fn list_subdirs(&mut self, ix: usize, dir: String, cx: &mut Context<Self>) {
+        if self.hosts.list[ix].local {
+            let names = read_subdirs(&dir);
+            self.directory_listed(ix, &dir, names, cx);
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REMOTE_LISTING_DELAY).await;
+            let _ = this.update(cx, |this, cx| this.request_listing(ix, &dir, cx));
+        })
+        .detach();
+    }
+
+    /// Whether the page still completes `dir` on machine `ix`.
+    fn wants_listing(&self, ix: usize, dir: &str) -> bool {
+        self.new_session_page()
+            .and_then(|page| page.listing.as_ref())
+            .is_some_and(|listing| listing.host == ix && listing.dir == dir)
+    }
+
+    fn request_listing(&mut self, ix: usize, dir: &str, cx: &mut Context<Self>) {
+        if !self.wants_listing(ix, dir) {
+            return;
+        }
+        match self.hosts.list_directory(ix, dir) {
+            Ok(()) => self.flush(cx),
+            Err(error) => log::warn!("list_directory {dir}: {error}"),
+        }
+    }
+
+    /// The subdirectories of `dir` on machine `ix`; a reply for a directory
+    /// or machine the page no longer completes is stale and dropped.
+    pub(super) fn directory_listed(
+        &mut self,
+        ix: usize,
+        dir: &str,
+        names: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.wants_listing(ix, dir) {
+            return;
+        }
+        if let Some(listing) = self
+            .new_session_page_mut()
+            .and_then(|page| page.listing.as_mut())
+        {
+            listing.names = names;
+            cx.notify();
+        }
     }
 
     /// The suggested directories (full paths) and the chosen machine's home.
@@ -347,8 +420,8 @@ impl ChatView {
         let listed = |dir: &str| {
             page.listing
                 .as_ref()
-                .filter(|(listed, _)| listed == dir)
-                .map(|(_, names)| names.clone())
+                .filter(|listing| listing.host == ix && listing.dir == dir)
+                .map(|listing| listing.names.clone())
         };
         let found = suggestions(&typed, home.as_deref(), &self.machine_projects(ix), listed);
         (found, home)
@@ -403,6 +476,18 @@ impl ChatView {
         page.path
             .update(cx, |input, cx| set_path(input, shown, window, cx));
         self.path_changed(cx);
+    }
+
+    /// Enter: on a folder highlighted with ↑/↓ while a path is typed,
+    /// complete it (with `/`, to keep descending); else create.
+    fn new_session_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let completes = self.new_session_page().is_some_and(|page| {
+            page.highlight.is_some() && is_path(page.path.read(cx).value().trim_start())
+        });
+        match completes && !self.new_session_suggestions(cx).0.is_empty() {
+            true => self.complete_path(None, true, window, cx),
+            false => self.create_new_session(window, cx),
+        }
     }
 
     /// Enter or Create: start the session in the highlighted suggestion,
@@ -588,6 +673,6 @@ impl ChatView {
 /// Why `~/…` cannot start a session on `machine`.
 fn unknown_home(machine: &str) -> String {
     format!(
-        "{machine}'s home directory is unknown: pi server does not report it. Type the full path, or ~ alone to start in its home."
+        "{machine}'s home directory is unknown: its pi server is too old to report it. Type the full path, or ~ alone to start in its home."
     )
 }

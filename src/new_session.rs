@@ -2,10 +2,10 @@
 //! machine chosen first, `~` in the typed directory, and the directories
 //! suggested under it.
 //!
-//! `~` needs the machine's home directory. pi-desktop knows it only for this
-//! computer: pi server's protocol reports no home directory for its machines.
-//! pi server reads a `cwd` of exactly `~` as its own home, so a bare `~`
-//! still starts there on any machine.
+//! `~` needs the machine's home directory: this computer's `HOME`, or the
+//! `home` the hub reports for another machine. An older pi server reports
+//! none; it reads a `cwd` of exactly `~` as its own home, so a bare `~`
+//! still starts there.
 
 /// Suggestions shown at once.
 pub const MAX_SUGGESTIONS: usize = 50;
@@ -112,8 +112,7 @@ pub fn listing_dir(typed: &str, home: Option<&str>) -> Option<String> {
 
 /// Directories (full paths) offered for `typed` on a machine with home
 /// `home`, its known `projects`, and `list_dir`, which gives the names of
-/// the subdirectories of a directory (`None` where its files cannot be
-/// read, as on another machine).
+/// the subdirectories of a directory (`None` while it is not listed).
 ///
 /// A path offers the projects under it, then the subdirectories that
 /// complete its last component (hidden ones only once that starts with
@@ -295,6 +294,46 @@ mod tests {
             ["/home/osso/Projects/app"]
         );
         assert_eq!(suggestions("", HOME, &projects, fake_dirs), projects);
+    }
+
+    #[test]
+    fn another_machines_listing_completes_tilde_from_its_reported_home() {
+        // `/Users/ana` on a Mac behind the hub, as `list_directory` gave it.
+        let remote = |dir: &str| match dir {
+            "/Users/ana/" => Some(vec![
+                "Projects".to_owned(),
+                "projects-old".to_owned(),
+                "Public".to_owned(),
+                ".ssh".to_owned(),
+            ]),
+            _ => None,
+        };
+        let none: [String; 0] = [];
+        let home = Some("/Users/ana");
+        // The typed prefix is case-sensitive, as paths are; order ignores case.
+        assert_eq!(
+            suggestions("~/P", home, &none, remote),
+            ["/Users/ana/Projects", "/Users/ana/Public"]
+        );
+        assert_eq!(
+            suggestions("~/", home, &none, remote),
+            [
+                "/Users/ana/Projects",
+                "/Users/ana/projects-old",
+                "/Users/ana/Public"
+            ]
+        );
+        assert_eq!(suggestions("~/.", home, &none, remote), ["/Users/ana/.ssh"]);
+        assert_eq!(
+            suggestions("/Users/ana/proj", home, &none, remote),
+            ["/Users/ana/projects-old"]
+        );
+        // Not listed yet (the reply is on its way): nothing to offer.
+        assert!(suggestions("~/Projects/", home, &none, remote).is_empty());
+        assert_eq!(
+            listing_dir("~/Projects/a", home).as_deref(),
+            Some("/Users/ana/Projects/")
+        );
     }
 
     #[test]
