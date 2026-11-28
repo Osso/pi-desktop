@@ -30,8 +30,10 @@ use crate::server::Host;
 use crate::server::{SessionSummary, Status as HostStatus};
 use crate::theme::tokens;
 
-/// In rems, so the sidebar grows with the zoomed text.
-const SIDEBAR_WIDTH: f32 = 17.;
+/// In rems, so the sidebar grows with the zoomed text. Wide enough for
+/// sub-agent names beside their type and model; the niri rule for the
+/// laptop's pi-desktop column (`default-column-width`) includes it.
+const SIDEBAR_WIDTH: f32 = 23.;
 
 /// Below this window width the sidebar is hidden unless opened explicitly.
 const NARROW_WINDOW: f32 = 900.;
