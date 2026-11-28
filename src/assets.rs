@@ -23,6 +23,7 @@ gpui_kit::assets::icon_assets!(
         ListEnd,
         MessageCircle,
         MessageCircleQuestionMark,
+        Paperclip,
         Pause,
         Pencil,
         Play,
@@ -103,6 +104,8 @@ mod tests {
             IconName::Bot,
             IconName::MessageCircleQuestionMark,
             IconName::Diff,
+            IconName::Paperclip,
+            IconName::File,
         ] {
             let path = icon.path();
             assert!(AppAssets.load(&path).unwrap().is_some(), "{path} missing");
