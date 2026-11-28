@@ -990,7 +990,10 @@ impl ChatView {
         true
     }
 
+    /// Stop (Esc): as in the TUI, the queued steering and follow-up messages
+    /// go back to the composer first; pi's `abort` drops them.
     fn abort(&mut self, cx: &mut Context<Self>) {
+        self.dequeue(cx);
         self.send(json!({"type": "abort"}), cx);
     }
 }
