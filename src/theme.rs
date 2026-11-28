@@ -303,8 +303,9 @@ mod tests {
         assert_eq!(theme["mono_font.family"], "Liberation Mono");
         assert_eq!(theme["font.size"], FONT_SIZE as f64);
         assert_eq!(theme["mono_font.size"], MONO_FONT_SIZE as f64);
-        // T3 Code dark a step lighter (user request): #1f1f1f surfaces, white 9% borders.
-        assert_eq!(theme["colors"]["background"], "#1f1f1f");
+        // T3 Code dark two steps lighter (user requests): #262626 body and sidebar, white 9% borders.
+        assert_eq!(theme["colors"]["background"], "#262626");
+        assert_eq!(theme["colors"]["sidebar.background"], "#262626");
         assert_eq!(theme["colors"]["foreground"], "#f5f5f5");
         assert_eq!(theme["colors"]["border"], "#ffffff17");
         assert_eq!(theme["colors"]["primary.background"], "#366ffb");
