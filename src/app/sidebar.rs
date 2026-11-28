@@ -10,7 +10,8 @@
 //!
 //! A machine that went offline keeps its last known sessions. Server sessions
 //! open here; terminal (TUI) sessions are listed muted and read-only. Each
-//! machine offers a new session; the open session's row stops
+//! machine's New session button opens the New session page on that machine
+//! (`app/new_session.rs`); the open session's row stops
 //! its worker. Ctrl+B hides the sidebar.
 //!
 //! When a session opens, or its agent list grows, the sidebar scrolls the
@@ -584,7 +585,7 @@ impl ChatView {
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
-                            this.open_directory_picker(ix, window, cx);
+                            this.open_new_session_page(Some(ix), window, cx);
                         })),
                 )
             });

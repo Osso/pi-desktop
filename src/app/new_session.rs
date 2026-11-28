@@ -1,0 +1,593 @@
+//! The New session page, in place of the transcript as the Inbox is
+//! (sidebar's New session button on a machine, Ctrl+N): the machine to
+//! start on, a select where offline machines are disabled, and the project
+//! directory, typed or picked from suggestions (`crate::new_session`).
+//!
+//! Type to filter the machine's projects or, for a path (`/…`, `~…`), to
+//! complete it; ↑/↓ highlight, Tab completes, a click picks; Enter or
+//! Create starts the session, which opens once started; Esc or Cancel
+//! returns to the previous view.
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IndexPath, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::{ChatView, View};
+use crate::new_session::{
+    CwdError, contract_home, cwd_to_start, default_machine, expand_home, is_path, listing_dir,
+    suggestions,
+};
+use crate::server::Host;
+use crate::theme::tokens;
+
+actions!(pi_new_session, [CompletePath]);
+
+/// Deeper than gpui-kit's `Root`, whose Tab moves focus.
+const NEW_SESSION_CONTEXT: &str = "PiNewSession";
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new(
+        "tab",
+        CompletePath,
+        Some(NEW_SESSION_CONTEXT),
+    )]);
+}
+
+/// One machine in the select; one that is not online cannot be chosen.
+#[derive(Clone, PartialEq)]
+struct MachineChoice {
+    ix: usize,
+    title: SharedString,
+    offline: bool,
+}
+
+impl SelectItem for MachineChoice {
+    type Value = usize;
+
+    fn title(&self) -> SharedString {
+        self.title.clone()
+    }
+
+    fn value(&self) -> &usize {
+        &self.ix
+    }
+
+    fn disabled(&self) -> bool {
+        self.offline
+    }
+}
+
+type MachineSelect = SelectState<Vec<MachineChoice>>;
+
+pub(super) struct NewSessionPage {
+    /// The machine whose New session button opened the page.
+    clicked: Option<usize>,
+    /// The chosen machine; none while no machine is online.
+    host: Option<usize>,
+    machines: Entity<MachineSelect>,
+    /// The machines as the select lists them, to refresh it when one changes.
+    choices: Vec<MachineChoice>,
+    path: Entity<InputState>,
+    /// The highlighted suggestion: the first while filtering projects, none
+    /// while a path is typed until ↑/↓.
+    highlight: Option<usize>,
+    /// The directory being completed on this computer and its subdirectories.
+    listing: Option<(String, Vec<String>)>,
+    /// Why the last Create did not start a session.
+    error: Option<String>,
+    /// The view to return to on Esc or Cancel.
+    previous: Box<View>,
+    scroll: ScrollHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// Every machine the hub reports; the hub and machines that are not online say so.
+fn machine_choices(hosts: &[Host], hub: Option<&str>) -> Vec<MachineChoice> {
+    hosts
+        .iter()
+        .enumerate()
+        .map(|(ix, host)| {
+            let state = match &host.status {
+                crate::server::Status::Online => "",
+                crate::server::Status::Unknown => " · not connected",
+                crate::server::Status::Offline(_) => " · offline",
+            };
+            let hub = if hub == Some(host.host_id.as_str()) {
+                " (hub)"
+            } else {
+                ""
+            };
+            MachineChoice {
+                ix,
+                title: format!("{}{hub}{state}", host.host_id).into(),
+                offline: !host.is_online(),
+            }
+        })
+        .collect()
+}
+
+/// The names of the subdirectories of `dir` on this computer; none when it
+/// cannot be read (a partly typed path).
+fn read_subdirs(dir: &str) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect()
+}
+
+/// `value` in the input, with the caret after it (`set_value` leaves it at the start).
+fn set_path(
+    input: &mut InputState,
+    value: String,
+    window: &mut Window,
+    cx: &mut Context<InputState>,
+) {
+    let end = value.len();
+    input.set_value(value, window, cx);
+    input.set_selected_range(end..end, cx);
+}
+
+impl ChatView {
+    fn new_session_page(&self) -> Option<&NewSessionPage> {
+        match &self.view {
+            View::NewSession(page) => Some(page),
+            _ => None,
+        }
+    }
+
+    fn new_session_page_mut(&mut self) -> Option<&mut NewSessionPage> {
+        match &mut self.view {
+            View::NewSession(page) => Some(page),
+            _ => None,
+        }
+    }
+
+    pub(super) fn new_session_shown(&self) -> bool {
+        self.new_session_page().is_some()
+    }
+
+    fn hub_index(&self) -> Option<usize> {
+        let hub = self.hosts.hub_host_id.as_deref()?;
+        self.hosts.list.iter().position(|h| h.host_id == hub)
+    }
+
+    fn online_machines(&self) -> Vec<bool> {
+        self.hosts.list.iter().map(Host::is_online).collect()
+    }
+
+    /// Machine `ix`'s home directory, where pi-desktop knows it: this
+    /// computer's. pi server does not report its machines' homes.
+    fn machine_home(&self, ix: usize) -> Option<String> {
+        self.hosts.list[ix]
+            .local
+            .then(|| std::env::var("HOME").ok())
+            .flatten()
+    }
+
+    /// Machine `ix`'s projects: this directory on this computer, then the
+    /// directories of its sessions.
+    fn machine_projects(&self, ix: usize) -> Vec<String> {
+        let host = &self.hosts.list[ix];
+        let mut dirs: Vec<String> = Vec::new();
+        if host.local {
+            dirs.push(super::hosts::app_cwd());
+        }
+        for session in &host.sessions {
+            if !session.cwd.is_empty() && !dirs.contains(&session.cwd) {
+                dirs.push(session.cwd.clone());
+            }
+        }
+        dirs
+    }
+
+    /// Open the page on the machine whose button was clicked (`clicked`),
+    /// else the hub. When shown already, a click switches its machine.
+    pub(super) fn open_new_session_page(
+        &mut self,
+        clicked: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.new_session_shown() {
+            if let Some(ix) = clicked {
+                self.choose_machine(ix, window, cx);
+            }
+            if let Some(page) = self.new_session_page() {
+                page.path.update(cx, |input, cx| input.focus(window, cx));
+            }
+            return;
+        }
+        let host = default_machine(clicked, self.hub_index(), &self.online_machines());
+        let choices = machine_choices(&self.hosts.list, self.hosts.hub_host_id.as_deref());
+        let selected = host.map(IndexPath::new);
+        let items = choices.clone();
+        let machines = cx.new(|cx| MachineSelect::new(items, selected, window, cx));
+        let path =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Type a path or pick a project"));
+        let subscriptions = vec![
+            cx.subscribe_in(
+                &machines,
+                window,
+                |this, _, event: &SelectEvent<Vec<MachineChoice>>, window, cx| {
+                    if let SelectEvent::Confirm(Some(ix)) = event {
+                        this.choose_machine(*ix, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &path,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => this.path_changed(cx),
+                    InputEvent::PressEnter { .. } => this.create_new_session(window, cx),
+                    _ => {}
+                },
+            ),
+        ];
+        path.update(cx, |input, cx| input.focus(window, cx));
+        self.picker = None;
+        let previous = std::mem::replace(&mut self.view, View::Transcript);
+        self.view = View::NewSession(Box::new(NewSessionPage {
+            clicked,
+            host,
+            machines,
+            choices,
+            path,
+            highlight: Some(0),
+            listing: None,
+            error: self.hosts.require_hub().err(),
+            previous: Box::new(previous),
+            scroll: ScrollHandle::new(),
+            _subscriptions: subscriptions,
+        }));
+        self.path_changed(cx);
+    }
+
+    /// Esc or Cancel: back to the view the page replaced.
+    pub(super) fn close_new_session_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let View::NewSession(page) = std::mem::replace(&mut self.view, View::Transcript) {
+            self.view = *page.previous;
+        }
+        if !self.focus_sessions_filter(window, cx) && !self.focus_dialog(window, cx) {
+            self.input.update(cx, |input, cx| input.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    fn choose_machine(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.new_session_page_mut() else {
+            return;
+        };
+        page.host = Some(ix);
+        page.error = None;
+        page.machines
+            .update(cx, |select, cx| select.set_selected_value(&ix, window, cx));
+        page.path.update(cx, |input, cx| input.focus(window, cx));
+        self.path_changed(cx);
+    }
+
+    /// Keep the select in step with the hub's machines; choose one once a
+    /// machine comes online while none is chosen.
+    pub(super) fn sync_new_session_machines(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self.new_session_page() else {
+            return;
+        };
+        let choices = machine_choices(&self.hosts.list, self.hosts.hub_host_id.as_deref());
+        if choices == page.choices {
+            return;
+        }
+        let host = page
+            .host
+            .or_else(|| default_machine(page.clicked, self.hub_index(), &self.online_machines()));
+        let Some(page) = self.new_session_page_mut() else {
+            return;
+        };
+        page.choices = choices.clone();
+        let changed = page.host != host;
+        page.host = host;
+        page.machines.update(cx, |select, cx| {
+            select.set_items(choices, window, cx);
+            if let Some(ix) = host {
+                select.set_selected_value(&ix, window, cx);
+            }
+        });
+        if changed {
+            self.path_changed(cx);
+        }
+    }
+
+    /// The typed text changed: reset the highlight, list the directory
+    /// being completed when it is on this computer.
+    fn path_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = self.new_session_page() else {
+            return;
+        };
+        let typed = page.path.read(cx).value().to_string();
+        let local = page.host.is_some_and(|ix| self.hosts.list[ix].local);
+        let home = page.host.and_then(|ix| self.machine_home(ix));
+        let dir = local
+            .then(|| listing_dir(&typed, home.as_deref()))
+            .flatten();
+        let Some(page) = self.new_session_page_mut() else {
+            return;
+        };
+        page.highlight = (!is_path(&typed)).then_some(0);
+        page.error = None;
+        if page.listing.as_ref().map(|(listed, _)| listed) != dir.as_ref() {
+            page.listing = dir.map(|dir| {
+                let names = read_subdirs(&dir);
+                (dir, names)
+            });
+        }
+        cx.notify();
+    }
+
+    /// The suggested directories (full paths) and the chosen machine's home.
+    fn new_session_suggestions(&self, cx: &App) -> (Vec<String>, Option<String>) {
+        let Some(page) = self.new_session_page() else {
+            return (Vec::new(), None);
+        };
+        let Some(ix) = page.host else {
+            return (Vec::new(), None);
+        };
+        let typed = page.path.read(cx).value().to_string();
+        let home = self.machine_home(ix);
+        let listed = |dir: &str| {
+            page.listing
+                .as_ref()
+                .filter(|(listed, _)| listed == dir)
+                .map(|(_, names)| names.clone())
+        };
+        let found = suggestions(&typed, home.as_deref(), &self.machine_projects(ix), listed);
+        (found, home)
+    }
+
+    /// ↑/↓ move the highlight over the suggestions. True when handled.
+    fn on_new_session_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let m = &keystroke.modifiers;
+        if m.control || m.alt || m.platform || m.shift {
+            return false;
+        }
+        let count = self.new_session_suggestions(cx).0.len();
+        let Some(page) = self.new_session_page_mut() else {
+            return false;
+        };
+        let last = count.checked_sub(1);
+        page.highlight = match (keystroke.key.as_str(), page.highlight) {
+            ("down", None) => last.map(|_| 0),
+            ("down", Some(ix)) => last.map(|last| (ix + 1).min(last)),
+            ("up", None) => None,
+            ("up", Some(ix)) => Some(ix.saturating_sub(1)),
+            _ => return false,
+        };
+        if let Some(ix) = page.highlight {
+            page.scroll.scroll_to_item(ix);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Put suggestion `ix` (else the highlighted or first one) in the input;
+    /// `slash` adds `/`, so the next Tab completes inside it.
+    fn complete_path(
+        &mut self,
+        ix: Option<usize>,
+        slash: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (found, home) = self.new_session_suggestions(cx);
+        let Some(page) = self.new_session_page() else {
+            return;
+        };
+        let ix = ix.or(page.highlight).unwrap_or(0);
+        let Some(path) = found.get(ix) else {
+            return;
+        };
+        let mut shown = contract_home(path, home.as_deref());
+        if slash && !shown.ends_with('/') {
+            shown.push('/');
+        }
+        page.path
+            .update(cx, |input, cx| set_path(input, shown, window, cx));
+        self.path_changed(cx);
+    }
+
+    /// Enter or Create: start the session in the highlighted suggestion,
+    /// else the typed directory. It opens once started (`HostEvent::Started`).
+    fn create_new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (found, home) = self.new_session_suggestions(cx);
+        let Some(page) = self.new_session_page() else {
+            return;
+        };
+        let Some(ix) = page.host else {
+            let error = "No machine is online to start the session on.".to_owned();
+            self.set_new_session_error(error, cx);
+            return;
+        };
+        let typed = match page.highlight.and_then(|h| found.get(h)) {
+            Some(path) => path.clone(),
+            None => page.path.read(cx).value().to_string(),
+        };
+        let cwd = match cwd_to_start(&typed, home.as_deref()) {
+            Ok(cwd) => cwd,
+            Err(CwdError::Empty) => {
+                self.set_new_session_error("Type a path or pick a project.".to_owned(), cx);
+                return;
+            }
+            Err(CwdError::UnknownHome) => {
+                let error = unknown_home(&self.hosts.list[ix].host_id);
+                self.set_new_session_error(error, cx);
+                return;
+            }
+        };
+        self.pending_command = None;
+        match self.hosts.start_session(ix, &cwd, None) {
+            Ok(()) => {
+                self.flush(cx);
+                self.view = View::Transcript;
+                self.input.update(cx, |input, cx| input.focus(window, cx));
+                cx.notify();
+            }
+            Err(error) => self.set_new_session_error(error, cx),
+        }
+    }
+
+    fn set_new_session_error(&mut self, error: String, cx: &mut Context<Self>) {
+        if let Some(page) = self.new_session_page_mut() {
+            page.error = Some(error);
+            cx.notify();
+        }
+    }
+
+    /// The page in place of the transcript.
+    pub(super) fn render_new_session_page(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let page = self.new_session_page()?;
+        let (found, home) = self.new_session_suggestions(cx);
+        let typed = page.path.read(cx).value().to_string();
+        let machine = page.host.map(|ix| &self.hosts.list[ix]);
+        let can_create = machine.is_some_and(Host::is_online);
+        // `~/…` cannot start where the home directory is unknown: say so as it is typed.
+        let note = match (machine, expand_home(typed.trim(), home.as_deref())) {
+            (Some(host), None) => Some(unknown_home(&host.host_id)),
+            _ => page.error.clone(),
+        };
+        let theme = cx.theme();
+        let (accent, muted) = (theme.accent, theme.muted_foreground);
+        let label = |text: &'static str| {
+            div()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(muted)
+                .child(text)
+        };
+        let highlight = page
+            .highlight
+            .map(|ix| ix.min(found.len().saturating_sub(1)));
+        let rows = found.iter().enumerate().map(|(ix, path)| {
+            let shown = contract_home(path, home.as_deref());
+            div()
+                .id(("new-session-dir", ix))
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .text_sm()
+                .truncate()
+                .cursor_pointer()
+                .map(|el| match highlight == Some(ix) {
+                    true => el.bg(accent),
+                    false => el.hover(|el| el.bg(accent.opacity(0.5))),
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.complete_path(Some(ix), false, window, cx);
+                }))
+                .child(shown)
+        });
+        let keys = "↑↓ move  ·  Tab complete  ·  Enter create  ·  Esc cancel";
+        let form = v_flex()
+            .flex_1()
+            .min_h_0()
+            .gap_3()
+            .child(
+                div()
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("New session"),
+            )
+            .child(
+                v_flex().gap_1().child(label("Machine")).child(
+                    Select::new(&page.machines)
+                        .small()
+                        .placeholder("No machine online"),
+                ),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(label("Project"))
+                    .child(Input::new(&page.path).small()),
+            )
+            .children(note.map(|note| div().text_xs().text_color(tokens::error()).child(note)))
+            .child(
+                div()
+                    .id("new-session-dirs")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&page.scroll)
+                    .flex()
+                    .flex_col()
+                    .children(rows),
+            )
+            .child(
+                h_flex()
+                    .pb_3()
+                    .gap_2()
+                    .justify_between()
+                    .child(div().text_xs().text_color(muted).child(keys))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("new-session-cancel")
+                                    .label("Cancel")
+                                    .ghost()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.close_new_session_page(window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("new-session-create")
+                                    .label("Create")
+                                    .primary()
+                                    .small()
+                                    .disabled(!can_create)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.create_new_session(window, cx)
+                                    })),
+                            ),
+                    ),
+            );
+        Some(
+            div()
+                .id("new-session-page")
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .px_5()
+                .pt_4()
+                .key_context(NEW_SESSION_CONTEXT)
+                .on_action(cx.listener(|this, _: &CompletePath, window, cx| {
+                    this.complete_path(None, true, window, cx)
+                }))
+                .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if this.on_new_session_key(&event.keystroke, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(super::rows::column(form).flex_1().min_h_0())
+                .into_any_element(),
+        )
+    }
+}
+
+/// Why `~/…` cannot start a session on `machine`.
+fn unknown_home(machine: &str) -> String {
+    format!(
+        "{machine}'s home directory is unknown: pi server does not report it. Type the full path, or ~ alone to start in its home."
+    )
+}

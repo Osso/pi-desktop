@@ -22,8 +22,7 @@ use serde_json::{Value, json};
 use super::ChatView;
 use crate::commands::parse_builtin;
 use crate::picker::{
-    Listed, Picker, PickerItem, PickerKind, SessionScope, VISIBLE_ROWS, directory_items,
-    model_items, session_items,
+    Listed, Picker, PickerItem, PickerKind, SessionScope, VISIBLE_ROWS, model_items, session_items,
 };
 use crate::tree::{summary_items, tree_items};
 
@@ -61,7 +60,7 @@ const PICKER_CONTEXT: &str = "PiPicker";
 /// Shift+Tab cycles thinking levels; Tab in a session picker switches its
 /// scope; Alt+Enter queues a follow-up, Alt+Up restores the queue (`app/composer.rs`);
 /// Ctrl+B hides or shows the sidebar; Ctrl+D toggles the diff panel; Ctrl+G opens the editor;
-/// Ctrl+= / Ctrl+- zoom the text (Ctrl+0 is the Supervisor); Ctrl+N starts a session; Ctrl+PageDown /
+/// Ctrl+= / Ctrl+- zoom the text (Ctrl+0 is the Supervisor); Ctrl+N opens the New session page; Ctrl+PageDown /
 /// Ctrl+PageUp step through running sessions (Ctrl+1-9: `app/sidebar.rs`); Ctrl+I opens
 /// the next inbox question; Ctrl+L lists every machine's sessions.
 pub fn bind_keys(cx: &mut App) {
@@ -180,49 +179,6 @@ impl ChatView {
         picker.set_query(query);
         self.view = super::View::Transcript;
         self.picker = Some(PickerState::Pending(picker));
-    }
-
-    /// Ctrl+N: choose the new session's project on the open session's
-    /// machine, else this one.
-    pub(super) fn pick_new_session_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let host = self.selected.as_ref().map(|s| s.host).or(self.local_host());
-        match host {
-            Some(ix) => self.open_directory_picker(ix, window, cx),
-            None => {
-                let why = self.hosts.require_hub().err().unwrap_or_else(|| {
-                    "This computer is not among the hub's machines: use a machine's New session button in the sidebar.".to_owned()
-                });
-                self.notice(why, true, cx);
-            }
-        }
-    }
-
-    /// The directory picker for a new session on machine `ix`: its known
-    /// projects, or a typed path. Opened at once, so its filter takes the
-    /// keyboard.
-    pub(super) fn open_directory_picker(
-        &mut self,
-        ix: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let host = &self.hosts.list[ix];
-        let mut dirs: Vec<String> = Vec::new();
-        if host.local {
-            dirs.push(super::hosts::app_cwd());
-        }
-        for session in &host.sessions {
-            if !session.cwd.is_empty() && !dirs.contains(&session.cwd) {
-                dirs.push(session.cwd.clone());
-            }
-        }
-        let picker = Picker::new(
-            PickerKind::Directory { host: ix },
-            directory_items(ix, &dirs),
-            None,
-        );
-        self.view = super::View::Transcript;
-        self.open_picker(picker, window, cx);
     }
 
     /// Window shortcuts for models and thinking; true when handled.
@@ -457,18 +413,6 @@ impl ChatView {
         let kind = panel.picker.kind;
         let query = panel.picker.query().trim().to_owned();
         let chosen = panel.picker.chosen().map(|item| item.command.clone());
-        if let PickerKind::Directory { host } = kind {
-            // A typed path that matches no project starts there.
-            let cwd = match &chosen {
-                Some(command) => command["cwd"].as_str().unwrap_or_default().to_owned(),
-                None => query,
-            };
-            if !cwd.is_empty() {
-                self.close_picker(window, cx);
-                self.new_session(host, &cwd, cx);
-            }
-            return;
-        }
         let Some(mut command) = chosen else {
             return;
         };

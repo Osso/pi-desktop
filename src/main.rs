@@ -11,6 +11,7 @@ mod footer;
 mod host;
 mod hub;
 mod narration;
+mod new_session;
 mod picker;
 mod project_icons;
 mod questions;
@@ -72,6 +73,7 @@ fn main() {
         }
         app::picker::bind_keys(cx);
         app::sessions_view::bind_keys(cx);
+        app::new_session::bind_keys(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

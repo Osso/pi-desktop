@@ -11,6 +11,7 @@ mod footer;
 mod header;
 mod hosts;
 mod inbox;
+pub mod new_session;
 mod paste;
 pub mod picker;
 mod rows;
@@ -51,6 +52,8 @@ enum View {
     },
     /// Ctrl+L's list of every session.
     Sessions(sessions_view::SessionsView),
+    /// The New session page (Ctrl+N, a machine's New session button).
+    NewSession(Box<new_session::NewSessionPage>),
 }
 
 pub struct ChatView {
@@ -631,9 +634,13 @@ impl ChatView {
         }
     }
 
-    /// The inbox or the sessions list is shown in place of the transcript.
+    /// The inbox, the sessions list or the New session page is shown in
+    /// place of the transcript.
     fn body_view(&self) -> bool {
-        matches!(self.view, View::Inbox { .. } | View::Sessions(_))
+        matches!(
+            self.view,
+            View::Inbox { .. } | View::Sessions(_) | View::NewSession(_)
+        )
     }
 
     /// The questions the form should show: an inbox question the user
@@ -676,7 +683,7 @@ impl ChatView {
         }
         let wanted = wanted.map(|(inbox, request)| (inbox, request.clone()));
         let closed = self.questions.is_some();
-        let picker_closed = self.picker.is_none();
+        let picker_closed = self.picker.is_none() && !self.new_session_shown();
         self.questions = wanted.map(|(inbox, request)| {
             let inputs: Vec<_> = request
                 .questions
@@ -710,7 +717,7 @@ impl ChatView {
                     })
                 })
                 .collect();
-            // An open picker keeps the keyboard (Ctrl+N's project filter).
+            // An open picker or the New session page keeps the keyboard.
             if let Some(first) = inputs.first().filter(|_| picker_closed) {
                 first.update(cx, |input, cx| input.focus(window, cx));
             }
@@ -1045,8 +1052,7 @@ impl ChatView {
             return false;
         }
         let composer_shown = self.selected.is_some()
-            && self.sessions_view().is_none()
-            && !self.inbox_shown()
+            && !self.body_view()
             && !self.loading
             && self.questions.is_none()
             && self.dialog.is_none()
@@ -1141,6 +1147,7 @@ impl Render for ChatView {
         self.sync_questions(window, cx);
         self.sync_dialog(window, cx);
         self.sync_picker(window, cx);
+        self.sync_new_session_machines(window, cx);
         self.swap_draft(window, cx);
         self.apply_composer_restore(window, cx);
         let questions = self.render_questions(window.viewport_size().height * 0.6, cx);
@@ -1153,16 +1160,14 @@ impl Render for ChatView {
         // The composer belongs to a session: none open, or an inbox question
         // shown, has no prompt box. The root then keeps the keyboard shortcuts.
         let inbox_shown = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
-        let show_composer = self.selected.is_some()
-            && !inbox_shown
-            && self.sessions_view().is_none()
-            && !self.inbox_shown()
-            && !self.loading;
-        // An open picker owns the keyboard: its filter is not in the focus
-        // tree until this frame is drawn, so it would look unfocused here.
+        let show_composer =
+            self.selected.is_some() && !inbox_shown && !self.body_view() && !self.loading;
+        // An open picker or page input owns the keyboard: it is not in the
+        // focus tree until this frame is drawn, so it would look unfocused here.
         if !show_composer
             && self.questions.is_none()
             && self.sessions_view().is_none()
+            && !self.new_session_shown()
             && self.picker.is_none()
             && !self.root_focus.contains_focused(window, cx)
         {
@@ -1209,6 +1214,8 @@ impl Render for ChatView {
         .min_h_0();
         let transcript = if let Some(sessions) = self.render_sessions_view(cx) {
             sessions
+        } else if let Some(page) = self.render_new_session_page(cx) {
+            page
         } else if let Some(inbox) = self.render_inbox_view(cx) {
             inbox
         } else if self.loading && self.child.is_none() {
@@ -1279,7 +1286,7 @@ impl Render for ChatView {
                 cx.listener(|this, _: &picker::ToggleDiff, _, cx| this.toggle_diff_panel(cx)),
             )
             .on_action(cx.listener(|this, _: &picker::NewSession, window, cx| {
-                this.pick_new_session_project(window, cx);
+                this.open_new_session_page(None, window, cx);
             }))
             .on_action(
                 cx.listener(|this, _: &picker::NextQuestion, _, cx| this.open_next_question(cx)),

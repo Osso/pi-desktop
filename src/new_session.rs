@@ -1,0 +1,311 @@
+//! The pure parts of the New session page (`app/new_session.rs`): the
+//! machine chosen first, `~` in the typed directory, and the directories
+//! suggested under it.
+//!
+//! `~` needs the machine's home directory. pi-desktop knows it only for this
+//! computer: pi server's protocol reports no home directory for its machines.
+//! pi server reads a `cwd` of exactly `~` as its own home, so a bare `~`
+//! still starts there on any machine.
+
+/// Suggestions shown at once.
+pub const MAX_SUGGESTIONS: usize = 50;
+
+/// The machine selected first: the one whose New session button was clicked,
+/// else the hub; a machine that is not online is never chosen.
+pub fn default_machine(
+    clicked: Option<usize>,
+    hub: Option<usize>,
+    online: &[bool],
+) -> Option<usize> {
+    [clicked, hub]
+        .into_iter()
+        .flatten()
+        .find(|&ix| online.get(ix).copied().unwrap_or(false))
+}
+
+/// `home` without a trailing slash (`/` stays `/`).
+fn trim_home(home: &str) -> &str {
+    match home.trim_end_matches('/') {
+        "" => "/",
+        trimmed => trimmed,
+    }
+}
+
+/// `path` with a leading `~` or `~/` replaced by `home`; other paths as they
+/// are. Without a known home only a bare `~` is kept (pi server reads it
+/// as its home); `~/…` then gives `None`.
+pub fn expand_home(path: &str, home: Option<&str>) -> Option<String> {
+    let rest = match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => rest,
+        _ => return Some(path.to_owned()),
+    };
+    match home.map(trim_home) {
+        Some("/") => Some(if rest.is_empty() {
+            "/".into()
+        } else {
+            rest.into()
+        }),
+        Some(home) => Some(format!("{home}{rest}")),
+        None if rest.is_empty() => Some("~".to_owned()),
+        None => None,
+    }
+}
+
+/// `path` with `home` shown as `~`: `/home/me` is `~`, `/home/me/app` is
+/// `~/app`; other paths, and every path without a known home, as they are.
+pub fn contract_home(path: &str, home: Option<&str>) -> String {
+    let Some(home) = home.map(trim_home).filter(|home| *home != "/") else {
+        return path.to_owned();
+    };
+    match path.strip_prefix(home) {
+        Some("") => "~".to_owned(),
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => path.to_owned(),
+    }
+}
+
+/// Why the typed directory cannot start a session.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CwdError {
+    Empty,
+    /// `~/…` on a machine whose home directory is unknown.
+    UnknownHome,
+}
+
+/// The `cwd` to start a session in: `typed` with `~` expanded and no
+/// trailing slash, so it matches the directory of the machine's sessions.
+pub fn cwd_to_start(typed: &str, home: Option<&str>) -> Result<String, CwdError> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return Err(CwdError::Empty);
+    }
+    let expanded = expand_home(typed, home).ok_or(CwdError::UnknownHome)?;
+    Ok(match expanded.trim_end_matches('/') {
+        "" => "/".to_owned(),
+        trimmed => trimmed.to_owned(),
+    })
+}
+
+/// Typed text that is a path (`/…` or `~…`): completed from its directory.
+/// Other text filters the machine's projects by words.
+pub fn is_path(typed: &str) -> bool {
+    typed.starts_with('/') || typed.starts_with('~')
+}
+
+/// The directory whose entries complete a typed path, with a trailing
+/// slash: `/srv/ap` lists `/srv/`, `~/` and `~` list the home directory.
+/// `None` for text that is not a path, or `~/…` with an unknown home.
+pub fn listing_dir(typed: &str, home: Option<&str>) -> Option<String> {
+    if !is_path(typed) {
+        return None;
+    }
+    let expanded = expand_home(typed, home)?;
+    if expanded == "~" {
+        return None;
+    }
+    if typed == "~" {
+        return Some(format!("{}/", expanded.trim_end_matches('/')));
+    }
+    let cut = expanded.rfind('/')? + 1;
+    Some(expanded[..cut].to_owned())
+}
+
+/// Directories (full paths) offered for `typed` on a machine with home
+/// `home`, its known `projects`, and `list_dir`, which gives the names of
+/// the subdirectories of a directory (`None` where its files cannot be
+/// read, as on another machine).
+///
+/// A path offers the projects under it, then the subdirectories that
+/// complete its last component (hidden ones only once that starts with
+/// `.`). Other text offers the projects whose path, as shown, contains every
+/// word, ignoring case.
+pub fn suggestions(
+    typed: &str,
+    home: Option<&str>,
+    projects: &[String],
+    list_dir: impl Fn(&str) -> Option<Vec<String>>,
+) -> Vec<String> {
+    let typed = typed.trim_start();
+    let mut found: Vec<String> = Vec::new();
+    if !is_path(typed) {
+        let query = typed.to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        found.extend(
+            projects
+                .iter()
+                .filter(|project| {
+                    let shown = format!("{project} {}", contract_home(project, home));
+                    let shown = shown.to_lowercase();
+                    words.iter().all(|word| shown.contains(word))
+                })
+                .cloned(),
+        );
+    } else if let Some(expanded) = expand_home(typed, home) {
+        found.extend(
+            projects
+                .iter()
+                .filter(|project| project.starts_with(&expanded))
+                .cloned(),
+        );
+        if let Some(dir) = listing_dir(typed, home) {
+            let prefix = match typed {
+                "~" => "",
+                _ => &expanded[dir.len()..],
+            };
+            let mut names: Vec<String> = list_dir(&dir)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|name| name.starts_with(prefix))
+                .filter(|name| prefix.starts_with('.') || !name.starts_with('.'))
+                .collect();
+            names.sort_by_key(|name| name.to_lowercase());
+            for name in names {
+                let path = format!("{dir}{name}");
+                if !found.contains(&path) {
+                    found.push(path);
+                }
+            }
+        }
+    }
+    found.truncate(MAX_SUGGESTIONS);
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOME: Option<&str> = Some("/home/osso");
+
+    #[test]
+    fn tilde_expands_to_the_given_home() {
+        assert_eq!(expand_home("~", HOME).as_deref(), Some("/home/osso"));
+        assert_eq!(expand_home("~/", HOME).as_deref(), Some("/home/osso/"));
+        assert_eq!(
+            expand_home("~/Projects/app", Some("/Users/ana/")).as_deref(),
+            Some("/Users/ana/Projects/app")
+        );
+        assert_eq!(expand_home("~/srv", Some("/")).as_deref(), Some("/srv"));
+        // Only a leading `~` or `~/` is the home directory.
+        assert_eq!(expand_home("~bob/x", HOME).as_deref(), Some("~bob/x"));
+        assert_eq!(expand_home("/tmp/~", HOME).as_deref(), Some("/tmp/~"));
+        assert_eq!(expand_home("app", HOME).as_deref(), Some("app"));
+    }
+
+    #[test]
+    fn without_a_home_only_a_bare_tilde_is_kept_for_pi_server() {
+        assert_eq!(expand_home("~", None).as_deref(), Some("~"));
+        assert_eq!(expand_home("~/app", None), None);
+        assert_eq!(expand_home("/srv/app", None).as_deref(), Some("/srv/app"));
+        assert_eq!(cwd_to_start("~/app", None), Err(CwdError::UnknownHome));
+        assert_eq!(cwd_to_start("~", None).as_deref(), Ok("~"));
+    }
+
+    #[test]
+    fn paths_under_home_show_as_tilde() {
+        assert_eq!(contract_home("/home/osso", HOME), "~");
+        assert_eq!(
+            contract_home("/home/osso/Projects/app", HOME),
+            "~/Projects/app"
+        );
+        assert_eq!(
+            contract_home("/home/osso/app", Some("/home/osso/")),
+            "~/app"
+        );
+        // A sibling that only shares the prefix is not under home.
+        assert_eq!(contract_home("/home/ossowork", HOME), "/home/ossowork");
+        assert_eq!(contract_home("/srv/app", HOME), "/srv/app");
+        assert_eq!(contract_home("/home/osso/app", None), "/home/osso/app");
+        assert_eq!(contract_home("/srv", Some("/")), "/srv");
+    }
+
+    #[test]
+    fn the_cwd_to_start_is_expanded_and_has_no_trailing_slash() {
+        assert_eq!(
+            cwd_to_start(" ~/app/ ", HOME).as_deref(),
+            Ok("/home/osso/app")
+        );
+        assert_eq!(cwd_to_start("~/", HOME).as_deref(), Ok("/home/osso"));
+        assert_eq!(cwd_to_start("/", HOME).as_deref(), Ok("/"));
+        assert_eq!(cwd_to_start("   ", HOME), Err(CwdError::Empty));
+    }
+
+    #[test]
+    fn the_clicked_machine_is_chosen_first_then_the_hub() {
+        let online = [true, true, false];
+        assert_eq!(default_machine(Some(1), Some(0), &online), Some(1));
+        assert_eq!(default_machine(None, Some(0), &online), Some(0));
+        // An offline machine is not chosen: the hub instead.
+        assert_eq!(default_machine(Some(2), Some(0), &online), Some(0));
+        assert_eq!(default_machine(None, Some(2), &online), None);
+        assert_eq!(default_machine(None, None, &online), None);
+        assert_eq!(default_machine(Some(7), None, &online), None);
+    }
+
+    /// `/home/osso` holds `Projects`, `Pictures` and `.config`;
+    /// `/home/osso/Projects` holds `app` and `api`.
+    fn fake_dirs(dir: &str) -> Option<Vec<String>> {
+        let names: &[&str] = match dir {
+            "/home/osso/" => &["Projects", "Pictures", ".config"],
+            "/home/osso/Projects/" => &["app", "api"],
+            _ => return None,
+        };
+        Some(names.iter().map(|n| n.to_string()).collect())
+    }
+
+    #[test]
+    fn paths_after_tilde_complete_from_the_home_directory() {
+        let none: [String; 0] = [];
+        assert_eq!(
+            suggestions("~", HOME, &none, fake_dirs),
+            ["/home/osso/Pictures", "/home/osso/Projects"]
+        );
+        assert_eq!(
+            suggestions("~/Pro", HOME, &none, fake_dirs),
+            ["/home/osso/Projects"]
+        );
+        assert_eq!(
+            suggestions("~/Projects/a", HOME, &none, fake_dirs),
+            ["/home/osso/Projects/api", "/home/osso/Projects/app"]
+        );
+        assert_eq!(
+            suggestions("~/.c", HOME, &none, fake_dirs),
+            ["/home/osso/.config"]
+        );
+        assert_eq!(
+            suggestions("/home/osso/Pi", HOME, &none, fake_dirs),
+            ["/home/osso/Pictures"]
+        );
+    }
+
+    #[test]
+    fn projects_come_first_and_match_typed_paths_or_words() {
+        let projects = ["/home/osso/Projects/app".to_owned(), "/srv/api".to_owned()];
+        assert_eq!(
+            suggestions("~/Projects/", HOME, &projects, fake_dirs),
+            ["/home/osso/Projects/app", "/home/osso/Projects/api"]
+        );
+        // Words match the path as shown (`~/…`) or in full.
+        assert_eq!(
+            suggestions("proj APP", HOME, &projects, fake_dirs),
+            ["/home/osso/Projects/app"]
+        );
+        assert_eq!(
+            suggestions("osso", HOME, &projects, fake_dirs),
+            ["/home/osso/Projects/app"]
+        );
+        assert_eq!(suggestions("", HOME, &projects, fake_dirs), projects);
+    }
+
+    #[test]
+    fn without_a_home_tilde_paths_offer_nothing() {
+        let projects = ["/home/osso/app".to_owned()];
+        assert!(suggestions("~/a", None, &projects, fake_dirs).is_empty());
+        assert!(suggestions("~", None, &projects, fake_dirs).is_empty());
+        // Full paths still match the machine's projects.
+        assert_eq!(
+            suggestions("/home/osso/", None, &projects, |_| None),
+            ["/home/osso/app"]
+        );
+    }
+}

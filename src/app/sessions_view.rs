@@ -194,8 +194,13 @@ impl ChatView {
     }
 
     /// Esc: close Settings, the sessions list (not while renaming: Esc then
-    /// ends the rename) or the inbox. False when none is shown.
+    /// ends the rename), the inbox or the New session page. False when none
+    /// is shown.
     pub(super) fn close_body_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.new_session_shown() {
+            self.close_new_session_page(window, cx);
+            return true;
+        }
         if matches!(self.view, super::View::Settings) {
             self.view = super::View::Transcript;
             cx.notify();
@@ -216,6 +221,20 @@ impl ChatView {
             }
             _ => false,
         }
+    }
+
+    /// Give the keyboard to the shown sessions list's search field. False
+    /// when the list is not shown.
+    pub(super) fn focus_sessions_filter(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(view) = self.sessions_view() else {
+            return false;
+        };
+        view.filter.update(cx, |input, cx| input.focus(window, cx));
+        true
     }
 
     fn close_sessions_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {

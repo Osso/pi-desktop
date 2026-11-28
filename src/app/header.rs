@@ -33,11 +33,16 @@ impl ChatView {
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let agent = self.shown_agent();
-        // The inbox and the sessions list replace the session: their own title only.
-        let body_view = match (self.inbox_shown(), self.sessions_view().is_some()) {
-            (true, _) => Some("Inbox"),
-            (_, true) => Some("Sessions"),
-            _ => None,
+        // The inbox, the sessions list and the New session page replace the
+        // session: their own title only.
+        let body_view = if self.inbox_shown() {
+            Some("Inbox")
+        } else if self.sessions_view().is_some() {
+            Some("Sessions")
+        } else if self.new_session_shown() {
+            Some("New session")
+        } else {
+            None
         };
         let agent = agent.filter(|_| body_view.is_none());
         let title = match (body_view, agent) {

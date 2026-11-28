@@ -1,6 +1,5 @@
 //! A filterable list the user picks one entry from: models (`/model`,
-//! Ctrl+M), sessions (`/resume`), tree entries (`/tree`) and the directory
-//! of a new session.
+//! Ctrl+M), sessions (`/resume`) and tree entries (`/tree`).
 
 use serde_json::Value;
 
@@ -29,11 +28,6 @@ pub enum PickerKind {
     Model,
     /// `Cwd`: this project on this machine; `All`: every machine.
     Session(SessionScope),
-    /// The directory of a new session on machine `host`; a typed path that
-    /// matches no entry is used as it is.
-    Directory {
-        host: usize,
-    },
     /// A point in the session tree; `summary_prompt` asks whether to summarize the abandoned branch.
     Tree {
         summary_prompt: bool,
@@ -75,7 +69,6 @@ impl Picker {
     pub fn title(&self) -> &'static str {
         match self.kind {
             PickerKind::Model => "Model",
-            PickerKind::Directory { .. } => "New session in (type a path or pick a project)",
             PickerKind::Tree { .. } => "Session tree",
             PickerKind::TreeSummary => "Summarize the abandoned branch?",
             PickerKind::TreeInstructions => "Custom summarization instructions",
@@ -246,18 +239,6 @@ pub fn session_items(
                 ),
                 command: serde_json::json!({"type": "open_session", "host": l.host, "sessionId": l.session.session_id}),
             }
-        })
-        .collect()
-}
-
-/// Directories to start a new session in on machine `host`; choosing one
-/// sends the client command `start_session`.
-pub fn directory_items(host: usize, dirs: &[String]) -> Vec<PickerItem> {
-    dirs.iter()
-        .map(|dir| PickerItem {
-            label: dir.clone(),
-            detail: String::new(),
-            command: serde_json::json!({"type": "start_session", "host": host, "cwd": dir}),
         })
         .collect()
 }
