@@ -19,6 +19,13 @@ impl ChatView {
             self.select_theme(command["name"].as_str().unwrap_or_default(), cx);
             return;
         }
+        if command["type"] == "select_brightness" {
+            let name = command["name"].as_str().unwrap_or_default();
+            if let Err(err) = crate::theme::set_brightness(name, cx) {
+                self.notice(format!("Text brightness: {err:#}"), true, cx);
+            }
+            return;
+        }
         if command["type"] == "select_highlight" {
             let name = command["name"].as_str().unwrap_or_default();
             if let Err(err) = crate::theme::set_highlight(name, cx) {
@@ -94,6 +101,16 @@ impl ChatView {
             })
             .collect();
         let highlight = self.segmented("setting-highlight", highlight_choices, cx);
+        let current_brightness = crate::theme::brightness(cx);
+        let brightness_choices = crate::theme::BRIGHTNESS
+            .iter()
+            .map(|(name, _)| Choice {
+                label: (*name).into(),
+                selected: *name == current_brightness,
+                command: json!({"type": "select_brightness", "name": name}),
+            })
+            .collect();
+        let brightness = self.segmented("setting-brightness", brightness_choices, cx);
         Some(
             super::header::panel(cx)
                 .gap_2p5()
@@ -121,6 +138,7 @@ impl ChatView {
                 .child(row("Auto-compaction", toggles))
                 .child(row("Theme", theme))
                 .child(row("Highlight", highlight))
+                .child(row("Text brightness", brightness))
                 .into_any_element(),
         )
     }

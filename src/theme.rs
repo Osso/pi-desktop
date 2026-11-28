@@ -227,6 +227,71 @@ pub fn set_highlight(name: &str, cx: &mut App) -> Result<()> {
     write_setting(highlight_path(), name)
 }
 
+/// Text brightness: the lightness of muted text (labels, work log, sidebar
+/// details). "Normal" is the theme's own `#b8b8b8`.
+pub const BRIGHTNESS: [(&str, f32); 4] = [
+    ("Dim", 0.60),
+    ("Normal", 0.72),
+    ("Bright", 0.82),
+    ("Brightest", 0.90),
+];
+
+/// The chosen brightness's name (a [`BRIGHTNESS`] entry).
+struct Brightness(&'static str);
+impl gpui_kit::Global for Brightness {}
+
+/// The saved brightness, per computer: `$XDG_CONFIG_HOME/pi-desktop/brightness`.
+fn brightness_path() -> Option<PathBuf> {
+    Some(crate::hub::config_dir()?.join("brightness"))
+}
+
+fn find_brightness(name: &str) -> Option<(&'static str, f32)> {
+    BRIGHTNESS.iter().copied().find(|(n, _)| *n == name)
+}
+
+/// The chosen brightness's name.
+pub fn brightness(cx: &App) -> &'static str {
+    cx.try_global::<Brightness>().map_or("Normal", |b| b.0)
+}
+
+/// Set the current theme's muted text to the chosen brightness; like the
+/// highlight, it runs again after every theme reload.
+fn apply_brightness(cx: &mut App) {
+    let Some((_, lightness)) = find_brightness(brightness(cx)) else {
+        return;
+    };
+    let muted = Theme::global(cx).muted_foreground;
+    if (muted.l - lightness).abs() < 0.001 {
+        return;
+    }
+    Theme::global_mut(cx).muted_foreground = gpui_kit::hsla(muted.h, muted.s, lightness, muted.a);
+}
+
+/// Apply the saved brightness, if any; an unreadable file or unknown name is an error.
+pub fn load_brightness(cx: &mut App) -> Result<()> {
+    cx.observe_global::<Theme>(apply_brightness).detach();
+    let Some(text) = read_setting(brightness_path())? else {
+        return Ok(());
+    };
+    let (name, _) = find_brightness(&text).with_context(|| {
+        let path = brightness_path().unwrap_or_default();
+        format!("{}: unknown brightness {text:?}", path.display())
+    })?;
+    cx.set_global(Brightness(name));
+    apply_brightness(cx);
+    Ok(())
+}
+
+/// Settings: choose and save the text brightness.
+pub fn set_brightness(name: &str, cx: &mut App) -> Result<()> {
+    let (name, _) =
+        find_brightness(name).with_context(|| format!("unknown brightness {name:?}"))?;
+    cx.set_global(Brightness(name));
+    apply_brightness(cx);
+    cx.refresh_windows();
+    write_setting(brightness_path(), name)
+}
+
 /// T3 Code colors outside gpui-kit's theme slots (Tailwind v4 values, dark variants).
 pub mod tokens {
     use gpui_kit::{Hsla, rgba};
@@ -275,6 +340,23 @@ mod tests {
             Some("pi Light")
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn normal_brightness_is_the_theme_muted_text_and_levels_rise() {
+        let theme: serde_json::Value = serde_json::from_str(super::THEME_JSON).unwrap();
+        let hex = theme["themes"][0]["colors"]["muted.foreground"]
+            .as_str()
+            .unwrap();
+        let grey = u8::from_str_radix(&hex[1..3], 16).unwrap();
+        let normal = super::find_brightness("Normal").unwrap().1;
+        assert!(
+            (f32::from(grey) / 255. - normal).abs() < 0.005,
+            "{hex} vs {normal}"
+        );
+        let levels: Vec<f32> = super::BRIGHTNESS.iter().map(|(_, l)| *l).collect();
+        assert!(levels.windows(2).all(|w| w[0] < w[1]));
+        assert!(super::find_brightness("Blinding").is_none());
     }
 
     #[test]
