@@ -836,6 +836,12 @@ impl ChatView {
             panel.form.cancel_response()
         };
         self.main.close_questions(&panel.form.request.id);
+        // The server lists this dialog as `<session>:<dialog id>` until it
+        // sees the answer: do not offer it again from that list.
+        if let Some(selected) = &self.selected {
+            self.closed_questions
+                .insert(format!("{}:{}", selected.session_id, panel.form.request.id));
+        }
         self.send(response, cx);
         cx.notify();
     }
