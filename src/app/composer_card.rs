@@ -89,7 +89,7 @@ impl ChatView {
                 .pb_1()
                 .gap_2()
                 .text_size(rems(0.8125))
-                .text_color(theme.muted_foreground.opacity(0.7))
+                .text_color(theme.muted_foreground.opacity(0.85))
                 .child(h_flex().gap(rpx(3.)).children(dots))
                 // The TUI's words: its working message, by default "Thinking...", then the time.
                 .child(format!("{} {}", self.working_label(), working_timer(secs)))
@@ -286,7 +286,7 @@ impl ChatView {
         let running = self.main.is_running();
         let has_content =
             !self.input.read(cx).value().trim().is_empty() || !self.attachments.is_empty();
-        let muted = cx.theme().muted_foreground.opacity(0.7);
+        let muted = cx.theme().muted_foreground.opacity(0.85);
         let model = self
             .footer
             .model_label()
@@ -393,7 +393,7 @@ impl ChatView {
                         el.child(
                             div()
                                 .text_size(rems(0.75))
-                                .text_color(cx.theme().muted_foreground.opacity(0.6))
+                                .text_color(cx.theme().muted_foreground.opacity(0.8))
                                 .child(label),
                         )
                     })

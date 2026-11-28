@@ -344,7 +344,7 @@ fn render_group_header(
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
-    let label_color = theme.muted_foreground.opacity(0.55);
+    let label_color = theme.muted_foreground.opacity(0.75);
     let hidden = slot.len().saturating_sub(worklog::MAX_VISIBLE_ENTRIES);
     h_flex()
         .mb(rpx(6.))
@@ -419,7 +419,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
     let text_color = if error {
         tokens::error()
     } else {
-        theme.muted_foreground.opacity(0.7)
+        theme.muted_foreground.opacity(0.85)
     };
     // Grey while running, green once done, red on failure.
     let icon_color = match row {
@@ -469,7 +469,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
                             .text_color(if error {
                                 tokens::error()
                             } else {
-                                theme.muted_foreground.opacity(0.55)
+                                theme.muted_foreground.opacity(0.75)
                             })
                             .child(format!(" - {preview}")),
                     )
@@ -486,7 +486,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
                 })
                 .children(meta.into_iter().map(|(text, tone)| {
                     let color = match tone {
-                        Tone::Muted => theme.muted_foreground.opacity(0.55),
+                        Tone::Muted => theme.muted_foreground.opacity(0.75),
                         Tone::Added => theme.success_foreground,
                         Tone::Removed => theme.danger_foreground,
                         Tone::Error => tokens::error(),
@@ -500,7 +500,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
                         IconName::ChevronRight
                     })
                     .size(rpx(12.))
-                    .text_color(theme.muted_foreground.opacity(0.45)),
+                    .text_color(theme.muted_foreground.opacity(0.65)),
                 ),
         );
     let details = match row {

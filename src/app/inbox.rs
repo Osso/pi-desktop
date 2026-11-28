@@ -81,7 +81,7 @@ impl ChatView {
                             .mt(rpx(2.))
                             .flex_none()
                             .text_color(match unavailable {
-                                true => theme.muted_foreground.opacity(0.5),
+                                true => theme.muted_foreground.opacity(0.7),
                                 false => tokens::awaiting_input(),
                             }),
                     )
@@ -103,7 +103,7 @@ impl ChatView {
                                 h_flex()
                                     .gap_1()
                                     .text_size(rems(0.75))
-                                    .text_color(theme.muted_foreground.opacity(0.7))
+                                    .text_color(theme.muted_foreground.opacity(0.85))
                                     .child(div().min_w_0().truncate().child(source))
                                     .child(div().flex_none().child("·"))
                                     .child(div().flex_none().child(item.state.label())),

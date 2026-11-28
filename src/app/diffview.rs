@@ -49,7 +49,7 @@ fn number(value: Option<usize>, bg: Option<Hsla>, cx: &App) -> Div {
         .flex_none()
         .pr(rpx(6.))
         .text_right()
-        .text_color(cx.theme().muted_foreground.opacity(0.5))
+        .text_color(cx.theme().muted_foreground.opacity(0.7))
         .when_some(bg, |el, bg| el.bg(bg))
         .child(value.map(|n| n.to_string()).unwrap_or_default())
 }
@@ -354,7 +354,7 @@ impl ChatView {
                 .justify_center()
                 .px_5()
                 .text_xs()
-                .text_color(theme.muted_foreground.opacity(0.7))
+                .text_color(theme.muted_foreground.opacity(0.85))
                 .child("No files edited in this session yet.")
                 .into_any_element()
         } else {
