@@ -12,6 +12,12 @@
 //! open here; terminal (TUI) sessions are listed muted and read-only. Each
 //! machine offers a new session; the open session's row stops
 //! its worker. Ctrl+B hides the sidebar.
+//!
+//! When a session opens, or its agent list grows, the sidebar scrolls the
+//! open session's row and its agent rows into view.
+
+use std::cell::RefCell;
+use std::ops::Range;
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::tooltip::Tooltip;
@@ -35,15 +41,84 @@ const SIDEBAR_WIDTH: f32 = 23.;
 /// Below this window width the sidebar is hidden unless opened explicitly.
 const NARROW_WINDOW: f32 = 900.;
 
-/// Whether the sidebar shows.
+/// Whether the sidebar shows, and its scroll position.
 #[derive(Debug, Default)]
 pub(super) struct SidebarState {
     /// Wide and narrow windows keep separate choices, so a narrow window starts without it.
     hidden_wide: bool,
     shown_narrow: bool,
+    /// The scrolling list of machines and their sessions.
+    scroll: ScrollHandle,
+    /// The open session's block: its row, then its agent rows.
+    open_block: ScrollHandle,
+    /// The open session's block drawn by the last render.
+    shown_block: RefCell<Option<OpenBlock>>,
+}
+
+/// The open session's block in the sidebar, as drawn.
+#[derive(Debug, PartialEq)]
+struct OpenBlock {
+    host: usize,
+    session_id: String,
+    /// Its agent rows.
+    agents: usize,
+}
+
+/// Whether the open session's block must scroll into view: it was just
+/// selected, or it got more agent rows. Other renders keep the user's scroll.
+fn needs_reveal(previous: Option<&OpenBlock>, shown: Option<&OpenBlock>) -> bool {
+    match (previous, shown) {
+        (_, None) => false,
+        (None, Some(_)) => true,
+        (Some(previous), Some(shown)) => {
+            (previous.host, &previous.session_id) != (shown.host, &shown.session_id)
+                || shown.agents > previous.agents
+        }
+    }
+}
+
+/// The scroll top that shows `block` in a viewport now showing `view`
+/// (both in content pixels from the top): the least scroll that shows all of
+/// it, or its top at the top when it is taller than the viewport. `None`
+/// when that is the current scroll (a fully visible block stays).
+fn reveal_scroll_top(view: Range<Pixels>, block: Range<Pixels>) -> Option<Pixels> {
+    let view_height = view.end - view.start;
+    let top = if block.end - block.start > view_height || block.start < view.start {
+        block.start
+    } else if block.end > view.end {
+        block.end - view_height
+    } else {
+        view.start
+    };
+    (top != view.start).then_some(top)
 }
 
 impl SidebarState {
+    /// After this frame, scrolls the open session's block into view (see
+    /// [`reveal_scroll_top`]); its bounds are known once it is laid out.
+    fn reveal_open_block(&self, window: &mut Window) {
+        let scroll = self.scroll.clone();
+        let block = self.open_block.clone();
+        window.on_next_frame(move |window, _| {
+            let last = block.children_count().saturating_sub(1);
+            let (Some(first), Some(last)) = (block.bounds_for_item(0), block.bounds_for_item(last))
+            else {
+                return;
+            };
+            let viewport = scroll.bounds();
+            let offset = scroll.offset();
+            // Child bounds are drawn at the current scroll; the offset is negative.
+            let scroll_top = -offset.y;
+            let block_top = first.top() - viewport.top() + scroll_top;
+            let view = scroll_top..scroll_top + viewport.size.height;
+            let block = block_top..block_top + (last.bottom() - first.top());
+            if let Some(top) = reveal_scroll_top(view, block) {
+                scroll.set_offset(point(offset.x, -top));
+                window.refresh();
+            }
+        });
+    }
+
     pub(super) fn is_shown(&self, window_width: Pixels) -> bool {
         match is_narrow(window_width) {
             true => self.shown_narrow,
@@ -262,11 +337,18 @@ impl ChatView {
         self.main.is_running().then(Status::working)
     }
 
-    pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let running = running_sessions(self.hosts.list.iter().map(|h| h.sessions.as_slice()));
+        let previous = self.sidebar.shown_block.take();
         let machines: Vec<AnyElement> = (0..self.hosts.list.len())
             .map(|ix| self.render_machine(ix, &running, cx))
             .collect();
+        if needs_reveal(
+            previous.as_ref(),
+            self.sidebar.shown_block.borrow().as_ref(),
+        ) {
+            self.sidebar.reveal_open_block(window);
+        }
         let pending = self.hosts.inbox().len();
         let theme = cx.theme();
         v_flex()
@@ -283,6 +365,7 @@ impl ChatView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.sidebar.scroll)
                     .child(
                         v_flex()
                             .px_2()
@@ -528,7 +611,22 @@ impl ChatView {
                 // Until the open session's own list loads, its summary's agents stand in.
                 let live = open && self.agents.is_loaded();
                 rows.extend(self.render_summary_agent_rows(ix, session, live, cx));
-                rows
+                if !open {
+                    return rows;
+                }
+                // One block, so it can scroll into view whole.
+                *self.sidebar.shown_block.borrow_mut() = Some(OpenBlock {
+                    host: ix,
+                    session_id: session.session_id.clone(),
+                    agents: rows.len() - 1,
+                });
+                vec![
+                    v_flex()
+                        .id("open-session-block")
+                        .track_scroll(&self.sidebar.open_block)
+                        .children(rows)
+                        .into_any_element(),
+                ]
             })
             .collect();
         if rows.is_empty() {
@@ -895,10 +993,63 @@ fn status_label(status: Status) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{SidebarState, running_sessions, shortcut_numbers, summary_agent_rows};
+    use super::{
+        OpenBlock, SidebarState, needs_reveal, reveal_scroll_top, running_sessions,
+        shortcut_numbers, summary_agent_rows,
+    };
     use crate::server::SessionSummary;
     use gpui_kit::px;
     use serde_json::json;
+
+    #[test]
+    fn reveal_scrolls_the_least_to_show_the_whole_block() {
+        let view = px(100.)..px(400.);
+        // Fully visible, edges included: no scroll.
+        assert_eq!(reveal_scroll_top(view.clone(), px(150.)..px(250.)), None);
+        assert_eq!(reveal_scroll_top(view.clone(), px(100.)..px(400.)), None);
+        // Agent rows cut off at the bottom: the block's bottom meets the viewport's.
+        assert_eq!(
+            reveal_scroll_top(view.clone(), px(350.)..px(462.)),
+            Some(px(162.))
+        );
+        // Above the viewport: its top at the top.
+        assert_eq!(
+            reveal_scroll_top(view.clone(), px(40.)..px(124.)),
+            Some(px(40.))
+        );
+        // Taller than the viewport: the session row at the top, from either side.
+        assert_eq!(
+            reveal_scroll_top(view.clone(), px(350.)..px(800.)),
+            Some(px(350.))
+        );
+        assert_eq!(
+            reveal_scroll_top(view.clone(), px(20.)..px(500.)),
+            Some(px(20.))
+        );
+        // Taller and its row already at the top: no scroll.
+        assert_eq!(reveal_scroll_top(view, px(100.)..px(700.)), None);
+    }
+
+    #[test]
+    fn reveal_only_on_a_new_selection_or_more_agents() {
+        let block = |session: &str, agents| OpenBlock {
+            host: 0,
+            session_id: session.into(),
+            agents,
+        };
+        let open = block("s1", 2);
+        assert!(needs_reveal(None, Some(&open)));
+        assert!(!needs_reveal(Some(&open), Some(&block("s1", 2))));
+        assert!(needs_reveal(Some(&open), Some(&block("s1", 3))));
+        assert!(!needs_reveal(Some(&open), Some(&block("s1", 1))));
+        assert!(needs_reveal(Some(&open), Some(&block("s2", 0))));
+        let other_host = OpenBlock {
+            host: 1,
+            ..block("s1", 2)
+        };
+        assert!(needs_reveal(Some(&open), Some(&other_host)));
+        assert!(!needs_reveal(Some(&open), None));
+    }
 
     #[test]
     fn sidebar_hides_on_narrow_windows_and_keeps_each_choice() {

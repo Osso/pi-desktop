@@ -1228,7 +1228,7 @@ impl Render for ChatView {
         let sidebar = self
             .sidebar
             .is_shown(window.viewport_size().width)
-            .then(|| self.render_sidebar(cx));
+            .then(|| self.render_sidebar(window, cx));
         let diff_panel = self.diff.open.then(|| self.render_diff_panel(cx));
         let working = self
             .child
