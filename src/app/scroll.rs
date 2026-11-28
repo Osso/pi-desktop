@@ -95,6 +95,37 @@ pub(super) fn scroll_target(
     })
 }
 
+/// How to mirror "rows `range` became `count` rows" into the list: rows that
+/// exist on both sides are remeasured, which keeps their last height until
+/// they are painted again; only the difference is spliced. A splice gives its
+/// rows zero height until painted, and rows changed below the painted area
+/// would shrink the list: it then sees its end in view and follows the tail
+/// again, jumping a reader who scrolled up back to the bottom.
+pub(super) fn row_updates(
+    range: std::ops::Range<usize>,
+    count: usize,
+) -> (std::ops::Range<usize>, std::ops::Range<usize>, usize) {
+    let kept = range.len().min(count);
+    let split = range.start + kept;
+    (range.start..split, split..range.end, count - kept)
+}
+
+/// Apply [`row_updates`] to the scroller.
+pub(super) fn update_list_rows(
+    scroller: &mut gpui_kit::component::message_scroller::MessageScrollerState,
+    range: std::ops::Range<usize>,
+    count: usize,
+    cx: &mut Context<gpui_kit::component::message_scroller::MessageScrollerState>,
+) {
+    let (remeasure, removed, added) = row_updates(range, count);
+    if !remeasure.is_empty() {
+        scroller.remeasure_items(remeasure, cx);
+    }
+    if !removed.is_empty() || added > 0 {
+        scroller.splice(removed, added, cx);
+    }
+}
+
 /// Frames to wait for an unmeasured row to be painted.
 const MEASURE_ATTEMPTS: usize = 3;
 
@@ -202,7 +233,7 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests {
-    use super::{ScrollTarget, scroll_target};
+    use super::{ScrollTarget, row_updates, scroll_target};
     use gpui_kit::{ListOffset, Pixels, px};
 
     fn at(item_ix: usize, offset: f32) -> ListOffset {
@@ -232,6 +263,18 @@ mod tests {
             scroll_target(at(0, 0.), px(500.), 4, heights(&[100., 0.])),
             ScrollTarget::Offset(at(1, 400.))
         );
+    }
+
+    #[test]
+    fn changed_rows_are_remeasured_and_only_the_difference_is_spliced() {
+        // A tool row updated in place: no splice.
+        assert_eq!(row_updates(5..6, 1), (5..6, 6..6, 0));
+        // A work group grew by two rows.
+        assert_eq!(row_updates(3..6, 5), (3..6, 6..6, 2));
+        // Rows removed.
+        assert_eq!(row_updates(2..7, 1), (2..3, 3..7, 0));
+        // An append at the end.
+        assert_eq!(row_updates(9..9, 3), (9..9, 9..9, 3));
     }
 
     #[test]

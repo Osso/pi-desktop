@@ -78,6 +78,20 @@ impl ChatView {
         });
     }
 
+    /// When another session opened, keep the composer text with the session
+    /// it was typed for and show the new session's draft.
+    pub(super) fn swap_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.selected.as_ref().map(|s| s.session_id.clone());
+        if open == self.draft_owner {
+            return;
+        }
+        let typed = self.input.read(cx).value().to_string();
+        let owner = std::mem::replace(&mut self.draft_owner, open.clone());
+        let draft = switch_draft(&mut self.drafts, owner, open, typed);
+        self.input
+            .update(cx, |input, cx| set_value_at_end(input, draft, window, cx));
+    }
+
     pub(super) fn apply_composer_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.composer_restore.take() else {
             return;
@@ -439,6 +453,32 @@ fn history_step(len: usize, browsing: Option<usize>, older: bool) -> Option<Opti
 }
 
 /// Replace the composer text with the caret after it: a multi-line
+/// The composer text after switching from session `owner` to `open`, with
+/// `typed` in the composer: the typed text is kept as `owner`'s draft and
+/// `open`'s draft is shown. Text typed with no session open is for the next
+/// one, so it stays.
+fn switch_draft(
+    drafts: &mut std::collections::HashMap<String, String>,
+    owner: Option<String>,
+    open: Option<String>,
+    typed: String,
+) -> String {
+    let kept = match owner {
+        Some(owner) => {
+            if !typed.trim().is_empty() {
+                drafts.insert(owner, typed);
+            }
+            String::new()
+        }
+        None => typed,
+    };
+    match open.and_then(|open| drafts.remove(&open)) {
+        Some(draft) if !kept.trim().is_empty() => format!("{draft}\n\n{kept}"),
+        Some(draft) => draft,
+        None => kept,
+    }
+}
+
 /// `set_value` leaves the caret at the start, where typing would prepend.
 pub(super) fn set_value_at_end(
     input: &mut TextareaState,
@@ -464,7 +504,35 @@ fn file_token(text: &str) -> Option<(usize, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_token, history_step};
+    use super::{file_token, history_step, switch_draft};
+
+    #[test]
+    fn drafts_stay_with_their_session() {
+        let mut drafts = std::collections::HashMap::new();
+        let id = |s: &str| Some(s.to_owned());
+        // Typed in A, then B opens: B's composer is empty, A keeps its text.
+        assert_eq!(
+            switch_draft(&mut drafts, id("a"), id("b"), "fix it".into()),
+            ""
+        );
+        // Back to A: its draft returns; B's empty text is not stored.
+        assert_eq!(
+            switch_draft(&mut drafts, id("b"), id("a"), " ".into()),
+            "fix it"
+        );
+        assert!(drafts.is_empty());
+        // A resume passes through no session: the text is kept as A's draft.
+        assert_eq!(switch_draft(&mut drafts, id("a"), None, "later".into()), "");
+        assert_eq!(
+            switch_draft(&mut drafts, None, id("a"), String::new()),
+            "later"
+        );
+        // Text typed with no session open goes to the session that opens.
+        assert_eq!(
+            switch_draft(&mut drafts, None, id("c"), "new".into()),
+            "new"
+        );
+    }
 
     #[test]
     fn up_and_down_walk_prompt_history_and_return_to_an_empty_composer() {

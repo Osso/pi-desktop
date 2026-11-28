@@ -91,6 +91,11 @@ pub struct ChatView {
     queue: composer::Queue,
     /// Text for the composer from `/fork`, `/tree` or Alt+Up, applied at the next render.
     composer_restore: Option<String>,
+    /// Unsent composer text of the sessions not open, by session id; the
+    /// composer shows the open session's own draft.
+    drafts: std::collections::HashMap<String, String>,
+    /// The session whose draft the composer holds (`None`: no session open).
+    draft_owner: Option<String>,
     /// Goal / mission cards shown in full (by command name); others show one line.
     expanded_workflows: std::collections::HashSet<&'static str>,
     /// A `/tree` branch summary is running; Esc stops it.
@@ -198,6 +203,8 @@ impl ChatView {
             commands: Commands::default(),
             queue: composer::Queue::default(),
             composer_restore: None,
+            drafts: Default::default(),
+            draft_owner: None,
             expanded_workflows: Default::default(),
             summarizing: false,
             pasted_images: paste::PastedImages::default(),
@@ -484,7 +491,7 @@ impl ChatView {
             self.markdown.splice(range.start..range.start, new);
             self.row_heights.forget_from(range.start);
             self.scroller.update(cx, |scroller, cx| {
-                scroller.splice(range, count, cx);
+                scroll::update_list_rows(scroller, range, count, cx)
             });
         }
     }
@@ -1116,6 +1123,7 @@ impl Render for ChatView {
         self.sync_questions(window, cx);
         self.sync_dialog(window, cx);
         self.sync_picker(window, cx);
+        self.swap_draft(window, cx);
         self.apply_composer_restore(window, cx);
         let questions = self.render_questions(window.viewport_size().height * 0.6, cx);
         let dialog = self.render_dialog(cx);
