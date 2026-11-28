@@ -13,8 +13,6 @@
 //! machine offers a new session; the open session's row stops
 //! its worker. Ctrl+B hides the sidebar.
 
-use std::time::Duration;
-
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
@@ -67,12 +65,11 @@ fn is_narrow(window_width: Pixels) -> bool {
     window_width < px(NARROW_WINDOW)
 }
 
-/// A colored status: dot, label, and whether it pulses.
+/// A colored status: dot and label.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Status {
     pub label: &'static str,
     pub color: Hsla,
-    pub pulse: bool,
 }
 
 impl Status {
@@ -80,7 +77,6 @@ impl Status {
         Self {
             label: "Working",
             color: tokens::working(),
-            pulse: true,
         }
     }
 }
@@ -209,18 +205,14 @@ pub(super) fn unix_now() -> i64 {
 
 /// The status of an agent, by lifecycle.
 fn agent_status(agent: &Agent) -> Option<Status> {
-    let (label, color, pulse) = match agent.lifecycle.as_str() {
-        "completed" => ("Completed", tokens::completed(), false),
-        "failed" => ("Failed", tokens::error(), false),
+    let (label, color) = match agent.lifecycle.as_str() {
+        "completed" => ("Completed", tokens::completed()),
+        "failed" => ("Failed", tokens::error()),
         "aborted" => return None,
-        "waiting_for_input" => ("Awaiting Input", tokens::awaiting_input(), false),
-        _ => ("Working", tokens::working(), true),
+        "waiting_for_input" => ("Awaiting Input", tokens::awaiting_input()),
+        _ => ("Working", tokens::working()),
     };
-    Some(Status {
-        label,
-        color,
-        pulse,
-    })
+    Some(Status { label, color })
 }
 
 /// A machine's status label, dot color and why it is offline.
@@ -260,14 +252,12 @@ impl ChatView {
             return Some(Status {
                 label: "Pending Approval",
                 color: tokens::pending_approval(),
-                pulse: false,
             });
         }
         if self.main.active_questions().is_some() {
             return Some(Status {
                 label: "Awaiting Input",
                 color: tokens::awaiting_input(),
-                pulse: false,
             });
         }
         self.main.is_running().then(Status::working)
@@ -919,21 +909,10 @@ pub(super) fn project_image(path: Option<std::path::PathBuf>, cx: &App) -> AnyEl
     }
 }
 
-/// `ThreadStatusLabel`'s dot, 6 px and pulsing while working; its color says the status.
+/// `ThreadStatusLabel`'s dot, 6 px; its color says the status. It does not
+/// pulse: an endless animation redraws the whole window every frame.
 fn status_label(status: Status) -> AnyElement {
     let dot = div().size(rpx(6.)).rounded_full().bg(status.color);
-    let dot = if status.pulse {
-        dot.with_animation(
-            status.label,
-            Animation::new(Duration::from_secs(2))
-                .repeat()
-                .with_easing(pulsating_between(0.35, 1.0)),
-            |el, delta| el.opacity(delta),
-        )
-        .into_any_element()
-    } else {
-        dot.into_any_element()
-    };
     div().flex_none().child(dot).into_any_element()
 }
 

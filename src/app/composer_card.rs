@@ -3,8 +3,6 @@
 //! thinking level, the Enter mode (steer or queue while a turn runs), and
 //! the round send/stop button. Above it, the "Thinking... 12s" indicator.
 
-use std::time::Duration;
-
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
@@ -70,26 +68,20 @@ impl ChatView {
             .bg(cx.theme().border)
     }
 
-    /// `Thinking... 12s` (as the TUI) with three pulsing dots, while a turn runs.
+    /// `Thinking... 12s` (as the TUI) with three dots, while a turn runs.
+    /// The lit dot moves once a second with the timer's tick: an endless
+    /// animation would redraw the whole window every frame.
     pub(super) fn render_working(&self, cx: &App) -> Option<AnyElement> {
         let started = self.run_started?;
         let theme = cx.theme();
+        let secs = started.elapsed().as_secs();
+        let lit = usize::try_from(secs % 3).unwrap_or(0);
         let dots = (0..3usize).map(|i| {
+            let opacity = if i == lit { 1.0 } else { 0.3 };
             div()
                 .size(rpx(4.))
                 .rounded_full()
-                .bg(theme.muted_foreground.opacity(0.3))
-                .with_animation(
-                    ("working-dot", i),
-                    Animation::new(Duration::from_millis(1400))
-                        .repeat()
-                        .with_easing(pulsating_between(0.3, 1.0)),
-                    move |el, delta| {
-                        // Stagger the dots by 200 ms, as T3 Code's animation delays.
-                        let shifted = (delta + i as f32 * 0.14) % 1.0;
-                        el.opacity(0.3 + 0.7 * (1.0 - (shifted * 2.0 - 1.0).abs()))
-                    },
-                )
+                .bg(theme.muted_foreground.opacity(opacity))
         });
         Some(
             h_flex()
@@ -100,11 +92,7 @@ impl ChatView {
                 .text_color(theme.muted_foreground.opacity(0.7))
                 .child(h_flex().gap(rpx(3.)).children(dots))
                 // The TUI's words: its working message, by default "Thinking...", then the time.
-                .child(format!(
-                    "{} {}",
-                    self.working_label(),
-                    working_timer(started.elapsed().as_secs())
-                ))
+                .child(format!("{} {}", self.working_label(), working_timer(secs)))
                 .into_any_element(),
         )
     }
