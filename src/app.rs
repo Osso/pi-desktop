@@ -110,6 +110,9 @@ pub struct ChatView {
     /// A prompt sent but not yet echoed by pi as a user message: shown above
     /// the composer with the working dots, so a slow start has feedback.
     sending: Option<String>,
+    /// Server questions of the open session whose form the user closed
+    /// (Esc): they stay in the Inbox but do not reopen in the session.
+    closed_questions: std::collections::HashSet<String>,
     /// pi's `working_status` message (e.g. a Supervisor wait), shown in
     /// place of "Working".
     working_message: Option<String>,
@@ -202,6 +205,7 @@ impl ChatView {
             enter_queues: false,
             run_started: None,
             sending: None,
+            closed_questions: Default::default(),
             working_message: None,
             branch: None,
             child: None,
@@ -612,7 +616,16 @@ impl ChatView {
                 .hosts
                 .question(*host, id)
                 .map(|q| (Some(*host), &q.request)),
-            None => self.main.active_questions().map(|r| (None, r)),
+            None => match self.main.active_questions() {
+                Some(request) => Some((None, request)),
+                // Asked before this client attached: answer it through the server.
+                None => self.selected.as_ref().and_then(|s| {
+                    self.hosts
+                        .session_question(s.host, &s.session_id)
+                        .filter(|q| !self.closed_questions.contains(q.id()))
+                        .map(|q| (Some(s.host), &q.request))
+                }),
+            },
         }
     }
 
@@ -806,6 +819,7 @@ impl ChatView {
             if let View::Inbox { open } = &mut self.view {
                 *open = None;
             }
+            self.closed_questions.insert(panel.form.request.id.clone());
             if answered {
                 let id = &panel.form.request.id;
                 match self.hosts.answer(host, id, panel.form.answers()) {

@@ -1377,6 +1377,23 @@ impl Hosts {
     pub fn question(&self, host: usize, question_id: &str) -> Option<&QuestionSummary> {
         self.list.get(host)?.questions.get(question_id)
     }
+
+    /// The oldest question session `session_id`'s main agent asks the user
+    /// directly, from the server's list: it covers a request asked before
+    /// this client attached, which then saw no `extension_ui_request`.
+    pub fn session_question(&self, host: usize, session_id: &str) -> Option<&QuestionSummary> {
+        self.list
+            .get(host)?
+            .questions
+            .values()
+            .filter(|q| {
+                q.session_id == session_id
+                    && q.agent_id.is_none()
+                    && q.review == "none"
+                    && q.state == "pending"
+            })
+            .min_by_key(|q| q.created_at)
+    }
 }
 
 /// Events of machine `ix`.
@@ -2186,6 +2203,41 @@ mod tests {
             ids,
             [("aso".into(), "q2".into()), ("aso".into(), "q1".into())]
         );
+    }
+
+    #[test]
+    fn a_session_shows_its_own_pending_question_asked_before_the_client_attached() {
+        let hosts = hub(
+            json!({}),
+            vec![on(
+                "aso",
+                json!({"sessionId": "s1", "name": "Android", "cwd": "/p", "owner": "server", "runtimeInstanceId": "r1"}),
+            )],
+            vec![
+                on(
+                    "aso",
+                    question("q-late", "s1", "none", "2026-11-26T10:05:00Z"),
+                ),
+                on(
+                    "aso",
+                    question("q-first", "s1", "none", "2026-11-26T10:00:00Z"),
+                ),
+                on(
+                    "aso",
+                    question("q-parent", "s1", "parent", "2026-11-26T09:00:00Z"),
+                ),
+                on(
+                    "aso",
+                    question("q-other", "s2", "none", "2026-11-26T09:00:00Z"),
+                ),
+            ],
+        );
+        let aso = hosts.list.iter().position(|h| h.host_id == "aso").unwrap();
+        assert_eq!(
+            hosts.session_question(aso, "s1").map(|q| q.id()),
+            Some("q-first")
+        );
+        assert_eq!(hosts.session_question(aso, "s3").map(|q| q.id()), None);
     }
 
     #[test]
