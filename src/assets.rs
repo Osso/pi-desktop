@@ -12,6 +12,7 @@ gpui_kit::assets::icon_assets!(
     ExtraIcons,
     [
         Archive,
+        ArchiveRestore,
         Brain,
         CircleStop,
         Columns2,
@@ -76,6 +77,7 @@ mod tests {
             IconName::Trash,
             IconName::Pencil,
             IconName::Archive,
+            IconName::ArchiveRestore,
             IconName::Inbox,
             IconName::Rows3,
             IconName::Columns2,

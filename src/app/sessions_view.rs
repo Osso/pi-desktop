@@ -3,7 +3,10 @@
 //! Type to filter; Up/Down or a click
 //! select; Enter opens; Ctrl+R renames (Enter saves, Esc cancels); Ctrl+D
 //! deletes and Ctrl+A archives an ended session (each asks for the same
-//! key again); Esc or Ctrl+L closes.
+//! key again); Esc or Ctrl+L closes. The Archived button or Ctrl+H switches
+//! to every machine's archived sessions (`list_archived_sessions`), with
+//! the same filter, grouping and keys: Restore restores one
+//! (`unarchive_session`), Enter restores and opens it.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -23,7 +26,12 @@ use crate::theme::tokens;
 
 actions!(
     pi_sessions,
-    [RenameSelected, DeleteSelected, ArchiveSelected]
+    [
+        RenameSelected,
+        DeleteSelected,
+        ArchiveSelected,
+        ToggleArchived
+    ]
 );
 
 /// Left padding of a project header: its folder icon is under the machine name.
@@ -43,6 +51,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-r", RenameSelected, Some(SESSIONS_CONTEXT)),
         KeyBinding::new("ctrl-d", DeleteSelected, Some(SESSIONS_CONTEXT)),
         KeyBinding::new("ctrl-a", ArchiveSelected, Some("PiSessionsFilter > Input")),
+        // The text field's own Ctrl+H (Replace) works only in a searchable editor.
+        KeyBinding::new("ctrl-h", ToggleArchived, Some(SESSIONS_CONTEXT)),
+        KeyBinding::new("ctrl-h", ToggleArchived, Some("PiSessionsFilter > Input")),
     ]);
 }
 
@@ -83,28 +94,39 @@ pub(super) struct SessionsView {
     rename: Option<((usize, String), Entity<InputState>)>,
     /// A delete or archive asked for once on a session.
     armed: Option<((usize, String), Removal)>,
+    /// The archived sessions are listed instead of the active ones.
+    archived: bool,
     /// Keeps the selected entry in view.
     scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
-/// Every machine's sessions whose label, machine or directory contain every
-/// word of `query` (ignoring case), grouped by machine, then by directory
-/// in each machine. The machine with the newest session is first, the
-/// directory with the newest session is first in its machine, and the
-/// newest session is first in its directory.
-pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64) -> Vec<Entry> {
+/// Every machine's sessions (its archived ones when `archived`) whose
+/// label, machine or directory contain every word of `query` (ignoring
+/// case), grouped by machine, then by directory in each machine. The
+/// machine with the newest session is first, the directory with the newest
+/// session is first in its machine, and the newest session is first in its
+/// directory.
+pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64, archived: bool) -> Vec<Entry> {
     let query = query.to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
     let listed: Vec<(Option<i64>, Entry)> = hosts
         .iter()
         .enumerate()
-        .flat_map(|(ix, host)| host.sessions.iter().map(move |s| (ix, host, s)))
+        .flat_map(|(ix, host)| {
+            let list = if archived {
+                &host.archived
+            } else {
+                &host.sessions
+            };
+            list.iter().map(move |s| (ix, host, s))
+        })
         .map(|(ix, host, session)| {
-            let state = match (session.running, session.in_terminal()) {
-                (true, true) => "running in a terminal",
-                (true, false) => "running",
-                (false, _) => "ended",
+            let state = match (archived, session.running, session.in_terminal()) {
+                (true, _, _) => "archived",
+                (false, true, true) => "running in a terminal",
+                (false, true, false) => "running",
+                (false, false, _) => "ended",
             };
             let entry = Entry {
                 host: ix,
@@ -187,6 +209,7 @@ impl ChatView {
             selected: 0,
             rename: None,
             armed: None,
+            archived: false,
             scroll: ScrollHandle::new(),
             _subscriptions: vec![subscription],
         });
@@ -247,11 +270,48 @@ impl ChatView {
     }
 
     fn filtered_entries(&self, cx: &App) -> Vec<Entry> {
-        let query = self
+        let (query, archived) = self
             .sessions_view()
-            .map(|view| view.filter.read(cx).value().to_string())
+            .map(|view| (view.filter.read(cx).value().to_string(), view.archived))
             .unwrap_or_default();
-        session_entries(&self.hosts.list, &query, super::sidebar::unix_now())
+        session_entries(
+            &self.hosts.list,
+            &query,
+            super::sidebar::unix_now(),
+            archived,
+        )
+    }
+
+    fn archived_shown(&self) -> bool {
+        self.sessions_view().is_some_and(|view| view.archived)
+    }
+
+    /// The Archived button, Ctrl+H: list the archived sessions (asked again
+    /// from every online machine), or the active ones again.
+    fn toggle_archived(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.sessions_view_mut() else {
+            return;
+        };
+        view.archived = !view.archived;
+        view.selected = 0;
+        view.armed = None;
+        view.rename = None;
+        let archived = view.archived;
+        self.focus_sessions_filter(window, cx);
+        if archived {
+            let listed = self.hosts.list_archived_sessions();
+            self.after_request(listed, cx);
+        }
+        cx.notify();
+    }
+
+    /// Restore an archived session; `open` opens it once restored.
+    fn restore_entry(&mut self, entry: &Entry, open: bool, cx: &mut Context<Self>) {
+        let restored = self
+            .hosts
+            .unarchive_session(entry.host, &entry.session_id, open);
+        self.after_request(restored, cx);
+        cx.notify();
     }
 
     fn selected_entry(&self, cx: &App) -> Option<Entry> {
@@ -266,8 +326,13 @@ impl ChatView {
         let Some(entry) = self.selected_entry(cx) else {
             return;
         };
+        let archived = self.archived_shown();
         self.close_sessions_view(window, cx);
-        self.open_session(entry.host, &entry.session_id, cx);
+        match archived {
+            // It opens once restored (HostEvent::Unarchived).
+            true => self.restore_entry(&entry, true, cx),
+            false => self.open_session(entry.host, &entry.session_id, cx),
+        }
     }
 
     /// The sessions list's keys, ahead of every other key handler (the
@@ -316,7 +381,7 @@ impl ChatView {
     }
 
     fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entry) = self.selected_entry(cx) else {
+        let Some(entry) = self.selected_entry(cx).filter(|_| !self.archived_shown()) else {
             return;
         };
         let current = self.hosts.list[entry.host]
@@ -363,7 +428,7 @@ impl ChatView {
     /// The first press arms a delete or archive of the selected entry; the
     /// same key again does it.
     fn remove_selected(&mut self, removal: Removal, cx: &mut Context<Self>) {
-        let Some(entry) = self.selected_entry(cx) else {
+        let Some(entry) = self.selected_entry(cx).filter(|_| !self.archived_shown()) else {
             return;
         };
         let Some(view) = self.sessions_view_mut() else {
@@ -472,13 +537,25 @@ impl ChatView {
                             .text_color(muted)
                             .child(entry.detail.clone()),
                     )
-                    .when(is_selected, |el| el.child(self.entry_actions(entry, cx)));
+                    .map(|el| match view.archived {
+                        true => el.child(self.restore_button(ix, entry, cx)),
+                        false => el.when(is_selected, |el| el.child(self.entry_actions(entry, cx))),
+                    });
                 // One child per entry, so the scroll handle's item index is the entry's.
                 v_flex().children(machine).children(project).child(row)
             })
             .collect::<Vec<_>>();
         let count = format!("{} sessions", entries.len());
-        let keys = "↑↓ or click select  ·  Enter open  ·  Ctrl+R rename  ·  Ctrl+D delete  ·  Ctrl+A archive  ·  Esc close";
+        let (title, keys) = match view.archived {
+            true => (
+                "Archived sessions",
+                "↑↓ or click select  ·  Enter restore and open  ·  Ctrl+H active sessions  ·  Esc close",
+            ),
+            false => (
+                "Sessions",
+                "↑↓ or click select  ·  Enter open  ·  Ctrl+R rename  ·  Ctrl+D delete  ·  Ctrl+A archive  ·  Ctrl+H archived  ·  Esc close",
+            ),
+        };
         Some(
             v_flex()
                 .flex_1()
@@ -498,6 +575,9 @@ impl ChatView {
                 .on_action(cx.listener(|this, _: &ArchiveSelected, _, cx| {
                     this.remove_selected(Removal::Archive, cx)
                 }))
+                .on_action(cx.listener(|this, _: &ToggleArchived, window, cx| {
+                    this.toggle_archived(window, cx)
+                }))
                 .child(
                     h_flex()
                         .justify_between()
@@ -505,14 +585,20 @@ impl ChatView {
                             div()
                                 .text_base()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child("Sessions"),
+                                .child(title),
                         )
                         .child(div().text_xs().text_color(muted).child(count)),
                 )
                 .child(
-                    div()
-                        .key_context(FILTER_CONTEXT)
-                        .child(Input::new(&view.filter).small()),
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .key_context(FILTER_CONTEXT)
+                                .child(Input::new(&view.filter).small()),
+                        )
+                        .child(archived_toggle(view.archived, cx)),
                 )
                 .child(
                     div()
@@ -533,25 +619,7 @@ impl ChatView {
     /// Rename, archive and delete buttons for the selected entry; an entry
     /// that runs can only be renamed.
     fn entry_actions(&self, entry: &Entry, cx: &mut Context<Self>) -> impl IntoElement {
-        let (muted, secondary, foreground) = {
-            let theme = cx.theme();
-            (theme.muted_foreground, theme.secondary, theme.foreground)
-        };
-        let button = move |id: &'static str, icon: Lucide, tip: &'static str| {
-            div()
-                .id(id)
-                .flex_none()
-                .size(rpx(22.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .cursor_pointer()
-                .text_color(muted)
-                .hover(move |el| el.bg(secondary).text_color(foreground))
-                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
-                .child(Icon::new(icon).size(rpx(14.)))
-        };
+        let button = |id, icon, tip| action_button(id, icon, tip, cx);
         h_flex()
             .flex_none()
             .gap_1()
@@ -582,6 +650,82 @@ impl ChatView {
                 )
             })
     }
+}
+
+impl ChatView {
+    /// An archived entry's Restore button: restores that entry, which
+    /// stays closed.
+    fn restore_button(&self, ix: usize, entry: &Entry, cx: &mut Context<Self>) -> impl IntoElement {
+        let entry = entry.clone();
+        action_button(
+            ("entry-restore", ix),
+            Lucide::ArchiveRestore,
+            "Restore (Enter restores and opens)",
+            cx,
+        )
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            // The click took the focus from the search field: give it back.
+            this.focus_sessions_filter(window, cx);
+            this.restore_entry(&entry, false, cx);
+        }))
+    }
+}
+
+/// A row action: an icon with a tooltip.
+fn action_button(
+    id: impl Into<ElementId>,
+    icon: Lucide,
+    tip: &'static str,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (muted, secondary, foreground) =
+        (theme.muted_foreground, theme.secondary, theme.foreground);
+    div()
+        .id(id)
+        .flex_none()
+        .size(rpx(22.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .cursor_pointer()
+        .text_color(muted)
+        .hover(move |el| el.bg(secondary).text_color(foreground))
+        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        .child(Icon::new(icon).size(rpx(14.)))
+}
+
+/// Next to the search field: lists the archived sessions, filled with the
+/// highlight color while they are shown.
+fn archived_toggle(on: bool, cx: &mut Context<ChatView>) -> impl IntoElement {
+    let theme = cx.theme();
+    let (accent, secondary, muted, foreground) = (
+        theme.accent,
+        theme.secondary,
+        theme.muted_foreground,
+        theme.foreground,
+    );
+    h_flex()
+        .id("sessions-archived")
+        .flex_none()
+        .h(rpx(26.))
+        .px_2()
+        .gap(rpx(6.))
+        .rounded_md()
+        .cursor_pointer()
+        .text_sm()
+        .map(|el| match on {
+            true => el.bg(accent).text_color(foreground),
+            false => el
+                .text_color(muted)
+                .hover(move |el| el.bg(secondary).text_color(foreground)),
+        })
+        .tooltip(|window, cx| Tooltip::new("Archived sessions (Ctrl+H)").build(window, cx))
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_archived(window, cx)))
+        .child(Icon::new(Lucide::Archive).size(rpx(14.)))
+        .child("Archived")
 }
 
 /// The first level above a machine's sessions: a server icon and the
@@ -694,7 +838,7 @@ mod tests {
             ),
         ];
         let now = 1_795_000_000;
-        let all = session_entries(&hosts, "", now);
+        let all = session_entries(&hosts, "", now, false);
         let order: Vec<_> = all
             .iter()
             .map(|e| (e.machine.as_str(), e.cwd.as_str(), e.session_id.as_str()))
@@ -717,12 +861,67 @@ mod tests {
         assert_eq!(all[3].label, "deploy the hub");
         assert!(all[3].running);
         assert!(all[3].detail.ends_with("running"));
-        let desk: Vec<_> = session_entries(&hosts, "DESK laptop", now)
+        let desk: Vec<_> = session_entries(&hosts, "DESK laptop", now, false)
             .into_iter()
             .map(|e| e.session_id)
             .collect();
         assert_eq!(desk, ["l1"]);
         assert_eq!(project_name("/home/osso/Repos/pi"), "pi");
         assert_eq!(project_name("/"), "/");
+    }
+
+    #[test]
+    fn the_archived_list_has_only_archived_sessions_grouped_and_filtered_the_same_way() {
+        let summary = |s: serde_json::Value| SessionSummary::from_value(&s).unwrap();
+        let mut aso = host(
+            "aso",
+            &[
+                json!({"sessionId": "a1", "name": "Footer fix", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-11-01T00:00:00Z"}),
+            ],
+        );
+        aso.archived = vec![
+            summary(
+                json!({"sessionId": "x1", "name": "Old theme", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-10-01T00:00:00Z"}),
+            ),
+            summary(
+                json!({"sessionId": "x2", "firstMessage": "relay notes", "cwd": "/p/pi", "status": "ended", "lastActiveAt": "2026-10-03T00:00:00Z"}),
+            ),
+        ];
+        let mut laptop = host("laptop", &[]);
+        laptop.archived = vec![summary(
+            json!({"sessionId": "y1", "name": "Old sidebar", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-10-05T00:00:00Z"}),
+        )];
+        let hosts = [aso, laptop];
+        let now = 1_795_000_000;
+        let archived = session_entries(&hosts, "", now, true);
+        let order: Vec<_> = archived
+            .iter()
+            .map(|e| (e.machine.as_str(), e.cwd.as_str(), e.session_id.as_str()))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("laptop", "/p/desk", "y1"),
+                ("aso", "/p/pi", "x2"),
+                ("aso", "/p/desk", "x1"),
+            ]
+        );
+        assert!(
+            archived
+                .iter()
+                .all(|e| e.detail.ends_with("archived") && !e.running)
+        );
+        assert_eq!(archived[1].label, "relay notes");
+        let old: Vec<_> = session_entries(&hosts, "old desk", now, true)
+            .into_iter()
+            .map(|e| e.session_id)
+            .collect();
+        assert_eq!(old, ["y1", "x1"]);
+        // Back to the active list: no archived session in it.
+        let active: Vec<_> = session_entries(&hosts, "", now, false)
+            .into_iter()
+            .map(|e| e.session_id)
+            .collect();
+        assert_eq!(active, ["a1"]);
     }
 }

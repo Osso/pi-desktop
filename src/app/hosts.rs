@@ -242,6 +242,11 @@ impl ChatView {
             HostEvent::Listed { path, dirs } => self.directory_listed(ix, &path, dirs, cx),
             HostEvent::MovePlanned(plan) => self.confirm_move(ix, plan, cx),
             HostEvent::Moved(moved) => self.session_moved(ix, moved, cx),
+            HostEvent::Unarchived { session_id, open } => {
+                if open {
+                    self.open_session(ix, &session_id, cx);
+                }
+            }
             HostEvent::Failed(text) => self.notice(text, true, cx),
         }
     }

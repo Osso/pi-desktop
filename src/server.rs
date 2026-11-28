@@ -219,6 +219,12 @@ pub enum HostEvent {
     MovePlanned(SessionMove),
     /// `move_session` moved the session off this machine.
     Moved(SessionMove),
+    /// `unarchive_session` restored the session: it is listed again;
+    /// `open` asks to open it.
+    Unarchived {
+        session_id: String,
+        open: bool,
+    },
     /// A command failed; the text is for a notice.
     Failed(String),
 }
@@ -353,6 +359,12 @@ enum Pending {
     Rename {
         session_id: String,
     },
+    ListArchived,
+    /// `unarchive_session`; `open` opens the session once restored.
+    Unarchive {
+        session_id: String,
+        open: bool,
+    },
     Attach {
         session_id: String,
         observe: bool,
@@ -393,6 +405,8 @@ pub struct Host {
     pub last_seen_at: Option<i64>,
     /// The last known sessions; kept while offline.
     pub sessions: Vec<SessionSummary>,
+    /// The archived sessions of the last `list_archived_sessions`.
+    pub archived: Vec<SessionSummary>,
     /// Open questions by id; kept while offline.
     pub questions: BTreeMap<String, QuestionSummary>,
     /// Questions with an `answer_question` in flight.
@@ -421,6 +435,7 @@ impl Host {
             home: None,
             last_seen_at: None,
             sessions: Vec::new(),
+            archived: Vec::new(),
             questions: BTreeMap::new(),
             answering: HashSet::new(),
             attached: None,
@@ -539,6 +554,32 @@ impl Host {
             json!({"type": "rename_session", "sessionId": session_id, "name": name.trim()}),
             Pending::Rename {
                 session_id: session_id.to_owned(),
+            },
+        );
+        Ok(())
+    }
+
+    /// Ask for the machine's archived sessions.
+    fn list_archived(&mut self) -> Result<(), String> {
+        self.require_online()?;
+        self.request(
+            json!({"type": "list_archived_sessions"}),
+            Pending::ListArchived,
+        );
+        Ok(())
+    }
+
+    /// Restore an archived session; `open` opens it once restored.
+    fn unarchive_session(&mut self, session_id: &str, open: bool) -> Result<(), String> {
+        self.require_online()?;
+        if !self.archived.iter().any(|s| s.session_id == session_id) {
+            return Err(format!("{session_id} is not archived on {}", self.host_id));
+        }
+        self.request(
+            json!({"type": "unarchive_session", "sessionId": session_id}),
+            Pending::Unarchive {
+                session_id: session_id.to_owned(),
+                open,
             },
         );
         Ok(())
@@ -724,6 +765,20 @@ impl Host {
                 }
                 vec![HostEvent::Changed]
             }
+            Pending::ListArchived => {
+                self.archived = parse_list(&data["sessions"], SessionSummary::from_value);
+                vec![HostEvent::Changed]
+            }
+            Pending::Unarchive { session_id, open } => {
+                self.archived.retain(|s| s.session_id != session_id);
+                if let Some(session) = SessionSummary::from_value(&data["session"]) {
+                    self.upsert_session(session);
+                }
+                vec![
+                    HostEvent::Changed,
+                    HostEvent::Unarchived { session_id, open },
+                ]
+            }
             Pending::Attach { session_id, .. } => self.on_attached(session_id, data),
             Pending::Rpc { session_id, .. } => {
                 let current = self.attached.as_ref().map(|a| a.session_id.as_str());
@@ -846,6 +901,12 @@ impl Host {
             ))],
             Pending::Rename { .. } => vec![HostEvent::Failed(format!(
                 "Could not rename the session on {machine}: {text}"
+            ))],
+            Pending::ListArchived => vec![HostEvent::Failed(format!(
+                "Could not list the archived sessions of {machine}: {text}"
+            ))],
+            Pending::Unarchive { .. } => vec![HostEvent::Failed(format!(
+                "Could not restore the session on {machine}: {text}"
             ))],
             Pending::Move { to, .. } => vec![HostEvent::Failed(format!(
                 "Could not move the session from {machine} to {to}: {text}"
@@ -1298,6 +1359,28 @@ impl Hosts {
         name: &str,
     ) -> Result<(), String> {
         self.on_host(ix, |host| host.rename_session(session_id, name))
+    }
+
+    /// Ask every online machine for its archived sessions.
+    pub fn list_archived_sessions(&mut self) -> Result<(), String> {
+        self.require_hub()?;
+        for ix in 0..self.list.len() {
+            if self.list[ix].is_online() {
+                self.on_host(ix, Host::list_archived)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Restore archived session `session_id` of machine `ix`; `open` opens
+    /// it once restored ([`HostEvent::Unarchived`]).
+    pub fn unarchive_session(
+        &mut self,
+        ix: usize,
+        session_id: &str,
+        open: bool,
+    ) -> Result<(), String> {
+        self.on_host(ix, |host| host.unarchive_session(session_id, open))
     }
 
     pub fn attach(&mut self, ix: usize, session_id: &str) -> Result<(), String> {
@@ -2199,6 +2282,96 @@ mod tests {
             ),
         ));
         assert!(hosts.list[aso].session("old").is_none());
+    }
+
+    #[test]
+    fn archived_sessions_are_listed_per_online_machine_and_restored_into_the_list() {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        let (aso, laptop) = (ix(&hosts, "aso"), ix(&hosts, "travel-laptop"));
+        hosts.list_archived_sessions().unwrap();
+        let commands = sent(&mut hosts);
+        let targets: Vec<_> = commands
+            .iter()
+            .map(|c| (c["type"].as_str().unwrap(), c["hostId"].as_str().unwrap()))
+            .collect();
+        // travel-laptop is offline: it is not asked.
+        assert_eq!(
+            targets,
+            [
+                ("list_archived_sessions", "agent-server"),
+                ("list_archived_sessions", "aso")
+            ]
+        );
+        let mut old = session("old", "/p", None);
+        old["status"] = json!("ended");
+        old["owner"] = json!("external");
+        old["firstMessage"] = json!("fix the footer");
+        let events = hosts.receive(on(
+            "aso",
+            ok(
+                &commands[1]["id"],
+                "list_archived_sessions",
+                json!({"sessions": [old.clone()]}),
+            ),
+        ));
+        assert_eq!(events, [Event::Host(aso, HostEvent::Changed)]);
+        let archived: Vec<_> = hosts.list[aso].archived.iter().map(|s| s.label()).collect();
+        assert_eq!(archived, ["fix the footer"]);
+        assert!(
+            hosts.list[aso].session("old").is_none(),
+            "not an active session"
+        );
+
+        assert!(hosts.unarchive_session(aso, "other", false).is_err());
+        assert!(hosts.unarchive_session(laptop, "old", false).is_err());
+        hosts.unarchive_session(aso, "old", true).unwrap();
+        let command = sent(&mut hosts).remove(0);
+        assert_eq!(
+            command,
+            json!({"type": "unarchive_session", "sessionId": "old", "id": command["id"], "hostId": "aso"})
+        );
+        let events = hosts.receive(on(
+            "aso",
+            ok(&command["id"], "unarchive_session", json!({"session": old})),
+        ));
+        assert_eq!(
+            events,
+            [
+                Event::Host(aso, HostEvent::Changed),
+                Event::Host(
+                    aso,
+                    HostEvent::Unarchived {
+                        session_id: "old".into(),
+                        open: true
+                    }
+                ),
+            ]
+        );
+        assert!(hosts.list[aso].archived.is_empty());
+        let restored = hosts.list[aso].session("old").unwrap();
+        assert!(!restored.running && !restored.is_live());
+
+        // A refused restore is a notice; nothing changes.
+        hosts.list[aso].archived = vec![
+            SessionSummary::from_value(&json!(
+            {"sessionId": "gone", "cwd": "/p", "status": "ended"}))
+            .unwrap(),
+        ];
+        hosts.unarchive_session(aso, "gone", false).unwrap();
+        let command = sent(&mut hosts).remove(0);
+        let refused = json!({"type": "response", "id": command["id"], "command": "unarchive_session",
+            "success": false, "error": {"code": "not_found", "message": "No archived session has this ID"}});
+        assert_eq!(
+            hosts.receive(refused),
+            [Event::Host(
+                aso,
+                HostEvent::Failed(
+                    "Could not restore the session on aso: No archived session has this ID (not_found)"
+                        .into()
+                )
+            )]
+        );
+        assert_eq!(hosts.list[aso].archived.len(), 1);
     }
 
     #[test]
