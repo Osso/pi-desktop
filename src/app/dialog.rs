@@ -170,7 +170,9 @@ impl ChatView {
                 }))
                 .into_any_element(),
             (DialogKind::Confirm { message }, _) => div().child(message.clone()).into_any_element(),
-            (_, Some(TextEntry::Input(input))) => Input::new(input).into_any_element(),
+            (DialogKind::Input { secret, .. }, Some(TextEntry::Input(input))) => {
+                dialog_input(input, *secret).into_any_element()
+            }
             (_, Some(TextEntry::Editor(editor))) => Textarea::new(editor).into_any_element(),
             _ => div().into_any_element(),
         };
@@ -221,6 +223,11 @@ impl ChatView {
     }
 }
 
+/// An `input` dialog's field; a secret one has the show/hide password button.
+fn dialog_input(input: &Entity<InputState>, secret: bool) -> Input {
+    Input::new(input).when(secret, |input| input.mask_toggle())
+}
+
 fn open_panel(dialog: Dialog, window: &mut Window, cx: &mut Context<ChatView>) -> DialogPanel {
     let focus = cx.focus_handle();
     let mut subscriptions = Vec::new();
@@ -266,5 +273,71 @@ fn open_panel(dialog: Dialog, window: &mut Window, cx: &mut Context<ChatView>) -
         focus,
         text,
         _subscriptions: subscriptions,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::component::input::InputState;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+        Styled as _, TestAppContext, Window, WindowOptions, div,
+    };
+
+    use super::dialog_input;
+
+    /// An `input` dialog's field alone, masked as a secret one starts.
+    struct Field {
+        input: Entity<InputState>,
+        secret: bool,
+    }
+
+    impl Render for Field {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(dialog_input(&self.input, self.secret).id("field"))
+        }
+    }
+
+    fn open_field(cx: &mut TestAppContext, secret: bool) -> AnyWindowHandle {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let (window, _) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let input = cx.new(|cx| InputState::new(window, cx).masked(secret));
+                cx.new(|_| Field { input, secret })
+            })
+            .expect("open test window");
+            window
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_secret_input_has_a_show_password_button(cx: &mut TestAppContext) {
+        let window = open_field(cx, true);
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                window.within("field").find("toggle-mask").label(),
+                Some("Show password")
+            );
+            window.within("field").click("toggle-mask", cx);
+            assert_eq!(
+                window.within("field").find("toggle-mask").label(),
+                Some("Hide password")
+            );
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_plain_input_has_no_show_password_button(cx: &mut TestAppContext) {
+        let window = open_field(cx, false);
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.within("field").try_find("toggle-mask").is_none());
+        })
+        .unwrap();
     }
 }
