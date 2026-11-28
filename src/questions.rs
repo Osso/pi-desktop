@@ -27,6 +27,8 @@ pub struct Question {
 pub struct QuestionsRequest {
     pub id: String,
     pub questions: Vec<Question>,
+    /// The `ask_questions` call asking them.
+    pub tool_call_id: Option<String>,
 }
 
 impl QuestionsRequest {
@@ -52,7 +54,12 @@ impl QuestionsRequest {
                 multi_select: q["multiSelect"].as_bool() == Some(true),
             })
             .collect();
-        Some(Self { id, questions })
+        let tool_call_id = event["toolCallId"].as_str().map(str::to_owned);
+        Some(Self {
+            id,
+            questions,
+            tool_call_id,
+        })
     }
 }
 

@@ -685,6 +685,33 @@ impl ChatView {
         }
     }
 
+    /// Whether the open session's `ask_questions` call `tool_call_id` waits
+    /// for an answer; a form the user closed for it is offered again.
+    fn reopen_questions_of_call(&mut self, tool_call_id: &str) -> bool {
+        if self.main.asks_in_call(tool_call_id) {
+            return true;
+        }
+        let Some(selected) = &self.selected else {
+            return false;
+        };
+        let listed =
+            self.hosts
+                .session_question_of_call(selected.host, &selected.session_id, tool_call_id);
+        let Some(id) = listed.map(|q| q.id().to_owned()) else {
+            return false;
+        };
+        self.closed_questions.remove(&id);
+        true
+    }
+
+    /// Give the keyboard to the questions form's first answer field.
+    fn focus_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let first = self.questions.as_ref().and_then(|p| p.inputs.first());
+        if let Some(input) = first {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
     /// Rebuild the questions panel when the wanted request changed.
     fn sync_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self

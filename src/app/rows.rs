@@ -49,6 +49,25 @@ impl ChatView {
         self.sync_rows(vec![Splice { range: rows, count }], cx);
         cx.notify();
     }
+
+    /// An "Asking" row: while its call waits for an answer, open (or focus)
+    /// the questions form; else expand or collapse the row.
+    fn click_asking(
+        &mut self,
+        tool_call_id: &str,
+        rows: Range<usize>,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.reopen_questions_of_call(tool_call_id) {
+            self.sync_questions(window, cx);
+            self.focus_questions(window, cx);
+            cx.notify();
+        } else {
+            self.toggle_expanded(rows, key, cx);
+        }
+    }
 }
 
 /// Everything a transcript row needs to render, cloned into the scroller's row builder.
@@ -74,6 +93,24 @@ impl RowContext {
             let rows = rows.clone();
             if let Err(err) = view.update(cx, |this, cx| this.toggle_expanded(rows, &key, cx)) {
                 log::warn!("toggle {key}: {err}");
+            }
+        }
+    }
+
+    /// Click handler of the `ask_questions` row `key` (its tool call id).
+    fn click_asking(
+        &self,
+        rows: Range<usize>,
+        key: String,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let view = self.view.clone();
+        move |_, window, cx| {
+            let rows = rows.clone();
+            let clicked = view.update(cx, |this, cx| {
+                this.click_asking(&key, rows, &key, window, cx)
+            });
+            if let Err(err) = clicked {
+                log::warn!("asking row {key}: {err}");
             }
         }
     }
@@ -437,6 +474,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
         _ => None,
     };
     let is_command = matches!(row, Row::Tool(t) if t.name == "bash");
+    let asking = matches!(row, Row::Tool(t) if t.name == "ask_questions");
     let line = h_flex()
         .id(("work-entry", ix))
         .gap_2()
@@ -445,7 +483,10 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
         .rounded_lg()
         .cursor_pointer()
         .hover(|el| el.bg(theme.accent))
-        .on_click(rcx.toggle(ix..ix + 1, key))
+        .map(|line| match asking {
+            true => line.on_click(rcx.click_asking(ix..ix + 1, key)),
+            false => line.on_click(rcx.toggle(ix..ix + 1, key)),
+        })
         .child(
             div()
                 .size(rpx(20.))

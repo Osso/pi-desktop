@@ -131,7 +131,7 @@ impl QuestionSummary {
     pub fn from_value(value: &Value) -> Option<Self> {
         let id = value["questionId"].as_str()?;
         let request = QuestionsRequest::from_event(
-            &json!({"id": id, "questions": value["questions"].clone()}),
+            &json!({"id": id, "questions": value["questions"], "toolCallId": value["toolCallId"]}),
         )?;
         Some(Self {
             request,
@@ -1712,21 +1712,37 @@ impl Hosts {
         self.list.get(host)?.questions.get(question_id)
     }
 
-    /// The oldest question session `session_id`'s main agent asks the user
-    /// directly, from the server's list: it covers a request asked before
-    /// this client attached, which then saw no `extension_ui_request`.
+    /// The oldest question session `session_id`'s main agent asks, from the
+    /// server's list: it covers a request asked before this client attached,
+    /// which then saw no `extension_ui_request`. The session's own client
+    /// answers it whatever its review ("supervisor" while the Supervisor has
+    /// it too, then "escalated").
     pub fn session_question(&self, host: usize, session_id: &str) -> Option<&QuestionSummary> {
-        self.list
-            .get(host)?
-            .questions
-            .values()
-            .filter(|q| {
-                q.session_id == session_id
-                    && q.agent_id.is_none()
-                    && q.review == "none"
-                    && q.state == "pending"
-            })
+        self.session_questions(host, session_id)
             .min_by_key(|q| q.created_at)
+    }
+
+    /// The pending question of session `session_id`'s main agent asked by
+    /// the `ask_questions` call `tool_call_id`.
+    pub fn session_question_of_call(
+        &self,
+        host: usize,
+        session_id: &str,
+        tool_call_id: &str,
+    ) -> Option<&QuestionSummary> {
+        self.session_questions(host, session_id)
+            .find(|q| q.request.tool_call_id.as_deref() == Some(tool_call_id))
+    }
+
+    fn session_questions(
+        &self,
+        host: usize,
+        session_id: &str,
+    ) -> impl Iterator<Item = &QuestionSummary> {
+        let questions = self.list.get(host).map(|h| h.questions.values());
+        questions.into_iter().flatten().filter(move |q| {
+            q.session_id == session_id && q.agent_id.is_none() && q.state == "pending"
+        })
     }
 }
 
@@ -2694,6 +2710,15 @@ mod tests {
 
     #[test]
     fn a_session_shows_its_own_pending_question_asked_before_the_client_attached() {
+        // With a Supervisor configured, pi lists the session's dialog with
+        // review "supervisor" until the Supervisor escalates it: the
+        // session's own client still shows it (it showed nothing before).
+        let call = |mut q: Value, tool_call_id: &str| {
+            q["toolCallId"] = json!(tool_call_id);
+            q
+        };
+        let mut child = question("q-child", "s1", "parent", "2026-11-26T09:00:00Z");
+        child["agentId"] = json!("agent_1");
         let hosts = hub(
             json!({}),
             vec![on(
@@ -2703,16 +2728,19 @@ mod tests {
             vec![
                 on(
                     "aso",
-                    question("q-late", "s1", "none", "2026-11-26T10:05:00Z"),
+                    call(
+                        question("s1:late", "s1", "escalated", "2026-11-26T10:05:00Z"),
+                        "call-late",
+                    ),
                 ),
                 on(
                     "aso",
-                    question("q-first", "s1", "none", "2026-11-26T10:00:00Z"),
+                    call(
+                        question("s1:first", "s1", "supervisor", "2026-11-26T10:00:00Z"),
+                        "call-first",
+                    ),
                 ),
-                on(
-                    "aso",
-                    question("q-parent", "s1", "parent", "2026-11-26T09:00:00Z"),
-                ),
+                on("aso", child),
                 on(
                     "aso",
                     question("q-other", "s2", "none", "2026-11-26T09:00:00Z"),
@@ -2722,9 +2750,25 @@ mod tests {
         let aso = hosts.list.iter().position(|h| h.host_id == "aso").unwrap();
         assert_eq!(
             hosts.session_question(aso, "s1").map(|q| q.id()),
-            Some("q-first")
+            Some("s1:first")
         );
         assert_eq!(hosts.session_question(aso, "s3").map(|q| q.id()), None);
+        // The transcript's "Asking" row finds its call's question.
+        assert_eq!(
+            hosts
+                .session_question_of_call(aso, "s1", "call-late")
+                .map(|q| q.id()),
+            Some("s1:late")
+        );
+        assert_eq!(
+            hosts
+                .session_question_of_call(aso, "s1", "call-gone")
+                .map(|q| q.id()),
+            None
+        );
+        // The inbox still leaves out the one the Supervisor reviews.
+        let inbox: Vec<_> = hosts.inbox().into_iter().map(|q| q.question_id).collect();
+        assert_eq!(inbox, ["q-other", "s1:late"]);
     }
 
     #[test]

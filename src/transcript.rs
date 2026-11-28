@@ -223,6 +223,13 @@ impl Transcript {
         self.questions.front()
     }
 
+    /// Whether the `ask_questions` call `tool_call_id` waits for an answer.
+    pub fn asks_in_call(&self, tool_call_id: &str) -> bool {
+        self.questions
+            .iter()
+            .any(|request| request.tool_call_id.as_deref() == Some(tool_call_id))
+    }
+
     /// The client answered or cancelled request `id`.
     pub fn close_questions(&mut self, id: &str) {
         self.questions.retain(|request| request.id != id);
@@ -1476,5 +1483,21 @@ mod tests {
         assert_eq!(t.active_questions().map(|q| q.id.as_str()), Some("b"));
         t.close_questions("b");
         assert_eq!(t.active_questions(), None);
+    }
+
+    #[test]
+    fn a_question_the_supervisor_reviews_waits_for_the_sessions_own_answer() {
+        let mut t = Transcript::default();
+        t.apply(
+            &json!({"type": "extension_ui_request", "id": "d1", "method": "questions",
+            "blocking": true, "toolCallId": "call-1", "review": "supervisor",
+            "questions": [{"question": "Check Ctrl+L?"}]}),
+        );
+        t.apply(&json!({"type": "extension_ui_update", "id": "d1", "review": "escalated"}));
+        assert_eq!(t.active_questions().map(|q| q.id.as_str()), Some("d1"));
+        assert!(t.asks_in_call("call-1"));
+        assert!(!t.asks_in_call("call-2"));
+        t.close_questions("d1");
+        assert!(!t.asks_in_call("call-1"));
     }
 }
