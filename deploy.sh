@@ -25,6 +25,9 @@ until [ -z "$(git status --porcelain)" ]; do
 done
 git log --oneline -1
 cargo build 2>&1 | tail -1
+# The bar finds the icon through the desktop file named after the app_id.
+install -Dm644 assets/pi-desktop.svg ~/.local/share/icons/hicolor/scalable/apps/pi-desktop.svg
+install -Dm644 assets/pi-desktop.desktop ~/.local/share/applications/pi-desktop.desktop
 systemctl --user stop pi-desktop-debug 2>/dev/null || true
 systemd-run --user --unit pi-desktop-debug --collect \
     -E WAYLAND_DISPLAY=wayland-1 -E RUST_BACKTRACE=1 -E RUST_LOG=pi_desktop=info \
