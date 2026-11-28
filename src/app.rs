@@ -107,6 +107,9 @@ pub struct ChatView {
     enter_queues: bool,
     /// When the running turn started (`agent_start`), for "Thinking... 12s".
     run_started: Option<std::time::Instant>,
+    /// A prompt sent but not yet echoed by pi as a user message: shown above
+    /// the composer with the working dots, so a slow start has feedback.
+    sending: Option<String>,
     /// pi's `working_status` message (e.g. a Supervisor wait), shown in
     /// place of "Working".
     working_message: Option<String>,
@@ -198,6 +201,7 @@ impl ChatView {
             attachments: Vec::new(),
             enter_queues: false,
             run_started: None,
+            sending: None,
             working_message: None,
             branch: None,
             child: None,
@@ -313,6 +317,15 @@ impl ChatView {
         }
         match event["type"].as_str() {
             Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
+            Some("message_start" | "message_end") if event["message"]["role"] == "user" => {
+                self.sending = None;
+            }
+            // A refused prompt starts no turn.
+            Some("response") if event["command"] == "prompt" && event["success"] != true => {
+                if self.sending.take().is_some() && !self.main.is_running() {
+                    self.run_started = None;
+                }
+            }
             Some("agent_settled") => self.run_started = None,
             Some("working_status") => {
                 self.working_message = event["message"].as_str().map(str::to_owned);
@@ -505,10 +518,14 @@ impl ChatView {
             },
         };
         if self.selected.is_none() {
+            self.show_sending(&typed);
             self.start_with_command(command, cx);
             return;
         }
         let steers_main = self.child.is_none() && self.main.is_running();
+        if self.child.is_none() && !steers_main {
+            self.show_sending(&typed);
+        }
         self.send(command, cx);
         if steers_main {
             // A steer waits for the running tool call; move that call to a
@@ -988,6 +1005,12 @@ impl ChatView {
             input.insert(text, window, cx);
         });
         true
+    }
+
+    /// Feedback for a prompt pi has not echoed yet: its text and the working dots.
+    fn show_sending(&mut self, typed: &str) {
+        self.sending = Some(typed.to_owned());
+        self.run_started.get_or_insert_with(std::time::Instant::now);
     }
 
     /// Stop (Esc): as in the TUI, the queued steering and follow-up messages

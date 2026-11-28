@@ -134,6 +134,7 @@ impl ChatView {
         if self.hosts.disconnected(reason).is_some() {
             self.main.set_running(false);
             self.run_started = None;
+            self.sending = None;
         }
         // A pending resume has no session to reattach: it is lost with the link.
         if self.selected.is_none() {
@@ -189,6 +190,7 @@ impl ChatView {
                 if selected_here && attached.is_some() {
                     self.main.set_running(false);
                     self.run_started = None;
+                    self.sending = None;
                     let name = self.hosts.list[ix].host_id.clone();
                     self.notice(
                         format!(
@@ -223,6 +225,7 @@ impl ChatView {
                 {
                     self.main.set_running(false);
                     self.run_started = None;
+                    self.sending = None;
                     self.loading = false;
                     self.worker_stopped = true;
                     cx.notify();
@@ -487,6 +490,7 @@ impl ChatView {
         self.queue = Default::default();
         self.workflows = Default::default();
         self.run_started = None;
+        self.sending = None;
         self.working_message = None;
         self.worker_stopped = false;
         self.expanded.clear();

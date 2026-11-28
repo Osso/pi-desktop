@@ -289,7 +289,8 @@ impl ChatView {
             .steering
             .iter()
             .map(|t| ("steer", t))
-            .chain(self.queue.follow_up.iter().map(|t| ("follow-up", t)));
+            .chain(self.queue.follow_up.iter().map(|t| ("follow-up", t)))
+            .chain(self.sending.iter().map(|t| ("sending", t)));
         let highlighted = self.suggestion.min(suggestions.len().saturating_sub(1));
         let lines: Vec<AnyElement> =
             suggestions
