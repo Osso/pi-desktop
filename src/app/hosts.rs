@@ -218,12 +218,16 @@ impl ChatView {
             HostEvent::Attached {
                 session_id,
                 read_only,
+                dialogs,
             } => {
                 let selected = Selected {
                     host: ix,
                     session_id,
                 };
                 if self.selected.as_ref() == Some(&selected) {
+                    // Dialogs sent before this attachment, e.g. while another
+                    // session was open or the link was down.
+                    self.main.restore_dialogs(&dialogs);
                     self.session_attached(read_only, cx);
                 }
             }

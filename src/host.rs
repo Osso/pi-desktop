@@ -577,7 +577,8 @@ mod tests {
             aso,
             HostEvent::Attached {
                 session_id: "live".into(),
-                read_only: false
+                read_only: false,
+                dialogs: Vec::new()
             }
         )));
     }

@@ -205,6 +205,13 @@ impl Transcript {
         self.dialogs.front()
     }
 
+    /// The dialogs open when the client attached (the attach snapshot's
+    /// `pending_dialogs`) replace the queue, so one answered or dismissed
+    /// while detached is gone.
+    pub fn restore_dialogs(&mut self, requests: &[Value]) {
+        self.dialogs = requests.iter().filter_map(Dialog::from_event).collect();
+    }
+
     /// The client answered or cancelled dialog `id`.
     pub fn close_dialog(&mut self, id: &str) {
         self.dialogs.retain(|dialog| dialog.id != id);
@@ -1308,6 +1315,38 @@ mod tests {
         t.apply(&json!({"type": "extension_ui_dismiss", "id": "r1"}));
         assert_eq!(t.active_dialog().map(|d| d.id.as_str()), Some("r3"));
         t.close_dialog("r3");
+        assert_eq!(t.active_dialog(), None);
+    }
+
+    #[test]
+    fn dialogs_open_at_attach_replace_the_queue() {
+        let mut t = Transcript::default();
+        feed(
+            &mut t,
+            &[
+                json!({"type": "extension_ui_request", "id": "gone", "method": "confirm", "title": "Dismissed while away"}),
+            ],
+        );
+        t.restore_dialogs(&[
+            json!({"type": "extension_ui_request", "id": "s1", "method": "input", "title": "Ask secret", "placeholder": "Enter secret", "secret": true}),
+            json!({"type": "extension_ui_request", "id": "s2", "method": "select", "title": "Approve?", "options": ["Allow", "Deny"]}),
+        ]);
+        let active = t.active_dialog().cloned();
+        assert_eq!(
+            active.map(|d| (d.id, d.title, d.kind)),
+            Some((
+                "s1".into(),
+                "Ask secret".into(),
+                crate::dialog::DialogKind::Input {
+                    placeholder: "Enter secret".into(),
+                    secret: true
+                }
+            ))
+        );
+        // A dismiss after the snapshot closes a restored dialog.
+        t.apply(&json!({"type": "extension_ui_dismiss", "id": "s1"}));
+        assert_eq!(t.active_dialog().map(|d| d.id.as_str()), Some("s2"));
+        t.close_dialog("s2");
         assert_eq!(t.active_dialog(), None);
     }
 

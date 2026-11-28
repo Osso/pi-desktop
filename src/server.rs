@@ -186,9 +186,7 @@ pub enum HostEvent {
     /// The machine is linked to the hub (again).
     Online,
     /// The machine's link to the hub is gone; `attached` was open there.
-    Offline {
-        attached: Option<String>,
-    },
+    Offline { attached: Option<String> },
     /// An RPC event or response of the attached session, unwrapped.
     Rpc(Value),
     /// Sessions or questions changed.
@@ -196,15 +194,14 @@ pub enum HostEvent {
     Attached {
         session_id: String,
         read_only: bool,
+        /// The snapshot's `pending_dialogs`: the `extension_ui_request`
+        /// frames of the dialogs open when the client attached.
+        dialogs: Vec<Value>,
     },
     /// The attached session's worker stopped or the session went away.
-    AttachmentEnded {
-        session_id: String,
-    },
+    AttachmentEnded { session_id: String },
     /// `start_session` (new or resume) succeeded.
-    Started {
-        session_id: String,
-    },
+    Started { session_id: String },
     /// `start_session` (new or resume) failed; the text is for the New
     /// session page or a notice.
     StartFailed(String),
@@ -214,20 +211,14 @@ pub enum HostEvent {
     },
     /// `list_directory` of `path` answered: its subdirectories' names, none
     /// when it failed (a partly typed path does not exist).
-    Listed {
-        path: String,
-        dirs: Vec<String>,
-    },
+    Listed { path: String, dirs: Vec<String> },
     /// A `move_session` dry run passed every check: the plan to confirm.
     MovePlanned(SessionMove),
     /// `move_session` moved the session off this machine.
     Moved(SessionMove),
     /// `unarchive_session` restored the session: it is listed again;
     /// `open` asks to open it.
-    Unarchived {
-        session_id: String,
-        open: bool,
-    },
+    Unarchived { session_id: String, open: bool },
     /// A command failed; the text is for a notice.
     Failed(String),
 }
@@ -958,6 +949,10 @@ impl Host {
             HostEvent::Attached {
                 session_id,
                 read_only: data["mode"] == "observe",
+                dialogs: data["snapshot"]["pending_dialogs"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default(),
             },
         ];
         for message in early {
@@ -2015,7 +2010,8 @@ mod tests {
                     aso,
                     HostEvent::Attached {
                         session_id: "s1".into(),
-                        read_only: false
+                        read_only: false,
+                        dialogs: Vec::new()
                     }
                 )
             ]
@@ -2153,6 +2149,41 @@ mod tests {
     }
 
     #[test]
+    fn the_attach_snapshot_s_pending_dialogs_come_with_attached() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", Some("r1")))],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        hosts.attach(aso, "s1").unwrap();
+        let request = sent(&mut hosts).remove(0);
+        let dialog = json!({"type": "extension_ui_request", "id": "d1", "method": "input",
+            "title": "Ask secret", "secret": true});
+        let events = hosts.receive(ok(
+            &request["id"],
+            "attach_session",
+            json!({
+            "session": session("s1", "/p", Some("r1")), "runtimeInstanceId": "r1",
+            "firstSequence": 10, "mode": "control", "snapshot": {"pending_dialogs": [dialog]}}),
+        ));
+        assert_eq!(
+            events,
+            at(
+                aso,
+                vec![
+                    HostEvent::Changed,
+                    HostEvent::Attached {
+                        session_id: "s1".into(),
+                        read_only: false,
+                        dialogs: vec![dialog],
+                    },
+                ]
+            )
+        );
+    }
+
+    #[test]
     fn events_before_the_attach_response_are_kept_and_a_busy_controller_falls_back_to_observe() {
         let mut hosts = hub(
             json!({}),
@@ -2192,7 +2223,8 @@ mod tests {
                     HostEvent::Changed,
                     HostEvent::Attached {
                         session_id: "s1".into(),
-                        read_only: true
+                        read_only: true,
+                        dialogs: Vec::new()
                     },
                     HostEvent::Rpc(json!({"type": "agent_start"})),
                 ]
