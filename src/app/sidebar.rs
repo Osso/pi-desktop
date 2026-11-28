@@ -20,7 +20,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
-use super::header::HEADER_HEIGHT;
 use super::rpx;
 use crate::agents::{self, Agent};
 use crate::picker::age;
@@ -278,28 +277,6 @@ impl ChatView {
             .border_color(theme.border)
             .bg(theme.sidebar)
             .text_color(theme.sidebar_foreground)
-            .child(
-                h_flex()
-                    .h(rpx(HEADER_HEIGHT))
-                    .flex_none()
-                    .px_4()
-                    .gap_1()
-                    .child(
-                        div()
-                            .ml_1()
-                            .text_size(rems(1.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.foreground)
-                            .child("pi"),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.muted_foreground)
-                            .child("Desktop"),
-                    ),
-            )
             .child(
                 v_flex()
                     .id("sidebar-scroll")
