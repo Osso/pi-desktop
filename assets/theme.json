@@ -67,7 +67,7 @@
         "secondary.foreground": "#f5f5f5",
         "secondary.hover.background": "#ffffff12",
         "selection.background": "#366ffb66",
-        "sidebar.background": "#262626",
+        "sidebar.background": "#2e2e2e",
         "sidebar.accent.background": "#ffffff0a",
         "sidebar.accent.foreground": "#f5f5f5",
         "sidebar.border": "#ffffff17",
