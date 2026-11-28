@@ -248,8 +248,8 @@ enum Pending {
     Detach,
     Rpc {
         session_id: String,
-        command: String,
-        id: Value,
+        /// The inner command, resent when the hub lost the attachment.
+        command: Value,
     },
     Answer {
         question_id: String,
@@ -276,6 +276,10 @@ pub struct Host {
     attached: Option<Attachment>,
     /// The session an attach is pending for, and its early events.
     attaching: Option<(String, Vec<Value>)>,
+    /// RPC commands waiting for the session's attachment (it is opening,
+    /// or the hub lost it, e.g. when it restarted): sent once attached, so
+    /// a prompt typed meanwhile is not lost.
+    outbox: Vec<(String, Value)>,
     sessions_revision: Option<u64>,
     questions_revision: Option<u64>,
     /// Numbers inner RPC commands that come without an id.
@@ -296,6 +300,7 @@ impl Host {
             answering: HashSet::new(),
             attached: None,
             attaching: None,
+            outbox: Vec::new(),
             sessions_revision: None,
             questions_revision: None,
             next_rpc: 0,
@@ -306,12 +311,15 @@ impl Host {
     /// Forget what belonged to the link; sessions and questions stay as
     /// last known. Returns the session that was attached.
     fn reset_link(&mut self) -> Option<String> {
-        self.attaching = None;
         self.answering.clear();
         self.requests.clear();
         self.sessions_revision = None;
         self.questions_revision = None;
-        self.attached.take().map(|a| a.session_id)
+        let attached = self.attached.take().map(|a| a.session_id);
+        // The app attaches it again once back online; commands sent
+        // meanwhile wait in the outbox.
+        self.attaching = attached.clone().map(|id| (id, Vec::new()));
+        attached
     }
 
     pub fn is_online(&self) -> bool {
@@ -452,10 +460,13 @@ impl Host {
     /// get one, so their response can be matched.
     fn session_rpc(&mut self, mut command: Value) -> Result<(), String> {
         let Some(attached) = self.attached.as_ref() else {
-            return Err(match &self.attaching {
-                Some(_) => "The session is still opening".to_owned(),
-                None => "No session is open".to_owned(),
-            });
+            return match &self.attaching {
+                Some((session_id, _)) => {
+                    self.outbox.push((session_id.clone(), command));
+                    Ok(())
+                }
+                None => Err("No session is open".to_owned()),
+            };
         };
         let (session_id, runtime) = (
             attached.session_id.clone(),
@@ -467,8 +478,7 @@ impl Host {
         }
         let pending = Pending::Rpc {
             session_id: session_id.clone(),
-            command: command["type"].as_str().unwrap_or_default().to_owned(),
-            id: command["id"].clone(),
+            command: command.clone(),
         };
         self.request(
             json!({"type": "session_rpc", "sessionId": session_id, "runtimeInstanceId": runtime, "command": command}),
@@ -616,17 +626,25 @@ impl Host {
             Pending::Rpc {
                 session_id,
                 command,
-                id,
             } => {
                 let current = self.attached.as_ref().map(|a| a.session_id.as_str());
                 if current != Some(session_id.as_str()) {
                     return Vec::new();
                 }
+                if code == "not_attached" {
+                    // The hub dropped the attachment (it or the machine
+                    // restarted): attach again and resend.
+                    let attached = self.attached.take().expect("checked above");
+                    self.attaching = Some((session_id.clone(), Vec::new()));
+                    self.request_attach(&session_id, attached.read_only);
+                    self.outbox.push((session_id, command));
+                    return Vec::new();
+                }
                 // The shape of an RPC failure, so the usual handlers report it.
                 vec![HostEvent::Rpc(json!({
                     "type": "response",
-                    "id": id,
-                    "command": command,
+                    "id": command["id"],
+                    "command": command["type"],
                     "success": false,
                     "error": text,
                 }))]
@@ -691,6 +709,15 @@ impl Host {
         ];
         for message in early {
             events.extend(self.on_session_event(message));
+        }
+        let waiting = std::mem::take(&mut self.outbox);
+        for (target, command) in waiting {
+            let attached = self.attached.as_ref().map(|a| a.session_id.as_str());
+            if attached == Some(target.as_str()) {
+                if let Err(error) = self.session_rpc(command) {
+                    log::warn!("{}: queued command not sent: {error}", self.host_id);
+                }
+            }
         }
         events
     }
@@ -1950,6 +1977,49 @@ mod tests {
             ),
         ));
         assert!(hosts.list[aso].session("old").is_none());
+    }
+
+    #[test]
+    fn a_prompt_the_hub_lost_the_attachment_for_is_resent_after_reattaching() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", Some("r1")))],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        attach(&mut hosts, aso, "s1", "r1");
+        let prompt = json!({"type": "prompt", "message": "much better"});
+        hosts.session_rpc(aso, prompt.clone()).unwrap();
+        let rpc = sent(&mut hosts).remove(0);
+        // The hub restarted and no longer has this client attached.
+        let events = hosts.receive(json!({"type": "response", "id": rpc["id"], "command": "session_rpc",
+            "success": false, "error": {"code": "not_attached", "message": "Attach to the session first"}}));
+        assert!(events.is_empty(), "no failure is reported: {events:?}");
+        let reattach = sent(&mut hosts).remove(0);
+        assert_eq!(reattach["type"], "attach_session");
+        // A command typed while it reattaches waits too.
+        hosts
+            .session_rpc(aso, json!({"type": "get_state"}))
+            .unwrap();
+        assert!(sent(&mut hosts).is_empty());
+        hosts.receive(ok(&reattach["id"], "attach_session", json!({
+            "session": session("s1", "/p", Some("r1")), "runtimeInstanceId": "r1", "firstSequence": 0, "mode": "control"})));
+        let resent = sent(&mut hosts);
+        let inner: Vec<_> = resent
+            .iter()
+            .map(|c| (&c["type"], &c["command"]["type"], &c["command"]["message"]))
+            .collect();
+        assert_eq!(
+            inner,
+            [
+                (
+                    &json!("session_rpc"),
+                    &json!("prompt"),
+                    &json!("much better")
+                ),
+                (&json!("session_rpc"), &json!("get_state"), &Value::Null),
+            ]
+        );
     }
 
     #[test]
