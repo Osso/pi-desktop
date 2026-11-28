@@ -12,7 +12,8 @@ use base64::Engine as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::{ChatView, attach};
+use super::ChatView;
+use super::attach::{self, WaitingSend};
 
 /// Temp files of pasted images, removed when the app quits ([`ChatView::new`]).
 #[derive(Default)]
@@ -92,73 +93,59 @@ fn image_contents(attachments: &[PathBuf]) -> Result<Vec<Value>, String> {
         .collect()
 }
 
-impl ChatView {
-    /// The `prompt` for `typed` and the pending attachments. None (the
-    /// attachments stay) when one cannot be sent.
-    pub(super) fn prompt_command(
-        &mut self,
-        typed: &str,
-        behavior: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<Value> {
-        let (text, images) = self.attachment_message(typed, cx)?;
-        let mut command = json!({"type": "prompt", "message": text, "streamingBehavior": behavior});
-        if !images.is_empty() {
-            command["images"] = images.into();
-        }
-        Some(command)
+/// The `prompt` command for `text` and `images`.
+pub(super) fn prompt_command(text: String, images: Vec<Value>, behavior: &str) -> Value {
+    let mut command = json!({"type": "prompt", "message": text, "streamingBehavior": behavior});
+    if !images.is_empty() {
+        command["images"] = images.into();
     }
+    command
+}
 
+impl ChatView {
     /// The session's machine when it is not this computer.
-    fn other_machine(&self) -> Option<String> {
+    pub(super) fn other_machine(&self) -> Option<String> {
         self.selected_host()
             .filter(|h| !h.local)
             .map(|h| h.host_id.clone())
     }
 
-    /// Whether every attachment can be sent now; else a notice says why
-    /// (e.g. a copy still running), so the typed text stays in the composer.
-    pub(super) fn attachments_ready(&mut self, cx: &mut Context<Self>) -> bool {
-        let host = self.other_machine();
-        match attach::message_paths(&self.attachments, host.as_deref(), &self.uploads) {
-            Ok(_) => true,
-            Err(error) => {
-                self.notice(error, true, cx);
-                false
-            }
-        }
-    }
-
-    /// `typed` with the attachment paths after it (their copies for another
-    /// machine), and for another machine the images as content. Takes the
-    /// attachments; None (they stay) when one cannot be sent.
-    pub(super) fn attachment_message(
-        &mut self,
-        typed: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<(String, Vec<Value>)> {
+    /// `typed` with the paths of `files` after it (their copies for another
+    /// machine), and for another machine the images as content.
+    fn message_with(&self, typed: &str, files: &[PathBuf]) -> Result<(String, Vec<Value>), String> {
         let host = self.other_machine();
         let images: Vec<PathBuf> = match host {
-            Some(_) => self
-                .attachments
+            Some(_) => files
                 .iter()
                 .filter(|p| attach::is_image(p))
                 .cloned()
                 .collect(),
             None => Vec::new(),
         };
-        let message = attach::message_paths(&self.attachments, host.as_deref(), &self.uploads)
-            .and_then(|paths| Ok((with_attachments(typed, &paths), image_contents(&images)?)));
-        match message {
-            Ok(message) => {
-                for path in self.attachments.drain(..) {
-                    self.uploads.remove(&path);
+        let paths = attach::message_paths(files, host.as_deref(), &self.uploads)?;
+        Ok((with_attachments(typed, &paths), image_contents(&images)?))
+    }
+
+    /// Send `message`, whose copies have ended. When a file cannot be sent
+    /// (e.g. its copy failed), a notice says why and the text and the files
+    /// go back to the composer.
+    pub(super) fn send_message(&mut self, message: WaitingSend, cx: &mut Context<Self>) {
+        let WaitingSend {
+            typed,
+            files,
+            follow_up,
+        } = message;
+        match self.message_with(&typed, &files) {
+            Ok((text, images)) => {
+                for path in &files {
+                    self.uploads.remove(path);
                 }
-                Some(message)
+                self.send_prompt(&typed, text, images, follow_up, cx);
             }
             Err(error) => {
                 self.notice(error, true, cx);
-                None
+                self.restore_to_composer(typed);
+                self.attachments.splice(0..0, files);
             }
         }
     }

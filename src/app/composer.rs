@@ -7,7 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures::channel::oneshot;
 use gpui_kit::component::input::TextareaState;
-use gpui_kit::component::{ActiveTheme as _, h_flex};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -25,6 +26,19 @@ pub(super) struct Queue {
 impl Queue {
     pub(super) fn is_empty(&self) -> bool {
         self.steering.is_empty() && self.follow_up.is_empty()
+    }
+}
+
+/// A waiting message's line above the composer: its text, else its first file's name.
+fn waiting_label(waiting: &super::attach::WaitingSend) -> &str {
+    match waiting.typed.as_str() {
+        "" => waiting
+            .files
+            .first()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or_default(),
+        typed => typed,
     }
 }
 
@@ -85,7 +99,18 @@ impl ChatView {
         if open == self.draft_owner {
             return;
         }
-        let typed = self.input.read(cx).value().to_string();
+        // Messages still waiting for their copies were for the session left:
+        // their text goes back to its draft, their files to the attachments.
+        let mut texts = Vec::new();
+        let mut files = Vec::new();
+        for waiting in self.waiting.drain(..) {
+            texts.push(waiting.typed);
+            files.extend(waiting.files);
+        }
+        self.attachments.splice(0..0, files);
+        texts.push(self.input.read(cx).value().to_string());
+        texts.retain(|t| !t.is_empty());
+        let typed = texts.join("\n\n");
         let owner = std::mem::replace(&mut self.draft_owner, open.clone());
         let draft = switch_draft(&mut self.drafts, owner, open, typed);
         self.input
@@ -111,17 +136,20 @@ impl ChatView {
     /// Alt+Enter: queue the composer text until the agent finishes.
     pub(super) fn submit_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.input.read(cx).value().trim().to_owned();
-        if (typed.is_empty() && self.attachments.is_empty())
-            || self.child.is_some()
-            || !self.attachments_ready(cx)
-        {
+        if (typed.is_empty() && self.attachments.is_empty()) || self.child.is_some() {
             return;
         }
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        if let Some(command) = self.prompt_command(&typed, "followUp", cx) {
-            self.send(command, cx);
-        }
+        let files = std::mem::take(&mut self.attachments);
+        self.send_when_copied(
+            super::attach::WaitingSend {
+                typed,
+                files,
+                follow_up: true,
+            },
+            cx,
+        );
     }
 
     /// Run the configured external editor and restore its text to the composer.
@@ -305,9 +333,20 @@ impl ChatView {
             .queue
             .steering
             .iter()
-            .map(|t| ("steer", t))
-            .chain(self.queue.follow_up.iter().map(|t| ("follow-up", t)))
-            .chain(self.sending.iter().map(|t| ("sending", t)));
+            .map(|t| ("steer", t.as_str(), false))
+            .chain(
+                self.queue
+                    .follow_up
+                    .iter()
+                    .map(|t| ("follow-up", t.as_str(), false)),
+            )
+            .chain(self.sending.iter().map(|t| ("sending", t.as_str(), false)))
+            // With a spinner while its attachments copy.
+            .chain(
+                self.waiting
+                    .iter()
+                    .map(|w| ("sending", waiting_label(w), true)),
+            );
         let highlighted = self.suggestion.min(suggestions.len().saturating_sub(1));
         let lines: Vec<AnyElement> =
             suggestions
@@ -349,14 +388,17 @@ impl ChatView {
                         )
                         .into_any_element()
                 })
-                .chain(queued.map(|(kind, text)| {
-                    div()
+                .chain(queued.map(|(kind, text, copying)| {
+                    h_flex()
+                        .gap_1()
                         .text_color(theme.muted_foreground)
-                        .truncate()
-                        .child(format!(
+                        .when(copying, |el| {
+                            el.child(Spinner::new().xsmall().color(theme.muted_foreground))
+                        })
+                        .child(div().truncate().child(format!(
                             "{kind}: {}",
                             text.lines().next().unwrap_or_default()
-                        ))
+                        )))
                         .into_any_element()
                 }))
                 .chain(file_suggestions.iter().map(|path| {

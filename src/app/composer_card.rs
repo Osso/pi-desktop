@@ -9,6 +9,7 @@ use gpui_kit::component::input::{
     IndentInline, MoveDown, MovePageDown, MovePageUp, MoveUp, Paste, Textarea,
 };
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -177,7 +178,8 @@ impl ChatView {
     }
 
     /// Attachments as 64 px chips with a remove button: images as
-    /// thumbnails, other files by name; dimmed while copying to another machine.
+    /// thumbnails, other files by name; dimmed with a spinner while copying
+    /// to another machine.
     fn render_attachments(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.attachments.is_empty() {
             return None;
@@ -189,6 +191,7 @@ impl ChatView {
             .enumerate()
             .map(|(ix, path)| {
                 let state = self.upload_state(path);
+                let copying = matches!(state, Some(UploadState::Copying));
                 let content = if attach::is_image(path) {
                     img(path.clone())
                         .size_full()
@@ -233,9 +236,6 @@ impl ChatView {
                         _ => theme.border.opacity(0.8),
                     })
                     .bg(theme.background)
-                    .when(matches!(state, Some(UploadState::Copying)), |el| {
-                        el.opacity(0.5)
-                    })
                     .tooltip({
                         let tip = match (status, state) {
                             (_, Some(UploadState::Failed(error))) => {
@@ -249,7 +249,24 @@ impl ChatView {
                                 .build(window, cx)
                         }
                     })
-                    .child(content)
+                    // Dimmed with a spinner over it while copying.
+                    .child(
+                        div()
+                            .size_full()
+                            .when(copying, |el| el.opacity(0.5))
+                            .child(content),
+                    )
+                    .when(copying, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(Spinner::new().color(theme.foreground)),
+                        )
+                    })
                     .child(
                         div()
                             .id(("remove-attachment", ix))

@@ -111,6 +111,8 @@ pub struct ChatView {
     attachments: Vec<std::path::PathBuf>,
     /// Their copies on the session's machine when it is another one.
     uploads: attach::Uploads,
+    /// Messages sent while their attachments still copied, oldest first.
+    waiting: std::collections::VecDeque<attach::WaitingSend>,
     /// While a turn runs, Enter queues a follow-up instead of steering.
     enter_queues: bool,
     /// When the running turn started (`agent_start`), for "Thinking... 12s".
@@ -213,6 +215,7 @@ impl ChatView {
             diff: Default::default(),
             attachments: Vec::new(),
             uploads: attach::Uploads::new(),
+            waiting: Default::default(),
             enter_queues: false,
             run_started: None,
             sending: None,
@@ -498,10 +501,7 @@ impl ChatView {
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.input.read(cx).value().trim().to_owned();
-        if (typed.is_empty() && self.attachments.is_empty())
-            || self.complete_command(window, cx)
-            || !self.attachments_ready(cx)
-        {
+        if (typed.is_empty() && self.attachments.is_empty()) || self.complete_command(window, cx) {
             return;
         }
         if self.enter_queues && self.main.is_running() && self.child.is_none() {
@@ -523,29 +523,47 @@ impl ChatView {
             self.run_shell(command, cx);
             return;
         }
+        let files = std::mem::take(&mut self.attachments);
+        self.send_when_copied(
+            attach::WaitingSend {
+                typed,
+                files,
+                follow_up: false,
+            },
+            cx,
+        );
+    }
+
+    /// Send the message `typed`, as `text` with the attachment paths and
+    /// `images`: a follow-up, else a prompt (pi steers when a turn runs) or
+    /// a steer of the shown child agent.
+    fn send_prompt(
+        &mut self,
+        typed: &str,
+        text: String,
+        images: Vec<Value>,
+        follow_up: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if follow_up {
+            self.send(paste::prompt_command(text, images, "followUp"), cx);
+            return;
+        }
         // pi decides between prompting and steering: the client's running
         // flag lags behind a prompt that was just sent.
         let command = match self.child.as_ref().map(|child| child.id.clone()) {
-            Some(agent) => {
-                // steer_agent carries text only: the files go as paths.
-                let Some((text, _images)) = self.attachment_message(&typed, cx) else {
-                    return;
-                };
-                json!({"type": "steer_agent", "agentId": agent, "message": text})
-            }
-            None => match self.prompt_command(&typed, "steer", cx) {
-                Some(command) => command,
-                None => return,
-            },
+            // steer_agent carries text only: the files go as paths.
+            Some(agent) => json!({"type": "steer_agent", "agentId": agent, "message": text}),
+            None => paste::prompt_command(text, images, "steer"),
         };
         if self.selected.is_none() {
-            self.show_sending(&typed);
+            self.show_sending(typed);
             self.start_with_command(command, cx);
             return;
         }
         let steers_main = self.child.is_none() && self.main.is_running();
         if self.child.is_none() && !steers_main {
-            self.show_sending(&typed);
+            self.show_sending(typed);
         }
         self.send(command, cx);
         if steers_main {

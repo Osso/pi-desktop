@@ -5,7 +5,7 @@
 //! `scp` as soon as it is attached (a video can take a while), so the message
 //! names the copy. The machine's host id is its ssh name, as for the hub.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -86,9 +86,39 @@ fn copy_to_host(host: &str, local: &Path, remote: &str) -> Result<()> {
     Ok(())
 }
 
+/// A message sent while its attachments still copied to the session's
+/// machine: it waits, shown as sending, and goes once they all have.
+pub(super) struct WaitingSend {
+    pub typed: String,
+    pub files: Vec<PathBuf>,
+    /// A follow-up (Alt+Enter, or Enter queuing during a turn), else a prompt or steer.
+    pub follow_up: bool,
+}
+
+/// Whether `path` is still copying to `host`.
+pub(super) fn is_copying(path: &Path, host: Option<&str>, uploads: &Uploads) -> bool {
+    host.zip(uploads.get(path))
+        .is_some_and(|(host, u)| u.host == host && matches!(u.state, UploadState::Copying))
+}
+
+/// The oldest waiting messages whose copies have all ended (copied or
+/// failed), in the order they were sent: a message waits behind an earlier one.
+pub(super) fn take_copied(
+    waiting: &mut VecDeque<WaitingSend>,
+    host: Option<&str>,
+    uploads: &Uploads,
+) -> Vec<WaitingSend> {
+    let ready = waiting
+        .iter()
+        .take_while(|w| !w.files.iter().any(|p| is_copying(p, host, uploads)))
+        .count();
+    waiting.drain(..ready).collect()
+}
+
 /// The paths a message names for `files`: the local paths for this computer
-/// (`host` None), else the copies on `host`. Err while a copy is running or
-/// when it failed or went to another machine.
+/// (`host` None), else the copies on `host`. Err when a copy failed, went to
+/// another machine or is still running (a message waits for its copies, see
+/// [`take_copied`]).
 pub(super) fn message_paths(
     files: &[PathBuf],
     host: Option<&str>,
@@ -207,6 +237,7 @@ impl ChatView {
                     }
                 };
                 this.uploads.insert(path, Upload { host, state });
+                this.send_copied(cx);
                 cx.notify();
             });
         })
@@ -222,6 +253,26 @@ impl ChatView {
         }
     }
 
+    /// Wait for the copies of `message`'s files, then send it.
+    pub(super) fn send_when_copied(&mut self, message: WaitingSend, cx: &mut Context<Self>) {
+        self.waiting.push_back(message);
+        self.send_copied(cx);
+    }
+
+    /// Send the waiting messages whose copies have ended.
+    pub(super) fn send_copied(&mut self, cx: &mut Context<Self>) {
+        // Another session opened since: the next render returns the waiting
+        // messages to the draft of the session they were for (`swap_draft`).
+        if self.selected.as_ref().map(|s| &s.session_id) != self.draft_owner.as_ref() {
+            return;
+        }
+        let host = self.other_machine();
+        for message in take_copied(&mut self.waiting, host.as_deref(), &self.uploads) {
+            self.send_message(message, cx);
+        }
+        cx.notify();
+    }
+
     /// The copy state of an attachment, for its chip.
     pub(super) fn upload_state(&self, path: &Path) -> Option<&UploadState> {
         self.uploads.get(path).map(|u| &u.state)
@@ -230,8 +281,82 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests {
-    use super::{Upload, UploadState, Uploads, is_image, message_paths, remote_path};
+    use super::{
+        Upload, UploadState, Uploads, WaitingSend, is_image, message_paths, remote_path,
+        take_copied,
+    };
+    use std::collections::VecDeque;
     use std::path::{Path, PathBuf};
+
+    fn message(typed: &str, files: &[&str]) -> WaitingSend {
+        WaitingSend {
+            typed: typed.into(),
+            files: files.iter().map(PathBuf::from).collect(),
+            follow_up: false,
+        }
+    }
+
+    fn typed(sent: &[WaitingSend]) -> Vec<&str> {
+        sent.iter().map(|m| m.typed.as_str()).collect()
+    }
+
+    /// The report: Enter right after pasting a screenshot for a session on
+    /// aso refused the message with "... is still copying to aso". It now
+    /// waits for the copy and goes with the copy's path, and a later message
+    /// waits behind it.
+    #[test]
+    fn a_message_sent_while_its_screenshot_copies_waits_then_goes_with_the_copy() {
+        let shot = "/tmp/pi-clipboard-1-2.png";
+        let mut uploads = Uploads::new();
+        let copying_to = |host: &str| Upload {
+            host: host.into(),
+            state: UploadState::Copying,
+        };
+        uploads.insert(shot.into(), copying_to("aso"));
+        let mut waiting = VecDeque::from([
+            message("did the screenshot copy?", &[shot]),
+            message("and now?", &[]),
+        ]);
+
+        assert!(take_copied(&mut waiting, Some("aso"), &uploads).is_empty());
+        assert_eq!(waiting.len(), 2);
+
+        uploads.insert(
+            shot.into(),
+            Upload {
+                host: "aso".into(),
+                state: UploadState::Copied("/tmp/pi-desktop-uploads/9-shot.png".into()),
+            },
+        );
+        let sent = take_copied(&mut waiting, Some("aso"), &uploads);
+        assert_eq!(typed(&sent), ["did the screenshot copy?", "and now?"]);
+        assert!(waiting.is_empty());
+        assert_eq!(
+            message_paths(&sent[0].files, Some("aso"), &uploads).unwrap(),
+            ["/tmp/pi-desktop-uploads/9-shot.png"]
+        );
+
+        // A failed copy ends the wait too; sending it then reports the failure.
+        uploads.insert(
+            shot.into(),
+            Upload {
+                host: "aso".into(),
+                state: UploadState::Failed("scp to aso: denied".into()),
+            },
+        );
+        waiting.push_back(message("retry", &[shot]));
+        let sent = take_copied(&mut waiting, Some("aso"), &uploads);
+        assert_eq!(typed(&sent), ["retry"]);
+        assert_eq!(
+            message_paths(&sent[0].files, Some("aso"), &uploads).unwrap_err(),
+            "Could not copy /tmp/pi-clipboard-1-2.png: scp to aso: denied"
+        );
+
+        // A session on this computer reads the file itself: nothing waits.
+        uploads.insert(shot.into(), copying_to("aso"));
+        waiting.push_back(message("local", &[shot]));
+        assert_eq!(typed(&take_copied(&mut waiting, None, &uploads)), ["local"]);
+    }
 
     #[test]
     fn copies_keep_a_safe_file_name_under_the_upload_dir() {
@@ -262,11 +387,6 @@ mod tests {
             upload(UploadState::Copied(
                 "/tmp/pi-desktop-uploads/1-clip.mp4".into(),
             )),
-        );
-        uploads.insert(shot.clone(), upload(UploadState::Copying));
-        assert_eq!(
-            message_paths(&files, Some("aso"), &uploads).unwrap_err(),
-            "/tmp/shot.png is still copying to aso"
         );
         uploads.insert(
             shot.clone(),
