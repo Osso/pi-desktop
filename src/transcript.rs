@@ -510,10 +510,15 @@ impl Transcript {
         }
         let start = self.rows.len();
         let text = text_blocks(&message["content"]);
-        let text = if message["inputSource"].as_str() == Some("extension") {
-            format_coordination_message(&text).unwrap_or(text)
-        } else {
-            text
+        let extension = message["inputSource"].as_str() == Some("extension");
+        // A machine event in the mailbox (a job finished, a Supervisor reply)
+        // reads as a status line, not as a message from the user.
+        if extension && let Some(line) = mailbox_event_line(&text) {
+            return self.push_notice(line, false);
+        }
+        let text = match extension {
+            true => format_coordination_message(&text).unwrap_or(text),
+            false => text,
         };
         if !text.is_empty() {
             self.rows.push(Row::User(text));
@@ -732,6 +737,36 @@ impl Transcript {
 
 fn str_field<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
+}
+
+/// A mailbox message whose body is a JSON runtime event, as one readable line.
+fn mailbox_event_line(text: &str) -> Option<String> {
+    let (_, body) = text.split_once("\n\nMessage:\n")?;
+    let event: Value = serde_json::from_str(body.trim()).ok()?;
+    let short = |id: &str| id.get(..8).unwrap_or(id).to_owned();
+    match str_field(&event, "type") {
+        "multi_agent_terminal" => {
+            let agent = short(str_field(&event, "agentId"));
+            Some(match str_field(&event, "eventKind") {
+                "detached_job_completed" => format!("Background job {agent} finished"),
+                "detached_job_failed" => format!("Background job {agent} failed"),
+                kind => format!("Agent {agent}: {}", kind.replace('_', " ")),
+            })
+        }
+        "supervisor_response" => {
+            let answered = event["response"]["answeredBy"]
+                .as_str()
+                .or(event["answeredBy"].as_str())
+                .unwrap_or("Supervisor");
+            Some(format!(
+                "{} answered {} {}",
+                answered,
+                str_field(&event, "requestKind").replace('_', " "),
+                short(str_field(&event, "requestId"))
+            ))
+        }
+        _ => None,
+    }
 }
 
 /// Parse an extension mailbox envelope and retain its sender metadata in the transcript.
@@ -986,6 +1021,39 @@ mod tests {
         );
         assert_eq!(tool_rows(&t)[0].input, ToolInput::Diff("-1 a\n+1 b".into()));
         assert_eq!(tool_rows(&t)[0].status, ToolStatus::Done);
+    }
+
+    #[test]
+    fn mailbox_runtime_events_read_as_status_lines() {
+        let mut t = Transcript::default();
+        let mailbox = |body: &str| {
+            json!({"type": "message_end", "message": {"role": "user", "inputSource": "extension",
+                "content": [{"type": "text", "text": format!("From:\n- agent: 01a21fea\n\nMessage:\n{body}")}]}})
+        };
+        feed(
+            &mut t,
+            &[
+                mailbox(
+                    r#"{"agentId":"01a21fea-face-726f","eventKind":"detached_job_completed","terminalRevision":2,"type":"multi_agent_terminal"}"#,
+                ),
+                mailbox(
+                    r#"{"type":"supervisor_response","requestId":"toolu_01XR","requestKind":"question","response":{"kind":"answer"},"answeredBy":"user"}"#,
+                ),
+            ],
+        );
+        assert_eq!(
+            t.rows(),
+            &[
+                Row::Notice {
+                    text: "Background job 01a21fea finished".into(),
+                    error: false
+                },
+                Row::Notice {
+                    text: "user answered question toolu_01".into(),
+                    error: false
+                },
+            ]
+        );
     }
 
     #[test]
