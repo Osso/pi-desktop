@@ -97,11 +97,17 @@ pub fn depth(agent: &Agent, list: &[Agent]) -> usize {
 #[derive(Debug, Default)]
 pub struct Agents {
     list: Vec<Agent>,
+    /// False until the first `get_agents` answer of the open session.
+    loaded: bool,
 }
 
 impl Agents {
     pub fn list(&self) -> &[Agent] {
         &self.list
+    }
+
+    pub fn is_loaded(&self) -> bool {
+        self.loaded
     }
 
     /// The agents a list shows: running ones, as in the TUI, plus `viewed`
@@ -129,6 +135,7 @@ impl Agents {
     /// Replace the list with a `get_agents` response's `data.agents`.
     pub fn load(&mut self, snapshots: &[Value]) {
         self.list = snapshots.iter().filter_map(Agent::from_snapshot).collect();
+        self.loaded = true;
     }
 
     /// Apply an `agent_updated` snapshot; returns the agent's id when it changed.

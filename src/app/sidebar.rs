@@ -556,7 +556,9 @@ impl ChatView {
                     // The open session's agents, nested under it.
                     rows.extend(self.render_agent_rows(cx));
                 }
-                rows.extend(self.render_summary_agent_rows(ix, session, open, cx));
+                // Until the open session's own list loads, its summary's agents stand in.
+                let live = open && self.agents.is_loaded();
+                rows.extend(self.render_summary_agent_rows(ix, session, live, cx));
                 rows
             })
             .collect();
@@ -677,10 +679,10 @@ impl ChatView {
         &self,
         host: usize,
         session: &SessionSummary,
-        open: bool,
+        live: bool,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        summary_agent_rows(session, open)
+        summary_agent_rows(session, live)
             .into_iter()
             .map(|(agent, depth)| {
                 let id = format!("agent:{host}:{}:{}", session.session_id, agent.id);
@@ -696,11 +698,11 @@ impl ChatView {
     }
 }
 
-/// The agent rows under a running session that is not open, with their
-/// nesting depth: the agents its summary lists. The open session shows
-/// its live list instead.
-fn summary_agent_rows(session: &SessionSummary, open: bool) -> Vec<(&Agent, usize)> {
-    if open || !session.running {
+/// The agent rows under a running session, with their nesting depth: the
+/// agents its summary lists. A session whose live list is loaded (`live`)
+/// shows that instead.
+fn summary_agent_rows(session: &SessionSummary, live: bool) -> Vec<(&Agent, usize)> {
+    if live || !session.running {
         return Vec::new();
     }
     session
