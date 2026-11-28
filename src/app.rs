@@ -646,6 +646,11 @@ impl ChatView {
     /// The questions the form should show: an inbox question the user
     /// opened, else the open session's active request.
     fn wanted_questions(&mut self) -> Option<(Option<usize>, &crate::questions::QuestionsRequest)> {
+        // The sessions list and the New session page show no questions form;
+        // one kept there would take their keys (Enter, ↑/↓, Esc).
+        if matches!(self.view, View::Sessions(_) | View::NewSession(_)) {
+            return None;
+        }
         if let View::Inbox { open } = &mut self.view
             && let Some((host, id)) = open
             && self.hosts.question(*host, id).is_none()

@@ -473,8 +473,11 @@ impl ChatView {
         if slash && !shown.ends_with('/') {
             shown.push('/');
         }
-        page.path
-            .update(cx, |input, cx| set_path(input, shown, window, cx));
+        // A click on a suggestion takes the focus: give it back, so Enter creates.
+        page.path.update(cx, |input, cx| {
+            set_path(input, shown, window, cx);
+            input.focus(window, cx);
+        });
         self.path_changed(cx);
     }
 
