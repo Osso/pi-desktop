@@ -129,7 +129,12 @@ impl ChatView {
             "pagedown" => 1.,
             _ => return false,
         };
-        if self.input.read(cx).focus_handle(cx).is_focused(window) {
+        let composer_focused = self.input.read(cx).focus_handle(cx).is_focused(window);
+        log::info!(
+            "page-scroll: key {} composer_focused={composer_focused}",
+            keystroke.key
+        );
+        if composer_focused {
             return false;
         }
         self.scroll_page(direction, window, cx);
@@ -146,6 +151,13 @@ impl ChatView {
         let heights = self.row_heights.clone();
         let count = self.scroller.read(cx).item_count();
         let target = scroll_target(top, delta, count, |ix| heights.get(ix));
+        // Diagnostics for page keys that stop scrolling (see the laptop log).
+        log::info!(
+            "page-scroll: top={}+{:?} delta={delta:?} count={count} following={} -> {target:?}",
+            top.item_ix,
+            top.offset_in_item,
+            self.scroller.read(cx).is_following_tail(),
+        );
         self.scroller.update(cx, |scroller, cx| match target {
             ScrollTarget::Offset(offset) => {
                 scroller.scroll_to_offset(offset, cx);
