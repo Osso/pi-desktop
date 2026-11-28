@@ -553,7 +553,7 @@ impl ChatView {
         // flag lags behind a prompt that was just sent.
         let command = match self.child.as_ref().map(|child| child.id.clone()) {
             // steer_agent carries text only: the files go as paths.
-            Some(agent) => json!({"type": "steer_agent", "agentId": agent, "message": text}),
+            Some(agent) => agents::steer_agent_command(&agent, text),
             None => paste::prompt_command(text, images, "steer"),
         };
         if self.selected.is_none() {

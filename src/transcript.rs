@@ -1072,6 +1072,24 @@ mod tests {
         );
     }
 
+    // 2026-11-28: text the user typed into a child showed as "From main / <session>:".
+    // pi now records it in the child as an interactive user message.
+    #[test]
+    fn user_text_steered_into_a_child_shows_as_plain_user_text() {
+        let mut transcript = Transcript::default();
+        transcript.load_messages(&[json!({
+            "role": "user",
+            "inputSource": "interactive",
+            "content": [{"type": "text", "text": "I think we can just drop `pi Desktop` text"}]
+        })]);
+        assert_eq!(
+            transcript.rows(),
+            &[Row::User(
+                "I think we can just drop `pi Desktop` text".into()
+            )]
+        );
+    }
+
     #[test]
     fn shell_commands_become_bash_cards_live_and_from_history() {
         let mut t = Transcript::default();

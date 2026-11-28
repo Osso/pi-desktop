@@ -229,3 +229,24 @@ const AGENT_REFRESH: std::time::Duration = std::time::Duration::from_secs(3);
 fn messages_request_id(agent_id: &str) -> String {
     format!("agent-messages:{agent_id}")
 }
+
+/// The frame for `text` typed while child agent `agent_id` is shown: the
+/// TUI's path, which pi records in the child as user input.
+pub(super) fn steer_agent_command(agent_id: &str, text: String) -> Value {
+    json!({"type": "steer_agent", "agentId": agent_id, "message": text})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::steer_agent_command;
+    use serde_json::json;
+
+    #[test]
+    fn text_typed_into_a_child_agent_is_sent_as_steer_agent_with_the_typed_text() {
+        let typed = "I think we can just drop `pi Desktop` text";
+        assert_eq!(
+            steer_agent_command("agent_7", typed.to_owned()),
+            json!({"type": "steer_agent", "agentId": "agent_7", "message": typed})
+        );
+    }
+}
