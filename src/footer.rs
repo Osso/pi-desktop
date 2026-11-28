@@ -125,18 +125,15 @@ impl Footer {
         }
     }
 
-    /// Time a streamed assistant reply: its first `message_update` starts the
-    /// clock, its `message_end` sets the speed. `now` is Unix ms.
+    /// Time an assistant reply over its whole provider request, as the TUI
+    /// does: `model_request_start` starts the clock, the reply's `message_end`
+    /// sets the speed. Time to first token counts, because hidden reasoning
+    /// tokens are part of the output but stream nothing. `now` is Unix ms.
     pub fn record_reply(&mut self, event: &Value, now: u64) {
         let message = &event["message"];
-        if message["role"] != "assistant" {
-            return;
-        }
         match event["type"].as_str() {
-            Some("message_update") => {
-                self.reply_started_at.get_or_insert(now);
-            }
-            Some("message_end") => {
+            Some("model_request_start") => self.reply_started_at = Some(now),
+            Some("message_end") if message["role"] == "assistant" => {
                 let started = self.reply_started_at.take();
                 let finished = !matches!(message["stopReason"].as_str(), Some("error" | "aborted"));
                 let output = message["usage"]["output"].as_f64().unwrap_or(0.0);
@@ -426,13 +423,12 @@ mod tests {
         assert_eq!(footer.thinking(), Some("low"));
         let message =
             |stop: &str| json!({"role": "assistant", "stopReason": stop, "usage": {"output": 200}});
+        // 200 tokens over the 2 s request, though the visible reply streamed
+        // only in its last 0.1 s (hidden reasoning came first).
+        footer.record_reply(&json!({"type": "model_request_start"}), 1_000);
         footer.record_reply(
             &json!({"type": "message_update", "message": message("stop")}),
-            1_000,
-        );
-        footer.record_reply(
-            &json!({"type": "message_update", "message": message("stop")}),
-            1_500,
+            2_900,
         );
         footer.record_reply(
             &json!({"type": "message_end", "message": message("stop")}),
@@ -440,10 +436,7 @@ mod tests {
         );
         assert_eq!(footer.reply_speed().as_deref(), Some("100 tok/s"));
         // An aborted reply keeps the last measured speed.
-        footer.record_reply(
-            &json!({"type": "message_update", "message": message("aborted")}),
-            4_000,
-        );
+        footer.record_reply(&json!({"type": "model_request_start"}), 4_000);
         footer.record_reply(
             &json!({"type": "message_end", "message": message("aborted")}),
             4_100,
