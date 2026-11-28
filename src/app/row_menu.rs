@@ -465,7 +465,10 @@ pub(super) const AGENT_MODELS_PREFIX: &str = "agent-models:";
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        AfterStop, Agent, RowAction, SessionSummary, StopStep, after_stop_step, agent_actions,
+        session_actions,
+    };
     use serde_json::json;
 
     fn agent(agent_type: &str, lifecycle: &str) -> Agent {
