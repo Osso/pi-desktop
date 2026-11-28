@@ -284,7 +284,9 @@ fn render_notice(text: &str, error: bool, cx: &App) -> AnyElement {
                 .border_1()
                 .border_color(theme.danger.opacity(0.24))
         })
-        .child(div().pt(rpx(2.)).child(Icon::new(icon).xsmall()))
+        // Centres the 12 px icon on the first line of the 13 px text, whose
+        // line box is gpui's default 1.618 × 13 ≈ 21 px tall.
+        .child(Icon::new(icon).xsmall().mt(rpx(4.5)).flex_none())
         .child(div().min_w_0().child(text.to_owned()))
         .into_any_element()
 }
