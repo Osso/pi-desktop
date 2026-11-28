@@ -228,12 +228,12 @@ pub fn set_highlight(name: &str, cx: &mut App) -> Result<()> {
 }
 
 /// Text brightness: the lightness of muted text (labels, work log, sidebar
-/// details). "Normal" is the theme's own `#b8b8b8`.
+/// details). "Normal" is the theme's own `#e6e6e6`.
 pub const BRIGHTNESS: [(&str, f32); 4] = [
-    ("Dim", 0.60),
-    ("Normal", 0.72),
-    ("Bright", 0.82),
-    ("Brightest", 0.90),
+    ("Dimmest", 0.60),
+    ("Dimmer", 0.72),
+    ("Dim", 0.82),
+    ("Normal", 0.90),
 ];
 
 /// The chosen brightness's name (a [`BRIGHTNESS`] entry).
