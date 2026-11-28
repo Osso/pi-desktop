@@ -507,6 +507,33 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_sent_after_a_spoke_restart_dropped_the_attachment_still_runs() {
+        let mut fake = Fake::start("restart", state());
+        let aso = fake.ix("aso");
+        fake.hosts.attach(aso, "live").unwrap();
+        fake.until(|_, events| has(events, |e| matches!(e, HostEvent::Attached { .. })));
+        // aso's pi server restarted: the hub link stayed up, the attachment is gone.
+        fake.conn
+            .send(&json!({"type": "fake_restart", "id": "restart", "hostId": "aso"}))
+            .unwrap();
+        fake.hosts
+            .session_rpc(aso, json!({"type": "prompt", "message": "much better"}))
+            .unwrap();
+        let events = fake.until(|_, events| has_rpc(events, "agent_settled"));
+        assert!(
+            !rpc_events(&events)
+                .iter()
+                .any(|(_, e)| e["success"] == false),
+            "no failure reaches the app: {events:?}"
+        );
+        let echo = rpc_events(&events)
+            .into_iter()
+            .find(|(_, e)| e["type"] == "message_end" && e["message"]["role"] == "assistant")
+            .map(|(_, e)| e["message"]["content"][0]["text"].clone());
+        assert_eq!(echo, Some(json!("Echo from aso: much better")));
+    }
+
+    #[test]
     fn a_spoke_going_offline_keeps_its_stale_lists_and_comes_back() {
         let mut fake = Fake::start("spoke-offline", state());
         let aso = fake.ix("aso");

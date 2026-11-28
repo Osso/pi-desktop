@@ -313,6 +313,10 @@ class Hub:
             return self.hello(cmd)
         if kind == "fake_link":
             return self.set_link(cmd)
+        if kind == "fake_restart":
+            # Fake only: a machine's pi server restarted; it forgot its attachments.
+            self.machines[cmd["hostId"]].attached.clear()
+            return self.own.ok(cmd, {})
         if host_id is None:
             if kind == "list_machines":
                 return self.own.ok(cmd, {"machines": [self.machine_entry(h) for h in self.machines]})
