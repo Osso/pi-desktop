@@ -215,8 +215,114 @@ pub enum HostEvent {
         path: String,
         dirs: Vec<String>,
     },
+    /// A `move_session` dry run passed every check: the plan to confirm.
+    MovePlanned(SessionMove),
+    /// `move_session` moved the session off this machine.
+    Moved(SessionMove),
     /// A command failed; the text is for a notice.
     Failed(String),
+}
+
+/// What the target machine does with a moving session's folder (`folder`
+/// of `move_session`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum FolderAction {
+    /// The target has the folder.
+    Existing,
+    /// Not a git repository: the target creates it empty.
+    Create,
+    /// The target clones `origin` to `repo_path` on `branch`.
+    Clone {
+        origin: String,
+        branch: String,
+        repo_path: String,
+    },
+    /// The target clones (or fetches) the main repository at `repo_path` and
+    /// adds the worktree on `branch`.
+    Worktree {
+        origin: String,
+        branch: String,
+        repo_path: String,
+    },
+}
+
+impl FolderAction {
+    fn from_value(value: &Value) -> Option<Self> {
+        let text = |key: &str| value[key].as_str().map(str::to_owned);
+        match value["action"].as_str()? {
+            "existing" => Some(Self::Existing),
+            "create" => Some(Self::Create),
+            "clone" => Some(Self::Clone {
+                origin: text("origin")?,
+                branch: text("branch")?,
+                repo_path: text("repoPath")?,
+            }),
+            "worktree" => Some(Self::Worktree {
+                origin: text("origin")?,
+                branch: text("branch")?,
+                repo_path: text("repoPath")?,
+            }),
+            _ => None,
+        }
+    }
+
+    /// One sentence for the confirmation: what `to` does with `cwd`.
+    pub fn describe(&self, cwd: &str, to: &str) -> String {
+        match self {
+            Self::Existing => format!("{to} has the folder {cwd}: the session uses it."),
+            Self::Create => format!("{to} has no folder {cwd}: it is created, empty."),
+            Self::Clone {
+                origin,
+                branch,
+                repo_path,
+            } => format!(
+                "{to} has no folder {cwd}: it clones {origin} to {repo_path} and checks out {branch}."
+            ),
+            Self::Worktree {
+                origin,
+                branch,
+                repo_path,
+            } => format!(
+                "{to} has no folder {cwd}: it adds the worktree on branch {branch} to {repo_path} (cloned from {origin} when missing)."
+            ),
+        }
+    }
+}
+
+/// A `move_session` plan (dry run) or result, the fields pi-desktop uses.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionMove {
+    pub session_id: String,
+    pub name: Option<String>,
+    /// The target machine's host id.
+    pub to: String,
+    pub cwd: String,
+    /// Over pi's full-copy limit: only the history from the latest
+    /// compaction moves.
+    pub tail: bool,
+    pub bytes: u64,
+    pub folder: FolderAction,
+    /// After the move: what the target did with the folder.
+    pub folder_message: Option<String>,
+    /// After the move: the machine that keeps the archived copy.
+    pub archived_on: Option<String>,
+}
+
+impl SessionMove {
+    fn from_value(data: &Value) -> Option<Self> {
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        Some(Self {
+            session_id: text(&data["sessionId"])?,
+            name: text(&data["name"]),
+            to: text(&data["toHostId"])?,
+            cwd: text(&data["cwd"])?,
+            tail: data["mode"] == "tail",
+            bytes: data["bytes"].as_u64().unwrap_or_default(),
+            folder: FolderAction::from_value(&data["folder"])?,
+            folder_message: text(&data["folder"]["message"]),
+            archived_on: text(&data["archivedOn"]),
+        })
+    }
 }
 
 /// The attached session on one machine.
@@ -262,6 +368,12 @@ enum Pending {
     },
     ListDirectory {
         path: String,
+    },
+    /// `move_session` to machine `to`; `dry_run` asks for the plan only.
+    Move {
+        session_id: String,
+        to: String,
+        dry_run: bool,
     },
 }
 
@@ -528,6 +640,24 @@ impl Host {
         Ok(())
     }
 
+    /// Move a session to machine `to` through the hub; `dry_run` returns the
+    /// plan (size, folder action) without changing anything.
+    fn move_session(&mut self, session_id: &str, to: &str, dry_run: bool) -> Result<(), String> {
+        self.require_online()?;
+        if self.session(session_id).is_none() {
+            return Err(format!("{session_id} is not listed on {}", self.host_id));
+        }
+        self.request(
+            move_session_command(session_id, to, dry_run),
+            Pending::Move {
+                session_id: session_id.to_owned(),
+                to: to.to_owned(),
+                dry_run,
+            },
+        );
+        Ok(())
+    }
+
     /// Apply an event the hub tagged with this machine.
     fn receive(&mut self, message: Value) -> Vec<HostEvent> {
         match message["type"].as_str() {
@@ -621,6 +751,23 @@ impl Host {
                 path,
                 dirs: subdirectories(&data["entries"]),
             }],
+            Pending::Move {
+                session_id,
+                dry_run,
+                ..
+            } => match SessionMove::from_value(data) {
+                Some(plan) if dry_run => vec![HostEvent::MovePlanned(plan)],
+                Some(moved) => {
+                    // Archived here: it leaves this machine's list.
+                    self.sessions.retain(|s| s.session_id != session_id);
+                    // Moved first: it leaves the open session before Changed
+                    // would close it as deleted.
+                    vec![HostEvent::Moved(moved), HostEvent::Changed]
+                }
+                None => vec![HostEvent::Failed(
+                    "move_session answered without a plan".into(),
+                )],
+            },
             Pending::Detach | Pending::Hello | Pending::ListMachines => Vec::new(),
         }
     }
@@ -699,6 +846,9 @@ impl Host {
             ))],
             Pending::Rename { .. } => vec![HostEvent::Failed(format!(
                 "Could not rename the session on {machine}: {text}"
+            ))],
+            Pending::Move { to, .. } => vec![HostEvent::Failed(format!(
+                "Could not move the session from {machine} to {to}: {text}"
             ))],
             Pending::ListDirectory { path } => {
                 // Typing passes through paths that do not exist yet.
@@ -942,6 +1092,12 @@ fn parse_questions(value: &Value) -> BTreeMap<String, QuestionSummary> {
 }
 
 /// `{code, message}` as "message (code)"; a plain string as itself.
+/// The `move_session` frame for the session's machine; [`Hosts`] adds `id`
+/// and `hostId`.
+fn move_session_command(session_id: &str, to: &str, dry_run: bool) -> Value {
+    json!({"type": "move_session", "sessionId": session_id, "toHostId": to, "dryRun": dry_run})
+}
+
 fn error_text(error: &Value) -> String {
     match (
         error["message"].as_str(),
@@ -1168,6 +1324,16 @@ impl Hosts {
 
     pub fn list_directory(&mut self, ix: usize, path: &str) -> Result<(), String> {
         self.on_host(ix, |host| host.list_directory(path))
+    }
+
+    pub fn move_session(
+        &mut self,
+        ix: usize,
+        session_id: &str,
+        to: &str,
+        dry_run: bool,
+    ) -> Result<(), String> {
+        self.on_host(ix, |host| host.move_session(session_id, to, dry_run))
     }
 
     /// The machine with `host_id`, added when the hub reports a new one.
@@ -2546,6 +2712,145 @@ mod tests {
         let laptop = ix(&hosts, "travel-laptop");
         assert!(hosts.list_directory(laptop, "/").is_err(), "offline");
         assert!(sent(&mut hosts).is_empty());
+    }
+
+    #[test]
+    fn move_session_goes_to_the_sessions_machine_plans_then_moves_it_off() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", Some("rt-1")))],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        hosts.move_session(aso, "s1", "agent-server", true).unwrap();
+        let command = sent(&mut hosts).remove(0);
+        let mut frame = command.clone();
+        frame.as_object_mut().unwrap().remove("id");
+        assert_eq!(
+            frame,
+            json!({"type": "move_session", "hostId": "aso", "sessionId": "s1",
+                "toHostId": "agent-server", "dryRun": true})
+        );
+        let plan = json!({"dryRun": true, "sessionId": "s1", "name": "Footer fix", "fromHostId": "aso",
+            "toHostId": "agent-server", "cwd": "/p", "mode": "full", "bytes": 4096,
+            "folder": {"action": "clone", "origin": "git@github.com:o/p.git", "branch": "main", "repoPath": "/p"}});
+        let planned = SessionMove {
+            session_id: "s1".into(),
+            name: Some("Footer fix".into()),
+            to: "agent-server".into(),
+            cwd: "/p".into(),
+            tail: false,
+            bytes: 4096,
+            folder: FolderAction::Clone {
+                origin: "git@github.com:o/p.git".into(),
+                branch: "main".into(),
+                repo_path: "/p".into(),
+            },
+            folder_message: None,
+            archived_on: None,
+        };
+        assert_eq!(
+            hosts.receive(on("aso", ok(&command["id"], "move_session", plan))),
+            [Event::Host(aso, HostEvent::MovePlanned(planned.clone()))]
+        );
+        assert!(
+            hosts.list[aso].session("s1").is_some(),
+            "a plan moves nothing"
+        );
+
+        hosts
+            .move_session(aso, "s1", "agent-server", false)
+            .unwrap();
+        let command = sent(&mut hosts).remove(0);
+        assert_eq!(command["dryRun"], false);
+        let moved = json!({"sessionId": "s1", "name": "Footer fix", "fromHostId": "aso",
+            "toHostId": "agent-server", "cwd": "/p", "mode": "tail", "bytes": 60_000_000,
+            "folder": {"action": "existing", "message": "Uses the existing folder /p."},
+            "targetSessionPath": "/home/osso/.config/pi/agent/sessions/--p--/s1.jsonl",
+            "archivedOn": "aso", "archivedPath": "/home/ana/s1.jsonl.zst"});
+        let events = hosts.receive(on("aso", ok(&command["id"], "move_session", moved)));
+        let result = SessionMove {
+            tail: true,
+            bytes: 60_000_000,
+            folder: FolderAction::Existing,
+            folder_message: Some("Uses the existing folder /p.".into()),
+            archived_on: Some("aso".into()),
+            ..planned
+        };
+        assert_eq!(
+            events,
+            [
+                Event::Host(aso, HostEvent::Moved(result)),
+                Event::Host(aso, HostEvent::Changed)
+            ]
+        );
+        assert!(hosts.list[aso].session("s1").is_none(), "archived on aso");
+    }
+
+    #[test]
+    fn a_refused_move_is_a_notice_naming_both_machines_and_the_reason() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", Some("rt-1")))],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        hosts.move_session(aso, "s1", "agent-server", true).unwrap();
+        let command = sent(&mut hosts).remove(0);
+        let refused = json!({"type": "response", "id": command["id"], "command": "move_session",
+            "success": false, "hostId": "aso",
+            "error": {"code": "not_idle", "message": "Only an idle session can move: a turn is running."}});
+        assert_eq!(
+            hosts.receive(refused),
+            [Event::Host(
+                aso,
+                HostEvent::Failed(
+                    "Could not move the session from aso to agent-server: Only an idle session can move: a turn is running. (not_idle)"
+                        .into()
+                )
+            )]
+        );
+        assert!(hosts.list[aso].session("s1").is_some());
+        assert!(
+            hosts
+                .move_session(aso, "gone", "agent-server", true)
+                .is_err()
+        );
+        let laptop = ix(&hosts, "travel-laptop");
+        assert!(
+            hosts.move_session(laptop, "s1", "aso", true).is_err(),
+            "offline"
+        );
+        assert!(sent(&mut hosts).is_empty());
+    }
+
+    #[test]
+    fn each_folder_action_reads_as_one_sentence() {
+        let clone = FolderAction::Clone {
+            origin: "git@github.com:o/p.git".into(),
+            branch: "main".into(),
+            repo_path: "/src/p".into(),
+        };
+        let worktree = FolderAction::Worktree {
+            origin: "git@github.com:o/p.git".into(),
+            branch: "feature".into(),
+            repo_path: "/src/p".into(),
+        };
+        assert_eq!(
+            [
+                FolderAction::Existing,
+                FolderAction::Create,
+                clone,
+                worktree
+            ]
+            .map(|action| action.describe("/src/p-wt", "aso")),
+            [
+                "aso has the folder /src/p-wt: the session uses it.",
+                "aso has no folder /src/p-wt: it is created, empty.",
+                "aso has no folder /src/p-wt: it clones git@github.com:o/p.git to /src/p and checks out main.",
+                "aso has no folder /src/p-wt: it adds the worktree on branch feature to /src/p (cloned from git@github.com:o/p.git when missing).",
+            ]
+        );
     }
 
     #[test]

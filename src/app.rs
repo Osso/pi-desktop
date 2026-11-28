@@ -74,6 +74,9 @@ pub struct ChatView {
     pending_agent: Option<String>,
     /// `--session <machine>:<id>`, opened once its machine lists it.
     open_on_start: Option<(String, String)>,
+    /// A Move to…'s result for session `.0`, shown once its history loads
+    /// on the new machine (opening clears the transcript's notices).
+    moved_notice: Option<(String, String)>,
     /// The main session's transcript.
     main: Transcript,
     agents: Agents,
@@ -196,6 +199,7 @@ impl ChatView {
             pending_command: None,
             pending_agent: None,
             open_on_start: open,
+            moved_notice: None,
             root_focus: cx.focus_handle(),
             main: Transcript::default(),
             agents: Agents::default(),
@@ -388,6 +392,9 @@ impl ChatView {
                 self.scroller
                     .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
             }
+        }
+        if event["command"] == "get_messages" {
+            self.show_moved_notice(cx);
         }
     }
 

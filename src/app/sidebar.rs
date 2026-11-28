@@ -59,6 +59,8 @@ pub(super) struct SidebarState {
     shown_block: RefCell<Option<OpenBlock>>,
     /// A row menu's Restart, Archive or Delete waiting for the worker to stop.
     pub(super) stopping: Option<StopThen>,
+    /// The window of a Move to… whose plan is on its way: it confirms there.
+    pub(super) move_window: Option<AnyWindowHandle>,
 }
 
 /// The open session's block in the sidebar, as drawn.

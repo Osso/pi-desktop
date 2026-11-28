@@ -240,6 +240,8 @@ impl ChatView {
             }
             HostEvent::Answered { .. } => {}
             HostEvent::Listed { path, dirs } => self.directory_listed(ix, &path, dirs, cx),
+            HostEvent::MovePlanned(plan) => self.confirm_move(ix, plan, cx),
+            HostEvent::Moved(moved) => self.session_moved(ix, moved, cx),
             HostEvent::Failed(text) => self.notice(text, true, cx),
         }
     }
@@ -418,7 +420,7 @@ impl ChatView {
     }
 
     /// Detach from the open session; its worker keeps running.
-    fn leave_session(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn leave_session(&mut self, cx: &mut Context<Self>) {
         if let Some(selected) = self.selected.take() {
             self.hosts.detach(selected.host);
             self.flush(cx);
@@ -484,7 +486,7 @@ impl ChatView {
     }
 
     /// Clear what belonged to the previous session before the next one loads.
-    fn reset_session_view(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reset_session_view(&mut self, cx: &mut Context<Self>) {
         self.child = None;
         self.main = Default::default();
         self.agents = Default::default();
