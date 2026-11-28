@@ -39,7 +39,7 @@ fn working_timer(secs: u64) -> String {
 }
 
 /// "Medium" for "medium", "XHigh" for "xhigh".
-fn level_title(level: &str) -> String {
+pub(super) fn level_title(level: &str) -> String {
     match level {
         "xhigh" => "XHigh".to_owned(),
         "off" => "No thinking".to_owned(),
@@ -54,7 +54,7 @@ fn level_title(level: &str) -> String {
 }
 
 impl ChatView {
-    fn set_thinking_level(&mut self, level: &str, cx: &mut Context<Self>) {
+    pub(super) fn set_thinking_level(&mut self, level: &str, cx: &mut Context<Self>) {
         self.send(json!({"type": "set_thinking_level", "level": level}), cx);
         self.send(json!({"type": "get_state"}), cx);
     }

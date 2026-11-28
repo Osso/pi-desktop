@@ -14,6 +14,7 @@ mod inbox;
 pub mod new_session;
 mod paste;
 pub mod picker;
+mod row_menu;
 mod rows;
 mod scroll;
 pub mod sessions_view;

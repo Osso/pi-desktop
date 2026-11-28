@@ -61,7 +61,10 @@ impl ChatView {
 
     fn on_agent_response(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
         let command = event["command"].as_str().unwrap_or_default();
-        if !matches!(command, "get_agents" | "get_agent_messages" | "steer_agent") {
+        if !matches!(
+            command,
+            "get_agents" | "get_agent_messages" | "steer_agent" | "call_tool"
+        ) {
             return false;
         }
         if command == "get_agent_messages" {
@@ -75,6 +78,11 @@ impl ChatView {
         if event["success"].as_bool() != Some(true) {
             let error = event["error"].as_str().unwrap_or("unknown error");
             self.notice(format!("{command} failed: {error}"), true, cx);
+            return true;
+        }
+        if command == "call_tool" {
+            let (text, error) = tool_result_text(&event["data"]["result"]);
+            self.notice(text, error, cx);
             return true;
         }
         if command == "get_agents" {
@@ -236,9 +244,49 @@ pub(super) fn steer_agent_command(agent_id: &str, text: String) -> Value {
     json!({"type": "steer_agent", "agentId": agent_id, "message": text})
 }
 
+/// pi's `call_tool` RPC with one of the TUI's agent tools.
+fn agent_tool_command(tool: &str, params: Value) -> Value {
+    json!({"type": "call_tool", "toolName": tool, "params": params})
+}
+
+/// Give child agent `agent_id` the model of a picked `set_model` command.
+pub(super) fn set_agent_model_command(agent_id: &str, set_model: &Value) -> Value {
+    agent_tool_command(
+        "set_agent_model",
+        json!({"agentId": agent_id, "provider": set_model["provider"], "modelId": set_model["modelId"]}),
+    )
+}
+
+/// Set child agent `agent_id`'s thinking level (pi clamps it to its model's).
+pub(super) fn set_agent_thinking_command(agent_id: &str, level: &str) -> Value {
+    agent_tool_command(
+        "set_agent_model",
+        json!({"agentId": agent_id, "thinkingLevel": level}),
+    )
+}
+
+pub(super) fn close_agent_command(agent_id: &str) -> Value {
+    agent_tool_command("close_agent", json!({"agentId": agent_id}))
+}
+
+/// A `call_tool` result's text, and whether the tool failed.
+fn tool_result_text(result: &Value) -> (String, bool) {
+    let text = result["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    (text, result["isError"] == true)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::steer_agent_command;
+    use super::{
+        close_agent_command, set_agent_model_command, set_agent_thinking_command,
+        steer_agent_command, tool_result_text,
+    };
     use serde_json::json;
 
     #[test]
@@ -247,6 +295,39 @@ mod tests {
         assert_eq!(
             steer_agent_command("agent_7", typed.to_owned()),
             json!({"type": "steer_agent", "agentId": "agent_7", "message": typed})
+        );
+    }
+
+    #[test]
+    fn sub_agent_menu_items_call_the_tui_agent_tools() {
+        let picked = json!({"type": "set_model", "provider": "openai-codex", "modelId": "gpt-5.6"});
+        assert_eq!(
+            set_agent_model_command("agent_7", &picked),
+            json!({"type": "call_tool", "toolName": "set_agent_model",
+                "params": {"agentId": "agent_7", "provider": "openai-codex", "modelId": "gpt-5.6"}})
+        );
+        assert_eq!(
+            set_agent_thinking_command("agent_7", "high"),
+            json!({"type": "call_tool", "toolName": "set_agent_model",
+                "params": {"agentId": "agent_7", "thinkingLevel": "high"}})
+        );
+        assert_eq!(
+            close_agent_command("agent_7"),
+            json!({"type": "call_tool", "toolName": "close_agent", "params": {"agentId": "agent_7"}})
+        );
+    }
+
+    #[test]
+    fn a_tool_result_reads_as_its_text() {
+        let result = json!({"content": [{"type": "text", "text": "Cancelled helper."}]});
+        assert_eq!(
+            tool_result_text(&result),
+            ("Cancelled helper.".to_owned(), false)
+        );
+        let failed = json!({"content": [{"type": "text", "text": "Agent not found: agent_9"}], "isError": true});
+        assert_eq!(
+            tool_result_text(&failed),
+            ("Agent not found: agent_9".to_owned(), true)
         );
     }
 }

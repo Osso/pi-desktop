@@ -12,7 +12,8 @@
 //! open here; terminal (TUI) sessions are listed muted and read-only. Each
 //! machine's New session button opens the New session page on that machine
 //! (`app/new_session.rs`); the open session's row stops
-//! its worker. Ctrl+B hides the sidebar.
+//! its worker. Ctrl+B hides the sidebar. A right-click on a session or
+//! agent row opens its menu (`app/row_menu.rs`).
 //!
 //! When a session opens, or its agent list grows, the sidebar scrolls the
 //! open session's row and its agent rows into view.
@@ -27,12 +28,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
+use super::row_menu::{RowTarget, StopThen, agent_actions, session_actions};
 use super::rpx;
 use crate::agents::{self, Agent};
 use crate::picker::age;
 use crate::server::Host;
 use crate::server::{SessionSummary, Status as HostStatus};
 use crate::theme::tokens;
+use gpui_kit::component::menu::ContextMenuExt as _;
 
 /// In rems, so the sidebar grows with the zoomed text. Wide enough for
 /// sub-agent names beside their type and model; the niri rule for the
@@ -54,6 +57,8 @@ pub(super) struct SidebarState {
     open_block: ScrollHandle,
     /// The open session's block drawn by the last render.
     shown_block: RefCell<Option<OpenBlock>>,
+    /// A row menu's Restart, Archive or Delete waiting for the worker to stop.
+    pub(super) stopping: Option<StopThen>,
 }
 
 /// The open session's block in the sidebar, as drawn.
@@ -653,6 +658,16 @@ impl ChatView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = SharedString::from(format!("session:{host}:{}", session.session_id));
+        let open = self.is_open(host, &session.session_id);
+        let actions = session_actions(open, self.main.is_running(), session.is_live());
+        let menu = self.row_menu(
+            RowTarget::Session {
+                host,
+                session_id: session.session_id.clone(),
+            },
+            actions,
+            cx,
+        );
         if session.in_terminal() {
             let session_id = session.session_id.clone();
             return thread_row(
@@ -673,9 +688,9 @@ impl ChatView {
             })
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| this.open_session(host, &session_id, cx)))
+            .context_menu(menu)
             .into_any_element();
         }
-        let open = self.is_open(host, &session.session_id);
         let lead = match (open, session.is_live()) {
             (true, _) => self.session_status().map_or(Lead::None, Lead::Status),
             (false, true) => Lead::Live,
@@ -695,25 +710,25 @@ impl ChatView {
             false => None,
         }
         .unwrap_or_else(|| age(session.last_active_at, unix_now()));
-        let row = thread_row(id, look, label, trailing, cx)
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| this.open_session(host, &session_id, cx)));
-        if !(open && session.is_live()) {
-            return row.into_any_element();
-        }
         let stop_id = session.session_id.clone();
-        row.child(
-            icon_button(("stop-session", host), Lucide::CircleStop, cx)
-                .tooltip(|window, cx| {
-                    Tooltip::new("Stop session (ends its worker; resume it later)")
-                        .build(window, cx)
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.stop_session(host, &stop_id, cx);
-                })),
-        )
-        .into_any_element()
+        thread_row(id, look, label, trailing, cx)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.open_session(host, &session_id, cx)))
+            .when(open && session.is_live(), |row| {
+                row.child(
+                    icon_button(("stop-session", host), Lucide::CircleStop, cx)
+                        .tooltip(|window, cx| {
+                            Tooltip::new("Stop session (ends its worker; resume it later)")
+                                .build(window, cx)
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.stop_session(host, &stop_id, cx);
+                        })),
+                )
+            })
+            .context_menu(menu)
+            .into_any_element()
     }
 
     /// The open session's agents, indented under it. Finished ones
@@ -732,11 +747,17 @@ impl ChatView {
                     ..Default::default()
                 };
                 let depth = agents::depth(agent, self.agents.list());
-                agent_row(format!("agent:{id}"), agent, depth, look, cx)
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.select_agent(Some(id.clone()), cx)),
-                    )
-                    .into_any_element()
+                let row = agent_row(format!("agent:{id}"), agent, depth, look, cx);
+                let actions = agent_actions(true, agent);
+                let menu = (!actions.is_empty())
+                    .then(|| self.row_menu(RowTarget::Agent { id: id.clone() }, actions, cx));
+                let row = row.on_click(
+                    cx.listener(move |this, _, _, cx| this.select_agent(Some(id.clone()), cx)),
+                );
+                match menu {
+                    Some(menu) => row.context_menu(menu).into_any_element(),
+                    None => row.into_any_element(),
+                }
             })
             .collect()
     }

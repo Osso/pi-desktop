@@ -202,6 +202,7 @@ impl ChatView {
                 }
             }
             HostEvent::Changed => {
+                self.continue_after_stop(ix, cx);
                 self.close_vanished_session(ix, cx);
                 self.open_requested_session(cx);
             }

@@ -282,7 +282,28 @@ impl ChatView {
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let (items, current) = model_items(models, self.footer.model_id());
+        // A sidebar agent row's Select model: the picked model goes to that agent.
+        let agent = event["id"]
+            .as_str()
+            .and_then(|id| id.strip_prefix(super::row_menu::AGENT_MODELS_PREFIX));
+        let current = match agent {
+            Some(id) => self
+                .agents
+                .get(id)
+                .and_then(|a| a.model.as_deref())
+                .map(|model| {
+                    model
+                        .split_once('/')
+                        .map_or(model, |(_, model_id)| model_id)
+                }),
+            None => self.footer.model_id(),
+        };
+        let (mut items, current) = model_items(models, current);
+        if let Some(id) = agent {
+            for item in &mut items {
+                item.command = super::agents::set_agent_model_command(id, &item.command);
+            }
+        }
         let mut picker = Picker::new(PickerKind::Model, items, current);
         if let Some(query) = event["id"]
             .as_str()
