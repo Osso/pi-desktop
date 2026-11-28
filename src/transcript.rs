@@ -210,6 +210,14 @@ impl Transcript {
         self.dialogs.retain(|dialog| dialog.id != id);
     }
 
+    /// The name of the latest tool call still running, if any.
+    pub fn running_tool(&self) -> Option<&str> {
+        self.rows.iter().rev().find_map(|row| match row {
+            Row::Tool(tool) if tool.status == ToolStatus::Running => Some(tool.name.as_str()),
+            _ => None,
+        })
+    }
+
     /// The `ask_questions` request waiting for an answer.
     pub fn active_questions(&self) -> Option<&QuestionsRequest> {
         self.questions.front()

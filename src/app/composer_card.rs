@@ -101,11 +101,25 @@ impl ChatView {
                 // The TUI's words: its working message, by default "Thinking...", then the time.
                 .child(format!(
                     "{} {}",
-                    self.working_message.as_deref().unwrap_or("Thinking..."),
+                    self.working_label(),
                     working_timer(started.elapsed().as_secs())
                 ))
                 .into_any_element(),
         )
+    }
+
+    /// pi's working message, else what runs: "Waiting for agents..." during
+    /// `wait_agent`, "Running <tool>..." during another tool, else the TUI's
+    /// "Thinking...".
+    fn working_label(&self) -> String {
+        if let Some(message) = &self.working_message {
+            return message.clone();
+        }
+        match self.main.running_tool() {
+            Some("wait_agent") => "Waiting for agents...".into(),
+            Some(tool) => format!("Running {tool}..."),
+            None => "Thinking...".into(),
+        }
     }
 
     /// The composer card.
