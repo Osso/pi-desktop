@@ -1,5 +1,5 @@
 //! The composer, as T3 Code's `ChatComposer.tsx`: a 20 px-radius card with
-//! the attachment chips and the text field over a toolbar: model picker,
+//! the attachment chips and the text field over a toolbar: attach (paperclip), model picker,
 //! thinking level, the Enter mode (steer or queue while a turn runs), and
 //! the round send/stop button. Above it, the "Thinking... 12s" indicator.
 
@@ -17,6 +17,7 @@ use gpui_kit::*;
 use serde_json::json;
 
 use super::ChatView;
+use super::attach::{self, UploadState};
 use super::picker::ExternalEditor;
 use super::rpx;
 use crate::theme::tokens;
@@ -187,7 +188,8 @@ impl ChatView {
             .child(toolbar)
     }
 
-    /// Pasted images as 64 px thumbnails with a remove button.
+    /// Attachments as 64 px chips with a remove button: images as
+    /// thumbnails, other files by name; dimmed while copying to another machine.
     fn render_attachments(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.attachments.is_empty() {
             return None;
@@ -198,15 +200,68 @@ impl ChatView {
             .iter()
             .enumerate()
             .map(|(ix, path)| {
+                let state = self.upload_state(path);
+                let content = if attach::is_image(path) {
+                    img(path.clone())
+                        .size_full()
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element()
+                } else {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    v_flex()
+                        .size_full()
+                        .p_1()
+                        .pt(rpx(22.))
+                        .items_center()
+                        .gap_1()
+                        .child(Icon::new(Lucide::File).size(rpx(16.)))
+                        .child(
+                            div()
+                                .w_full()
+                                .text_size(rems(0.625))
+                                .text_center()
+                                .truncate()
+                                .child(name),
+                        )
+                        .into_any_element()
+                };
+                let status = match state {
+                    Some(UploadState::Copying) => Some("Copying..."),
+                    Some(UploadState::Failed(_)) => Some("Copy failed"),
+                    _ => None,
+                };
                 div()
+                    .id(("attachment", ix))
                     .relative()
                     .size(rpx(64.))
                     .overflow_hidden()
                     .rounded_lg()
                     .border_1()
-                    .border_color(theme.border.opacity(0.8))
+                    .border_color(match state {
+                        Some(UploadState::Failed(_)) => theme.danger,
+                        _ => theme.border.opacity(0.8),
+                    })
                     .bg(theme.background)
-                    .child(img(path.clone()).size_full().object_fit(ObjectFit::Cover))
+                    .when(matches!(state, Some(UploadState::Copying)), |el| {
+                        el.opacity(0.5)
+                    })
+                    .tooltip({
+                        let tip = match (status, state) {
+                            (_, Some(UploadState::Failed(error))) => {
+                                format!("{}\n{error}", path.display())
+                            }
+                            (Some(status), _) => format!("{}\n{status}", path.display()),
+                            _ => path.display().to_string(),
+                        };
+                        move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(tip.clone())
+                                .build(window, cx)
+                        }
+                    })
+                    .child(content)
                     .child(
                         div()
                             .id(("remove-attachment", ix))
@@ -222,8 +277,7 @@ impl ChatView {
                             .hover(|el| el.bg(theme.background.opacity(0.9)))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.attachments.remove(ix);
-                                cx.notify();
+                                this.remove_attachment(ix, cx);
                             }))
                             .child(Icon::new(Lucide::X).size(rpx(12.))),
                     )
@@ -289,6 +343,13 @@ impl ChatView {
                     })
                 })
         });
+        let attach = Button::new("composer-attach")
+            .ghost()
+            .small()
+            .icon(Icon::new(Lucide::Paperclip))
+            .text_color(muted)
+            .tooltip("Attach files (or drop them on the window)")
+            .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)));
         let queue = self.enter_queues;
         let mode = Button::new("composer-enter-mode")
             .ghost()
@@ -327,6 +388,7 @@ impl ChatView {
                     .min_w_0()
                     .gap_1()
                     .overflow_hidden()
+                    .child(attach)
                     .child(model_button)
                     .when_some(thinking, |el, thinking| {
                         el.child(Self::separator(cx)).child(thinking)

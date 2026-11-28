@@ -97,7 +97,10 @@ impl ChatView {
     /// Alt+Enter: queue the composer text until the agent finishes.
     pub(super) fn submit_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.input.read(cx).value().trim().to_owned();
-        if (typed.is_empty() && self.attachments.is_empty()) || self.child.is_some() {
+        if (typed.is_empty() && self.attachments.is_empty())
+            || self.child.is_some()
+            || !self.attachments_ready(cx)
+        {
             return;
         }
         self.input

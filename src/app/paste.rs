@@ -2,8 +2,8 @@
 //! temp file for the agent to read. The composer shows it as an attachment chip
 //! (T3 Code's image thumbnails); sending appends the paths to the message, the
 //! text the TUI would have put in its editor. A session on another machine
-//! cannot read those files: its prompts carry the images as RPC
-//! `ImageContent` instead.
+//! cannot read those files: its prompts also carry the images as RPC
+//! `ImageContent`, and the paths are those of the copies (see [`super::attach`]).
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,7 +12,7 @@ use base64::Engine as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::ChatView;
+use super::{ChatView, attach};
 
 /// Temp files of pasted images, removed when the app quits ([`ChatView::new`]).
 #[derive(Default)]
@@ -59,9 +59,8 @@ impl ChatView {
             &image.bytes,
         ) {
             Ok(path) => {
-                self.attachments.push(path.clone());
-                self.pasted_images.0.push(path);
-                cx.notify();
+                self.pasted_images.0.push(path.clone());
+                self.attach_file(path, cx);
             }
             Err(error) => self.notice(
                 format!("Could not save the pasted image: {error}"),
@@ -94,27 +93,70 @@ fn image_contents(attachments: &[PathBuf]) -> Result<Vec<Value>, String> {
 }
 
 impl ChatView {
-    /// The `prompt` for `typed` and the pending attachments: paths in the
-    /// text for this computer, image content for another machine. None (the
-    /// attachments stay) when an image cannot be read.
+    /// The `prompt` for `typed` and the pending attachments. None (the
+    /// attachments stay) when one cannot be sent.
     pub(super) fn prompt_command(
         &mut self,
         typed: &str,
         behavior: &str,
         cx: &mut Context<Self>,
     ) -> Option<Value> {
-        let attachments = std::mem::take(&mut self.attachments);
-        let remote = self.selected_host().is_some_and(|h| !h.local);
-        if !remote || attachments.is_empty() {
-            let text = with_attachments(typed, &attachments);
-            return Some(json!({"type": "prompt", "message": text, "streamingBehavior": behavior}));
+        let (text, images) = self.attachment_message(typed, cx)?;
+        let mut command = json!({"type": "prompt", "message": text, "streamingBehavior": behavior});
+        if !images.is_empty() {
+            command["images"] = images.into();
         }
-        match image_contents(&attachments) {
-            Ok(images) => Some(
-                json!({"type": "prompt", "message": typed, "images": images, "streamingBehavior": behavior}),
-            ),
+        Some(command)
+    }
+
+    /// The session's machine when it is not this computer.
+    fn other_machine(&self) -> Option<String> {
+        self.selected_host()
+            .filter(|h| !h.local)
+            .map(|h| h.host_id.clone())
+    }
+
+    /// Whether every attachment can be sent now; else a notice says why
+    /// (e.g. a copy still running), so the typed text stays in the composer.
+    pub(super) fn attachments_ready(&mut self, cx: &mut Context<Self>) -> bool {
+        let host = self.other_machine();
+        match attach::message_paths(&self.attachments, host.as_deref(), &self.uploads) {
+            Ok(_) => true,
             Err(error) => {
-                self.attachments = attachments;
+                self.notice(error, true, cx);
+                false
+            }
+        }
+    }
+
+    /// `typed` with the attachment paths after it (their copies for another
+    /// machine), and for another machine the images as content. Takes the
+    /// attachments; None (they stay) when one cannot be sent.
+    pub(super) fn attachment_message(
+        &mut self,
+        typed: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, Vec<Value>)> {
+        let host = self.other_machine();
+        let images: Vec<PathBuf> = match host {
+            Some(_) => self
+                .attachments
+                .iter()
+                .filter(|p| attach::is_image(p))
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        };
+        let message = attach::message_paths(&self.attachments, host.as_deref(), &self.uploads)
+            .and_then(|paths| Ok((with_attachments(typed, &paths), image_contents(&images)?)));
+        match message {
+            Ok(message) => {
+                for path in self.attachments.drain(..) {
+                    self.uploads.remove(&path);
+                }
+                Some(message)
+            }
+            Err(error) => {
                 self.notice(error, true, cx);
                 None
             }
@@ -123,11 +165,10 @@ impl ChatView {
 }
 
 /// The message `text` with the attachment paths on their own lines after it.
-pub(super) fn with_attachments(text: &str, attachments: &[PathBuf]) -> String {
-    let paths = attachments.iter().map(|p| p.display().to_string());
+pub(super) fn with_attachments(text: &str, paths: &[String]) -> String {
     std::iter::once(text.to_owned())
         .filter(|t| !t.is_empty())
-        .chain(paths)
+        .chain(paths.iter().cloned())
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -135,7 +176,6 @@ pub(super) fn with_attachments(text: &str, attachments: &[PathBuf]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{PastedImages, image_contents, save_pasted_image, with_attachments};
-    use std::path::PathBuf;
 
     #[test]
     fn images_for_another_machine_travel_as_base64_content() {
@@ -155,7 +195,7 @@ mod tests {
 
     #[test]
     fn attachments_follow_the_message_text() {
-        let images = [PathBuf::from("/tmp/a.png"), PathBuf::from("/tmp/b.png")];
+        let images = ["/tmp/a.png".to_owned(), "/tmp/b.png".to_owned()];
         assert_eq!(
             with_attachments("look", &images),
             "look\n/tmp/a.png\n/tmp/b.png"

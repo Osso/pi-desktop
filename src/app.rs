@@ -1,6 +1,7 @@
 //! The chat window: agents sidebar, transcript scroller over a composer.
 
 mod agents;
+mod attach;
 mod builtins;
 mod composer;
 mod composer_card;
@@ -103,6 +104,8 @@ pub struct ChatView {
     diff: diffview::DiffPanel,
     /// Pasted images waiting to be sent with the next message.
     attachments: Vec<std::path::PathBuf>,
+    /// Their copies on the session's machine when it is another one.
+    uploads: attach::Uploads,
     /// While a turn runs, Enter queues a follow-up instead of steering.
     enter_queues: bool,
     /// When the running turn started (`agent_start`), for "Thinking... 12s".
@@ -202,6 +205,7 @@ impl ChatView {
             sidebar: Default::default(),
             diff: Default::default(),
             attachments: Vec::new(),
+            uploads: attach::Uploads::new(),
             enter_queues: false,
             run_started: None,
             sending: None,
@@ -487,7 +491,10 @@ impl ChatView {
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.input.read(cx).value().trim().to_owned();
-        if (typed.is_empty() && self.attachments.is_empty()) || self.complete_command(window, cx) {
+        if (typed.is_empty() && self.attachments.is_empty())
+            || self.complete_command(window, cx)
+            || !self.attachments_ready(cx)
+        {
             return;
         }
         if self.enter_queues && self.main.is_running() && self.child.is_none() {
@@ -513,7 +520,10 @@ impl ChatView {
         // flag lags behind a prompt that was just sent.
         let command = match self.child.as_ref().map(|child| child.id.clone()) {
             Some(agent) => {
-                let text = paste::with_attachments(&typed, &std::mem::take(&mut self.attachments));
+                // steer_agent carries text only: the files go as paths.
+                let Some((text, _images)) = self.attachment_message(&typed, cx) else {
+                    return;
+                };
                 json!({"type": "steer_agent", "agentId": agent, "message": text})
             }
             None => match self.prompt_command(&typed, "steer", cx) {
@@ -1225,6 +1235,9 @@ impl Render for ChatView {
         v_flex()
             .size_full()
             .key_context(picker::CHAT_CONTEXT)
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.attach_files(paths.paths(), cx)
+            }))
             .track_focus(&self.root_focus)
             .on_action(cx.listener(Self::cycle_thinking))
             .on_action(cx.listener(|this, _: &picker::QueueFollowUp, window, cx| {
