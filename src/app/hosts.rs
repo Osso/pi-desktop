@@ -140,6 +140,11 @@ impl ChatView {
         if self.selected.is_none() {
             self.loading = false;
         }
+        // So is the New session page's start: it gets no answer.
+        if let Some(ix) = self.new_session_start_host() {
+            let error = "The link to the hub was lost before the session started.";
+            self.end_new_session_start(ix, error.to_owned(), cx);
+        }
         self.schedule_reconnect(cx);
     }
 
@@ -187,6 +192,9 @@ impl ChatView {
                 }
             }
             HostEvent::Offline { attached } => {
+                let name = &self.hosts.list[ix].host_id;
+                let error = format!("{name} went offline before the session started.");
+                self.end_new_session_start(ix, error, cx);
                 if selected_here && attached.is_some() {
                     self.main.set_running(false);
                     self.run_started = None;
@@ -245,6 +253,11 @@ impl ChatView {
             HostEvent::Unarchived { session_id, open } => {
                 if open {
                     self.open_session(ix, &session_id, cx);
+                }
+            }
+            HostEvent::StartFailed(text) => {
+                if !self.end_new_session_start(ix, text.clone(), cx) {
+                    self.notice(text, true, cx);
                 }
             }
             HostEvent::Failed(text) => self.notice(text, true, cx),

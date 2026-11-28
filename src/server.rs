@@ -205,6 +205,9 @@ pub enum HostEvent {
     Started {
         session_id: String,
     },
+    /// `start_session` (new or resume) failed; the text is for the New
+    /// session page or a notice.
+    StartFailed(String),
     Answered {
         question_id: String,
         delivery: String,
@@ -738,7 +741,7 @@ impl Host {
                     self.upsert_session(session);
                     vec![HostEvent::Changed, HostEvent::Started { session_id }]
                 }
-                None => vec![HostEvent::Failed(
+                None => vec![HostEvent::StartFailed(
                     "start_session answered without a session".into(),
                 )],
             },
@@ -890,7 +893,7 @@ impl Host {
                     HostEvent::Failed(format!("The answer was not taken by {machine}: {text}")),
                 ]
             }
-            Pending::Start => vec![HostEvent::Failed(format!(
+            Pending::Start => vec![HostEvent::StartFailed(format!(
                 "Could not start a session on {machine}: {text}"
             ))],
             Pending::Stop => vec![HostEvent::Failed(format!(
@@ -2372,6 +2375,25 @@ mod tests {
             )]
         );
         assert_eq!(hosts.list[aso].archived.len(), 1);
+    }
+
+    #[test]
+    fn a_refused_start_is_a_start_failure_of_its_machine() {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        let aso = ix(&hosts, "aso");
+        hosts.start_session(aso, "/nope", None).unwrap();
+        let command = sent(&mut hosts).remove(0);
+        let refused = json!({"type": "response", "id": command["id"], "command": "start_session",
+            "success": false, "error": {"code": "not_found", "message": "No such directory"}});
+        assert_eq!(
+            hosts.receive(refused),
+            [Event::Host(
+                aso,
+                HostEvent::StartFailed(
+                    "Could not start a session on aso: No such directory (not_found)".into()
+                )
+            )]
+        );
     }
 
     #[test]

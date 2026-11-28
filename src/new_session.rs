@@ -86,6 +86,32 @@ pub fn cwd_to_start(typed: &str, home: Option<&str>) -> Result<String, CwdError>
     })
 }
 
+/// The page's Create: idle, or waiting for machine `.0` to start the
+/// session. While it waits, the page shows a spinner and takes no input;
+/// the session opens on `HostEvent::Started`, which replaces the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Start {
+    #[default]
+    Idle,
+    Waiting(usize),
+}
+
+impl Start {
+    pub fn is_waiting(self) -> bool {
+        matches!(self, Start::Waiting(_))
+    }
+
+    /// End a wait on machine `host` (its start failed or it went offline):
+    /// true when one ended. A wait on another machine continues.
+    pub fn end_on(&mut self, host: usize) -> bool {
+        let ended = *self == Start::Waiting(host);
+        if ended {
+            *self = Start::Idle;
+        }
+        ended
+    }
+}
+
 /// Typed text that is a path (`/…` or `~…`): completed from its directory.
 /// Other text filters the machine's projects by words.
 pub fn is_path(typed: &str) -> bool {
@@ -175,6 +201,20 @@ mod tests {
     use super::*;
 
     const HOME: Option<&str> = Some("/home/osso");
+
+    #[test]
+    fn a_start_waits_until_its_own_machine_fails_or_goes_away() {
+        let mut start = Start::default();
+        assert!(!start.is_waiting());
+        assert!(!start.end_on(1), "nothing waits");
+        start = Start::Waiting(1);
+        assert!(start.is_waiting());
+        assert!(!start.end_on(0), "another machine's failure");
+        assert_eq!(start, Start::Waiting(1));
+        assert!(start.end_on(1));
+        assert_eq!(start, Start::Idle);
+        assert!(!start.end_on(1), "a second failure ends nothing");
+    }
 
     #[test]
     fn tilde_expands_to_the_given_home() {

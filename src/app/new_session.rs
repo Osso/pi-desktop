@@ -8,12 +8,14 @@
 //! computer's disk, or with `list_directory` on another machine). ↑/↓
 //! highlight; Tab, or Enter on a highlighted folder, completes it with a
 //! trailing `/`; a click picks. Enter otherwise, or Create, starts the
-//! session, which opens once started; Esc or Cancel returns to the
-//! previous view.
+//! session: the page waits with a spinner and takes no input until it
+//! opens, or shows why it did not start. Esc or Cancel returns to the
+//! previous view (a start keeps going and opens the session).
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IndexPath, Sizable as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -21,8 +23,8 @@ use gpui_kit::*;
 
 use super::{ChatView, View};
 use crate::new_session::{
-    CwdError, contract_home, cwd_to_start, default_machine, expand_home, is_path, listing_dir,
-    suggestions,
+    CwdError, Start, contract_home, cwd_to_start, default_machine, expand_home, is_path,
+    listing_dir, suggestions,
 };
 use crate::server::Host;
 use crate::theme::tokens;
@@ -93,6 +95,7 @@ pub(super) struct NewSessionPage {
     listing: Option<Listing>,
     /// Why the last Create did not start a session.
     error: Option<String>,
+    start: Start,
     /// The view to return to on Esc or Cancel.
     previous: Box<View>,
     scroll: ScrollHandle,
@@ -259,6 +262,7 @@ impl ChatView {
             highlight: Some(0),
             listing: None,
             error: self.hosts.require_hub().err(),
+            start: Start::Idle,
             previous: Box::new(previous),
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -277,7 +281,44 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Whether the page waits for its session to start: it takes no input.
+    fn new_session_starting(&self) -> bool {
+        self.new_session_page()
+            .is_some_and(|page| page.start.is_waiting())
+    }
+
+    /// The page's start on machine `host` failed, or cannot answer any more:
+    /// show `error` with the inputs enabled again. False when the page does
+    /// not wait on `host`.
+    pub(super) fn end_new_session_start(
+        &mut self,
+        host: usize,
+        error: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(page) = self.new_session_page_mut() else {
+            return false;
+        };
+        if !page.start.end_on(host) {
+            return false;
+        }
+        page.error = Some(error);
+        cx.notify();
+        true
+    }
+
+    /// The machine the page waits on, if it does.
+    pub(super) fn new_session_start_host(&self) -> Option<usize> {
+        match self.new_session_page()?.start {
+            Start::Waiting(host) => Some(host),
+            Start::Idle => None,
+        }
+    }
+
     fn choose_machine(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.new_session_starting() {
+            return;
+        }
         let Some(page) = self.new_session_page_mut() else {
             return;
         };
@@ -430,7 +471,7 @@ impl ChatView {
     /// ↑/↓ move the highlight over the suggestions. True when handled.
     fn on_new_session_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
         let m = &keystroke.modifiers;
-        if m.control || m.alt || m.platform || m.shift {
+        if m.control || m.alt || m.platform || m.shift || self.new_session_starting() {
             return false;
         }
         let count = self.new_session_suggestions(cx).0.len();
@@ -461,6 +502,9 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.new_session_starting() {
+            return;
+        }
         let (found, home) = self.new_session_suggestions(cx);
         let Some(page) = self.new_session_page() else {
             return;
@@ -489,15 +533,16 @@ impl ChatView {
         });
         match completes && !self.new_session_suggestions(cx).0.is_empty() {
             true => self.complete_path(None, true, window, cx),
-            false => self.create_new_session(window, cx),
+            false => self.create_new_session(cx),
         }
     }
 
     /// Enter or Create: start the session in the highlighted suggestion,
-    /// else the typed directory. It opens once started (`HostEvent::Started`).
-    fn create_new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// else the typed directory. The page waits until it opens
+    /// (`HostEvent::Started`) or fails (`HostEvent::StartFailed`).
+    fn create_new_session(&mut self, cx: &mut Context<Self>) {
         let (found, home) = self.new_session_suggestions(cx);
-        let Some(page) = self.new_session_page() else {
+        let Some(page) = self.new_session_page().filter(|p| !p.start.is_waiting()) else {
             return;
         };
         let Some(ix) = page.host else {
@@ -524,9 +569,11 @@ impl ChatView {
         self.pending_command = None;
         match self.hosts.start_session(ix, &cwd, None) {
             Ok(()) => {
+                if let Some(page) = self.new_session_page_mut() {
+                    page.start = Start::Waiting(ix);
+                    page.error = None;
+                }
                 self.flush(cx);
-                self.view = View::Transcript;
-                self.input.update(cx, |input, cx| input.focus(window, cx));
                 cx.notify();
             }
             Err(error) => self.set_new_session_error(error, cx),
@@ -546,7 +593,8 @@ impl ChatView {
         let (found, home) = self.new_session_suggestions(cx);
         let typed = page.path.read(cx).value().to_string();
         let machine = page.host.map(|ix| &self.hosts.list[ix]);
-        let can_create = machine.is_some_and(Host::is_online);
+        let starting = page.start.is_waiting();
+        let can_create = machine.is_some_and(Host::is_online) && !starting;
         // `~/…` cannot start where the home directory is unknown: say so as it is typed.
         let note = match (machine, expand_home(typed.trim(), home.as_deref())) {
             (Some(host), None) => Some(unknown_home(&host.host_id)),
@@ -583,7 +631,18 @@ impl ChatView {
                 }))
                 .child(shown)
         });
-        let keys = "↑↓ move  ·  Tab complete  ·  Enter create  ·  Esc cancel";
+        let status = match machine.filter(|_| starting) {
+            Some(host) => h_flex()
+                .gap_2()
+                .text_sm()
+                .text_color(muted)
+                .child(Spinner::new().small().color(muted))
+                .child(format!("Starting session on {}…", host.host_id)),
+            None => h_flex()
+                .text_xs()
+                .text_color(muted)
+                .child("↑↓ move  ·  Tab complete  ·  Enter create  ·  Esc cancel"),
+        };
         let form = v_flex()
             .flex_1()
             .min_h_0()
@@ -598,6 +657,7 @@ impl ChatView {
                 v_flex().gap_1().child(label("Machine")).child(
                     Select::new(&page.machines)
                         .small()
+                        .disabled(starting)
                         .placeholder("No machine online"),
                 ),
             )
@@ -605,7 +665,7 @@ impl ChatView {
                 v_flex()
                     .gap_1()
                     .child(label("Project"))
-                    .child(Input::new(&page.path).small()),
+                    .child(Input::new(&page.path).small().disabled(starting)),
             )
             .children(note.map(|note| div().text_xs().text_color(tokens::error()).child(note)))
             .child(
@@ -624,7 +684,7 @@ impl ChatView {
                     .pb_3()
                     .gap_2()
                     .justify_between()
-                    .child(div().text_xs().text_color(muted).child(keys))
+                    .child(status)
                     .child(
                         h_flex()
                             .gap_2()
@@ -633,6 +693,7 @@ impl ChatView {
                                     .label("Cancel")
                                     .ghost()
                                     .small()
+                                    .disabled(starting)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.close_new_session_page(window, cx)
                                     })),
@@ -643,9 +704,9 @@ impl ChatView {
                                     .primary()
                                     .small()
                                     .disabled(!can_create)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.create_new_session(window, cx)
-                                    })),
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.create_new_session(cx)),
+                                    ),
                             ),
                     ),
             );
