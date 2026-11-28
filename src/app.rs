@@ -1088,11 +1088,12 @@ impl ChatView {
         self.run_started.get_or_insert_with(std::time::Instant::now);
     }
 
-    /// Stop (Esc): as in the TUI, the queued steering and follow-up messages
-    /// go back to the composer first; pi's `abort` drops them.
+    /// Stop (Esc or the Stop button): the queued messages come back to the
+    /// composer, then the turn stops.
     fn abort(&mut self, cx: &mut Context<Self>) {
-        self.dequeue(cx);
-        self.send(json!({"type": "abort"}), cx);
+        for command in self.queue.stop_commands() {
+            self.send(command, cx);
+        }
     }
 }
 

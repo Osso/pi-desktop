@@ -271,7 +271,7 @@ impl ChatView {
             "get_available_models" => self.open_model_picker(event, data),
             "get_tree" => self.open_tree_picker(data, cx),
             "navigate_tree" => self.handle_tree_navigation(data, cx),
-            "clear_queue" => self.restore_queued_messages(data),
+            "clear_queue" => self.restore_to_composer(super::composer::queued_text(data)),
             "abort_branch_summary" => {}
             _ => self.send(json!({"type": "get_state"}), cx),
         }
@@ -341,16 +341,6 @@ impl ChatView {
             self.restore_to_composer(data["editorText"].as_str().unwrap_or_default().to_owned());
             self.reload_session(cx);
         }
-    }
-
-    fn restore_queued_messages(&mut self, data: &Value) {
-        let texts = data["steering"]
-            .as_array()
-            .into_iter()
-            .chain(data["followUp"].as_array())
-            .flatten();
-        let restored: Vec<&str> = texts.filter_map(Value::as_str).collect();
-        self.restore_to_composer(restored.join("\n\n"));
     }
 
     /// After opening a session or moving in its tree: reload the

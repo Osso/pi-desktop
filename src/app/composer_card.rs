@@ -455,7 +455,7 @@ impl ChatView {
                 .tooltip(|window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new("Stop (Esc)").build(window, cx)
                 })
-                .on_click(cx.listener(|this, _, _, cx| this.send(json!({"type": "abort"}), cx)))
+                .on_click(cx.listener(|this, _, _, cx| this.abort(cx)))
                 .child(Icon::new(Lucide::Square).size(rpx(14.)))
                 .into_any_element();
         }

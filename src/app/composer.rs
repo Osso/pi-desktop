@@ -24,9 +24,46 @@ pub(super) struct Queue {
 }
 
 impl Queue {
+    /// The queue a `queue_update` event reports.
+    fn from_update(event: &Value) -> Self {
+        Self {
+            steering: texts_of(&event["steering"]),
+            follow_up: texts_of(&event["followUp"]),
+        }
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.steering.is_empty() && self.follow_up.is_empty()
     }
+
+    /// What Stop sends. pi's `abort` drops the queued messages, so as in the
+    /// TUI they come back first: `clear_queue`, whose response puts them in
+    /// the composer.
+    pub(super) fn stop_commands(&self) -> Vec<Value> {
+        let clear = (!self.is_empty()).then(|| json!({"type": "clear_queue"}));
+        clear
+            .into_iter()
+            .chain([json!({"type": "abort"})])
+            .collect()
+    }
+}
+
+fn texts_of(items: &Value) -> Vec<String> {
+    items
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|text| text.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The composer text for a `clear_queue` response: the steering, then the
+/// follow-up messages, a blank line apart.
+pub(super) fn queued_text(data: &Value) -> String {
+    let mut texts = texts_of(&data["steering"]);
+    texts.extend(texts_of(&data["followUp"]));
+    texts.join("\n\n")
 }
 
 /// A waiting message's line above the composer: its text, else its first file's name.
@@ -45,23 +82,9 @@ fn waiting_label(waiting: &super::attach::WaitingSend) -> &str {
 impl ChatView {
     /// `queue_update` and the `get_commands` response; false for other events.
     pub(super) fn on_composer_event(&mut self, event: &Value) -> bool {
-        let texts = |key: &str| -> Vec<String> {
-            event[key]
-                .as_array()
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(|t| t.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
         match (event["type"].as_str(), event["command"].as_str()) {
             (Some("queue_update"), _) => {
-                self.queue = Queue {
-                    steering: texts("steering"),
-                    follow_up: texts("followUp"),
-                };
+                self.queue = Queue::from_update(event);
                 true
             }
             (Some("response"), Some("get_commands")) if event["success"] == true => {
@@ -546,7 +569,31 @@ fn file_token(text: &str) -> Option<(usize, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_token, history_step, switch_draft};
+    use serde_json::json;
+
+    use super::{Queue, file_token, history_step, queued_text, switch_draft};
+
+    #[test]
+    fn stop_takes_queued_messages_back_before_aborting() {
+        let queued = Queue::from_update(&json!({
+            "type": "queue_update",
+            "steering": ["where's the button to make the password visible?"],
+            "followUp": [],
+        }));
+        assert_eq!(
+            queued.stop_commands(),
+            [json!({"type": "clear_queue"}), json!({"type": "abort"})]
+        );
+        let empty =
+            Queue::from_update(&json!({"type": "queue_update", "steering": [], "followUp": []}));
+        assert_eq!(empty.stop_commands(), [json!({"type": "abort"})]);
+        // pi's clear_queue response: the texts the composer gets back.
+        let response = json!({"steering": ["where's the button?"], "followUp": ["then summarize"]});
+        assert_eq!(
+            queued_text(&response),
+            "where's the button?\n\nthen summarize"
+        );
+    }
 
     #[test]
     fn drafts_stay_with_their_session() {
