@@ -32,8 +32,11 @@ const GROUP_RADIUS: f32 = 14.;
 impl ChatView {
     /// Expansion keys hold row indices: forget them when other rows are shown.
     pub(super) fn collapse_thinking(&mut self) {
-        self.expanded
-            .retain(|key| !key.starts_with("thinking:") && !key.starts_with("group:"));
+        self.expanded.retain(|key| {
+            !key.starts_with("thinking:")
+                && !key.starts_with("group:")
+                && !key.starts_with("custom:")
+        });
     }
 
     /// Expand or collapse `key` (a tool call, thinking block or work group)
@@ -122,6 +125,7 @@ pub(super) fn render_row(
         Row::Supervisor {
             message, review_at, ..
         } => render_supervisor(message, *review_at, rcx.now_ms / 1000, cx),
+        Row::Custom(card) => render_custom(ix, card, rcx, cx),
         // Work entries outside a group: a successful end_turn shows nothing.
         Row::Tool(_) | Row::Thinking(_) => return div().into_any_element(),
     };
@@ -188,6 +192,74 @@ fn render_supervisor(message: &str, review_at: Option<i64>, now: u64, cx: &App) 
                 .text_color(theme.muted_foreground)
                 .child(crate::transcript::review_countdown(at, now as i64))
         }))
+        .into_any_element()
+}
+
+/// A displayed custom message: its label, a one-line summary and, when it
+/// has more, a chevron; a click shows the rest (a Supervisor request's JSON).
+fn render_custom(
+    ix: usize,
+    card: &crate::custom_message::CustomMessage,
+    rcx: &RowContext,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let key = format!("custom:{ix}");
+    let expandable = !card.body.is_empty();
+    let expanded = expandable && rcx.expanded.contains(&key);
+    v_flex()
+        .id(("custom", ix))
+        .px_3()
+        .py_1p5()
+        .gap_1()
+        .rounded_lg()
+        .bg(theme.secondary)
+        .text_size(rems(0.8125))
+        .when(expandable, |el| {
+            el.cursor_pointer().on_click(rcx.toggle(ix..ix + 1, key))
+        })
+        .child(
+            h_flex()
+                .gap_2()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex_none()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tokens::awaiting_input())
+                        .child(card.label.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .when(!expanded, |el| el.truncate())
+                        .text_color(theme.foreground.opacity(0.85))
+                        .child(card.summary.clone()),
+                )
+                .when(expandable, |el| {
+                    el.child(
+                        Icon::new(if expanded {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .xsmall()
+                        .flex_none()
+                        .text_color(theme.muted_foreground),
+                    )
+                }),
+        )
+        .when(expanded, |el| {
+            el.child(
+                div()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_size(rems(0.75))
+                    .text_color(theme.muted_foreground)
+                    .whitespace_normal()
+                    .child(card.body.clone()),
+            )
+        })
         .into_any_element()
 }
 

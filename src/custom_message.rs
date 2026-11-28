@@ -1,0 +1,117 @@
+//! Displayed pi custom messages (`role: "custom"`, `display: true`) as a
+//! labelled card: a readable label from the `customType`, a one-line summary,
+//! and the rest of the text, shown when the card is expanded.
+
+use serde_json::Value;
+
+const INSTRUCTION_OPEN: &str = "<supervisor-instruction>";
+const INSTRUCTION_CLOSE: &str = "</supervisor-instruction>";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CustomMessage {
+    pub label: String,
+    pub summary: String,
+    pub body: String,
+}
+
+/// The card for a custom message of type `custom_type` with text `text`.
+pub fn custom_message(custom_type: &str, text: &str) -> CustomMessage {
+    let text = strip_instruction_tags(text);
+    let text = strip_bracket_prefix(&text);
+    if let Some((summary, body)) = supervisor_request(text) {
+        return CustomMessage {
+            label: label(custom_type),
+            summary,
+            body,
+        };
+    }
+    let (summary, body) = text.split_once('\n').unwrap_or((text, ""));
+    CustomMessage {
+        label: label(custom_type),
+        summary: summary.trim().to_owned(),
+        body: body.trim().to_owned(),
+    }
+}
+
+/// `supervisor_request` → "Supervisor request", `loop` → "Loop".
+fn label(custom_type: &str) -> String {
+    let words = custom_type.replace(['_', '-'], " ");
+    let mut chars = words.trim().chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => "Message".to_owned(),
+    }
+}
+
+/// The goal extension wraps Supervisor instructions in
+/// `<supervisor-instruction>` tags for the model; the reader needs the text only.
+fn strip_instruction_tags(text: &str) -> String {
+    text.replace(INSTRUCTION_OPEN, "")
+        .replace(INSTRUCTION_CLOSE, "")
+        .trim()
+        .to_owned()
+}
+
+/// A leading `[Supervisor request]` repeats the card's label.
+fn strip_bracket_prefix(text: &str) -> &str {
+    match text
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once("] "))
+    {
+        Some((tag, rest)) if !tag.contains('\n') => rest.trim_start(),
+        _ => text,
+    }
+}
+
+/// A Supervisor request: instructions for the model, then `Request:` and a
+/// JSON object. The summary is its kind and objective; the body, the request.
+fn supervisor_request(text: &str) -> Option<(String, String)> {
+    let (_, json) = text.split_once("\nRequest:\n")?;
+    let request: Value = serde_json::from_str(json.trim()).ok()?;
+    let kind = request["kind"].as_str()?.replace('_', " ");
+    let summary = match request["payload"]["objective"].as_str() {
+        Some(objective) => format!("{kind} · {objective}"),
+        None => kind,
+    };
+    let body = serde_json::to_string_pretty(&request).ok()?;
+    Some((summary, body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_supervisor_request_shows_its_kind_and_objective_with_the_request_below() {
+        let text = "[Supervisor request] Call supervisor_response with kind complete. Policy: see prompt.\nRequest:\n{\"kind\": \"goal_idle_review\", \"payload\": {\"objective\": \"Improve GC\"}}";
+        let message = custom_message("supervisor_request", text);
+        assert_eq!(message.label, "Supervisor request");
+        assert_eq!(message.summary, "goal idle review · Improve GC");
+        assert!(message.body.contains("\"kind\": \"goal_idle_review\""));
+    }
+
+    #[test]
+    fn supervisor_instructions_lose_their_tags() {
+        let message = custom_message(
+            "supervisor",
+            "<supervisor-instruction>\nContinue working.\nAsk with ask_questions.\n</supervisor-instruction>",
+        );
+        assert_eq!(
+            message,
+            CustomMessage {
+                label: "Supervisor".into(),
+                summary: "Continue working.".into(),
+                body: "Ask with ask_questions.".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn other_types_get_a_readable_label() {
+        let message = custom_message("supervisor_restriction_recovery", "Retry the turn.");
+        assert_eq!(message.label, "Supervisor restriction recovery");
+        assert_eq!(message.summary, "Retry the turn.");
+        assert_eq!(message.body, "");
+        assert_eq!(custom_message("loop", "check CI").label, "Loop");
+    }
+}

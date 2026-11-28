@@ -33,6 +33,9 @@ pub enum Row {
         message: String,
         review_at: Option<i64>,
     },
+    /// A displayed custom message (Supervisor requests and instructions, loop
+    /// prompts): a labelled card whose body expands on click.
+    Custom(Box<crate::custom_message::CustomMessage>),
 }
 
 /// The countdown after the latest `[Supervisor]` line, as the TUI's.
@@ -315,11 +318,15 @@ impl Transcript {
     }
 
     pub fn push_notice(&mut self, text: impl Into<String>, error: bool) -> Vec<Splice> {
-        let start = self.rows.len();
-        self.rows.push(Row::Notice {
+        self.push_row(Row::Notice {
             text: text.into(),
             error,
-        });
+        })
+    }
+
+    fn push_row(&mut self, row: Row) -> Vec<Splice> {
+        let start = self.rows.len();
+        self.rows.push(row);
         vec![Splice {
             range: start..start,
             count: 1,
@@ -465,14 +472,13 @@ impl Transcript {
                 self.finish_shell(&id, message);
                 splices
             }
-            "custom" if end && message["display"].as_bool() == Some(true) => self.push_notice(
-                format!(
-                    "[{}] {}",
+            "custom" if end && message["display"].as_bool() == Some(true) => {
+                let card = crate::custom_message::custom_message(
                     str_field(message, "customType"),
-                    content_text(&message["content"])
-                ),
-                false,
-            ),
+                    &content_text(&message["content"]),
+                );
+                self.push_row(Row::Custom(Box::new(card)))
+            }
             "branchSummary" if end => self.push_notice(
                 format!("[branch summary] {}", str_field(message, "summary")),
                 false,
@@ -1313,16 +1319,19 @@ mod tests {
     }
 
     #[test]
-    fn displayed_custom_messages_show_their_type_and_text() {
+    fn displayed_custom_messages_show_as_labelled_cards() {
         let mut t = Transcript::default();
         let custom = |display: bool| json!({"type": "message_end", "message": {"role": "custom", "customType": "loop", "content": "check CI", "display": display}});
         feed(&mut t, &[custom(true), custom(false)]);
         assert_eq!(
             t.rows(),
-            &[Row::Notice {
-                text: "[loop] check CI".into(),
-                error: false
-            }]
+            &[Row::Custom(Box::new(
+                crate::custom_message::CustomMessage {
+                    label: "Loop".into(),
+                    summary: "check CI".into(),
+                    body: String::new(),
+                }
+            ))]
         );
     }
 

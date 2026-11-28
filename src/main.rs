@@ -3,6 +3,7 @@ mod app;
 mod assets;
 mod bench;
 mod commands;
+mod custom_message;
 mod dialog;
 mod diff;
 mod files;
