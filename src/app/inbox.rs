@@ -81,7 +81,7 @@ impl ChatView {
                             .mt(rpx(2.))
                             .flex_none()
                             .text_color(match unavailable {
-                                true => theme.muted_foreground.opacity(0.7),
+                                true => tokens::muted_text(cx).opacity(0.7),
                                 false => tokens::awaiting_input(),
                             }),
                     )
@@ -94,7 +94,7 @@ impl ChatView {
                                     .truncate()
                                     .text_xs()
                                     .text_color(match unavailable {
-                                        true => theme.muted_foreground,
+                                        true => tokens::muted_text(cx),
                                         false => theme.foreground,
                                     })
                                     .child(item.title),
@@ -103,7 +103,7 @@ impl ChatView {
                                 h_flex()
                                     .gap_1()
                                     .text_size(rems(0.75))
-                                    .text_color(theme.muted_foreground.opacity(0.85))
+                                    .text_color(tokens::muted_text(cx).opacity(0.85))
                                     .child(div().min_w_0().truncate().child(source))
                                     .child(div().flex_none().child("·"))
                                     .child(div().flex_none().child(item.state.label())),
@@ -112,7 +112,6 @@ impl ChatView {
                     .into_any_element()
             })
             .collect();
-        let theme = cx.theme();
         let list =
             v_flex()
                 .gap_1()
@@ -140,7 +139,7 @@ impl ChatView {
                     el.child(
                         div()
                             .text_sm()
-                            .text_color(theme.muted_foreground)
+                            .text_color(tokens::muted_text(cx))
                             .child("No pending questions."),
                     )
                 })

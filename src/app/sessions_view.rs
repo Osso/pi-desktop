@@ -453,7 +453,7 @@ impl ChatView {
     pub(super) fn render_sessions_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let view = self.sessions_view()?;
         let accent = cx.theme().accent;
-        let muted = cx.theme().muted_foreground;
+        let muted = tokens::muted_text(cx);
         let entries = self.filtered_entries(cx);
         let selected = view.selected.min(entries.len().saturating_sub(1));
         let rows = entries
@@ -681,7 +681,7 @@ fn action_button(
 ) -> Stateful<Div> {
     let theme = cx.theme();
     let (muted, secondary, foreground) =
-        (theme.muted_foreground, theme.secondary, theme.foreground);
+        (tokens::muted_text(cx), theme.secondary, theme.foreground);
     div()
         .id(id)
         .flex_none()
@@ -704,7 +704,7 @@ fn archived_toggle(on: bool, cx: &mut Context<ChatView>) -> impl IntoElement {
     let (accent, secondary, muted, foreground) = (
         theme.accent,
         theme.secondary,
-        theme.muted_foreground,
+        tokens::muted_text(cx),
         theme.foreground,
     );
     h_flex()
@@ -745,7 +745,7 @@ fn machine_header(entry: &Entry, first: bool, cx: &App) -> AnyElement {
         .child(
             Icon::new(Lucide::Server)
                 .size(rpx(14.))
-                .text_color(theme.muted_foreground),
+                .text_color(tokens::muted_text(cx)),
         )
         .child(
             div()
@@ -790,7 +790,7 @@ fn project_header(
                     .min_w_0()
                     .truncate()
                     .text_xs()
-                    .text_color(theme.muted_foreground)
+                    .text_color(tokens::muted_text(cx))
                     .child(entry.cwd.clone()),
             )
         })

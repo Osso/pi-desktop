@@ -601,7 +601,7 @@ impl ChatView {
             _ => page.error.clone(),
         };
         let theme = cx.theme();
-        let (accent, muted) = (theme.accent, theme.muted_foreground);
+        let (accent, muted) = (theme.accent, tokens::muted_text(cx));
         let label = |text: &'static str| {
             div()
                 .text_xs()

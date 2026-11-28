@@ -11,13 +11,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
+use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
 use crate::host::{HostConnection, Incoming};
 use crate::server::{Event, Host, HostEvent, SessionSummary};
+use crate::theme::tokens;
 
 /// The open session: a machine index and a session id.
 #[derive(Clone, Debug, PartialEq)]
@@ -415,7 +416,7 @@ impl ChatView {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(cx.theme().muted_foreground)
+                        .text_color(tokens::muted_text(cx))
                         .child("This session's worker stopped."),
                 )
                 .child(

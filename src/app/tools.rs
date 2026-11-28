@@ -97,7 +97,7 @@ pub(super) fn render_thinking(text: &str, cx: &App) -> AnyElement {
         .border_color(theme.border)
         .text_xs()
         .italic()
-        .text_color(theme.muted_foreground)
+        .text_color(tokens::muted_text(cx))
         .child(text.to_owned())
         .into_any_element()
 }
@@ -129,7 +129,7 @@ fn output_color(tool: &ToolRow, cx: &App) -> Hsla {
 
 fn render_bash(tool: &ToolRow, expanded: bool, rcx: &RowContext, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let muted = theme.muted_foreground;
+    let muted = tokens::muted_text(cx);
     let command = tool.args["command"].as_str().unwrap_or_default();
     let mut output = tool.output.trim_end().to_owned();
     // The exit status reads better in the footer than at the end of the output.
@@ -255,7 +255,7 @@ fn render_edit(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
             el.children(footer(
                 vec![(
                     "Proposed change (not applied yet)".into(),
-                    theme.muted_foreground,
+                    tokens::muted_text(cx),
                 )],
                 cx,
             ))
@@ -286,7 +286,7 @@ fn render_write(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
                 )
                 .child(
                     div()
-                        .text_color(theme.muted_foreground)
+                        .text_color(tokens::muted_text(cx))
                         .child(worklog::plural(lines.len(), "line")),
                 ),
         )
@@ -325,8 +325,8 @@ fn render_questions(tool: &ToolRow, cx: &App) -> AnyElement {
             let (answer, color) = match answer {
                 Some(answer) => (format!("→ {answer}{by}"), theme.foreground),
                 None if waiting => ("Waiting for an answer".to_owned(), tokens::awaiting_input()),
-                None if cancelled => ("Cancelled".to_owned(), theme.muted_foreground),
-                None => ("No answer".to_owned(), theme.muted_foreground),
+                None if cancelled => ("Cancelled".to_owned(), tokens::muted_text(cx)),
+                None => ("No answer".to_owned(), tokens::muted_text(cx)),
             };
             v_flex()
                 .px_2()
@@ -338,7 +338,7 @@ fn render_questions(tool: &ToolRow, cx: &App) -> AnyElement {
                     el.child(
                         div()
                             .text_size(rems(0.75))
-                            .text_color(theme.muted_foreground)
+                            .text_color(tokens::muted_text(cx))
                             .child(header.to_owned()),
                     )
                 })
@@ -366,7 +366,7 @@ fn render_spawn(tool: &ToolRow, cx: &App) -> AnyElement {
     let prompt = args["prompt"].as_str().unwrap_or_default();
     detail_box(cx)
         .when(!facts.is_empty(), |el| {
-            el.child(block(facts.join(" · "), theme.muted_foreground))
+            el.child(block(facts.join(" · "), tokens::muted_text(cx)))
         })
         .child(
             block(head(prompt, EXPANDED_LINES), theme.foreground.opacity(0.85))

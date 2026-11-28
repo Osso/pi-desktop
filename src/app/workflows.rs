@@ -9,6 +9,7 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use super::ChatView;
+use crate::theme::tokens;
 use crate::workflows::{NotificationKind, WidgetPlacement};
 
 impl ChatView {
@@ -114,7 +115,7 @@ impl ChatView {
                     .pt(rems(0.125))
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.muted_foreground)
+                    .text_color(tokens::muted_text(cx))
                     .child(title),
             )
             .child(

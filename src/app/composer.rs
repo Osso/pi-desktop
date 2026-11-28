@@ -14,6 +14,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
+use crate::theme::tokens;
 use crate::transcript::Row;
 
 /// Messages pi holds until the agent can take them (`queue_update`).
@@ -404,7 +405,7 @@ impl ChatView {
                             div()
                                 .text_color(match ix == highlighted {
                                     true => theme.primary_foreground.opacity(0.8),
-                                    false => theme.muted_foreground,
+                                    false => tokens::muted_text(cx),
                                 })
                                 .truncate()
                                 .child(c.description.clone()),
@@ -414,9 +415,9 @@ impl ChatView {
                 .chain(queued.map(|(kind, text, copying)| {
                     h_flex()
                         .gap_1()
-                        .text_color(theme.muted_foreground)
+                        .text_color(tokens::muted_text(cx))
                         .when(copying, |el| {
-                            el.child(Spinner::new().xsmall().color(theme.muted_foreground))
+                            el.child(Spinner::new().xsmall().color(tokens::muted_text(cx)))
                         })
                         .child(div().truncate().child(format!(
                             "{kind}: {}",
@@ -433,7 +434,7 @@ impl ChatView {
                                 .text_color(theme.foreground)
                                 .child(format!("@{path}")),
                         )
-                        .child(div().text_color(theme.muted_foreground).child("file"))
+                        .child(div().text_color(tokens::muted_text(cx)).child("file"))
                         .into_any_element()
                 }))
                 .collect();

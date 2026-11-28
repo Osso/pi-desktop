@@ -24,6 +24,7 @@ use crate::commands::parse_builtin;
 use crate::picker::{
     Listed, Picker, PickerItem, PickerKind, SessionScope, VISIBLE_ROWS, model_items, session_items,
 };
+use crate::theme::tokens;
 use crate::tree::{summary_items, tree_items};
 
 /// The open picker, or one that arrived with a response and opens at the next render.
@@ -557,7 +558,7 @@ impl ChatView {
                         el.child(
                             div()
                                 .text_xs()
-                                .text_color(theme.muted_foreground)
+                                .text_color(tokens::muted_text(cx))
                                 .truncate()
                                 .child(item.detail.clone()),
                         )
@@ -585,7 +586,7 @@ impl ChatView {
                     h_flex()
                         .justify_between()
                         .text_xs()
-                        .text_color(theme.muted_foreground)
+                        .text_color(tokens::muted_text(cx))
                         .child(keys)
                         .child(count),
                 )

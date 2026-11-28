@@ -226,7 +226,7 @@ fn render_supervisor(message: &str, review_at: Option<i64>, now: u64, cx: &App) 
         )
         .children(review_at.map(|at| {
             div()
-                .text_color(theme.muted_foreground)
+                .text_color(tokens::muted_text(cx))
                 .child(crate::transcript::review_countdown(at, now as i64))
         }))
         .into_any_element()
@@ -283,7 +283,7 @@ fn render_custom(
                         })
                         .xsmall()
                         .flex_none()
-                        .text_color(theme.muted_foreground),
+                        .text_color(tokens::muted_text(cx)),
                     )
                 }),
         )
@@ -292,7 +292,7 @@ fn render_custom(
                 div()
                     .font_family(theme.mono_font_family.clone())
                     .text_size(rems(0.75))
-                    .text_color(theme.muted_foreground)
+                    .text_color(tokens::muted_text(cx))
                     .whitespace_normal()
                     .child(card.body.clone()),
             )
@@ -305,7 +305,7 @@ fn render_notice(text: &str, error: bool, cx: &App) -> AnyElement {
     let (icon, color) = if error {
         (IconName::CircleAlert, theme.danger_foreground)
     } else {
-        (IconName::Info, theme.muted_foreground)
+        (IconName::Info, tokens::muted_text(cx))
     };
     h_flex()
         .items_start()
@@ -383,7 +383,7 @@ fn render_group_header(
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
-    let label_color = theme.muted_foreground.opacity(0.75);
+    let label_color = tokens::muted_text(cx).opacity(0.75);
     let hidden = slot.len().saturating_sub(worklog::MAX_VISIBLE_ENTRIES);
     h_flex()
         .mb(rpx(6.))
@@ -458,14 +458,14 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
     let text_color = if error {
         tokens::error()
     } else {
-        theme.muted_foreground.opacity(0.85)
+        tokens::muted_text(cx).opacity(0.85)
     };
     // Grey while running, green once done, red on failure.
     let icon_color = match row {
         Row::Tool(t) => match t.status {
             ToolStatus::Done => tokens::completed(),
             ToolStatus::Error => tokens::error(),
-            ToolStatus::Running | ToolStatus::Pending => theme.muted_foreground,
+            ToolStatus::Running | ToolStatus::Pending => tokens::muted_text(cx),
         },
         _ => theme.foreground.opacity(0.92),
     };
@@ -512,7 +512,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
                             .text_color(if error {
                                 tokens::error()
                             } else {
-                                theme.muted_foreground.opacity(0.75)
+                                tokens::muted_text(cx).opacity(0.75)
                             })
                             .child(format!(" - {preview}")),
                     )
@@ -529,7 +529,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
                 })
                 .children(meta.into_iter().map(|(text, tone)| {
                     let color = match tone {
-                        Tone::Muted => theme.muted_foreground.opacity(0.75),
+                        Tone::Muted => tokens::muted_text(cx).opacity(0.75),
                         Tone::Added => theme.success_foreground,
                         Tone::Removed => theme.danger_foreground,
                         Tone::Error => tokens::error(),
@@ -543,7 +543,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
                         IconName::ChevronRight
                     })
                     .size(rpx(12.))
-                    .text_color(theme.muted_foreground.opacity(0.65)),
+                    .text_color(tokens::muted_text(cx).opacity(0.65)),
                 ),
         );
     let details = match row {

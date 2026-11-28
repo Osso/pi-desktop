@@ -95,7 +95,7 @@ impl ChatView {
                                     div()
                                         .flex_none()
                                         .text_xs()
-                                        .text_color(theme.muted_foreground)
+                                        .text_color(tokens::muted_text(cx))
                                         .child(detail),
                                 )
                             }),
@@ -242,11 +242,11 @@ impl ChatView {
             .items_center()
             .justify_center()
             .gap_4()
-            .child(Spinner::new().large().color(cx.theme().muted_foreground))
+            .child(Spinner::new().large().color(tokens::muted_text(cx)))
             .child(
                 div()
                     .text_xl()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(tokens::muted_text(cx))
                     .child(format!("Opening {name}…")),
             )
     }
@@ -278,7 +278,7 @@ impl ChatView {
             .children(place.map(|place| {
                 div()
                     .text_sm()
-                    .text_color(theme.muted_foreground)
+                    .text_color(tokens::muted_text(cx))
                     .font_family(theme.mono_font_family.clone())
                     .child(place)
             }))
@@ -287,13 +287,12 @@ impl ChatView {
 
 /// `machine  /folder/path (branch)` under the header's title, small and muted.
 fn place_line(machine: String, cwd: String, branch: Option<String>, cx: &App) -> Div {
-    let theme = cx.theme();
     let icon = |name: Lucide| Icon::new(name).size(rpx(11.)).flex_none();
     h_flex()
         .min_w_0()
         .gap_1()
         .text_xs()
-        .text_color(theme.muted_foreground)
+        .text_color(tokens::muted_text(cx))
         .child(icon(Lucide::Server))
         .child(div().flex_none().child(machine))
         .child(div().w(rpx(6.)))

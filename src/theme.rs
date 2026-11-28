@@ -227,8 +227,10 @@ pub fn set_highlight(name: &str, cx: &mut App) -> Result<()> {
     write_setting(highlight_path(), name)
 }
 
-/// Text brightness: the lightness of muted text (labels, work log, sidebar
-/// details). "Normal" is the theme's own `#e6e6e6`.
+/// Text brightness: the lightness of the app's muted text (labels, work log,
+/// sidebar details), [`tokens::muted_text`]. "Normal" is `#e6e6e6`. The
+/// theme's own `muted_foreground` stays dim: gpui-kit draws input
+/// placeholders and other component hints in it, below typed text.
 pub const BRIGHTNESS: [(&str, f32); 6] = [
     ("Dimmest", 0.60),
     ("Dimmer", 0.72),
@@ -256,22 +258,18 @@ pub fn brightness(cx: &App) -> &'static str {
     cx.try_global::<Brightness>().map_or("Normal", |b| b.0)
 }
 
-/// Set the current theme's muted text to the chosen brightness; like the
-/// highlight, it runs again after every theme reload.
-fn apply_brightness(cx: &mut App) {
-    let Some((_, lightness)) = find_brightness(brightness(cx)) else {
-        return;
-    };
-    let muted = Theme::global(cx).muted_foreground;
-    if (muted.l - lightness).abs() < 0.001 {
-        return;
-    }
-    Theme::global_mut(cx).muted_foreground = gpui_kit::hsla(muted.h, muted.s, lightness, muted.a);
+/// The chosen brightness's lightness.
+fn brightness_lightness(cx: &App) -> f32 {
+    find_brightness(brightness(cx)).map_or(0.90, |(_, l)| l)
+}
+
+/// The theme's muted color at the chosen brightness's lightness.
+fn bright_muted(muted: gpui_kit::Hsla, lightness: f32) -> gpui_kit::Hsla {
+    gpui_kit::hsla(muted.h, muted.s, lightness, muted.a)
 }
 
 /// Apply the saved brightness, if any; an unreadable file or unknown name is an error.
 pub fn load_brightness(cx: &mut App) -> Result<()> {
-    cx.observe_global::<Theme>(apply_brightness).detach();
     let Some(text) = read_setting(brightness_path())? else {
         return Ok(());
     };
@@ -280,7 +278,6 @@ pub fn load_brightness(cx: &mut App) -> Result<()> {
         format!("{}: unknown brightness {text:?}", path.display())
     })?;
     cx.set_global(Brightness(name));
-    apply_brightness(cx);
     Ok(())
 }
 
@@ -289,14 +286,20 @@ pub fn set_brightness(name: &str, cx: &mut App) -> Result<()> {
     let (name, _) =
         find_brightness(name).with_context(|| format!("unknown brightness {name:?}"))?;
     cx.set_global(Brightness(name));
-    apply_brightness(cx);
     cx.refresh_windows();
     write_setting(brightness_path(), name)
 }
 
 /// T3 Code colors outside gpui-kit's theme slots (Tailwind v4 values, dark variants).
 pub mod tokens {
-    use gpui_kit::{Hsla, rgba};
+    use gpui_kit::component::ActiveTheme as _;
+    use gpui_kit::{App, Hsla, rgba};
+
+    /// The app's muted text (labels, work log, sidebar details) at the
+    /// chosen text brightness ([`super::BRIGHTNESS`]).
+    pub fn muted_text(cx: &App) -> Hsla {
+        super::bright_muted(cx.theme().muted_foreground, super::brightness_lightness(cx))
+    }
 
     /// Thread status "Working" (`sky-300/80`).
     pub fn working() -> Hsla {
@@ -326,6 +329,8 @@ pub mod tokens {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::component::ActiveTheme as _;
+
     use super::{
         FONT_SIZE, MONO_FONT_SIZE, THEME_JSON, THEME_NAME, parse_text_size, read_setting,
         write_setting, zoomed_size,
@@ -345,20 +350,49 @@ mod tests {
     }
 
     #[test]
-    fn normal_brightness_is_the_theme_muted_text_and_levels_rise() {
-        let theme: serde_json::Value = serde_json::from_str(super::THEME_JSON).unwrap();
-        let hex = theme["themes"][0]["colors"]["muted.foreground"]
-            .as_str()
-            .unwrap();
-        let grey = u8::from_str_radix(&hex[1..3], 16).unwrap();
-        let normal = super::find_brightness("Normal").unwrap().1;
-        assert!(
-            (f32::from(grey) / 255. - normal).abs() < 0.005,
-            "{hex} vs {normal}"
-        );
+    fn brightness_levels_rise_and_unknown_names_are_rejected() {
         let levels: Vec<f32> = super::BRIGHTNESS.iter().map(|(_, l)| *l).collect();
         assert!(levels.windows(2).all(|w| w[0] < w[1]));
         assert!(super::find_brightness("Blinding").is_none());
+    }
+
+    /// The bundled theme with the text brightness `name` chosen.
+    fn theme_at_brightness(cx: &mut gpui_kit::TestAppContext, name: &'static str) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::component::ThemeRegistry::global_mut(cx)
+                .load_themes_from_str(THEME_JSON)
+                .unwrap();
+            super::switch_theme(THEME_NAME, cx).unwrap();
+            cx.set_global(super::Brightness(name));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn brightest_text_leaves_input_placeholders_dimmer_than_typed_text(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        theme_at_brightness(cx, "Brightest");
+        cx.update(|cx| {
+            let theme = cx.theme();
+            // gpui-kit's Input draws its placeholder in the theme's muted_foreground.
+            let (placeholder, typed) = (theme.muted_foreground.l, theme.foreground.l);
+            assert!(
+                placeholder < typed - 0.25,
+                "placeholder {placeholder} vs typed {typed}"
+            );
+            assert_eq!(super::tokens::muted_text(cx).l, 1.0);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn normal_brightness_keeps_app_labels_at_e6e6e6(cx: &mut gpui_kit::TestAppContext) {
+        theme_at_brightness(cx, "Normal");
+        cx.update(|cx| {
+            let label = gpui_kit::Rgba::from(super::tokens::muted_text(cx));
+            assert!((label.r - 230. / 255.).abs() < 0.005, "{label:?}");
+            assert_eq!((label.g, label.b), (label.r, label.r));
+        });
     }
 
     #[test]

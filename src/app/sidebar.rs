@@ -301,7 +301,7 @@ fn agent_status(agent: &Agent) -> Option<Status> {
 fn machine_status(host: &Host, cx: &App) -> (&'static str, Hsla, Option<String>) {
     match &host.status {
         HostStatus::Online => ("Online", tokens::completed(), None),
-        HostStatus::Unknown => ("Unknown", cx.theme().muted_foreground.opacity(0.8), None),
+        HostStatus::Unknown => ("Unknown", tokens::muted_text(cx).opacity(0.8), None),
         HostStatus::Offline(reason) => {
             let seen = match age(host.last_seen_at, unix_now()).as_str() {
                 "" => String::new(),
@@ -452,7 +452,7 @@ impl ChatView {
                         .flex()
                         .items_center()
                         .text_size(rems(0.75))
-                        .text_color(theme.muted_foreground.opacity(0.8))
+                        .text_color(tokens::muted_text(cx).opacity(0.8))
                         .child(format!("Connecting to {hub}…"))
                         .into_any_element(),
                 );
@@ -503,14 +503,14 @@ impl ChatView {
                         .child(
                             div()
                                 .text_size(rems(0.75))
-                                .text_color(theme.muted_foreground)
+                                .text_color(tokens::muted_text(cx))
                                 .line_clamp(3)
                                 .child(cause.trim().to_owned()),
                         )
                         .child(
                             div()
                                 .text_size(rems(0.75))
-                                .text_color(theme.muted_foreground.opacity(0.85))
+                                .text_color(tokens::muted_text(cx).opacity(0.85))
                                 .child(self.hub_retry_text()),
                         ),
                 )
@@ -550,7 +550,7 @@ impl ChatView {
                             Lucide::Server
                         })
                         .size(rpx(14.))
-                        .text_color(theme.muted_foreground.opacity(0.8)),
+                        .text_color(tokens::muted_text(cx).opacity(0.8)),
                     )
                     .when(is_hub, |el| {
                         el.tooltip(|window, cx| {
@@ -575,7 +575,7 @@ impl ChatView {
                     .flex_none()
                     .gap_1()
                     .text_size(rems(0.75))
-                    .text_color(theme.muted_foreground.opacity(0.8))
+                    .text_color(tokens::muted_text(cx).opacity(0.8))
                     .child(div().size(rpx(6.)).rounded_full().bg(color))
                     .child(status)
                     .when_some(reason, |el, reason| {
@@ -835,7 +835,7 @@ pub(super) fn section_label(text: &'static str, cx: &App) -> Div {
         .pl_2()
         .text_size(rems(0.75))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(cx.theme().muted_foreground.opacity(0.8))
+        .text_color(tokens::muted_text(cx).opacity(0.8))
         .child(text)
 }
 
@@ -847,7 +847,7 @@ fn hint_row(text: &'static str, cx: &App) -> AnyElement {
         .flex()
         .items_center()
         .text_size(rems(0.75))
-        .text_color(cx.theme().muted_foreground.opacity(0.8))
+        .text_color(tokens::muted_text(cx).opacity(0.8))
         .child(text)
         .into_any_element()
 }
@@ -864,7 +864,7 @@ fn icon_button(id: impl Into<ElementId>, icon: Lucide, cx: &App) -> Stateful<Div
         .justify_center()
         .rounded_md()
         .cursor_pointer()
-        .text_color(theme.muted_foreground.opacity(0.8))
+        .text_color(tokens::muted_text(cx).opacity(0.8))
         .hover(|el| el.bg(theme.secondary).text_color(theme.foreground))
         .child(Icon::new(icon).size(rpx(14.)))
 }
@@ -884,7 +884,7 @@ fn menu_button(
         let fg = theme.primary_foreground;
         (fg, theme.primary, fg, theme.primary_hover)
     } else {
-        let fg = theme.muted_foreground.opacity(0.85);
+        let fg = tokens::muted_text(cx).opacity(0.85);
         (
             fg,
             gpui::transparent_black(),
@@ -958,7 +958,7 @@ fn thread_row(
         .text_xs()
         .map(|el| {
             if look.muted {
-                el.text_color(theme.muted_foreground.opacity(0.7))
+                el.text_color(tokens::muted_text(cx).opacity(0.7))
             } else if look.selected {
                 // The highlight color, as the open Inbox and Search sessions.
                 el.bg(theme.primary)
@@ -966,7 +966,7 @@ fn thread_row(
                     .font_weight(FontWeight::MEDIUM)
                     .hover(|el| el.bg(theme.primary_hover))
             } else {
-                el.text_color(theme.muted_foreground)
+                el.text_color(tokens::muted_text(cx))
                     .hover(|el| el.bg(theme.accent).text_color(theme.foreground))
             }
         })
@@ -982,7 +982,7 @@ fn thread_row(
                 } else if look.active {
                     theme.foreground.opacity(0.72)
                 } else {
-                    theme.muted_foreground.opacity(0.6)
+                    tokens::muted_text(cx).opacity(0.6)
                 })
                 .child(trailing),
         )
@@ -1002,7 +1002,7 @@ pub(super) fn project_image(path: Option<std::path::PathBuf>, cx: &App) -> AnyEl
             .child(img(path).size(rpx(20.)).rounded(rpx(4.)))
             .into_any_element(),
         None => slot
-            .text_color(cx.theme().muted_foreground.opacity(0.8))
+            .text_color(tokens::muted_text(cx).opacity(0.8))
             .child(Icon::new(Lucide::Folder).size(rpx(16.)))
             .into_any_element(),
     }

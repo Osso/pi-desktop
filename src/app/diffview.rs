@@ -13,6 +13,7 @@ use super::ChatView;
 use super::header::HEADER_HEIGHT;
 use super::rpx;
 use crate::diff::{DiffLine, LineKind, split_rows};
+use crate::theme::tokens;
 use crate::worklog::{self, EditedFile};
 
 /// Width of the diff panel (T3 Code's `clamp(24rem,34vw,36rem)` on a wide window).
@@ -37,9 +38,9 @@ fn tints(kind: LineKind, cx: &App) -> (Option<Hsla>, Option<Hsla>, Hsla) {
         LineKind::Gap => (
             Some(theme.foreground.opacity(0.05)),
             None,
-            theme.muted_foreground,
+            tokens::muted_text(cx),
         ),
-        LineKind::Context => (None, None, theme.muted_foreground),
+        LineKind::Context => (None, None, tokens::muted_text(cx)),
     }
 }
 
@@ -49,7 +50,7 @@ fn number(value: Option<usize>, bg: Option<Hsla>, cx: &App) -> Div {
         .flex_none()
         .pr(rpx(6.))
         .text_right()
-        .text_color(cx.theme().muted_foreground.opacity(0.7))
+        .text_color(tokens::muted_text(cx).opacity(0.7))
         .when_some(bg, |el, bg| el.bg(bg))
         .child(value.map(|n| n.to_string()).unwrap_or_default())
 }
@@ -174,7 +175,7 @@ fn more_lines(count: usize, cx: &App) -> Div {
     div()
         .px_2()
         .pt_1()
-        .text_color(cx.theme().muted_foreground)
+        .text_color(tokens::muted_text(cx))
         .child(format!("… {} more", worklog::plural(count, "line")))
 }
 
@@ -242,7 +243,7 @@ impl ChatView {
                     } else {
                         el.border_color(theme.border.opacity(0.7))
                             .bg(theme.background.opacity(0.7))
-                            .text_color(theme.muted_foreground.opacity(0.8))
+                            .text_color(tokens::muted_text(cx).opacity(0.8))
                             .hover(|el| {
                                 el.border_color(theme.border)
                                     .text_color(theme.foreground.opacity(0.8))
@@ -354,7 +355,7 @@ impl ChatView {
                 .justify_center()
                 .px_5()
                 .text_xs()
-                .text_color(theme.muted_foreground.opacity(0.85))
+                .text_color(tokens::muted_text(cx).opacity(0.85))
                 .child("No files edited in this session yet.")
                 .into_any_element()
         } else {
@@ -427,7 +428,7 @@ impl ChatView {
                             Lucide::ChevronDown
                         })
                         .size(rpx(16.))
-                        .text_color(theme.muted_foreground),
+                        .text_color(tokens::muted_text(cx)),
                     )
                     .child(
                         h_flex()
@@ -439,7 +440,7 @@ impl ChatView {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_color(theme.muted_foreground)
+                                    .text_color(tokens::muted_text(cx))
                                     .child(dir),
                             )
                             .child(div().flex_none().text_color(theme.foreground).child(name)),
@@ -448,7 +449,7 @@ impl ChatView {
                         el.child(
                             div()
                                 .text_size(rems(0.75))
-                                .text_color(theme.muted_foreground)
+                                .text_color(tokens::muted_text(cx))
                                 .child(format!("{edits} edits")),
                         )
                     })
@@ -477,7 +478,7 @@ impl ChatView {
                                     .border_color(theme.border)
                                     .bg(theme.foreground.opacity(0.03))
                                     .text_size(rems(0.75))
-                                    .text_color(theme.muted_foreground)
+                                    .text_color(tokens::muted_text(cx))
                                     .child(format!("Edit {}", ix + 1)),
                             )
                         })

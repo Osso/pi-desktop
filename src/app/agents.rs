@@ -1,12 +1,13 @@
 //! Child agents: pick the main session or a child agent (sidebar, Alt+0-9),
 //! read its transcript, and steer it. The sidebar lists them (`app/sidebar.rs`).
 
-use gpui_kit::component::{ActiveTheme as _, h_flex};
+use gpui_kit::component::h_flex;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
 use crate::agents::Agent;
+use crate::theme::tokens;
 use crate::transcript::{Splice, Transcript};
 
 /// A child agent's transcript, shown instead of the main one.
@@ -194,7 +195,6 @@ impl ChatView {
     /// Compact details for the selected agent, including its model when known.
     pub(super) fn render_agent_details(&self, cx: &App) -> Option<AnyElement> {
         let agent = self.shown_agent()?;
-        let theme = cx.theme();
         let model = agent.model.as_deref().unwrap_or("model unavailable");
         let activity = if agent.activity.is_empty() {
             agent.lifecycle.as_str()
@@ -207,7 +207,7 @@ impl ChatView {
                 .px_6()
                 .py_1()
                 .text_xs()
-                .text_color(theme.muted_foreground)
+                .text_color(tokens::muted_text(cx))
                 .child(format!(
                     "{} · {} · {} · {activity}",
                     agent.name, agent.agent_type, model

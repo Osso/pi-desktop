@@ -1008,14 +1008,14 @@ impl ChatView {
                     el.child(
                         div()
                             .text_xs()
-                            .text_color(theme.muted_foreground)
+                            .text_color(tokens::muted_text(cx))
                             .child("Choose any"),
                     )
                 })
                 .child(h_flex().flex_wrap().gap_2().children(options))
                 .children(
                     descriptions
-                        .map(|d| div().text_xs().text_color(theme.muted_foreground).child(d)),
+                        .map(|d| div().text_xs().text_color(tokens::muted_text(cx)).child(d)),
                 )
                 .child(Textarea::new(&panel.inputs[qi]))
         });
@@ -1035,7 +1035,7 @@ impl ChatView {
                     el.child(
                         div()
                             .text_xs()
-                            .text_color(theme.muted_foreground)
+                            .text_color(tokens::muted_text(cx))
                             .child(source),
                     )
                 })
@@ -1054,7 +1054,7 @@ impl ChatView {
                             div()
                                 .flex_1()
                                 .text_xs()
-                                .text_color(theme.muted_foreground)
+                                .text_color(tokens::muted_text(cx))
                                 .child("1-9 or ↑↓ Enter pick  ·  Ctrl+Enter answer  ·  Esc close"),
                         )
                         .child(Button::new("questions-cancel").label(dismiss).on_click(

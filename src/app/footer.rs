@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::ChatView;
 use crate::footer::git_branch;
+use crate::theme::tokens;
 
 impl ChatView {
     /// Update footer data from `event`; true when the event is footer-only.
@@ -66,7 +67,7 @@ impl ChatView {
             .border_color(theme.status_bar_border)
             .bg(theme.status_bar)
             .text_xs()
-            .text_color(theme.muted_foreground)
+            .text_color(tokens::muted_text(cx))
             .when(!stats.is_empty(), |el| el.child(div().child(stats)))
             .children(statuses.map(|line| div().child(line)));
         Some(footer.into_any_element())

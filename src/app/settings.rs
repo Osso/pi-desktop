@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::ChatView;
 use super::rpx;
+use crate::theme::tokens;
 
 impl ChatView {
     /// Send a settings command, then reload the state the panel shows.
@@ -47,7 +48,7 @@ impl ChatView {
         if !matches!(self.view, super::View::Settings) {
             return None;
         }
-        let label_color = cx.theme().muted_foreground;
+        let label_color = tokens::muted_text(cx);
         let row = |label: &'static str, control: Stateful<Div>| {
             h_flex()
                 .gap_3()
@@ -154,7 +155,7 @@ impl ChatView {
         let (selected_bg, foreground, muted, hover, border) = (
             theme.secondary_active,
             theme.foreground,
-            theme.muted_foreground,
+            tokens::muted_text(cx),
             theme.accent,
             theme.border,
         );

@@ -74,7 +74,6 @@ impl ChatView {
     /// animation would redraw the whole window every frame.
     pub(super) fn render_working(&self, cx: &App) -> Option<AnyElement> {
         let started = self.run_started?;
-        let theme = cx.theme();
         let secs = started.elapsed().as_secs();
         let lit = usize::try_from(secs % 3).unwrap_or(0);
         let dots = (0..3usize).map(|i| {
@@ -82,7 +81,7 @@ impl ChatView {
             div()
                 .size(rpx(4.))
                 .rounded_full()
-                .bg(theme.muted_foreground.opacity(opacity))
+                .bg(tokens::muted_text(cx).opacity(opacity))
         });
         Some(
             h_flex()
@@ -90,7 +89,7 @@ impl ChatView {
                 .pb_1()
                 .gap_2()
                 .text_size(rems(0.8125))
-                .text_color(theme.muted_foreground.opacity(0.85))
+                .text_color(tokens::muted_text(cx).opacity(0.85))
                 .child(h_flex().gap(rpx(3.)).children(dots))
                 // The TUI's words: its working message, by default "Thinking...", then the time.
                 .child(format!("{} {}", self.working_label(), working_timer(secs)))
@@ -303,7 +302,7 @@ impl ChatView {
         let running = self.main.is_running();
         let has_content =
             !self.input.read(cx).value().trim().is_empty() || !self.attachments.is_empty();
-        let muted = cx.theme().muted_foreground.opacity(0.85);
+        let muted = tokens::muted_text(cx).opacity(0.85);
         let model = self
             .footer
             .model_label()
@@ -410,7 +409,7 @@ impl ChatView {
                         el.child(
                             div()
                                 .text_size(rems(0.75))
-                                .text_color(cx.theme().muted_foreground.opacity(0.8))
+                                .text_color(tokens::muted_text(cx).opacity(0.8))
                                 .child(label),
                         )
                     })
