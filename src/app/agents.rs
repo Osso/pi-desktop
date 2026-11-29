@@ -6,7 +6,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
-use crate::agents::Agent;
+use crate::agents::{Agent, Agents};
 use crate::theme::tokens;
 use crate::transcript::{Splice, Transcript};
 
@@ -48,13 +48,8 @@ impl ChatView {
     }
 
     fn apply_agent_updates(&mut self, cx: &mut Context<Self>) {
-        let shown = self.child.as_ref().map(|c| c.id.clone());
-        let mut shown_changed = false;
-        for snapshot in std::mem::take(&mut self.agent_updates) {
-            let changed = self.agents.update(&snapshot);
-            shown_changed |= changed.is_some() && changed == shown;
-        }
-        if shown_changed {
+        let shown = self.child.as_ref().map(|c| c.id.as_str());
+        if apply_queued_updates(&mut self.agents, &mut self.agent_updates, shown) {
             self.refresh_child(cx);
         }
         cx.notify();
@@ -234,6 +229,23 @@ impl ChatView {
 
 const AGENT_REFRESH: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Apply the queued `agent_updated` snapshots; true when agent `shown` changed.
+fn apply_queued_updates(agents: &mut Agents, queued: &mut Vec<Value>, shown: Option<&str>) -> bool {
+    let mut shown_changed = false;
+    for snapshot in queued.drain(..) {
+        let changed = agents.update(&snapshot);
+        shown_changed |= changed.is_some() && changed.as_deref() == shown;
+    }
+    shown_changed
+}
+
+/// Forget the agents of the session being left: its list and the updates
+/// still queued for it, which would otherwise land in the next session's list.
+pub(super) fn clear_session_agents(agents: &mut Agents, queued: &mut Vec<Value>) {
+    *agents = Agents::default();
+    queued.clear();
+}
+
 fn messages_request_id(agent_id: &str) -> String {
     format!("agent-messages:{agent_id}")
 }
@@ -284,10 +296,47 @@ fn tool_result_text(result: &Value) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::{
-        close_agent_command, set_agent_model_command, set_agent_thinking_command,
-        steer_agent_command, tool_result_text,
+        Agents, apply_queued_updates, clear_session_agents, close_agent_command,
+        set_agent_model_command, set_agent_thinking_command, steer_agent_command, tool_result_text,
     };
     use serde_json::json;
+
+    fn snapshot(id: &str, revision: u64) -> serde_json::Value {
+        json!({"id": id, "displayName": "helper", "agentType": "implement",
+            "lifecycle": "running", "revision": revision})
+    }
+
+    #[test]
+    fn queued_updates_of_the_left_session_do_not_reach_the_next_one() {
+        // Session A's sub-agent reports activity; the update waits for the 3 s flush.
+        let mut agents = Agents::default();
+        let mut queued = vec![snapshot("agent_a", 1)];
+        // The user opens session B before the flush.
+        clear_session_agents(&mut agents, &mut queued);
+        agents.load(&[snapshot("agent_b", 1)]);
+        assert!(!apply_queued_updates(&mut agents, &mut queued, None));
+        let ids: Vec<&str> = agents.list().iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["agent_b"]);
+    }
+
+    #[test]
+    fn queued_updates_apply_and_report_a_change_of_the_shown_agent() {
+        let mut agents = Agents::default();
+        agents.load(&[snapshot("agent_1", 1), snapshot("agent_2", 1)]);
+        let mut queued = vec![snapshot("agent_2", 2)];
+        assert!(!apply_queued_updates(
+            &mut agents,
+            &mut queued,
+            Some("agent_1")
+        ));
+        assert!(queued.is_empty());
+        queued.push(snapshot("agent_1", 2));
+        assert!(apply_queued_updates(
+            &mut agents,
+            &mut queued,
+            Some("agent_1")
+        ));
+    }
 
     #[test]
     fn text_typed_into_a_child_agent_is_sent_as_steer_agent_with_the_typed_text() {

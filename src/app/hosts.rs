@@ -137,10 +137,8 @@ impl ChatView {
             self.run_started = None;
             self.sending = None;
         }
-        // A pending resume has no session to reattach: it is lost with the link.
-        if self.selected.is_none() {
-            self.loading = false;
-        }
+        // A pending resume is lost with the link.
+        self.loading = still_opening(self.loading, self.selected.as_ref());
         // So is the New session page's start: it gets no answer.
         if let Some(ix) = self.new_session_start_host() {
             let error = "The link to the hub was lost before the session started.";
@@ -261,6 +259,7 @@ impl ChatView {
                 }
             }
             HostEvent::StartFailed(text) => {
+                self.loading = still_opening(self.loading, self.selected.as_ref());
                 if !self.end_new_session_start(ix, text.clone(), cx) {
                     self.notice(text, true, cx);
                 }
@@ -512,7 +511,7 @@ impl ChatView {
     pub(super) fn reset_session_view(&mut self, cx: &mut Context<Self>) {
         self.child = None;
         self.main = Default::default();
-        self.agents = Default::default();
+        super::agents::clear_session_agents(&mut self.agents, &mut self.agent_updates);
         self.footer = Default::default();
         self.queue = Default::default();
         self.workflows = Default::default();
@@ -550,6 +549,13 @@ impl ChatView {
     }
 }
 
+/// Whether a session still opens once a start failed or the link went
+/// down: an attach to the selected session does; a resume (no session
+/// selected until it starts) does not.
+fn still_opening(loading: bool, selected: Option<&Selected>) -> bool {
+    loading && selected.is_some()
+}
+
 pub(super) fn app_cwd() -> String {
     std::env::current_dir()
         .map(|dir| dir.display().to_string())
@@ -558,8 +564,22 @@ pub(super) fn app_cwd() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::reconnect_delay;
+    use super::{Selected, reconnect_delay, still_opening};
     use std::time::Duration;
+
+    #[test]
+    fn a_failed_resume_stops_opening_but_an_attach_keeps_opening() {
+        // A resume clears the selection and waits for its start: when the
+        // start fails, "Opening the session…" must end.
+        assert!(!still_opening(true, None));
+        // An attach to another session in progress keeps its spinner.
+        let attaching = Selected {
+            host: 1,
+            session_id: "s2".into(),
+        };
+        assert!(still_opening(true, Some(&attaching)));
+        assert!(!still_opening(false, Some(&attaching)));
+    }
 
     #[test]
     fn reconnects_back_off_to_a_minute() {
