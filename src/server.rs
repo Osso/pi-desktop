@@ -450,9 +450,10 @@ impl Host {
         self.sessions_revision = None;
         self.questions_revision = None;
         let attached = self.attached.take().map(|a| a.session_id);
-        // The app attaches it again once back online; commands sent
-        // meanwhile wait in the outbox.
-        self.attaching = attached.clone().map(|id| (id, Vec::new()));
+        // The app attaches it (or the one still opening) again once back
+        // online; commands sent meanwhile wait in the outbox.
+        let open = attached.clone().or(self.attaching.take().map(|(id, _)| id));
+        self.attaching = open.map(|id| (id, Vec::new()));
         attached
     }
 
@@ -582,7 +583,9 @@ impl Host {
     /// Subscribe to `session_id` with control; another attachment ends first.
     fn attach(&mut self, session_id: &str) -> Result<(), String> {
         self.require_online()?;
-        self.detach();
+        // Commands queued for this session (typed while its machine was
+        // away) still go out once attached.
+        self.end_attachment();
         self.attaching = Some((session_id.to_owned(), Vec::new()));
         self.request_attach(session_id, false);
         Ok(())
@@ -599,8 +602,15 @@ impl Host {
         );
     }
 
-    /// Unsubscribe from the attached session; the worker keeps running.
+    /// Leave the open session; the worker keeps running. Commands still
+    /// queued for it are dropped: they would go out when it is opened again.
     fn detach(&mut self) {
+        self.outbox.clear();
+        self.end_attachment();
+    }
+
+    /// Unsubscribe from the attached session.
+    fn end_attachment(&mut self) {
         self.attaching = None;
         if let Some(attached) = self.attached.take()
             && self.is_online()
@@ -614,6 +624,15 @@ impl Host {
             json!({"type": "detach_session", "sessionId": session_id, "runtimeInstanceId": runtime}),
             Pending::Detach,
         );
+    }
+
+    /// The session open here: attached, or being (re)attached.
+    fn open_session_id(&self) -> Option<&str> {
+        match (&self.attached, &self.attaching) {
+            (Some(attached), _) => Some(&attached.session_id),
+            (None, Some((session_id, _))) => Some(session_id),
+            (None, None) => None,
+        }
     }
 
     /// Wrap an RPC command for the attached session. Commands without an id
@@ -774,15 +793,14 @@ impl Host {
                 ]
             }
             Pending::Attach { session_id, .. } => self.on_attached(session_id, data),
-            Pending::Rpc { session_id, .. } => {
-                let current = self.attached.as_ref().map(|a| a.session_id.as_str());
-                match &data["response"] {
-                    response @ Value::Object(_) if current == Some(session_id.as_str()) => {
-                        vec![HostEvent::Rpc(response.clone())]
-                    }
-                    _ => Vec::new(),
+            Pending::Rpc { session_id, .. } => match &data["response"] {
+                response @ Value::Object(_)
+                    if self.open_session_id() == Some(session_id.as_str()) =>
+                {
+                    vec![HostEvent::Rpc(response.clone())]
                 }
-            }
+                _ => Vec::new(),
+            },
             Pending::Answer { question_id } => {
                 self.answering.remove(&question_id);
                 if let Some(question) = QuestionSummary::from_value(&data["question"]) {
@@ -852,16 +870,16 @@ impl Host {
                 session_id,
                 command,
             } => {
-                let current = self.attached.as_ref().map(|a| a.session_id.as_str());
-                if current != Some(session_id.as_str()) {
+                if self.open_session_id() != Some(session_id.as_str()) {
                     return Vec::new();
                 }
                 if code == "not_attached" {
                     // The hub dropped the attachment (it or the machine
-                    // restarted): attach again and resend.
-                    let attached = self.attached.take().expect("checked above");
-                    self.attaching = Some((session_id.clone(), Vec::new()));
-                    self.request_attach(&session_id, attached.read_only);
+                    // restarted): attach again (once) and resend.
+                    if let Some(attached) = self.attached.take() {
+                        self.attaching = Some((session_id.clone(), Vec::new()));
+                        self.request_attach(&session_id, attached.read_only);
+                    }
                     self.outbox.push((session_id, command));
                     return Vec::new();
                 }
@@ -915,6 +933,8 @@ impl Host {
                     dirs: Vec::new(),
                 }]
             }
+            // Not attached (any more): what the detach was for.
+            Pending::Detach if matches!(code, "not_attached" | "stale_runtime") => Vec::new(),
             Pending::ListSessions
             | Pending::ListQuestions
             | Pending::Detach
@@ -928,27 +948,33 @@ impl Host {
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        let wanted = self.attaching.as_ref().map(|(id, _)| id) == Some(&session_id);
-        if !wanted {
+        if self.open_session_id() != Some(session_id.as_str()) {
             // The user moved on while this attach was in flight.
             self.send_detach(&session_id, &runtime);
             return Vec::new();
         }
-        let (_, early) = self.attaching.take().unwrap_or_default();
+        // A second attach of the open session (it was left and opened again
+        // meanwhile) replaces the server's attachment: its snapshot counts.
+        let early = self
+            .attaching
+            .take()
+            .map(|(_, early)| early)
+            .unwrap_or_default();
         if let Some(session) = SessionSummary::from_value(&data["session"]) {
             self.upsert_session(session);
         }
+        let read_only = data["mode"] == "observe";
         self.attached = Some(Attachment {
             session_id: session_id.clone(),
             runtime_instance_id: runtime,
-            read_only: data["mode"] == "observe",
+            read_only,
             next_sequence: data["firstSequence"].as_u64().unwrap_or(0),
         });
         let mut events = vec![
             HostEvent::Changed,
             HostEvent::Attached {
                 session_id,
-                read_only: data["mode"] == "observe",
+                read_only,
                 dialogs: data["snapshot"]["pending_dialogs"]
                     .as_array()
                     .cloned()
@@ -3144,5 +3170,192 @@ mod tests {
             )]
         );
         assert!(sent(&mut hosts).is_empty(), "no lists after a refusal");
+    }
+
+    fn failed(id: &Value, command: &str, code: &str) -> Value {
+        json!({"type": "response", "id": id, "command": command, "success": false,
+            "error": {"code": code, "message": code}})
+    }
+
+    /// The inner commands of the `session_rpc` frames in `frames`.
+    fn inner(frames: &[Value]) -> Vec<&Value> {
+        frames
+            .iter()
+            .filter(|c| c["type"] == "session_rpc")
+            .map(|c| &c["command"]["type"])
+            .collect()
+    }
+
+    #[test]
+    fn every_command_the_hub_lost_the_attachment_for_is_resent_after_one_reattach() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", Some("r1")))],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        attach(&mut hosts, aso, "s1", "r1");
+        hosts
+            .session_rpc(aso, json!({"type": "prompt", "message": "one"}))
+            .unwrap();
+        hosts
+            .session_rpc(aso, json!({"type": "steer", "message": "two"}))
+            .unwrap();
+        let in_flight = sent(&mut hosts);
+        assert!(
+            hosts
+                .receive(failed(&in_flight[0]["id"], "session_rpc", "not_attached"))
+                .is_empty()
+        );
+        assert!(
+            hosts
+                .receive(failed(&in_flight[1]["id"], "session_rpc", "not_attached"))
+                .is_empty()
+        );
+        let reattach = sent(&mut hosts);
+        let kinds: Vec<_> = reattach.iter().map(|c| &c["type"]).collect();
+        assert_eq!(kinds, ["attach_session"]);
+        hosts.receive(ok(&reattach[0]["id"], "attach_session", json!({
+            "session": session("s1", "/p", Some("r1")), "runtimeInstanceId": "r1", "firstSequence": 0, "mode": "control"})));
+        assert_eq!(inner(&sent(&mut hosts)), ["prompt", "steer"]);
+    }
+
+    #[test]
+    fn a_response_that_arrives_while_the_session_reattaches_reaches_the_app() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", Some("r1")))],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        attach(&mut hosts, aso, "s1", "r1");
+        hosts
+            .session_rpc(aso, json!({"type": "clear_queue", "id": "q"}))
+            .unwrap();
+        let clear = sent(&mut hosts).remove(0);
+        hosts.receive(on(
+            "aso",
+            json!({"type": "resync_required", "scope": "session", "sessionId": "s1"}),
+        ));
+        assert_eq!(sent(&mut hosts)[0]["type"], "attach_session");
+        let restored = json!({"type": "response", "id": "q", "command": "clear_queue", "success": true,
+            "data": {"steering": ["typed earlier"], "followUp": []}});
+        let events = hosts.receive(ok(
+            &clear["id"],
+            "session_rpc",
+            json!({"response": restored}),
+        ));
+        assert_eq!(events, [Event::Host(aso, HostEvent::Rpc(restored))]);
+    }
+
+    #[test]
+    fn commands_queued_for_a_session_that_was_left_are_not_sent_when_it_reopens() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", Some("r1")))],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        hosts.attach(aso, "s1").unwrap();
+        let first = sent(&mut hosts).remove(0);
+        hosts
+            .session_rpc(aso, json!({"type": "prompt", "message": "abandoned"}))
+            .unwrap();
+        hosts.detach(aso);
+        // The first attach comes back after the user left: it is undone.
+        hosts.receive(ok(&first["id"], "attach_session", json!({
+            "session": session("s1", "/p", Some("r1")), "runtimeInstanceId": "r1", "firstSequence": 0, "mode": "control"})));
+        assert_eq!(sent(&mut hosts)[0]["type"], "detach_session");
+        attach(&mut hosts, aso, "s1", "r1");
+        assert_eq!(inner(&sent(&mut hosts)), Vec::<&Value>::new());
+    }
+
+    #[test]
+    fn a_session_opened_twice_before_its_attach_answers_stays_attached() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", Some("r1")))],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        hosts.attach(aso, "s1").unwrap();
+        let first = sent(&mut hosts).remove(0);
+        // A second click on the row while it opens: leave, then open again.
+        hosts.detach(aso);
+        hosts.attach(aso, "s1").unwrap();
+        let second = sent(&mut hosts).remove(0);
+        let attached = |sequence: u64| {
+            json!({"session": session("s1", "/p", Some("r1")), "runtimeInstanceId": "r1",
+                "firstSequence": sequence, "mode": "control"})
+        };
+        let opened = Event::Host(
+            aso,
+            HostEvent::Attached {
+                session_id: "s1".into(),
+                read_only: false,
+                dialogs: Vec::new(),
+            },
+        );
+        assert!(
+            hosts
+                .receive(ok(&first["id"], "attach_session", attached(5)))
+                .contains(&opened)
+        );
+        assert!(
+            hosts
+                .receive(ok(&second["id"], "attach_session", attached(8)))
+                .contains(&opened)
+        );
+        assert!(
+            sent(&mut hosts).is_empty(),
+            "no detach_session: the server has one attachment per session"
+        );
+        let event = |sequence: u64| {
+            on(
+                "aso",
+                json!({"type": "session_event", "sessionId": "s1", "runtimeInstanceId": "r1",
+                    "sequence": sequence, "event": {"type": "agent_start", "n": sequence}}),
+            )
+        };
+        assert!(hosts.receive(event(7)).is_empty(), "in the second snapshot");
+        assert_eq!(hosts.receive(event(8)).len(), 1);
+    }
+
+    #[test]
+    fn a_command_typed_while_a_session_opens_on_a_machine_that_went_offline_waits() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", Some("r1")))],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        hosts.attach(aso, "s1").unwrap();
+        sent(&mut hosts);
+        hosts.receive(json!({"type": "machine_updated",
+            "machine": {"hostId": "aso", "status": "offline"}}));
+        hosts
+            .session_rpc(aso, json!({"type": "prompt", "message": "later"}))
+            .unwrap();
+        hosts.receive(json!({"type": "machine_updated",
+            "machine": {"hostId": "aso", "status": "online"}}));
+        sent(&mut hosts);
+        attach(&mut hosts, aso, "s1", "r1");
+        assert_eq!(inner(&sent(&mut hosts)), ["prompt"]);
+    }
+
+    #[test]
+    fn detaching_from_an_attachment_the_server_already_dropped_is_no_failure() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", Some("r1")))],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        attach(&mut hosts, aso, "s1", "r1");
+        hosts.detach(aso);
+        let detach = sent(&mut hosts).remove(0);
+        assert_eq!(detach["type"], "detach_session");
+        let events = hosts.receive(failed(&detach["id"], "detach_session", "not_attached"));
+        assert_eq!(events, []);
     }
 }
