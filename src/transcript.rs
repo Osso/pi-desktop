@@ -447,23 +447,27 @@ impl Transcript {
         for status in statuses {
             self.push_status(&status);
         }
-        // As the TUI's restore: the latest line counts down only to a review still ahead.
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
-        if let Some(Row::Supervisor { review_at, .. }) = self
-            .rows
-            .iter_mut()
-            .rev()
-            .find(|row| matches!(row, Row::Supervisor { .. }))
-            && review_at.is_some_and(|at| at <= now)
-        {
-            *review_at = None;
-        }
+        self.clear_due_countdown();
         vec![Splice {
             range: 0..old,
             count: self.rows.len(),
         }]
+    }
+
+    /// As the TUI's restore: the latest line counts down only to a review still ahead.
+    fn clear_due_countdown(&mut self) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let latest = self.rows.iter_mut().rev().find_map(|row| match row {
+            Row::Supervisor { review_at, .. } => Some(review_at),
+            _ => None,
+        });
+        if let Some(review_at) = latest
+            && review_at.is_some_and(|at| at <= now)
+        {
+            *review_at = None;
+        }
     }
 
     fn on_message(&mut self, message: &Value, end: bool) -> Vec<Splice> {
@@ -552,27 +556,12 @@ impl Transcript {
     }
 
     fn assistant_rows(&self, message: &Value) -> Vec<Row> {
-        let mut rows = Vec::new();
-        for block in message["content"]
-            .as_array()
-            .map(Vec::as_slice)
+        let blocks = message["content"].as_array().map(Vec::as_slice);
+        let mut rows: Vec<Row> = blocks
             .unwrap_or_default()
-        {
-            if let Some(text) = assistant_block_text(block) {
-                rows.push(Row::Text(text.to_owned()));
-                continue;
-            }
-            match str_field(block, "type") {
-                "thinking" => {
-                    let thinking = str_field(block, "thinking").trim();
-                    if !thinking.is_empty() {
-                        rows.push(Row::Thinking(thinking.to_owned()));
-                    }
-                }
-                "toolCall" => rows.push(Row::Tool(Box::new(self.tool_row(block)))),
-                _ => {}
-            }
-        }
+            .iter()
+            .filter_map(|block| self.block_row(block))
+            .collect();
         if let Some(error) = message["errorMessage"].as_str() {
             // A user abort is not a failure: the tool cards already show it.
             rows.push(Row::Notice {
@@ -581,6 +570,20 @@ impl Transcript {
             });
         }
         rows
+    }
+
+    fn block_row(&self, block: &Value) -> Option<Row> {
+        if let Some(text) = assistant_block_text(block) {
+            return Some(Row::Text(text.to_owned()));
+        }
+        match str_field(block, "type") {
+            "thinking" => {
+                let thinking = str_field(block, "thinking").trim();
+                (!thinking.is_empty()).then(|| Row::Thinking(thinking.to_owned()))
+            }
+            "toolCall" => Some(Row::Tool(Box::new(self.tool_row(block)))),
+            _ => None,
+        }
     }
 
     fn tool_row(&self, block: &Value) -> ToolRow {
