@@ -213,9 +213,9 @@ pub enum HostEvent {
     /// when it failed (a partly typed path does not exist).
     Listed { path: String, dirs: Vec<String> },
     /// A `move_session` dry run passed every check: the plan to confirm.
-    MovePlanned(SessionMove),
+    MovePlanned(Box<SessionMove>),
     /// `move_session` moved the session off this machine.
-    Moved(SessionMove),
+    Moved(Box<SessionMove>),
     /// `unarchive_session` restored the session: it is listed again;
     /// `open` asks to open it.
     Unarchived { session_id: String, open: bool },
@@ -805,13 +805,13 @@ impl Host {
                 dry_run,
                 ..
             } => match SessionMove::from_value(data) {
-                Some(plan) if dry_run => vec![HostEvent::MovePlanned(plan)],
+                Some(plan) if dry_run => vec![HostEvent::MovePlanned(Box::new(plan))],
                 Some(moved) => {
                     // Archived here: it leaves this machine's list.
                     self.sessions.retain(|s| s.session_id != session_id);
                     // Moved first: it leaves the open session before Changed
                     // would close it as deleted.
-                    vec![HostEvent::Moved(moved), HostEvent::Changed]
+                    vec![HostEvent::Moved(Box::new(moved)), HostEvent::Changed]
                 }
                 None => vec![HostEvent::Failed(
                     "move_session answered without a plan".into(),
@@ -3022,7 +3022,10 @@ mod tests {
         };
         assert_eq!(
             hosts.receive(on("aso", ok(&command["id"], "move_session", plan))),
-            [Event::Host(aso, HostEvent::MovePlanned(planned.clone()))]
+            [Event::Host(
+                aso,
+                HostEvent::MovePlanned(Box::new(planned.clone()))
+            )]
         );
         assert!(
             hosts.list[aso].session("s1").is_some(),
@@ -3051,7 +3054,7 @@ mod tests {
         assert_eq!(
             events,
             [
-                Event::Host(aso, HostEvent::Moved(result)),
+                Event::Host(aso, HostEvent::Moved(Box::new(result))),
                 Event::Host(aso, HostEvent::Changed)
             ]
         );
