@@ -28,7 +28,7 @@ use super::agents::{close_agent_command, set_agent_thinking_command};
 use super::composer_card::level_title;
 use super::move_session::move_targets;
 use crate::agents::Agent;
-use crate::server::SessionSummary;
+use crate::server::{Host, SessionSummary};
 
 /// How long a Restart, Archive or Delete waits for the worker to stop.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -162,6 +162,27 @@ fn after_stop_step(then: AfterStop, session: Option<&SessionSummary>) -> StopSte
         Some(session) if session.running => StopStep::Waiting,
         Some(_) => StopStep::Ready(then),
     }
+}
+
+/// Take the stops on machine `ix` (`host`) whose wait is over, with their
+/// step; the others keep waiting.
+fn take_finished_stops(
+    stopping: &mut Vec<StopThen>,
+    ix: usize,
+    host: &Host,
+) -> Vec<(StopThen, StopStep)> {
+    let (finished, waiting): (Vec<_>, Vec<_>) = std::mem::take(stopping)
+        .into_iter()
+        .map(|pending| {
+            let step = match pending.host == ix {
+                true => after_stop_step(pending.then, host.session(&pending.session_id)),
+                false => StopStep::Waiting,
+            };
+            (pending, step)
+        })
+        .partition(|(_, step)| *step != StopStep::Waiting);
+    *stopping = waiting.into_iter().map(|(pending, _)| pending).collect();
+    finished
 }
 
 /// A menu builder, as `ContextMenuExt::context_menu` takes it.
@@ -432,7 +453,10 @@ impl ChatView {
         }
         self.flush(cx);
         let started = Instant::now();
-        self.sidebar.stopping = Some(StopThen {
+        // A later choice for the same session replaces the earlier one.
+        let stopping = &mut self.sidebar.stopping;
+        stopping.retain(|p| (p.host, p.session_id.as_str()) != (host, session_id.as_str()));
+        stopping.push(StopThen {
             host,
             session_id,
             then,
@@ -447,9 +471,10 @@ impl ChatView {
 
     fn stop_timed_out(&mut self, started: Instant, cx: &mut Context<Self>) {
         let stopping = &mut self.sidebar.stopping;
-        let Some(pending) = stopping.take_if(|p| p.started == started) else {
+        let Some(at) = stopping.iter().position(|p| p.started == started) else {
             return;
         };
+        let pending = stopping.remove(at);
         let text = format!(
             "The worker of {} did not stop within {} s: the session was not {}.",
             pending.session_id,
@@ -461,20 +486,19 @@ impl ChatView {
 
     /// Machine `ix`'s sessions changed: do what waits for a stopped worker there.
     pub(super) fn continue_after_stop(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(pending) = self.sidebar.stopping.as_ref().filter(|p| p.host == ix) else {
-            return;
-        };
-        let session = self.hosts.list[ix].session(&pending.session_id);
-        let step = after_stop_step(pending.then, session);
-        if step == StopStep::Waiting {
-            return;
+        let finished = take_finished_stops(&mut self.sidebar.stopping, ix, &self.hosts.list[ix]);
+        for (StopThen { session_id, .. }, step) in finished {
+            self.after_stop(ix, session_id, step, cx);
         }
-        let Some(StopThen {
-            host, session_id, ..
-        }) = self.sidebar.stopping.take()
-        else {
-            return;
-        };
+    }
+
+    fn after_stop(
+        &mut self,
+        host: usize,
+        session_id: String,
+        step: StopStep,
+        cx: &mut Context<Self>,
+    ) {
         match step {
             StopStep::Waiting => {}
             StopStep::Gone => self.notice(
@@ -501,8 +525,8 @@ pub(super) const AGENT_MODELS_PREFIX: &str = "agent-models:";
 #[cfg(test)]
 mod tests {
     use super::{
-        AfterStop, Agent, RowAction, SessionSummary, StopStep, after_stop_step, agent_actions,
-        session_actions,
+        AfterStop, Agent, Host, Instant, RowAction, SessionSummary, StopStep, StopThen,
+        after_stop_step, agent_actions, session_actions, take_finished_stops,
     };
     use serde_json::json;
 
@@ -596,5 +620,45 @@ mod tests {
             ]
         );
         assert_eq!(after_stop_step(AfterStop::Delete, None), StopStep::Gone);
+    }
+
+    #[test]
+    fn a_second_stop_then_does_not_drop_the_first() {
+        let session = |id: &str, status: &str| {
+            SessionSummary::from_value(&json!({"sessionId": id, "cwd": "/p", "status": status,
+                "owner": "server", "runtimeInstanceId": "rt-1"}))
+            .unwrap()
+        };
+        let pending = |host, id: &str, then| StopThen {
+            host,
+            session_id: id.into(),
+            then,
+            started: Instant::now(),
+        };
+        // Archive s1, then Delete s2 before s1's worker has stopped.
+        let mut stopping = vec![
+            pending(0, "s1", AfterStop::Archive),
+            pending(0, "s2", AfterStop::Delete),
+            pending(1, "s9", AfterStop::Restart),
+        ];
+        let mut aso = Host::new("aso".into(), false);
+        aso.sessions = vec![session("s1", "running"), session("s2", "running")];
+        assert!(take_finished_stops(&mut stopping, 0, &aso).is_empty());
+        // s1 ends first: its archive runs; s2 and the other machine's stop keep waiting.
+        aso.sessions = vec![session("s1", "ended"), session("s2", "running")];
+        let done: Vec<(String, StopStep)> = take_finished_stops(&mut stopping, 0, &aso)
+            .into_iter()
+            .map(|(p, step)| (p.session_id, step))
+            .collect();
+        assert_eq!(done, [("s1".into(), StopStep::Ready(AfterStop::Archive))]);
+        // s2 ends: its delete still runs.
+        aso.sessions = vec![session("s1", "ended"), session("s2", "ended")];
+        let done: Vec<(String, StopStep)> = take_finished_stops(&mut stopping, 0, &aso)
+            .into_iter()
+            .map(|(p, step)| (p.session_id, step))
+            .collect();
+        assert_eq!(done, [("s2".into(), StopStep::Ready(AfterStop::Delete))]);
+        let left: Vec<&str> = stopping.iter().map(|p| p.session_id.as_str()).collect();
+        assert_eq!(left, ["s9"]);
     }
 }

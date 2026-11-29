@@ -57,8 +57,8 @@ pub(super) struct SidebarState {
     open_block: ScrollHandle,
     /// The open session's block drawn by the last render.
     shown_block: RefCell<Option<OpenBlock>>,
-    /// A row menu's Restart, Archive or Delete waiting for the worker to stop.
-    pub(super) stopping: Option<StopThen>,
+    /// Row menu Restarts, Archives and Deletes waiting for their workers to stop.
+    pub(super) stopping: Vec<StopThen>,
     /// The window of a Move to… whose plan is on its way: it confirms there.
     pub(super) move_window: Option<AnyWindowHandle>,
 }
