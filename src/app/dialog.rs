@@ -92,7 +92,8 @@ impl ChatView {
         }
     }
 
-    fn cancel_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Esc (see `ChatView::render`) or Cancel.
+    pub(super) fn cancel_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(response) = self.dialog.as_ref().map(|p| p.dialog.cancel_response()) {
             self.finish_dialog(response, window, cx);
         }
@@ -110,7 +111,6 @@ impl ChatView {
             return;
         }
         match (&panel.dialog.kind, key) {
-            (_, "escape") => self.cancel_dialog(window, cx),
             (DialogKind::Editor { .. }, "enter") if ctrl => self.answer_dialog(window, cx),
             (DialogKind::Editor { .. } | DialogKind::Input { .. }, _) => return,
             (DialogKind::Select { .. }, "up") => {

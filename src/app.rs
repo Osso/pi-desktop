@@ -169,6 +169,26 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let mut view = Self::without_hub(open, window, cx);
+        match crate::hub::load().and_then(|hub| Ok((hub, crate::hub::hostname()?))) {
+            Ok((hub, hostname)) => {
+                view.hosts = Hosts::new(&hub.name, &hostname);
+                view.link.argv = hub.argv;
+                view.connect_hub(cx);
+            }
+            Err(err) => {
+                view.hosts.status = crate::server::Status::Offline(format!("hub file: {err:#}"))
+            }
+        }
+        view
+    }
+
+    /// The window before the hub connection starts.
+    fn without_hub(
+        open: Option<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -259,16 +279,6 @@ impl ChatView {
                 });
             }));
         view.tick(cx);
-        match crate::hub::load().and_then(|hub| Ok((hub, crate::hub::hostname()?))) {
-            Ok((hub, hostname)) => {
-                view.hosts = Hosts::new(&hub.name, &hostname);
-                view.link.argv = hub.argv;
-                view.connect_hub(cx);
-            }
-            Err(err) => {
-                view.hosts.status = crate::server::Status::Offline(format!("hub file: {err:#}"))
-            }
-        }
         view
     }
 
@@ -1370,14 +1380,21 @@ impl Render for ChatView {
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // Esc closes the sessions list or the inbox shown in place of
-                // the transcript, then the command output cards; else it
-                // aborts the branch summary or the running turn, as in the TUI.
+                // the transcript, then the command output cards, then cancels
+                // the extension dialog or closes the picker; else it aborts
+                // the branch summary or the running turn, as in the TUI.
+                // This root handler runs before the panels' own key handlers.
                 if this.on_sessions_key(&event.keystroke, window, cx)
                     || (event.keystroke.key == "escape" && this.close_body_view(window, cx))
                     || this.on_questions_key(&event.keystroke, window, cx)
                     || (event.keystroke.key == "escape" && this.close_notifications(cx))
                 {
                     cx.stop_propagation();
+                } else if event.keystroke.key == "escape" && this.dialog.is_some() {
+                    this.cancel_dialog(window, cx);
+                    cx.stop_propagation();
+                } else if event.keystroke.key == "escape" && this.picker.is_some() {
+                    // The picker's own key handler closes it.
                 } else if event.keystroke.key == "escape" && this.summarizing {
                     this.send(json!({"type": "abort_branch_summary"}), cx);
                     cx.stop_propagation();
@@ -1436,7 +1453,108 @@ impl Render for ChatView {
 
 #[cfg(test)]
 mod tests {
-    use super::step_option;
+    use super::{ChatView, step_option};
+    use crate::server::Hosts;
+    use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, WindowOptions};
+    use serde_json::{Value, json};
+
+    fn ok(id: &Value, command: &str, data: Value) -> Value {
+        json!({"type": "response", "id": id, "command": command, "success": true, "data": data})
+    }
+
+    /// The hub agent-server online, its running session s1 attached.
+    fn attached_hub() -> Hosts {
+        let mut hosts = Hosts::new("agent-server", "elsewhere");
+        hosts.connected();
+        let hello = hosts.take_outbox().remove(0);
+        let hello_data = json!({"version": 1, "hostId": "agent-server"});
+        hosts.receive(ok(&hello["id"], "hello", hello_data));
+        let lists = hosts.take_outbox();
+        let machines = json!({"machines": [{"hostId": "agent-server", "status": "online"}]});
+        hosts.receive(ok(&lists[0]["id"], "list_machines", machines));
+        let session = json!({"sessionId": "s1", "name": null, "cwd": "/p", "status": "running",
+            "owner": "server", "attachment": "rpc", "runtimeInstanceId": "r1",
+            "lastActiveAt": "2026-11-28T10:00:00.000Z"});
+        let sessions = json!({"sessions": [session.clone()], "revision": 1});
+        hosts.receive(ok(&lists[1]["id"], "list_sessions", sessions));
+        hosts.attach(0, "s1").unwrap();
+        let attach = hosts.take_outbox().remove(0);
+        let attached = json!({"session": session, "runtimeInstanceId": "r1", "firstSequence": 0,
+            "mode": "control"});
+        hosts.receive(ok(&attach["id"], "attach_session", attached));
+        hosts.take_outbox();
+        hosts
+    }
+
+    /// The chat window with session s1 of [`attached_hub`] open and loaded.
+    fn open_chat(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<ChatView>) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| {
+                    let mut chat = ChatView::without_hub(None, window, cx);
+                    chat.hosts = attached_hub();
+                    chat.selected = Some(super::hosts::Selected {
+                        host: 0,
+                        session_id: "s1".into(),
+                    });
+                    chat
+                })
+            })
+            .expect("open test window")
+        })
+    }
+
+    fn draw(cx: &mut TestAppContext, window: AnyWindowHandle) {
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+    }
+
+    /// The report: Esc on a tool approval prompt stopped the whole turn
+    /// (the window's own Esc handler runs before the dialog's) and left the
+    /// prompt open. Esc now answers the dialog with its cancellation.
+    #[gpui_kit::test]
+    fn esc_cancels_a_dialog_shown_during_a_turn_instead_of_aborting_it(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            cx.notify();
+            chat.main.set_running(true);
+            chat.main
+                .apply(&json!({"type": "extension_ui_request", "id": "d1",
+                "method": "select", "title": "Approve bash?", "options": ["Allow once", "Deny"]}));
+        });
+        draw(cx, window);
+        assert!(chat.read_with(cx, |chat, _| chat.dialog.is_some()));
+
+        cx.simulate_keystrokes(window, "escape");
+        chat.read_with(cx, |chat, _| {
+            assert!(chat.dialog.is_none(), "the panel closed");
+            assert!(
+                chat.main.active_dialog().is_none(),
+                "the dialog was answered"
+            );
+        });
+    }
+
+    /// Esc in the model picker during a turn closes the picker; it stopped
+    /// the turn and left the picker open.
+    #[gpui_kit::test]
+    fn esc_closes_a_picker_opened_during_a_turn_instead_of_aborting_it(cx: &mut TestAppContext) {
+        use crate::picker::{Picker, PickerKind};
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            cx.notify();
+            chat.main.set_running(true);
+            let picker = Picker::new(PickerKind::Model, Vec::new(), None);
+            chat.picker = Some(super::picker::PickerState::Pending(picker));
+        });
+        draw(cx, window);
+        draw(cx, window);
+        assert!(chat.read_with(cx, |chat, _| chat.picker.is_some()));
+
+        cx.simulate_keystrokes(window, "escape");
+        assert!(chat.read_with(cx, |chat, _| chat.picker.is_none()));
+    }
 
     #[test]
     fn a_digit_picks_in_the_highlighted_or_first_unanswered_question() {
