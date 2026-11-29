@@ -13,7 +13,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::diff::{self, DiffLine};
-use crate::transcript::{Row, ToolRow, ToolStatus};
+use crate::transcript::{Row, ToolRow, ToolStatus, str_field};
 
 /// Entries a collapsed group shows (T3 Code's `MAX_VISIBLE_WORK_LOG_ENTRIES`).
 pub const MAX_VISIBLE_ENTRIES: usize = 6;
@@ -150,9 +150,9 @@ fn capitalize(text: &str) -> String {
 /// The entry's preview: command, path with line range, question, agent, ...
 pub fn preview(tool: &ToolRow, cwd: &Path) -> String {
     let args = &tool.args;
-    let path = || relative_path(str_arg(args, "path"), cwd);
+    let path = || relative_path(str_field(args, "path"), cwd);
     match tool.name.as_str() {
-        "bash" => str_arg(args, "command")
+        "bash" => str_field(args, "command")
             .lines()
             .next()
             .unwrap_or_default()
@@ -162,13 +162,13 @@ pub fn preview(tool: &ToolRow, cwd: &Path) -> String {
         "grep" => match args["path"].as_str() {
             Some(dir) => format!(
                 "{} in {}",
-                str_arg(args, "pattern"),
+                str_field(args, "pattern"),
                 relative_path(dir, cwd)
             ),
-            None => str_arg(args, "pattern").to_owned(),
+            None => str_field(args, "pattern").to_owned(),
         },
-        "find" => str_arg(args, "pattern").to_owned(),
-        "web_search" => str_arg(args, "query").to_owned(),
+        "find" => str_field(args, "pattern").to_owned(),
+        "web_search" => str_field(args, "query").to_owned(),
         "ask_questions" => {
             let questions = args["questions"]
                 .as_array()
@@ -176,7 +176,7 @@ pub fn preview(tool: &ToolRow, cwd: &Path) -> String {
                 .unwrap_or_default();
             let first = questions
                 .first()
-                .map(|q| str_arg(q, "question"))
+                .map(|q| str_field(q, "question"))
                 .unwrap_or_default();
             match questions.len() {
                 0 | 1 => first.to_owned(),
@@ -192,10 +192,6 @@ pub fn preview(tool: &ToolRow, cwd: &Path) -> String {
         }
         _ => tool.summary.clone(),
     }
-}
-
-fn str_arg<'a>(args: &'a Value, key: &str) -> &'a str {
-    args[key].as_str().unwrap_or_default()
 }
 
 /// `:start-end` for a read's `offset`/`limit`, as the TUI's `formatReadLineRange`.
@@ -241,14 +237,11 @@ pub fn timing_tooltip(tool: &ToolRow) -> Option<String> {
                 .to_string(),
         )
     };
-    let started = tool.started_at.and_then(stamp);
-    let finished = tool.finished_at.and_then(stamp);
-    match (started, finished) {
-        (Some(s), Some(f)) => Some(format!("Started {s}\nFinished {f}")),
-        (Some(s), None) => Some(format!("Started {s}")),
-        (None, Some(f)) => Some(format!("Finished {f}")),
-        (None, None) => None,
-    }
+    let lines: Vec<String> = [("Started", tool.started_at), ("Finished", tool.finished_at)]
+        .into_iter()
+        .filter_map(|(label, ms)| Some(format!("{label} {}", stamp(ms?)?)))
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// `0.4s`, `12.5s`, `3m 5s`, `1h 2m`.
@@ -323,7 +316,7 @@ pub fn meta(tool: &ToolRow, now_ms: u64) -> Vec<(String, Tone)> {
             ]
         }
         "write" => {
-            let lines = str_arg(&tool.args, "content").lines().count();
+            let lines = str_field(&tool.args, "content").lines().count();
             vec![(format!("+{lines}"), Tone::Added)]
         }
         "read" if tool.status == ToolStatus::Done => {
@@ -370,10 +363,10 @@ pub fn edited_files(rows: &[Row]) -> Vec<EditedFile> {
         }
         let lines = match tool.name.as_str() {
             "edit" => edit_lines(tool),
-            "write" => diff::added_lines(str_arg(&tool.args, "content")),
+            "write" => diff::added_lines(str_field(&tool.args, "content")),
             _ => continue,
         };
-        let path = str_arg(&tool.args, "path").to_owned();
+        let path = str_field(&tool.args, "path").to_owned();
         match files.iter_mut().find(|f| f.path == path) {
             Some(file) => file.changes.push((ix, lines)),
             None => files.push(EditedFile {

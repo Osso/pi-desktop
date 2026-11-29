@@ -84,10 +84,30 @@ pub enum ToolStatus {
     Error,
 }
 
+impl ToolRow {
+    fn show_result(&mut self, result: &ToolResult) {
+        self.status = result.status;
+        self.output = result.output.clone();
+        if let Some(diff) = result.details["diff"].as_str() {
+            self.input = ToolInput::Diff(diff.to_owned());
+        }
+        self.details = result.details.clone();
+        self.started_at = result.started_at;
+        self.finished_at = result.finished_at;
+    }
+}
+
+fn result_status(failed: bool) -> ToolStatus {
+    match failed {
+        true => ToolStatus::Error,
+        false => ToolStatus::Done,
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct ToolResult {
     output: String,
-    status: Option<ToolStatus>,
+    status: ToolStatus,
     details: Value,
     started_at: Option<u64>,
     finished_at: Option<u64>,
@@ -247,21 +267,11 @@ impl Transcript {
     /// A `!command` the user runs through RPC `bash`: a running bash card
     /// whose id is the request id; the `bash` response fills it in.
     pub fn start_shell(&mut self, command: &str) -> (String, Vec<Splice>) {
-        let id = self.next_shell_id();
-        let splices = self.push_shell(&id, command);
-        (id, splices)
-    }
-
-    fn next_shell_id(&mut self) -> String {
         self.shells += 1;
-        format!("shell-{}", self.shells)
-    }
-
-    fn push_shell(&mut self, id: &str, command: &str) -> Vec<Splice> {
-        let start = self.rows.len();
+        let id = format!("shell-{}", self.shells);
         let args = serde_json::json!({ "command": command });
-        self.rows.push(Row::Tool(Box::new(ToolRow {
-            id: id.to_owned(),
+        let splices = self.push_row(Row::Tool(Box::new(ToolRow {
+            id: id.clone(),
             name: "bash".to_owned(),
             summary: tool_summary("bash", &args),
             input: ToolInput::Code(command.to_owned()),
@@ -269,21 +279,14 @@ impl Transcript {
             args,
             ..Default::default()
         })));
-        vec![Splice {
-            range: start..start,
-            count: 1,
-        }]
+        (id, splices)
     }
 
     /// Fill shell row `id` from a `BashResult` or a `bashExecution` message.
     fn finish_shell(&mut self, id: &str, result: &Value) -> Vec<Splice> {
         let failed = result["cancelled"] == true
             || result["exitCode"].as_i64().is_some_and(|code| code != 0);
-        let status = if failed {
-            ToolStatus::Error
-        } else {
-            ToolStatus::Done
-        };
+        let status = result_status(failed);
         let output = serde_json::json!({
             "content": str_field(result, "output"),
             "details": {"exitCode": result["exitCode"]},
@@ -295,12 +298,7 @@ impl Transcript {
     /// a new status replaces the TUI's.
     fn push_status(&mut self, status: &Status) -> Vec<Splice> {
         let mut splices = self.clear_countdowns(None);
-        let start = self.rows.len();
-        self.rows.push(status.row());
-        splices.push(Splice {
-            range: start..start,
-            count: 1,
-        });
+        splices.extend(self.push_row(status.row()));
         splices
     }
 
@@ -375,11 +373,7 @@ impl Transcript {
                 self.set_tool_result(event, ToolStatus::Running, Some(&event["partialResult"]))
             }
             "tool_execution_end" => {
-                let status = if event["isError"].as_bool() == Some(true) {
-                    ToolStatus::Error
-                } else {
-                    ToolStatus::Done
-                };
+                let status = result_status(event["isError"] == true);
                 self.set_tool_result(event, status, Some(&event["result"]))
             }
             "response" => self.on_response(event),
@@ -477,11 +471,7 @@ impl Transcript {
             "assistant" => self.on_assistant(message, end),
             "user" => self.on_user_message(message, end),
             "toolResult" if end => {
-                let status = if message["isError"].as_bool() == Some(true) {
-                    ToolStatus::Error
-                } else {
-                    ToolStatus::Done
-                };
+                let status = result_status(message["isError"] == true);
                 let id = str_field(message, "toolCallId");
                 let timing = (
                     self.tool_starts.get(id).copied(),
@@ -491,8 +481,7 @@ impl Transcript {
             }
             "toolResult" => Vec::new(),
             "bashExecution" if end => {
-                let id = self.next_shell_id();
-                let splices = self.push_shell(&id, str_field(message, "command"));
+                let (id, splices) = self.start_shell(str_field(message, "command"));
                 self.finish_shell(&id, message);
                 splices
             }
@@ -595,25 +584,20 @@ impl Transcript {
     }
 
     fn tool_row(&self, block: &Value) -> ToolRow {
-        let id = str_field(block, "id").to_owned();
-        let result = self.results.get(&id).cloned().unwrap_or_default();
-        let name = str_field(block, "name").to_owned();
+        let name = str_field(block, "name");
         let args = &block["arguments"];
-        ToolRow {
-            summary: tool_summary(&name, args),
-            input: match result.details["diff"].as_str() {
-                Some(diff) => ToolInput::Diff(diff.to_owned()),
-                None => tool_input(&name, args),
-            },
+        let mut tool = ToolRow {
+            id: str_field(block, "id").to_owned(),
+            name: name.to_owned(),
+            summary: tool_summary(name, args),
+            input: tool_input(name, args),
             args: args.clone(),
-            id,
-            name,
-            output: result.output,
-            status: result.status.unwrap_or(ToolStatus::Pending),
-            details: result.details,
-            started_at: result.started_at,
-            finished_at: result.finished_at,
+            ..Default::default()
+        };
+        if let Some(result) = self.results.get(&tool.id) {
+            tool.show_result(result);
         }
+        tool
     }
 
     fn set_tool_result(
@@ -636,7 +620,7 @@ impl Transcript {
         (started_at, finished_at): Timing,
     ) -> Vec<Splice> {
         let entry = self.results.entry(id.to_owned()).or_default();
-        entry.status = Some(status);
+        entry.status = status;
         if let Some(result) = result {
             entry.output = content_text(&result["content"]);
             if !result["details"].is_null() {
@@ -645,7 +629,6 @@ impl Transcript {
         }
         entry.started_at = started_at.or(entry.started_at);
         entry.finished_at = finished_at.or(entry.finished_at);
-        let entry = entry.clone();
         let Some(index) = self
             .rows
             .iter()
@@ -654,14 +637,7 @@ impl Transcript {
             return Vec::new();
         };
         if let Row::Tool(tool) = &mut self.rows[index] {
-            tool.status = status;
-            tool.output = entry.output;
-            if let Some(diff) = entry.details["diff"].as_str() {
-                tool.input = ToolInput::Diff(diff.to_owned());
-            }
-            tool.details = entry.details;
-            tool.started_at = entry.started_at;
-            tool.finished_at = entry.finished_at;
+            tool.show_result(entry);
         }
         vec![Splice {
             range: index..index + 1,
@@ -671,48 +647,45 @@ impl Transcript {
 
     fn on_response(&mut self, event: &Value) -> Vec<Splice> {
         let id = str_field(event, "id");
-        if str_field(event, "command") == "bash" && id.starts_with("shell-") {
-            let result = match event["success"].as_bool() {
-                Some(false) => {
-                    serde_json::json!({"output": str_field(event, "error"), "exitCode": -1})
-                }
-                _ => event["data"].clone(),
+        let command = str_field(event, "command");
+        let failed = event["success"] == false;
+        if command == "bash" && id.starts_with("shell-") {
+            let result = match failed {
+                true => serde_json::json!({"output": str_field(event, "error"), "exitCode": -1}),
+                false => event["data"].clone(),
             };
             return self.finish_shell(id, &result);
         }
-        if event["success"].as_bool() != Some(false) {
-            if str_field(event, "command") == "get_entries" {
-                self.statuses = event["data"]["entries"]
+        let data = &event["data"];
+        match command {
+            _ if failed => self.push_notice(
+                format!("{command} failed: {}", str_field(event, "error")),
+                true,
+            ),
+            "get_entries" => {
+                self.statuses = data["entries"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(Status::from_entry)
                     .collect();
-                return Vec::new();
+                Vec::new()
             }
-            if str_field(event, "command") == "get_messages" {
-                self.tool_starts = event["data"]["toolCallStarts"]
+            "get_messages" => {
+                self.tool_starts = data["toolCallStarts"]
                     .as_object()
                     .into_iter()
                     .flatten()
                     .filter_map(|(id, at)| Some((id.clone(), at.as_u64()?)))
                     .collect();
-                let messages = event["data"]["messages"]
+                let messages = data["messages"]
                     .as_array()
                     .map(Vec::as_slice)
                     .unwrap_or_default();
-                return self.load_messages(messages);
+                self.load_messages(messages)
             }
-            return Vec::new();
+            _ => Vec::new(),
         }
-        self.push_notice(
-            format!(
-                "{} failed: {}",
-                str_field(event, "command"),
-                str_field(event, "error")
-            ),
-            true,
-        )
     }
 
     fn on_compaction_end(&mut self, event: &Value) -> Vec<Splice> {
@@ -751,7 +724,8 @@ impl Transcript {
     }
 }
 
-fn str_field<'a>(value: &'a Value, key: &str) -> &'a str {
+/// `value[key]` as a string; empty when it is not one.
+pub(crate) fn str_field<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
