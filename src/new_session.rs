@@ -151,48 +151,66 @@ pub fn suggestions(
     list_dir: impl Fn(&str) -> Option<Vec<String>>,
 ) -> Vec<String> {
     let typed = typed.trim_start();
-    let mut found: Vec<String> = Vec::new();
-    if !is_path(typed) {
-        let query = typed.to_lowercase();
-        let words: Vec<&str> = query.split_whitespace().collect();
-        found.extend(
-            projects
-                .iter()
-                .filter(|project| {
-                    let shown = format!("{project} {}", contract_home(project, home));
-                    let shown = shown.to_lowercase();
-                    words.iter().all(|word| shown.contains(word))
-                })
-                .cloned(),
-        );
-    } else if let Some(expanded) = expand_home(typed, home) {
-        found.extend(
-            projects
-                .iter()
-                .filter(|project| project.starts_with(&expanded))
-                .cloned(),
-        );
-        if let Some(dir) = listing_dir(typed, home) {
-            let prefix = match typed {
-                "~" => "",
-                _ => &expanded[dir.len()..],
-            };
-            let mut names: Vec<String> = list_dir(&dir)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|name| name.starts_with(prefix))
-                .filter(|name| prefix.starts_with('.') || !name.starts_with('.'))
-                .collect();
-            names.sort_by_key(|name| name.to_lowercase());
-            for name in names {
-                let path = format!("{dir}{name}");
-                if !found.contains(&path) {
-                    found.push(path);
-                }
-            }
+    let mut found = match is_path(typed) {
+        true => path_suggestions(typed, home, projects, list_dir),
+        false => projects_with_words(typed, home, projects),
+    };
+    found.truncate(MAX_SUGGESTIONS);
+    found
+}
+
+/// The projects whose path, in full or as shown, contains every word of
+/// `typed`, ignoring case.
+fn projects_with_words(typed: &str, home: Option<&str>, projects: &[String]) -> Vec<String> {
+    let query = typed.to_lowercase();
+    let words: Vec<&str> = query.split_whitespace().collect();
+    projects
+        .iter()
+        .filter(|project| {
+            let shown = format!("{project} {}", contract_home(project, home));
+            let shown = shown.to_lowercase();
+            words.iter().all(|word| shown.contains(word))
+        })
+        .cloned()
+        .collect()
+}
+
+/// For a typed path: the projects under it, then the listed subdirectories
+/// that complete its last component.
+fn path_suggestions(
+    typed: &str,
+    home: Option<&str>,
+    projects: &[String],
+    list_dir: impl Fn(&str) -> Option<Vec<String>>,
+) -> Vec<String> {
+    let Some(expanded) = expand_home(typed, home) else {
+        return Vec::new();
+    };
+    let mut found: Vec<String> = projects
+        .iter()
+        .filter(|project| project.starts_with(&expanded))
+        .cloned()
+        .collect();
+    let Some(dir) = listing_dir(typed, home) else {
+        return found;
+    };
+    let prefix = match typed {
+        "~" => "",
+        _ => &expanded[dir.len()..],
+    };
+    let mut names: Vec<String> = list_dir(&dir)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|name| name.starts_with(prefix))
+        .filter(|name| prefix.starts_with('.') || !name.starts_with('.'))
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    for name in names {
+        let path = format!("{dir}{name}");
+        if !found.contains(&path) {
+            found.push(path);
         }
     }
-    found.truncate(MAX_SUGGESTIONS);
     found
 }
 
