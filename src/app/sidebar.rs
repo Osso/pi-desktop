@@ -238,17 +238,14 @@ impl ChatView {
                 .iter()
                 .position(|slot| *slot == Some(n)),
             RunningTarget::Step(step) => {
-                let current = self.selected.as_ref().and_then(|selected| {
-                    summaries.iter().position(|(host, s)| {
-                        *host == selected.host && s.session_id == selected.session_id
-                    })
-                });
+                let current = summaries
+                    .iter()
+                    .position(|(host, s)| self.is_open(*host, &s.session_id));
                 running_index(step, current, summaries.len())
             }
         };
-        if let Some((host, session_id)) =
-            ix.map(|ix| (summaries[ix].0, summaries[ix].1.session_id.clone()))
-        {
+        if let Some(&(host, session)) = ix.and_then(|ix| summaries.get(ix)) {
+            let session_id = session.session_id.clone();
             self.open_session(host, &session_id, cx);
         }
     }
@@ -607,10 +604,7 @@ impl ChatView {
                     Some(n) => format!("{n}  {}", session.label()),
                     None => session.label(),
                 };
-                let open = self
-                    .selected
-                    .as_ref()
-                    .is_some_and(|s| s.host == ix && s.session_id == session.session_id);
+                let open = self.is_open(ix, &session.session_id);
                 let mut rows = vec![self.render_session(ix, session, label, cx)];
                 if open {
                     // The open session's agents, nested under it.

@@ -133,9 +133,7 @@ impl ChatView {
         let reason = reason.trim().to_owned();
         log::warn!("hub {}: {reason}", self.hosts.hub);
         if self.hosts.disconnected(reason).is_some() {
-            self.main.set_running(false);
-            self.run_started = None;
-            self.sending = None;
+            self.end_turn_display();
         }
         // A pending resume is lost with the link.
         self.loading = still_opening(self.loading, self.selected.as_ref());
@@ -191,14 +189,11 @@ impl ChatView {
                 }
             }
             HostEvent::Offline { attached } => {
-                let name = &self.hosts.list[ix].host_id;
+                let name = self.hosts.list[ix].host_id.clone();
                 let error = format!("{name} went offline before the session started.");
                 self.end_new_session_start(ix, error, cx);
                 if selected_here && attached.is_some() {
-                    self.main.set_running(false);
-                    self.run_started = None;
-                    self.sending = None;
-                    let name = self.hosts.list[ix].host_id.clone();
+                    self.end_turn_display();
                     self.notice(
                         format!(
                             "{name} lost its link to the hub. The session keeps running there and reopens when {name} is back."
@@ -230,14 +225,8 @@ impl ChatView {
                 }
             }
             HostEvent::AttachmentEnded { session_id } => {
-                if self
-                    .selected
-                    .as_ref()
-                    .is_some_and(|s| s.host == ix && s.session_id == session_id)
-                {
-                    self.main.set_running(false);
-                    self.run_started = None;
-                    self.sending = None;
+                if self.is_open(ix, &session_id) {
+                    self.end_turn_display();
                     self.loading = false;
                     self.worker_stopped = true;
                     cx.notify();
@@ -266,6 +255,13 @@ impl ChatView {
             }
             HostEvent::Failed(text) => self.notice(text, true, cx),
         }
+    }
+
+    /// The open session's turn no longer shows as running: its events stopped.
+    fn end_turn_display(&mut self) {
+        self.main.set_running(false);
+        self.run_started = None;
+        self.sending = None;
     }
 
     /// The open session left its machine's list (`/delete`, `/archive`, or

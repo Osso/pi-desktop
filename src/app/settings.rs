@@ -16,31 +16,21 @@ use crate::theme::tokens;
 impl ChatView {
     /// Send a settings command, then reload the state the panel shows.
     fn change_setting(&mut self, command: Value, cx: &mut Context<Self>) {
-        if command["type"] == "select_theme" {
-            self.select_theme(command["name"].as_str().unwrap_or_default(), cx);
-            return;
-        }
-        if command["type"] == "select_brightness" {
-            let name = command["name"].as_str().unwrap_or_default();
-            if let Err(err) = crate::theme::set_brightness(name, cx) {
-                self.notice(format!("Text brightness: {err:#}"), true, cx);
+        let name = command["name"].as_str().unwrap_or_default();
+        let applied = match command["type"].as_str() {
+            Some("select_theme") => ("Theme", crate::theme::set_theme(name, cx)),
+            Some("select_brightness") => {
+                ("Text brightness", crate::theme::set_brightness(name, cx))
             }
-            return;
-        }
-        if command["type"] == "select_highlight" {
-            let name = command["name"].as_str().unwrap_or_default();
-            if let Err(err) = crate::theme::set_highlight(name, cx) {
-                self.notice(format!("Highlight: {err:#}"), true, cx);
+            Some("select_highlight") => ("Highlight", crate::theme::set_highlight(name, cx)),
+            _ => {
+                self.send(command, cx);
+                self.send(json!({"type": "get_state"}), cx);
+                return;
             }
-            return;
-        }
-        self.send(command, cx);
-        self.send(json!({"type": "get_state"}), cx);
-    }
-
-    fn select_theme(&mut self, name: &str, cx: &mut Context<Self>) {
-        if let Err(err) = crate::theme::set_theme(name, cx) {
-            self.notice(format!("Theme: {err:#}"), true, cx);
+        };
+        if let (setting, Err(err)) = applied {
+            self.notice(format!("{setting}: {err:#}"), true, cx);
         }
     }
 

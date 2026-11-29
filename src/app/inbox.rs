@@ -180,18 +180,15 @@ impl ChatView {
             .inbox()
             .into_iter()
             .find(|i| i.host == host && i.question_id == question_id);
-        match item {
-            Some(item) if item.state == InboxState::Offline => format!(
-                "From {} · {} (machine offline: answer when it is back)",
-                item.host_id, item.session
-            ),
-            Some(item) if item.state == InboxState::Unavailable => format!(
-                "From {} · {} (escalated question store is offline)",
-                item.host_id, item.session
-            ),
-            Some(item) => format!("From {} · {}", item.host_id, item.session),
-            None => String::new(),
-        }
+        let Some(item) = item else {
+            return String::new();
+        };
+        let note = match item.state {
+            InboxState::Offline => " (machine offline: answer when it is back)",
+            InboxState::Unavailable => " (escalated question store is offline)",
+            _ => "",
+        };
+        format!("From {} · {}{note}", item.host_id, item.session)
     }
 }
 

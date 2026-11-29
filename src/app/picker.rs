@@ -211,15 +211,7 @@ impl ChatView {
                 _ => None,
             })
             .collect();
-        let expand = ids.iter().any(|id| !self.expanded.contains(id));
-        for id in ids {
-            if expand {
-                self.expanded.insert(id);
-            } else {
-                self.expanded.remove(&id);
-            }
-        }
-        cx.notify();
+        self.toggle_all_expanded(ids, cx);
     }
 
     fn toggle_all_thinking(&mut self, cx: &mut Context<Self>) {
@@ -231,6 +223,11 @@ impl ChatView {
             .filter(|(_, row)| matches!(row, crate::transcript::Row::Thinking(_)))
             .map(|(ix, _)| format!("thinking:{ix}"))
             .collect();
+        self.toggle_all_expanded(ids, cx);
+    }
+
+    /// Expand all of `ids`, or collapse them when all are expanded already.
+    fn toggle_all_expanded(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         let expand = ids.iter().any(|id| !self.expanded.contains(id));
         for id in ids {
             if expand {
