@@ -794,6 +794,7 @@ impl ChatView {
             }
             QuestionsPanel {
                 form: QuestionsForm::new(request),
+                focus: cx.focus_handle(),
                 inbox,
                 inputs,
                 cursor: None,
@@ -816,36 +817,43 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(panel) = self.questions.as_mut() else {
+        let Some(panel) = self.questions.as_ref() else {
             return false;
         };
         let m = &keystroke.modifiers;
-        if keystroke.key == "enter" && m.control && !m.alt && !m.shift {
+        let key = keystroke.key.as_str();
+        if key == "enter" && m.control && !m.alt && !m.shift {
             self.finish_questions(true, window, cx);
             return true;
         }
         if m.control || m.alt || m.platform {
             return false;
         }
-        let counts: Vec<usize> = panel
-            .form
-            .request
-            .questions
-            .iter()
-            .map(|q| q.options.len())
-            .collect();
-        let pick = match keystroke.key.as_str() {
+        if key == "escape" {
+            self.finish_questions(false, window, cx);
+            return true;
+        }
+        // Typed into the composer or another panel, the keys are text.
+        let form_has_keys =
+            panel.focus.contains_focused(window, cx) || self.root_focus.is_focused(window);
+        form_has_keys && self.on_option_key(key, m.shift, cx)
+    }
+
+    /// Up/Down highlight an option, Enter picks it, 1-9 pick that option of
+    /// the current question. True when handled.
+    fn on_option_key(&mut self, key: &str, shift: bool, cx: &mut Context<Self>) -> bool {
+        let Some(panel) = self.questions.as_mut() else {
+            return false;
+        };
+        let counts = option_counts(&panel.form);
+        let pick = match key {
             "up" | "down" => {
-                let step = if keystroke.key == "down" { 1 } else { -1 };
+                let step = if key == "down" { 1 } else { -1 };
                 panel.cursor = step_option(&counts, panel.cursor, step);
                 cx.notify();
                 return true;
             }
-            "escape" => {
-                self.finish_questions(false, window, cx);
-                return true;
-            }
-            "enter" if !m.shift => panel.cursor,
+            "enter" if !shift => panel.cursor,
             key => {
                 let Some(digit) = key.parse::<usize>().ok().filter(|d| (1..=9).contains(d)) else {
                     return false;
@@ -877,13 +885,7 @@ impl ChatView {
         let question = &panel.form.request.questions[qi];
         let label = question.options[oi].label.clone();
         let multi = question.multi_select;
-        let counts: Vec<usize> = panel
-            .form
-            .request
-            .questions
-            .iter()
-            .map(|q| q.options.len())
-            .collect();
+        let counts = option_counts(&panel.form);
         panel.form.choose(qi, &label);
         panel.cursor = match multi {
             true => Some((qi, oi)),
@@ -1060,6 +1062,7 @@ impl ChatView {
         };
         Some(
             header::panel(cx)
+                .track_focus(&panel.focus)
                 .gap_3()
                 .when_some(source, |el, source| {
                     el.child(
@@ -1157,12 +1160,20 @@ impl ChatView {
 /// The open `ask_questions` request with one text input per question.
 struct QuestionsPanel {
     form: QuestionsForm,
+    /// Tracked by the whole panel: its option keys apply while it holds the keyboard.
+    focus: FocusHandle,
     /// The machine of an inbox question; None for the open session's request.
     inbox: Option<usize>,
     inputs: Vec<Entity<TextareaState>>,
     /// The option Up/Down highlights and Enter picks: (question, option).
     cursor: Option<(usize, usize)>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// Each question's option count.
+fn option_counts(form: &QuestionsForm) -> Vec<usize> {
+    let questions = &form.request.questions;
+    questions.iter().map(|q| q.options.len()).collect()
 }
 
 /// The option after `cursor` (`step` 1) or before it (-1) over all the
@@ -1534,6 +1545,51 @@ mod tests {
                 "the dialog was answered"
             );
         });
+    }
+
+    /// The report: with an `ask_questions` form above the composer, typing
+    /// "run 2 tests" in the composer picked option 2 and lost the "2".
+    /// Digits pick options only while the form has the keyboard.
+    #[gpui_kit::test]
+    fn digits_typed_in_the_composer_stay_text_while_a_questions_form_shows(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            cx.notify();
+            chat.main
+                .apply(&json!({"type": "extension_ui_request", "id": "q1",
+                "method": "questions", "questions": [{"question": "Which?",
+                "options": [{"label": "A"}, {"label": "B"}]}]}));
+        });
+        draw(cx, window);
+        let picked = |cx: &mut TestAppContext| {
+            chat.read_with(cx, |chat, _| {
+                let form = &chat.questions.as_ref().unwrap().form;
+                form.is_selected(0, "B")
+            })
+        };
+        cx.update_window(window, |_, window, cx| {
+            let input = chat.read(cx).input.clone();
+            input.update(cx, |input, cx| input.focus(window, cx));
+        })
+        .unwrap();
+        draw(cx, window);
+
+        cx.simulate_keystrokes(window, "2");
+        let typed = chat.read_with(cx, |chat, cx| chat.input.read(cx).value().to_string());
+        assert_eq!(typed, "2");
+        assert!(!picked(cx));
+
+        // In the form itself the digit picks.
+        cx.update_window(window, |_, window, cx| {
+            let other = chat.read(cx).questions.as_ref().unwrap().inputs[0].clone();
+            other.update(cx, |input, cx| input.focus(window, cx));
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "2");
+        assert!(picked(cx));
     }
 
     /// Esc in the model picker during a turn closes the picker; it stopped
