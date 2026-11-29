@@ -64,16 +64,14 @@ pub struct SessionSummary {
 
 impl SessionSummary {
     pub fn from_value(value: &Value) -> Option<Self> {
+        let text = |key: &str| {
+            let text = value[key].as_str().filter(|text| !text.trim().is_empty());
+            text.map(str::to_owned)
+        };
         Some(Self {
             session_id: value["sessionId"].as_str()?.to_owned(),
-            name: value["name"]
-                .as_str()
-                .filter(|n| !n.trim().is_empty())
-                .map(str::to_owned),
-            first_message: value["firstMessage"]
-                .as_str()
-                .filter(|m| !m.trim().is_empty())
-                .map(str::to_owned),
+            name: text("name"),
+            first_message: text("firstMessage"),
             cwd: value["cwd"].as_str().unwrap_or_default().to_owned(),
             owner: match value["owner"].as_str() {
                 Some("server") => Owner::Server,
@@ -105,10 +103,7 @@ impl SessionSummary {
     pub fn label(&self) -> String {
         match self.name.as_ref().or(self.first_message.as_ref()) {
             Some(name) => name.lines().next().unwrap_or(name).trim().to_owned(),
-            None => format!(
-                "Session {}",
-                self.session_id.get(..8).unwrap_or(&self.session_id)
-            ),
+            None => short_id(&self.session_id),
         }
     }
 }
@@ -124,7 +119,6 @@ pub struct QuestionSummary {
     pub created_at: Option<i64>,
     pub state: String,
     pub review: String,
-    pub answerable: bool,
 }
 
 impl QuestionSummary {
@@ -140,7 +134,6 @@ impl QuestionSummary {
             created_at: unix_seconds_of(&value["createdAt"]),
             state: value["state"].as_str().unwrap_or_default().to_owned(),
             review: value["review"].as_str().unwrap_or("none").to_owned(),
-            answerable: value["answerable"].as_bool().unwrap_or(false),
         })
     }
 
@@ -404,7 +397,7 @@ pub struct Host {
     /// Open questions by id; kept while offline.
     pub questions: BTreeMap<String, QuestionSummary>,
     /// Questions with an `answer_question` in flight.
-    pub answering: HashSet<String>,
+    answering: HashSet<String>,
     attached: Option<Attachment>,
     /// The session an attach is pending for, and its early events.
     attaching: Option<(String, Vec<Value>)>,
@@ -473,11 +466,14 @@ impl Host {
         self.requests.push((command, pending));
     }
 
-    fn request_lists(&mut self) {
+    fn request_sessions(&mut self) {
         self.request(
             json!({"type": "list_sessions", "includeEnded": true}),
             Pending::ListSessions,
         );
+    }
+
+    fn request_questions(&mut self) {
         self.request(json!({"type": "list_questions"}), Pending::ListQuestions);
     }
 
@@ -702,7 +698,7 @@ impl Host {
             return Err(format!("{session_id} is not listed on {}", self.host_id));
         }
         self.request(
-            move_session_command(session_id, to, dry_run),
+            json!({"type": "move_session", "sessionId": session_id, "toHostId": to, "dryRun": dry_run}),
             Pending::Move {
                 session_id: session_id.to_owned(),
                 to: to.to_owned(),
@@ -876,10 +872,7 @@ impl Host {
                 if code == "not_attached" {
                     // The hub dropped the attachment (it or the machine
                     // restarted): attach again (once) and resend.
-                    if let Some(attached) = self.attached.take() {
-                        self.attaching = Some((session_id.clone(), Vec::new()));
-                        self.request_attach(&session_id, attached.read_only);
-                    }
+                    self.reattach();
                     self.outbox.push((session_id, command));
                     return Vec::new();
                 }
@@ -1061,18 +1054,12 @@ impl Host {
 
     fn on_resync(&mut self, message: &Value) -> Vec<HostEvent> {
         match message["scope"].as_str() {
-            Some("sessions") => self.request(
-                json!({"type": "list_sessions", "includeEnded": true}),
-                Pending::ListSessions,
-            ),
-            Some("questions") => {
-                self.request(json!({"type": "list_questions"}), Pending::ListQuestions)
-            }
+            Some("sessions") => self.request_sessions(),
+            Some("questions") => self.request_questions(),
             Some("session") => {
-                let session_id = message["sessionId"].as_str().unwrap_or_default();
-                if let Some(attached) = self.attached.take_if(|a| a.session_id == session_id) {
-                    self.attaching = Some((attached.session_id.clone(), Vec::new()));
-                    self.request_attach(&attached.session_id, attached.read_only);
+                let session_id = message["sessionId"].as_str();
+                if self.attached.as_ref().map(|a| a.session_id.as_str()) == session_id {
+                    self.reattach();
                 }
             }
             other => log::warn!("{}: resync of unknown scope {other:?}", self.host_id),
@@ -1093,15 +1080,22 @@ impl Host {
         match runtime {
             Some(runtime) if runtime == attached.runtime_instance_id => Vec::new(),
             Some(_) => {
-                let attached = self.attached.take().expect("checked above");
-                self.attaching = Some((attached.session_id.clone(), Vec::new()));
-                self.request_attach(&attached.session_id, attached.read_only);
+                self.reattach();
                 Vec::new()
             }
             None => {
                 let session_id = self.attached.take().expect("checked above").session_id;
                 vec![HostEvent::AttachmentEnded { session_id }]
             }
+        }
+    }
+
+    /// Attach the attached session again (the hub lost the attachment, or
+    /// a new worker runs it); commands meanwhile wait in the outbox.
+    fn reattach(&mut self) {
+        if let Some(attached) = self.attached.take() {
+            self.attaching = Some((attached.session_id.clone(), Vec::new()));
+            self.request_attach(&attached.session_id, attached.read_only);
         }
     }
 
@@ -1151,9 +1145,8 @@ fn is_newer(current: &mut Option<u64>, message: &Value) -> bool {
 fn parse_list<T>(value: &Value, parse: impl Fn(&Value) -> Option<T>) -> Vec<T> {
     value
         .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
+        .into_iter()
+        .flatten()
         .filter_map(parse)
         .collect()
 }
@@ -1177,12 +1170,6 @@ fn parse_questions(value: &Value) -> BTreeMap<String, QuestionSummary> {
 }
 
 /// `{code, message}` as "message (code)"; a plain string as itself.
-/// The `move_session` frame for the session's machine; [`Hosts`] adds `id`
-/// and `hostId`.
-fn move_session_command(session_id: &str, to: &str, dry_run: bool) -> Value {
-    json!({"type": "move_session", "sessionId": session_id, "toHostId": to, "dryRun": dry_run})
-}
-
 fn error_text(error: &Value) -> String {
     match (
         error["message"].as_str(),
@@ -1631,7 +1618,8 @@ impl Hosts {
                 // Back from offline: what changed meanwhile is not in the
                 // snapshot taken at hello.
                 if matches!(previous, Status::Offline(_)) {
-                    host.request_lists();
+                    host.request_sessions();
+                    host.request_questions();
                 }
                 host.status = Status::Online;
                 self.drain(ix);
@@ -1654,41 +1642,8 @@ impl Hosts {
             .iter()
             .enumerate()
             .flat_map(|(ix, host)| {
-                host.questions
-                    .values()
-                    .filter(|q| q.is_for_user())
-                    .map(move |q| {
-                        // An escalated question lives on the Supervisor's machine;
-                        // its session runs elsewhere, so look on every machine.
-                        let origin = self.find_session(ix, &q.session_id, q.review == "escalated");
-                        InboxItem {
-                            host: ix,
-                            host_id: origin
-                                .map_or_else(|| host.host_id.clone(), |(h, _)| h.host_id.clone()),
-                            question_id: q.id().to_owned(),
-                            session: origin
-                                .map_or_else(|| short_id(&q.session_id), |(_, s)| s.label()),
-                            agent_id: q.agent_id.clone(),
-                            title: q
-                                .request
-                                .questions
-                                .first()
-                                .map(|first| first.question.clone())
-                                .unwrap_or_default(),
-                            created_at: q.created_at,
-                            state: if q.review == "escalated" && store_offline {
-                                InboxState::Unavailable
-                            } else if !host.is_online() {
-                                InboxState::Offline
-                            } else if host.answering.contains(q.id()) {
-                                InboxState::Sending
-                            } else if q.review == "escalated" {
-                                InboxState::Escalated
-                            } else {
-                                InboxState::Waiting
-                            },
-                        }
-                    })
+                let questions = host.questions.values().filter(|q| q.is_for_user());
+                questions.map(move |q| self.inbox_item(ix, q, store_offline))
             })
             .collect();
         items.sort_by(|a, b| {
@@ -1699,6 +1654,40 @@ impl Hosts {
             ))
         });
         items
+    }
+
+    fn inbox_item(&self, ix: usize, q: &QuestionSummary, store_offline: bool) -> InboxItem {
+        let host = &self.list[ix];
+        let escalated = q.review == "escalated";
+        // An escalated question lives on the Supervisor's machine; its
+        // session runs elsewhere, so look on every machine.
+        let origin = self.find_session(ix, &q.session_id, escalated);
+        let state = if escalated && store_offline {
+            InboxState::Unavailable
+        } else if !host.is_online() {
+            InboxState::Offline
+        } else if host.answering.contains(q.id()) {
+            InboxState::Sending
+        } else if escalated {
+            InboxState::Escalated
+        } else {
+            InboxState::Waiting
+        };
+        InboxItem {
+            host: ix,
+            host_id: origin.map_or(&host.host_id, |(h, _)| &h.host_id).clone(),
+            question_id: q.id().to_owned(),
+            session: origin.map_or_else(|| short_id(&q.session_id), |(_, s)| s.label()),
+            agent_id: q.agent_id.clone(),
+            title: q
+                .request
+                .questions
+                .first()
+                .map(|first| first.question.clone())
+                .unwrap_or_default(),
+            created_at: q.created_at,
+            state,
+        }
     }
 
     /// `session_id`'s machine and summary: machine `first`, else (for an

@@ -32,10 +32,6 @@ pub fn config_dir() -> Option<PathBuf> {
     Some(base.join("pi-desktop"))
 }
 
-pub fn config_path() -> Option<PathBuf> {
-    Some(config_dir()?.join("hub"))
-}
-
 /// This computer's hostname, which a machine's host id names when it is here.
 pub fn hostname() -> Result<String> {
     Ok(std::fs::read_to_string("/proc/sys/kernel/hostname")
@@ -52,7 +48,9 @@ pub fn is_this_computer(name: &str, hostname: &str) -> bool {
 
 /// The configured hub, or the default when the file does not exist.
 pub fn load() -> Result<Hub> {
-    let path = config_path().context("no home directory for the hub file")?;
+    let path = config_dir()
+        .context("no home directory for the hub file")?
+        .join("hub");
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => DEFAULT_HUB.to_owned(),
