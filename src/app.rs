@@ -111,7 +111,7 @@ pub struct ChatView {
     pasted_images: paste::PastedImages,
     /// Expanded rows: tool calls by id, thinking blocks as `thinking:<row>`.
     expanded: std::collections::HashSet<String>,
-    /// Ctrl+B hides the sidebar.
+    /// Ctrl+Shift+B hides the sidebar.
     sidebar: sidebar::SidebarState,
     /// The right-side diff panel (header toggle).
     diff: diffview::DiffPanel,
@@ -134,6 +134,8 @@ pub struct ChatView {
     /// pi's `working_status` message (e.g. a Supervisor wait), shown in
     /// place of "Working".
     working_message: Option<String>,
+    /// Ctrl+B asked to move the running tool call to a background job.
+    background_requested: bool,
     /// Git branch of the working directory, refreshed when a run settles.
     branch: Option<String>,
     /// The child agent shown instead of the main session.
@@ -230,6 +232,7 @@ impl ChatView {
             sending: None,
             closed_questions: Default::default(),
             working_message: None,
+            background_requested: false,
             branch: None,
             child: None,
             markdown: Vec::new(),
@@ -354,6 +357,13 @@ impl ChatView {
                 }
             }
             Some("agent_settled") => self.run_started = None,
+            Some("response") if event["command"] == "detach_running_tool" => {
+                let asked = std::mem::take(&mut self.background_requested);
+                if asked && event["data"]["detached"] == true {
+                    self.notice("Detached tool to background job".into(), false, cx);
+                }
+                return;
+            }
             Some("working_status") => {
                 self.working_message = event["message"].as_str().map(str::to_owned);
                 return;
@@ -397,6 +407,16 @@ impl ChatView {
         if event["command"] == "get_messages" {
             self.show_moved_notice(cx);
         }
+    }
+
+    /// Ctrl+B: move the open session's running tool call to a background
+    /// job, as the TUI's `app.tool.background` does.
+    fn background_running_tool(&mut self, cx: &mut Context<Self>) {
+        if self.selected.is_none() || !self.main.is_running() {
+            return;
+        }
+        self.background_requested = true;
+        self.send(json!({"type": "detach_running_tool"}), cx);
     }
 
     fn notice(&mut self, text: String, error: bool, cx: &mut Context<Self>) {
@@ -1321,6 +1341,9 @@ impl Render for ChatView {
             .on_action(cx.listener(|this, _: &picker::Dequeue, _, cx| this.dequeue(cx)))
             .on_action(|_: &picker::ZoomIn, _, cx| crate::theme::zoom(1, cx))
             .on_action(|_: &picker::ZoomOut, _, cx| crate::theme::zoom(-1, cx))
+            .on_action(cx.listener(|this, _: &picker::BackgroundTool, _, cx| {
+                this.background_running_tool(cx)
+            }))
             .on_action(cx.listener(|this, _: &picker::ToggleSidebar, window, cx| {
                 this.toggle_sidebar(window, cx)
             }))

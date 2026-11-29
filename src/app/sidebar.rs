@@ -12,7 +12,7 @@
 //! open here; terminal (TUI) sessions are listed muted and read-only. Each
 //! machine's New session button opens the New session page on that machine
 //! (`app/new_session.rs`); the open session's row stops
-//! its worker. Ctrl+B hides the sidebar. A right-click on a session or
+//! its worker. Ctrl+Shift+B hides the sidebar. A right-click on a session or
 //! agent row opens its menu (`app/row_menu.rs`).
 //!
 //! When a session opens, or its agent list grows, the sidebar scrolls the

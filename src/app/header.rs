@@ -68,7 +68,7 @@ impl ChatView {
                     .icon(IconName::PanelLeft)
                     .ghost()
                     .small()
-                    .tooltip("Toggle sidebar (Ctrl+B)")
+                    .tooltip("Toggle sidebar (Ctrl+Shift+B)")
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx))),
             )
             .child(

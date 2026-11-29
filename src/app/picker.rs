@@ -41,6 +41,7 @@ actions!(
         QueueFollowUp,
         Dequeue,
         ToggleSidebar,
+        BackgroundTool,
         ToggleDiff,
         ExternalEditor,
         ZoomIn,
@@ -60,7 +61,8 @@ const PICKER_CONTEXT: &str = "PiPicker";
 
 /// Shift+Tab cycles thinking levels; Tab in a session picker switches its
 /// scope; Alt+Enter queues a follow-up, Alt+Up restores the queue (`app/composer.rs`);
-/// Ctrl+B hides or shows the sidebar; Ctrl+D toggles the diff panel; Ctrl+G opens the editor;
+/// Ctrl+B moves the running tool call to a background job (the TUI's `app.tool.background`);
+/// Ctrl+Shift+B hides or shows the sidebar; Ctrl+D toggles the diff panel; Ctrl+G opens the editor;
 /// Ctrl+= / Ctrl+- zoom the text (Ctrl+0 is the Supervisor); Ctrl+N opens the New session page; Ctrl+PageDown /
 /// Ctrl+PageUp step through running sessions (Ctrl+1-9: `app/sidebar.rs`); Ctrl+I opens
 /// the next inbox question; Ctrl+L lists every machine's sessions.
@@ -69,7 +71,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", CycleThinking, Some(CHAT_CONTEXT)),
         KeyBinding::new("alt-enter", QueueFollowUp, Some(CHAT_CONTEXT)),
         KeyBinding::new("alt-up", Dequeue, Some(CHAT_CONTEXT)),
-        KeyBinding::new("ctrl-b", ToggleSidebar, Some(CHAT_CONTEXT)),
+        KeyBinding::new("ctrl-b", BackgroundTool, Some(CHAT_CONTEXT)),
+        KeyBinding::new("ctrl-shift-b", ToggleSidebar, Some(CHAT_CONTEXT)),
         KeyBinding::new("ctrl-d", ToggleDiff, Some(CHAT_CONTEXT)),
         KeyBinding::new("ctrl-g", ExternalEditor, Some(CHAT_CONTEXT)),
         KeyBinding::new("ctrl-=", ZoomIn, Some(CHAT_CONTEXT)),
