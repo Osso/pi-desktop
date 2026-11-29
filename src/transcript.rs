@@ -207,9 +207,11 @@ impl Transcript {
 
     /// The dialogs open when the client attached (the attach snapshot's
     /// `pending_dialogs`) replace the queue, so one answered or dismissed
-    /// while detached is gone.
+    /// while detached is gone. The snapshot has no `questions` requests:
+    /// the server's question list covers the ones still open.
     pub fn restore_dialogs(&mut self, requests: &[Value]) {
         self.dialogs = requests.iter().filter_map(Dialog::from_event).collect();
+        self.questions.clear();
     }
 
     /// The client answered or cancelled dialog `id`.
@@ -1522,6 +1524,20 @@ mod tests {
         assert_eq!(t.active_questions().map(|q| q.id.as_str()), Some("b"));
         t.close_questions("b");
         assert_eq!(t.active_questions(), None);
+    }
+
+    // A question answered while the link was down kept its form after the
+    // reattach: its `extension_ui_dismiss` went out before the new snapshot.
+    #[test]
+    fn a_reattach_drops_questions_asked_before_it() {
+        let mut t = Transcript::default();
+        t.apply(
+            &json!({"type": "extension_ui_request", "id": "q1", "method": "questions",
+            "toolCallId": "call-1", "questions": [{"question": "Deploy?"}]}),
+        );
+        t.restore_dialogs(&[]);
+        assert_eq!(t.active_questions(), None);
+        assert!(!t.asks_in_call("call-1"));
     }
 
     #[test]
