@@ -518,7 +518,6 @@ fn history_step(len: usize, browsing: Option<usize>, older: bool) -> Option<Opti
     }
 }
 
-/// Replace the composer text with the caret after it: a multi-line
 /// The composer text after switching from session `owner` to `open`, with
 /// `typed` in the composer: the typed text is kept as `owner`'s draft and
 /// `open`'s draft is shown. Text typed with no session open is for the next
@@ -545,7 +544,8 @@ fn switch_draft(
     }
 }
 
-/// `set_value` leaves the caret at the start, where typing would prepend.
+/// Replace the composer text with the caret after it: `set_value` leaves
+/// the caret at the start, where typing would prepend.
 pub(super) fn set_value_at_end(
     input: &mut TextareaState,
     value: String,

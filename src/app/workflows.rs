@@ -20,11 +20,7 @@ impl ChatView {
         if handled {
             cx.notify();
         }
-        if event["method"].as_str() == Some("setWidget") {
-            cx.notify();
-            return true;
-        }
-        event["method"].as_str() == Some("notify") && handled
+        handled
     }
 
     /// The goal and the mission, each its own card, at the bottom of the

@@ -279,7 +279,8 @@ impl ChatView {
         true
     }
 
-    /// Reload what a working-directory change affects: transcript, footer.
+    /// Reload what a working-directory change or a compaction affects:
+    /// transcript, footer.
     fn reload_session_view(&mut self, cx: &mut Context<Self>) {
         self.send(json!({"type": "get_messages"}), cx);
         self.refresh_footer(cx);
@@ -299,10 +300,7 @@ impl ChatView {
         let data = &event["data"];
         match command {
             // The reloaded transcript starts with the compaction summary.
-            "compact" => {
-                self.send(json!({"type": "get_messages"}), cx);
-                self.refresh_footer(cx);
-            }
+            "compact" => self.reload_session_view(cx),
             "set_session_name" | "clear_session_name" => {
                 let text = if command == "set_session_name" {
                     "Session renamed"

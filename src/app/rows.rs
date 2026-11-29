@@ -52,11 +52,11 @@ impl ChatView {
 
     /// An "Asking" row: while its call waits for an answer, open (or focus)
     /// the questions form; else expand or collapse the row.
+    /// `tool_call_id` is also the row's expansion key.
     fn click_asking(
         &mut self,
         tool_call_id: &str,
         rows: Range<usize>,
-        key: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -65,7 +65,7 @@ impl ChatView {
             self.focus_questions(window, cx);
             cx.notify();
         } else {
-            self.toggle_expanded(rows, key, cx);
+            self.toggle_expanded(rows, tool_call_id, cx);
         }
     }
 }
@@ -106,9 +106,7 @@ impl RowContext {
         let view = self.view.clone();
         move |_, window, cx| {
             let rows = rows.clone();
-            let clicked = view.update(cx, |this, cx| {
-                this.click_asking(&key, rows, &key, window, cx)
-            });
+            let clicked = view.update(cx, |this, cx| this.click_asking(&key, rows, window, cx));
             if let Err(err) = clicked {
                 log::warn!("asking row {key}: {err}");
             }

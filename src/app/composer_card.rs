@@ -218,11 +218,6 @@ impl ChatView {
                         )
                         .into_any_element()
                 };
-                let status = match state {
-                    Some(UploadState::Copying) => Some("Copying..."),
-                    Some(UploadState::Failed(_)) => Some("Copy failed"),
-                    _ => None,
-                };
                 div()
                     .id(("attachment", ix))
                     .relative()
@@ -236,11 +231,11 @@ impl ChatView {
                     })
                     .bg(theme.background)
                     .tooltip({
-                        let tip = match (status, state) {
-                            (_, Some(UploadState::Failed(error))) => {
+                        let tip = match state {
+                            Some(UploadState::Failed(error)) => {
                                 format!("{}\n{error}", path.display())
                             }
-                            (Some(status), _) => format!("{}\n{status}", path.display()),
+                            Some(UploadState::Copying) => format!("{}\nCopying...", path.display()),
                             _ => path.display().to_string(),
                         };
                         move |window, cx| {
