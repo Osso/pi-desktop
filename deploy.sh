@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build and restart the debug pi-desktop on the laptop (default travel-laptop).
+# Build and restart the debug pi-desktop on a machine (default: this one,
+# without ssh).
 #
 # The source reaches the laptop through Syncthing, which does not sync .git.
 # So this moves only the laptop's HEAD to origin/master (`git reset`, which
@@ -7,8 +8,9 @@
 # Writing them with `git merge` there races Syncthing and leaves
 # sync-conflict copies.
 set -eu
-host=${1:-travel-laptop}
-ssh -o BatchMode=yes "$host" sh -s <<'EOF'
+host=${1:-$(uname -n)}
+if [ "$host" = "$(uname -n)" ]; then run="sh -s"; else run="ssh -o BatchMode=yes $host sh -s"; fi
+$run <<'EOF'
 set -eu
 cd /syncthing/Sync/Projects/pi-desktop
 git fetch -q origin
