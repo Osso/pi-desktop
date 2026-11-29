@@ -185,8 +185,31 @@ fn take_finished_stops(
     finished
 }
 
-/// A menu builder, as `ContextMenuExt::context_menu` takes it.
-type MenuBuilder = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
+/// What a submenu item does to the view when clicked.
+type Pick = Rc<dyn Fn(&mut ChatView, &mut Window, &mut Context<ChatView>)>;
+
+/// One item of a row menu's submenu: a thinking level or a Move to… machine.
+struct SubItem {
+    title: SharedString,
+    checked: bool,
+    pick: Pick,
+}
+
+/// `items` appended to `menu`; a click runs the item's pick on the view.
+fn sub_items(menu: PopupMenu, view: &WeakEntity<ChatView>, items: &[SubItem]) -> PopupMenu {
+    items.iter().fold(menu, |menu, item| {
+        let (view, pick, title) = (view.clone(), item.pick.clone(), item.title.clone());
+        menu.item(
+            PopupMenuItem::new(item.title.clone())
+                .checked(item.checked)
+                .on_click(move |_, window, cx| {
+                    if let Err(err) = view.update(cx, |this, cx| pick(this, window, cx)) {
+                        log::warn!("{title}: {err}");
+                    }
+                }),
+        )
+    })
+}
 
 impl ChatView {
     /// The menu of a row with `actions`; the thinking levels are the open
@@ -198,36 +221,8 @@ impl ChatView {
         cx: &Context<Self>,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
         let view = cx.entity().downgrade();
-        let levels = self.footer.thinking_levels().to_vec();
-        let current = match target {
-            RowTarget::Session { .. } => self.footer.thinking().map(str::to_owned),
-            // pi's agent snapshots do not carry the thinking level.
-            RowTarget::Agent { .. } => None,
-        };
-        let levels_menu: MenuBuilder = {
-            let (view, target) = (view.clone(), target.clone());
-            Rc::new(move |menu, _, _| {
-                levels.iter().fold(menu, |menu, level| {
-                    let (view, target, level_pick) = (view.clone(), target.clone(), level.clone());
-                    menu.item(
-                        PopupMenuItem::new(level_title(level))
-                            .checked(current.as_deref() == Some(level.as_str()))
-                            .on_click(move |_, _, cx| {
-                                if let Err(err) = view.update(cx, |this, cx| {
-                                    this.set_row_thinking(&target, &level_pick, cx)
-                                }) {
-                                    log::warn!("set thinking level: {err}");
-                                }
-                            }),
-                    )
-                })
-            })
-        };
-        let has_levels = !self.footer.thinking_levels().is_empty();
-        let targets = match &target {
-            RowTarget::Session { host, .. } => move_targets(&self.hosts.list, *host),
-            RowTarget::Agent { .. } => Vec::new(),
-        };
+        let thinking = Rc::new(self.thinking_items(&target));
+        let moves = Rc::new(self.move_items(&target));
         move |menu, window, cx| {
             actions.iter().fold(menu, |menu, &action| {
                 // The worker's actions after a line.
@@ -235,47 +230,79 @@ impl ChatView {
                     RowAction::Restart | RowAction::Close => menu.separator(),
                     _ => menu,
                 };
-                if action == RowAction::ThinkingLevel {
-                    if !has_levels {
-                        return menu.item(PopupMenuItem::new(action.label()).disabled(true));
+                let submenu = match action {
+                    RowAction::ThinkingLevel => Some(&thinking),
+                    RowAction::MoveTo => Some(&moves),
+                    _ => None,
+                };
+                match submenu {
+                    Some(items) if items.is_empty() => {
+                        menu.item(PopupMenuItem::new(action.label()).disabled(true))
                     }
-                    let levels_menu = levels_menu.clone();
-                    return menu.submenu(action.label(), window, cx, move |menu, window, cx| {
-                        levels_menu(menu, window, cx)
-                    });
-                }
-                if action == RowAction::MoveTo {
-                    if targets.is_empty() {
-                        return menu.item(PopupMenuItem::new(action.label()).disabled(true));
-                    }
-                    let (view, target, targets) = (view.clone(), target.clone(), targets.clone());
-                    return menu.submenu(action.label(), window, cx, move |menu, _, _| {
-                        targets.iter().fold(menu, |menu, to| {
-                            let (view, target, to) = (view.clone(), target.clone(), to.clone());
-                            menu.item(PopupMenuItem::new(to.clone()).on_click(
-                                move |_, window, cx| {
-                                    if let Err(err) = view.update(cx, |this, cx| {
-                                        this.request_move(&target, &to, window, cx)
-                                    }) {
-                                        log::warn!("move to {to}: {err}");
-                                    }
-                                },
-                            ))
+                    Some(items) => {
+                        let (view, items) = (view.clone(), items.clone());
+                        menu.submenu(action.label(), window, cx, move |menu, _, _| {
+                            sub_items(menu, &view, &items)
                         })
-                    });
+                    }
+                    None => {
+                        let (view, target) = (view.clone(), target.clone());
+                        menu.item(PopupMenuItem::new(action.label()).on_click(
+                            move |_, window, cx| {
+                                if let Err(err) = view.update(cx, |this, cx| {
+                                    this.run_row_action(&target, action, window, cx)
+                                }) {
+                                    log::warn!("{}: {err}", action.label());
+                                }
+                            },
+                        ))
+                    }
                 }
-                let (view, target) = (view.clone(), target.clone());
-                menu.item(
-                    PopupMenuItem::new(action.label()).on_click(move |_, window, cx| {
-                        if let Err(err) = view.update(cx, |this, cx| {
-                            this.run_row_action(&target, action, window, cx)
-                        }) {
-                            log::warn!("{}: {err}", action.label());
-                        }
-                    }),
-                )
             })
         }
+    }
+
+    /// Thinking level's submenu: the open session's model's levels.
+    fn thinking_items(&self, target: &RowTarget) -> Vec<SubItem> {
+        let current = match target {
+            RowTarget::Session { .. } => self.footer.thinking(),
+            // pi's agent snapshots do not carry the thinking level.
+            RowTarget::Agent { .. } => None,
+        };
+        self.footer
+            .thinking_levels()
+            .iter()
+            .map(|level| {
+                let (target, level_pick) = (target.clone(), level.clone());
+                SubItem {
+                    title: level_title(level).into(),
+                    checked: current == Some(level.as_str()),
+                    pick: Rc::new(move |this, _, cx| {
+                        this.set_row_thinking(&target, &level_pick, cx)
+                    }),
+                }
+            })
+            .collect()
+    }
+
+    /// Move to…'s submenu: the session's other online machines.
+    fn move_items(&self, target: &RowTarget) -> Vec<SubItem> {
+        let RowTarget::Session { host, .. } = target else {
+            return Vec::new();
+        };
+        move_targets(&self.hosts.list, *host)
+            .into_iter()
+            .map(|to| {
+                let target = target.clone();
+                SubItem {
+                    title: to.clone().into(),
+                    checked: false,
+                    pick: Rc::new(move |this, window, cx| {
+                        this.request_move(&target, &to, window, cx)
+                    }),
+                }
+            })
+            .collect()
     }
 
     fn run_row_action(
