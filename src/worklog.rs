@@ -63,7 +63,7 @@ impl Slot {
 
 /// True for rows that belong to the work log. An `end_turn` call that
 /// succeeded shows nothing (the composer shows the turn ended) and stays out.
-pub fn is_work_entry(row: &Row) -> bool {
+fn is_work_entry(row: &Row) -> bool {
     match row {
         Row::Thinking(_) => true,
         Row::Tool(tool) => !is_hidden_tool(tool),
@@ -71,7 +71,7 @@ pub fn is_work_entry(row: &Row) -> bool {
     }
 }
 
-pub fn is_hidden_tool(tool: &ToolRow) -> bool {
+fn is_hidden_tool(tool: &ToolRow) -> bool {
     tool.name == "end_turn" && tool.status != ToolStatus::Error
 }
 
@@ -101,16 +101,18 @@ pub fn slots(rows: &[Row]) -> Vec<Option<Slot>> {
 /// The rows to re-render when `range` changed: it, widened to the work groups
 /// it touches and the row before it (whose group may have grown or ended).
 pub fn affected_range(rows: &[Row], range: Range<usize>) -> Range<usize> {
-    let slots = slots(rows);
+    let in_group = |ix: usize| rows.get(ix).is_some_and(is_work_entry);
     let mut start = range.start.saturating_sub(1).min(rows.len());
-    let mut end = range.end.min(rows.len());
-    if let Some(Some(slot)) = slots.get(start) {
-        start = slot.group.start;
+    if in_group(start) {
+        start -= rows[..start]
+            .iter()
+            .rev()
+            .take_while(|r| is_work_entry(r))
+            .count();
     }
-    if end > 0
-        && let Some(Some(slot)) = slots.get(end - 1)
-    {
-        end = slot.group.end;
+    let mut end = range.end.min(rows.len());
+    if end > 0 && in_group(end - 1) {
+        end += rows[end..].iter().take_while(|r| is_work_entry(r)).count();
     }
     start..end.max(start)
 }
@@ -482,6 +484,8 @@ mod tests {
         assert_eq!(affected_range(&rows, 4..5), 1..5);
         // A changed user message leaves the group after it alone.
         assert_eq!(affected_range(&rows, 0..1), 0..1);
+        // A changed first entry re-renders the rest of its group.
+        assert_eq!(affected_range(&rows, 1..2), 0..4);
         assert_eq!(affected_range(&rows, 5..5), 4..5);
     }
 
