@@ -437,21 +437,25 @@ impl ChatView {
         self.sync_rows(splices, cx);
     }
 
-    /// Send an RPC command to the open session, in a `session_rpc` envelope.
+    /// Send an RPC command to the open session, in a `session_rpc` envelope;
+    /// a notice says why it could not be sent.
     fn send(&mut self, command: Value, cx: &mut Context<Self>) {
+        if let Err(error) = self.queue_rpc(command, cx) {
+            self.notice(error, true, cx);
+        }
+    }
+
+    /// [`Self::send`] that returns why the command could not be sent.
+    fn queue_rpc(&mut self, command: Value, cx: &mut Context<Self>) -> Result<(), String> {
         let Some(host) = self.selected.as_ref().map(|s| s.host) else {
-            self.notice(
+            return Err(
                 "No session is open: pick one in the sidebar, or type a message to start one."
                     .into(),
-                true,
-                cx,
             );
-            return;
         };
-        match self.hosts.session_rpc(host, command) {
-            Ok(()) => self.flush(cx),
-            Err(error) => self.notice(error, true, cx),
-        }
+        self.hosts.session_rpc(host, command)?;
+        self.flush(cx);
+        Ok(())
     }
 
     /// `!command` runs in pi's shell and goes into the context of the next
@@ -466,10 +470,15 @@ impl ChatView {
         }
         let (id, splices) = self.main.start_shell(command);
         self.sync_rows(splices, cx);
-        self.send(
-            json!({"type": "bash", "id": id, "command": command, "excludeFromContext": exclude}),
-            cx,
-        );
+        let bash =
+            json!({"type": "bash", "id": id, "command": command, "excludeFromContext": exclude});
+        if let Err(error) = self.queue_rpc(bash, cx) {
+            // The card ends with the reason instead of running forever.
+            let failed = json!({"type": "response", "command": "bash", "id": id,
+                "success": false, "error": error});
+            let splices = self.main.apply(&failed);
+            self.sync_rows(splices, cx);
+        }
         self.scroller
             .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
     }
@@ -578,7 +587,7 @@ impl ChatView {
 
     /// Send the message `typed`, as `text` with the attachment paths and
     /// `images`: a follow-up, else a prompt (pi steers when a turn runs) or
-    /// a steer of the shown child agent.
+    /// a steer of the shown child agent. Err: why it could not be sent.
     fn send_prompt(
         &mut self,
         typed: &str,
@@ -586,10 +595,9 @@ impl ChatView {
         images: Vec<Value>,
         follow_up: bool,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Result<(), String> {
         if follow_up {
-            self.send(paste::prompt_command(text, images, "followUp"), cx);
-            return;
+            return self.queue_rpc(paste::prompt_command(text, images, "followUp"), cx);
         }
         // pi decides between prompting and steering: the client's running
         // flag lags behind a prompt that was just sent.
@@ -601,13 +609,13 @@ impl ChatView {
         if self.selected.is_none() {
             self.show_sending(typed);
             self.start_with_command(command, cx);
-            return;
+            return Ok(());
         }
         let steers_main = self.child.is_none() && self.main.is_running();
+        self.queue_rpc(command, cx)?;
         if self.child.is_none() && !steers_main {
             self.show_sending(typed);
         }
-        self.send(command, cx);
         if steers_main {
             // A steer waits for the running tool call; move that call to a
             // background job so the agent reads the steer now.
@@ -615,6 +623,7 @@ impl ChatView {
         }
         self.scroller
             .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+        Ok(())
     }
 
     /// Benchmark setup: follow the tail and, for streaming, start a run and
@@ -1679,6 +1688,54 @@ mod tests {
             &request("q1", Some("c")),
             &request("s1:q1", Some("d"))
         ));
+    }
+
+    /// Type `text` in the composer of a session whose hub link just dropped
+    /// and press Enter.
+    fn submit_with_hub_down(
+        cx: &mut TestAppContext,
+        text: &str,
+    ) -> (AnyWindowHandle, Entity<ChatView>) {
+        let (window, chat) = open_chat(cx);
+        draw(cx, window);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.hosts.disconnected("ssh: connection reset".into());
+                chat.input
+                    .update(cx, |input, cx| input.set_value(text, window, cx));
+                chat.submit(window, cx);
+            })
+        })
+        .unwrap();
+        draw(cx, window);
+        (window, chat)
+    }
+
+    /// The report: a prompt sent while the hub was unreachable vanished
+    /// from the composer, and "Thinking..." ran on. The text goes back to
+    /// the composer, with nothing shown as sending.
+    #[gpui_kit::test]
+    fn a_prompt_the_hub_cannot_take_returns_to_the_composer(cx: &mut TestAppContext) {
+        let (_, chat) = submit_with_hub_down(cx, "fix the bug");
+        chat.read_with(cx, |chat, cx| {
+            assert_eq!(chat.input.read(cx).value(), "fix the bug");
+            assert_eq!(chat.sending, None);
+            assert!(chat.run_started.is_none());
+        });
+    }
+
+    /// A `!command` the hub cannot take ends its card instead of running forever.
+    #[gpui_kit::test]
+    fn a_shell_command_the_hub_cannot_take_does_not_stay_running(cx: &mut TestAppContext) {
+        use crate::transcript::{Row, ToolStatus};
+        let (_, chat) = submit_with_hub_down(cx, "!ls");
+        chat.read_with(cx, |chat, _| {
+            let status = chat.main.rows().iter().find_map(|row| match row {
+                Row::Tool(tool) if tool.name == "bash" => Some(tool.status),
+                _ => None,
+            });
+            assert_eq!(status, Some(ToolStatus::Error));
+        });
     }
 
     /// Esc in the model picker during a turn closes the picker; it stopped

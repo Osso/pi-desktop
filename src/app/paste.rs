@@ -126,21 +126,23 @@ impl ChatView {
         Ok((with_attachments(typed, &paths), image_contents(&images)?))
     }
 
-    /// Send `message`, whose copies have ended. When a file cannot be sent
-    /// (e.g. its copy failed), a notice says why and the text and the files
-    /// go back to the composer.
+    /// Send `message`, whose copies have ended. When it cannot be sent (a
+    /// copy failed, the hub is unreachable), a notice says why and the text
+    /// and the files go back to the composer.
     pub(super) fn send_message(&mut self, message: WaitingSend, cx: &mut Context<Self>) {
         let WaitingSend {
             typed,
             files,
             follow_up,
         } = message;
-        match self.message_with(&typed, &files) {
-            Ok((text, images)) => {
+        let sent = self
+            .message_with(&typed, &files)
+            .and_then(|(text, images)| self.send_prompt(&typed, text, images, follow_up, cx));
+        match sent {
+            Ok(()) => {
                 for path in &files {
                     self.uploads.remove(path);
                 }
-                self.send_prompt(&typed, text, images, follow_up, cx);
             }
             Err(error) => {
                 self.notice(error, true, cx);
