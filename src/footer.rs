@@ -69,9 +69,13 @@ pub struct Footer {
 }
 
 impl Footer {
-    /// Apply a `setStatus` request or a `get_state`/`get_session_stats`
-    /// response; true when the event was one of these.
+    /// Apply a `setStatus` request or a successful `get_state`/`get_session_stats`
+    /// response; true when the event was one of these. A failed response
+    /// keeps the footer and is left for the transcript's error notice.
     pub fn apply(&mut self, event: &Value) -> bool {
+        if event["success"] == false {
+            return false;
+        }
         match (
             event["type"].as_str(),
             event["method"].as_str(),
@@ -371,6 +375,27 @@ mod tests {
         assert_eq!(footer.stats(), "");
         assert_eq!(footer.context_percent(), None);
         assert!(!footer.apply(&json!({"type": "response", "command": "prompt"})));
+    }
+
+    // pi fails a command after 30 s: a timed-out get_state cleared the
+    // model and thinking levels, and its error showed nowhere.
+    #[test]
+    fn failed_responses_keep_the_footer() {
+        let mut footer = Footer::default();
+        footer.apply(&json!({"type": "response", "command": "get_state", "success": true,
+            "data": {"model": {"id": "claude-opus-5", "reasoning": false}, "thinkingLevel": "off"}}));
+        footer.apply(
+            &json!({"type": "response", "command": "get_session_stats", "success": true,
+            "data": {"cost": 0.5, "contextUsage": {"contextWindow": 200000, "percent": 30}}}),
+        );
+        for command in ["get_state", "get_session_stats"] {
+            let failed = json!({"type": "response", "command": command, "success": false, "error": "timed out"});
+            assert!(!footer.apply(&failed));
+        }
+        assert_eq!(footer.model_id(), Some("claude-opus-5"));
+        assert_eq!(footer.thinking_levels(), ["off"]);
+        assert_eq!(footer.stats(), "cost $0.50");
+        assert_eq!(footer.context_percent(), Some(30.0));
     }
 
     #[test]
