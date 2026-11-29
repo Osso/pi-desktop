@@ -753,6 +753,15 @@ impl ChatView {
             return;
         }
         let wanted = wanted.map(|(inbox, request)| (inbox, request.clone()));
+        // The same request by another route (after a reattach, the server's
+        // list): keep what was typed, and answer it by the new route.
+        if let (Some(panel), Some((inbox, request))) = (self.questions.as_mut(), &wanted)
+            && same_request(&panel.form.request, request)
+        {
+            panel.inbox = *inbox;
+            panel.form.request = request.clone();
+            return;
+        }
         let closed = self.questions.is_some();
         let picker_closed = self.picker.is_none() && !self.new_session_shown();
         self.questions = wanted.map(|(inbox, request)| {
@@ -1168,6 +1177,24 @@ struct QuestionsPanel {
     /// The option Up/Down highlights and Enter picks: (question, option).
     cursor: Option<(usize, usize)>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// Whether `a` and `b` are one `ask_questions` request: the same call, or
+/// the session's dialog `a` as the server lists it (`<session>:<id>`).
+fn same_request(
+    a: &crate::questions::QuestionsRequest,
+    b: &crate::questions::QuestionsRequest,
+) -> bool {
+    let listed_as = |dialog: &str, listed: &str| {
+        listed
+            .strip_suffix(dialog)
+            .is_some_and(|session| session.ends_with(':'))
+    };
+    let same_call = match (&a.tool_call_id, &b.tool_call_id) {
+        (Some(a), Some(b)) => a == b,
+        _ => listed_as(&a.id, &b.id) || listed_as(&b.id, &a.id),
+    };
+    same_call && a.questions == b.questions
 }
 
 /// Each question's option count.
@@ -1590,6 +1617,68 @@ mod tests {
         draw(cx, window);
         cx.simulate_keystrokes(window, "2");
         assert!(picked(cx));
+    }
+
+    /// A reattach clears the session's questions queue; the request comes
+    /// back from the server's list as `s1:q1`, and the form was rebuilt,
+    /// dropping the typed answer. It now keeps the form and answers through
+    /// the server.
+    #[gpui_kit::test]
+    fn a_reattach_keeps_the_answer_typed_in_an_open_questions_form(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        let questions = json!([{"question": "Which?", "options": [{"label": "A"}]}]);
+        chat.update(cx, |chat, cx| {
+            cx.notify();
+            chat.main
+                .apply(&json!({"type": "extension_ui_request", "id": "q1",
+                "method": "questions", "toolCallId": "call-1", "questions": questions}));
+        });
+        draw(cx, window);
+        cx.update_window(window, |_, window, cx| {
+            let other = chat.read(cx).questions.as_ref().unwrap().inputs[0].clone();
+            other.update(cx, |input, cx| input.set_value("neither", window, cx));
+        })
+        .unwrap();
+
+        chat.update(cx, |chat, cx| {
+            cx.notify();
+            chat.main.restore_dialogs(&[]);
+            chat.hosts
+                .receive(json!({"type": "question_updated", "revision": 10,
+                "question": {"questionId": "s1:q1", "sessionId": "s1", "agentId": null,
+                "toolCallId": "call-1", "blocking": true, "createdAt": "2026-11-28T10:00:00Z",
+                "state": "pending", "review": "none", "answerable": true,
+                "questions": questions}}));
+        });
+        draw(cx, window);
+
+        chat.read_with(cx, |chat, cx| {
+            let panel = chat.questions.as_ref().expect("the form stays open");
+            assert_eq!(panel.inputs[0].read(cx).value(), "neither");
+            assert_eq!(
+                (panel.inbox, panel.form.request.id.as_str()),
+                (Some(0), "s1:q1"),
+                "answered through the server"
+            );
+        });
+    }
+
+    #[test]
+    fn a_dialog_and_its_server_listing_are_one_request() {
+        use crate::questions::QuestionsRequest;
+        let request = |id: &str, call: Option<&str>| QuestionsRequest {
+            id: id.into(),
+            questions: Vec::new(),
+            tool_call_id: call.map(str::to_owned),
+        };
+        let same = super::same_request;
+        assert!(same(&request("q1", None), &request("s1:q1", None)));
+        assert!(same(&request("q1", Some("c")), &request("s1:x", Some("c"))));
+        assert!(!same(&request("q1", None), &request("s1:q12", None)));
+        assert!(!same(
+            &request("q1", Some("c")),
+            &request("s1:q1", Some("d"))
+        ));
     }
 
     /// Esc in the model picker during a turn closes the picker; it stopped
