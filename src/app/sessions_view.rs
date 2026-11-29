@@ -86,10 +86,36 @@ enum Removal {
     Archive,
 }
 
+/// The selected entry: the session, while the list refreshes and reorders
+/// (a running session's activity moves it up), else its place.
+#[derive(Debug, Default)]
+struct Selection {
+    key: Option<(usize, String)>,
+    index: usize,
+}
+
+impl Selection {
+    /// The selected entry's index in `entries`.
+    fn index(&self, entries: &[Entry]) -> usize {
+        let listed = self
+            .key
+            .as_ref()
+            .and_then(|key| entries.iter().position(|e| e.key() == *key));
+        listed
+            .unwrap_or(self.index)
+            .min(entries.len().saturating_sub(1))
+    }
+
+    /// Select entry `index` (the last one when past the end).
+    fn select(&mut self, entries: &[Entry], index: usize) {
+        self.index = index.min(entries.len().saturating_sub(1));
+        self.key = entries.get(self.index).map(Entry::key);
+    }
+}
+
 pub(super) struct SessionsView {
     filter: Entity<InputState>,
-    /// Index into the filtered entries.
-    selected: usize,
+    selected: Selection,
     /// The new name being typed for a session: (machine, session id).
     rename: Option<((usize, String), Entity<InputState>)>,
     /// A delete or archive asked for once on a session.
@@ -194,7 +220,7 @@ impl ChatView {
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     if let Some(view) = this.sessions_view_mut() {
-                        view.selected = 0;
+                        view.selected = Selection::default();
                         view.armed = None;
                     }
                     cx.notify();
@@ -206,7 +232,7 @@ impl ChatView {
         filter.update(cx, |input, cx| input.focus(window, cx));
         self.view = super::View::Sessions(SessionsView {
             filter,
-            selected: 0,
+            selected: Selection::default(),
             rename: None,
             armed: None,
             archived: false,
@@ -293,7 +319,7 @@ impl ChatView {
             return;
         };
         view.archived = !view.archived;
-        view.selected = 0;
+        view.selected = Selection::default();
         view.armed = None;
         view.rename = None;
         let archived = view.archived;
@@ -317,9 +343,7 @@ impl ChatView {
     fn selected_entry(&self, cx: &App) -> Option<Entry> {
         let view = self.sessions_view()?;
         let entries = self.filtered_entries(cx);
-        entries
-            .get(view.selected.min(entries.len().checked_sub(1)?))
-            .cloned()
+        entries.get(view.selected.index(&entries)).cloned()
     }
 
     fn open_selected_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -345,7 +369,7 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let count = self.filtered_entries(cx).len();
+        let entries = self.filtered_entries(cx);
         let Some(view) = self.sessions_view_mut() else {
             return false;
         };
@@ -364,15 +388,15 @@ impl ChatView {
                 view.rename = None;
                 view.filter.update(cx, |input, cx| input.focus(window, cx));
             }
-            "up" if view.rename.is_none() => {
-                view.selected = view.selected.saturating_sub(1);
+            "up" | "down" if view.rename.is_none() => {
+                let current = view.selected.index(&entries);
+                let next = match keystroke.key.as_str() {
+                    "up" => current.saturating_sub(1),
+                    _ => current + 1,
+                };
+                view.selected.select(&entries, next);
                 view.armed = None;
-                view.scroll.scroll_to_item(view.selected);
-            }
-            "down" if view.rename.is_none() => {
-                view.selected = (view.selected + 1).min(count.saturating_sub(1));
-                view.armed = None;
-                view.scroll.scroll_to_item(view.selected);
+                view.scroll.scroll_to_item(view.selected.index);
             }
             _ => return false,
         }
@@ -455,7 +479,7 @@ impl ChatView {
         let accent = cx.theme().accent;
         let muted = tokens::muted_text(cx);
         let entries = self.filtered_entries(cx);
-        let selected = view.selected.min(entries.len().saturating_sub(1));
+        let selected = view.selected.index(&entries);
         let rows = entries
             .iter()
             .enumerate()
@@ -508,8 +532,9 @@ impl ChatView {
                     // A click selects; Enter opens. The click takes the focus
                     // from the search field: give it back, so typing filters.
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        let entries = this.filtered_entries(cx);
                         if let Some(view) = this.sessions_view_mut() {
-                            view.selected = ix;
+                            view.selected.select(&entries, ix);
                             view.armed = None;
                         }
                         this.focus_sessions_filter(window, cx);
@@ -799,7 +824,7 @@ fn project_header(
 
 #[cfg(test)]
 mod tests {
-    use super::{project_name, session_entries};
+    use super::{Selection, project_name, session_entries};
     use crate::server::{Host, SessionSummary};
     use serde_json::json;
 
@@ -923,5 +948,36 @@ mod tests {
             .map(|e| e.session_id)
             .collect();
         assert_eq!(active, ["a1"]);
+    }
+
+    #[test]
+    fn the_selection_stays_on_its_session_while_activity_reorders_the_list() {
+        let session = |id: &str, active: &str| json!({"sessionId": id, "name": id, "cwd": "/p", "status": "ended", "lastActiveAt": active});
+        let now = 1_795_000_000;
+        let mut hosts = [host(
+            "aso",
+            &[
+                session("a", "2026-11-03T00:00:00Z"),
+                session("b", "2026-11-02T00:00:00Z"),
+                session("c", "2026-11-01T00:00:00Z"),
+            ],
+        )];
+        let entries = session_entries(&hosts, "", now, false);
+        let mut selection = Selection::default();
+        // Down to "b".
+        selection.select(&entries, selection.index(&entries) + 1);
+        assert_eq!(entries[selection.index(&entries)].session_id, "b");
+        // "c" becomes active and moves to the top: "b" is now the third row.
+        hosts[0].sessions[2] =
+            SessionSummary::from_value(&session("c", "2026-11-04T00:00:00Z")).unwrap();
+        let entries = session_entries(&hosts, "", now, false);
+        assert_eq!(entries[1].session_id, "a");
+        assert_eq!(entries[selection.index(&entries)].session_id, "b");
+        // "b" is deleted: the selection keeps its place, clamped, and Up moves at once.
+        hosts[0].sessions.retain(|s| s.session_id != "b");
+        let entries = session_entries(&hosts, "", now, false);
+        assert_eq!(entries[selection.index(&entries)].session_id, "a");
+        selection.select(&entries, selection.index(&entries).saturating_sub(1));
+        assert_eq!(entries[selection.index(&entries)].session_id, "c");
     }
 }
