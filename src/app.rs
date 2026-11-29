@@ -1160,6 +1160,48 @@ impl ChatView {
         true
     }
 
+    /// The window's keys, ahead of every panel's own (the capture phase
+    /// runs from the root). Esc closes the sessions list or the inbox shown
+    /// in place of the transcript, then the command output cards, then
+    /// cancels the extension dialog or leaves the picker to close itself;
+    /// else it aborts the branch summary or the running turn, as in the
+    /// TUI. True when handled.
+    fn on_window_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let escape = keystroke.key == "escape";
+        if self.on_sessions_key(keystroke, window, cx)
+            || (escape && self.close_body_view(window, cx))
+            || self.on_questions_key(keystroke, window, cx)
+            || (escape && self.close_notifications(cx))
+        {
+            return true;
+        }
+        if escape && self.dialog.is_some() {
+            self.cancel_dialog(window, cx);
+            return true;
+        }
+        if escape && self.picker.is_some() {
+            return false;
+        }
+        if escape && self.summarizing {
+            self.send(json!({"type": "abort_branch_summary"}), cx);
+            return true;
+        }
+        if escape && self.main.is_running() {
+            self.abort(cx);
+            return true;
+        }
+        self.select_slot(keystroke, cx)
+            || self.select_running_slot(keystroke, cx)
+            || self.on_model_key(keystroke, cx)
+            || self.on_page_key(keystroke, window, cx)
+            || self.type_into_composer(keystroke, window, cx)
+    }
+
     /// Feedback for a prompt pi has not echoed yet: its text and the working dots.
     fn show_sending(&mut self, typed: &str) {
         self.sending = Some(typed.to_owned());
@@ -1426,34 +1468,7 @@ impl Render for ChatView {
                 this.switch_running(sidebar::RunningTarget::Step(-1), cx)
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                // Esc closes the sessions list or the inbox shown in place of
-                // the transcript, then the command output cards, then cancels
-                // the extension dialog or closes the picker; else it aborts
-                // the branch summary or the running turn, as in the TUI.
-                // This root handler runs before the panels' own key handlers.
-                if this.on_sessions_key(&event.keystroke, window, cx)
-                    || (event.keystroke.key == "escape" && this.close_body_view(window, cx))
-                    || this.on_questions_key(&event.keystroke, window, cx)
-                    || (event.keystroke.key == "escape" && this.close_notifications(cx))
-                {
-                    cx.stop_propagation();
-                } else if event.keystroke.key == "escape" && this.dialog.is_some() {
-                    this.cancel_dialog(window, cx);
-                    cx.stop_propagation();
-                } else if event.keystroke.key == "escape" && this.picker.is_some() {
-                    // The picker's own key handler closes it.
-                } else if event.keystroke.key == "escape" && this.summarizing {
-                    this.send(json!({"type": "abort_branch_summary"}), cx);
-                    cx.stop_propagation();
-                } else if event.keystroke.key == "escape" && this.main.is_running() {
-                    this.abort(cx);
-                    cx.stop_propagation();
-                } else if this.select_slot(&event.keystroke, cx)
-                    || this.select_running_slot(&event.keystroke, cx)
-                    || this.on_model_key(&event.keystroke, cx)
-                    || this.on_page_key(&event.keystroke, window, cx)
-                    || this.type_into_composer(&event.keystroke, window, cx)
-                {
+                if this.on_window_key(&event.keystroke, window, cx) {
                     cx.stop_propagation();
                 }
             }))
