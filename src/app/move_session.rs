@@ -148,7 +148,8 @@ impl ChatView {
         {
             Ok(()) => {
                 self.moved_notice = Some((moved.session_id, text));
-                self.loading = true;
+                self.loading =
+                    super::hosts::opening_on_resume(self.loading, self.selected.as_ref());
                 self.flush(cx);
             }
             Err(error) => {

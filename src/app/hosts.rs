@@ -552,6 +552,12 @@ fn still_opening(loading: bool, selected: Option<&Selected>) -> bool {
     loading && selected.is_some()
 }
 
+/// Whether "Opening…" shows once a resume start is sent: with no session
+/// selected; a selected one stays shown until the resumed session opens.
+pub(super) fn opening_on_resume(loading: bool, selected: Option<&Selected>) -> bool {
+    loading || selected.is_none()
+}
+
 pub(super) fn app_cwd() -> String {
     std::env::current_dir()
         .map(|dir| dir.display().to_string())
@@ -560,7 +566,7 @@ pub(super) fn app_cwd() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Selected, reconnect_delay, still_opening};
+    use super::{Selected, opening_on_resume, reconnect_delay, still_opening};
     use std::time::Duration;
 
     #[test]
@@ -575,6 +581,21 @@ mod tests {
         };
         assert!(still_opening(true, Some(&attaching)));
         assert!(!still_opening(false, Some(&attaching)));
+    }
+
+    #[test]
+    fn moving_another_session_keeps_the_open_one_shown_even_when_its_start_fails() {
+        let open = Selected {
+            host: 0,
+            session_id: "a".into(),
+        };
+        // Session a is shown; session b moves and resumes on the target.
+        let loading = opening_on_resume(false, Some(&open));
+        assert!(!loading, "a stays shown while b starts");
+        // b's start fails: a is still shown, not a spinner.
+        assert!(!still_opening(loading, Some(&open)));
+        // With nothing open, the moved session shows "Opening…" until it starts.
+        assert!(opening_on_resume(false, None));
     }
 
     #[test]
