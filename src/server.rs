@@ -1296,6 +1296,19 @@ impl Hosts {
     }
 
     /// Commands to write to the hub, in order.
+    /// The RPC command types sent and not yet answered, sorted.
+    #[cfg(test)]
+    pub fn unanswered_rpc_types(&self) -> Vec<String> {
+        let mut types: Vec<String> = (self.pending.values())
+            .filter_map(|(_, pending)| match pending {
+                Pending::Rpc { command, .. } => command["type"].as_str().map(str::to_owned),
+                _ => None,
+            })
+            .collect();
+        types.sort();
+        types
+    }
+
     pub fn take_outbox(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.outbox)
     }

@@ -515,6 +515,8 @@ impl ChatView {
         self.sending = None;
         self.working_message = None;
         self.worker_stopped = false;
+        self.summarizing = false;
+        self.background_requested = false;
         self.expanded.clear();
         let all = crate::transcript::Splice {
             range: 0..self.markdown.len(),

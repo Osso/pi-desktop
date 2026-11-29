@@ -1773,6 +1773,26 @@ mod tests {
         assert!(chat.read_with(cx, |chat, _| chat.picker.is_none()));
     }
 
+    /// A `/tree` summary still running in the session that was left made
+    /// Esc in the next session send `abort_branch_summary`, not `abort`.
+    #[gpui_kit::test]
+    fn esc_in_the_next_session_aborts_its_turn_after_leaving_a_summary(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.summarizing = true;
+            chat.reset_session_view(cx);
+            chat.main.set_running(true);
+        });
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| window.focus(&chat.root_focus, cx));
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "escape");
+        let sent = chat.read_with(cx, |chat, _| chat.hosts.unanswered_rpc_types());
+        assert_eq!(sent, ["abort"]);
+    }
+
     #[test]
     fn a_digit_picks_in_the_highlighted_or_first_unanswered_question() {
         use super::numbered_option;
