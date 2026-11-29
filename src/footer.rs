@@ -196,11 +196,10 @@ impl Footer {
 
     /// The session's cost, e.g. `cost $0.45` (the prompt box shows the context).
     pub fn stats(&self) -> String {
-        let mut parts = Vec::new();
-        if self.cost > 0.0 {
-            parts.push(format!("cost ${:.2}", self.cost));
+        match self.cost > 0.0 {
+            true => format!("cost ${:.2}", self.cost),
+            false => String::new(),
         }
-        parts.join("  ")
     }
 
     pub fn model_id(&self) -> Option<&str> {
