@@ -1,7 +1,7 @@
-//! The hub pi-desktop connects to (docs/pi-server-design.md §7): its name is
-//! the first word of `$XDG_CONFIG_HOME/pi-desktop/hub` (default
-//! `~/.config/pi-desktop/hub`), `agent-server` without the file. `#` starts a
-//! comment.
+//! The hubs pi-desktop connects to (docs/pi-server-design.md §7): each line
+//! of `$XDG_CONFIG_HOME/pi-desktop/hub` (default
+//! `~/.config/pi-desktop/hub`) names one SSH destination. Without the file,
+//! the only hub is `agent-server`. `#` starts a comment.
 //!
 //! On the hub itself (the name is this computer's hostname) pi-desktop runs
 //! `pi server --stdio` (`PI_DESKTOP_PI` names another pi executable);
@@ -46,8 +46,8 @@ pub fn is_this_computer(name: &str, hostname: &str) -> bool {
     name == hostname || name == short
 }
 
-/// The configured hub, or the default when the file does not exist.
-pub fn load() -> Result<Hub> {
+/// The configured hubs, or the default when the file does not exist.
+pub fn load() -> Result<Vec<Hub>> {
     let path = config_dir()
         .context("no home directory for the hub file")?
         .join("hub");
@@ -63,40 +63,59 @@ pub fn load() -> Result<Hub> {
 /// pi on the hub, as its non-interactive shell resolves it (installed by deploy.sh).
 const REMOTE_PI: &str = "~/.local/bin/pi";
 
-fn parse(text: &str, hostname: &str, pi: &str) -> Result<Hub> {
-    let mut words = text.lines().flat_map(|line| {
-        line.split('#')
+fn parse(text: &str, hostname: &str, pi: &str) -> Result<Vec<Hub>> {
+    let mut hubs = Vec::new();
+    for line in text.lines() {
+        let entry = line
+            .split('#')
             .next()
             .unwrap_or_default()
             .split_whitespace()
-    });
-    let Some(name) = words.next() else {
-        bail!("no hub named");
-    };
-    if let Some(extra) = words.next() {
-        bail!("one hub name expected, also found {extra:?}");
+            .collect::<Vec<_>>();
+        if entry.is_empty() {
+            continue;
+        }
+        if entry.len() != 1 {
+            bail!("one hub destination expected per line");
+        }
+        let name = entry[0];
+        if hubs.iter().any(|hub: &Hub| hub.name == name) {
+            bail!("duplicate hub destination {name:?}");
+        }
+        let local = !name.contains('@') && is_this_computer(name, hostname);
+        let mut argv: Vec<String> = if local {
+            vec![pi.to_owned()]
+        } else {
+            // ~/.local/bin (the pi install) is not on a non-interactive SSH PATH; the remote shell expands `~`.
+            [
+                "ssh",
+                "-T",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=10",
+                "-o",
+                "ControlMaster=auto",
+                "-o",
+                "ControlPath=~/.ssh/pi-desktop-%C",
+                "-o",
+                "ControlPersist=10m",
+                name,
+                REMOTE_PI,
+            ]
+            .map(str::to_owned)
+            .into()
+        };
+        argv.extend(["server".to_owned(), "--stdio".to_owned()]);
+        hubs.push(Hub {
+            name: name.to_owned(),
+            argv,
+        });
     }
-    let mut argv: Vec<String> = match is_this_computer(name, hostname) {
-        true => vec![pi.to_owned()],
-        // ~/.local/bin (the pi install) is not on a non-interactive SSH PATH; the remote shell expands `~`.
-        false => [
-            "ssh",
-            "-T",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=10",
-            name,
-            REMOTE_PI,
-        ]
-        .map(str::to_owned)
-        .into(),
-    };
-    argv.extend(["server".to_owned(), "--stdio".to_owned()]);
-    Ok(Hub {
-        name: name.to_owned(),
-        argv,
-    })
+    if hubs.is_empty() {
+        bail!("no hub named");
+    }
+    Ok(hubs)
 }
 
 #[cfg(test)]
@@ -105,11 +124,12 @@ mod tests {
 
     #[test]
     fn the_default_hub_is_reached_over_ssh_from_another_computer() {
-        let hub = parse(DEFAULT_HUB, "aso.home", "pi").unwrap();
-        assert_eq!(hub.name, "agent-server");
+        let hubs = parse(DEFAULT_HUB, "aso.home", "pi").unwrap();
+        assert_eq!(hubs.len(), 1);
+        assert_eq!(hubs[0].name, "agent-server");
         assert_eq!(
-            hub.argv.join(" "),
-            "ssh -T -o BatchMode=yes -o ConnectTimeout=10 agent-server ~/.local/bin/pi server --stdio"
+            hubs[0].argv.join(" "),
+            "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=auto -o ControlPath=~/.ssh/pi-desktop-%C -o ControlPersist=10m agent-server ~/.local/bin/pi server --stdio"
         );
     }
 
@@ -121,14 +141,33 @@ mod tests {
             "pi-dev",
         )
         .unwrap();
-        assert_eq!(hub.argv.join(" "), "pi-dev server --stdio");
+        assert_eq!(hub[0].argv.join(" "), "pi-dev server --stdio");
         let short = parse("aso", "aso.home", "pi").unwrap();
-        assert_eq!(short.argv.join(" "), "pi server --stdio");
+        assert_eq!(short[0].argv.join(" "), "pi server --stdio");
     }
 
     #[test]
-    fn an_empty_file_or_two_names_are_errors() {
+    fn multiple_destinations_keep_order_and_build_each_command() {
+        let hubs = parse("agent-server\nallison@agent-server\n", "aso", "pi").unwrap();
+        assert_eq!(hubs.len(), 2);
+        assert_eq!(hubs[0].name, "agent-server");
+        assert_eq!(hubs[0].argv[0], "ssh");
+        assert_eq!(hubs[1].name, "allison@agent-server");
+        assert_eq!(
+            hubs[1].argv.join(" "),
+            "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=auto -o ControlPath=~/.ssh/pi-desktop-%C -o ControlPersist=10m allison@agent-server ~/.local/bin/pi server --stdio"
+        );
+    }
+
+    #[test]
+    fn a_named_user_is_remote_even_when_its_host_is_local() {
+        let hubs = parse("allison@agent-server", "agent-server", "pi").unwrap();
+        assert_eq!(hubs[0].argv[0], "ssh");
+    }
+
+    #[test]
+    fn empty_files_and_duplicate_destinations_are_errors() {
         assert!(parse("# nothing\n\n", "aso", "pi").is_err());
-        assert!(parse("aso agent-server\n", "aso", "pi").is_err());
+        assert!(parse("agent-server\nagent-server\n", "aso", "pi").is_err());
     }
 }
