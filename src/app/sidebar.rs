@@ -295,10 +295,23 @@ fn agent_status(agent: &Agent) -> Option<Status> {
 }
 
 /// A machine's status label, dot color and why it is offline.
-fn machine_status(host: &Host, cx: &App) -> (&'static str, Hsla, Option<String>) {
+/// A machine's status label, its dot's color and the label's tooltip. An
+/// online machine that reports its load shows it in place of "Online".
+fn machine_status(host: &Host, cx: &App) -> (String, Hsla, Option<String>) {
     match &host.status {
-        HostStatus::Online => ("Online", tokens::completed(), None),
-        HostStatus::Unknown => ("Unknown", tokens::muted_text(cx).opacity(0.8), None),
+        HostStatus::Online => match host.load {
+            Some(load) => (
+                format!("{}% · {}%", load.cpu, load.memory),
+                tokens::completed(),
+                Some(format!("CPU {}% · RAM {}%", load.cpu, load.memory)),
+            ),
+            None => ("Online".to_owned(), tokens::completed(), None),
+        },
+        HostStatus::Unknown => (
+            "Unknown".to_owned(),
+            tokens::muted_text(cx).opacity(0.8),
+            None,
+        ),
         HostStatus::Offline(reason) => {
             let seen = match age(host.last_seen_at, unix_now()).as_str() {
                 "" => String::new(),
@@ -306,7 +319,8 @@ fn machine_status(host: &Host, cx: &App) -> (&'static str, Hsla, Option<String>)
                 seen if seen.contains('-') => format!(" · last seen {seen}"),
                 seen => format!(" · last seen {seen} ago"),
             };
-            ("Offline", tokens::error(), Some(format!("{reason}{seen}")))
+            let tip = format!("Offline: {reason}{seen}");
+            ("Offline".to_owned(), tokens::error(), Some(tip))
         }
     }
 }
@@ -525,7 +539,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let host = &self.hosts.list[ix];
-        let (status, color, reason) = machine_status(host, cx);
+        let (status, color, tip) = machine_status(host, cx);
         let is_hub = self.hosts.hub_host_id.as_deref() == Some(host.host_id.as_str());
         let online = host.is_online();
         let theme = cx.theme();
@@ -575,10 +589,8 @@ impl ChatView {
                     .text_color(tokens::muted_text(cx).opacity(0.8))
                     .child(div().size(rpx(6.)).rounded_full().bg(color))
                     .child(status)
-                    .when_some(reason, |el, reason| {
-                        el.tooltip(move |window, cx| {
-                            Tooltip::new(format!("Offline: {reason}")).build(window, cx)
-                        })
+                    .when_some(tip, |el, tip| {
+                        el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                     }),
             )
             .when(online, |el| {

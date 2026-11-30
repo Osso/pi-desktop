@@ -377,6 +377,24 @@ enum Pending {
 }
 
 /// One machine behind the hub: its status and cached directory.
+/// A machine's load: CPU busy over the last 5 seconds and memory in use,
+/// in whole percents.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Load {
+    pub cpu: u8,
+    pub memory: u8,
+}
+
+impl Load {
+    fn from_value(value: &Value) -> Option<Self> {
+        let percent = |key: &str| value[key].as_u64().filter(|n| *n <= 100).map(|n| n as u8);
+        Some(Self {
+            cpu: percent("cpu")?,
+            memory: percent("memory")?,
+        })
+    }
+}
+
 #[derive(Debug)]
 pub struct Host {
     pub host_id: String,
@@ -390,6 +408,9 @@ pub struct Host {
     pub home: Option<String>,
     /// Unix seconds, from the hub.
     pub last_seen_at: Option<i64>,
+    /// CPU and memory use, whole percents, from `list_machines` /
+    /// `machine_updated` while online; None offline or from an older pi.
+    pub load: Option<Load>,
     /// The last known sessions; kept while offline.
     pub sessions: Vec<SessionSummary>,
     /// The archived sessions of the last `list_archived_sessions`.
@@ -421,6 +442,7 @@ impl Host {
             local,
             home: None,
             last_seen_at: None,
+            load: None,
             sessions: Vec::new(),
             archived: Vec::new(),
             questions: BTreeMap::new(),
@@ -1611,7 +1633,7 @@ impl Hosts {
         vec![Event::HubOnline, Event::Changed]
     }
 
-    /// Apply one `{hostId, status, lastSeenAt, home?}` of `list_machines` or
+    /// Apply one `{hostId, status, lastSeenAt, home?, load?}` of `list_machines` or
     /// `machine_updated`.
     fn apply_machine(&mut self, machine: &Value) -> Vec<Event> {
         let Some(host_id) = machine["hostId"].as_str() else {
@@ -1624,6 +1646,7 @@ impl Hosts {
         let host = &mut self.list[ix];
         host.last_seen_at = unix_seconds_of(&machine["lastSeenAt"]);
         host.home = machine["home"].as_str().map(str::to_owned);
+        host.load = Load::from_value(&machine["load"]);
         let online = machine["status"] == "online";
         match (online, &host.status) {
             (true, Status::Online) | (false, Status::Offline(_)) => Vec::new(),
@@ -2960,6 +2983,38 @@ mod tests {
         hosts.receive(json!({"type": "machine_updated",
             "machine": {"hostId": "build-box", "status": "offline", "home": "/Users/ci"}}));
         assert_eq!(hosts.list[build].home.as_deref(), Some("/Users/ci"));
+    }
+
+    #[test]
+    fn each_machine_keeps_its_latest_load_and_none_once_offline() {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        let aso = ix(&hosts, "aso");
+        assert_eq!(hosts.list[aso].load, None);
+        let update = |status: &str, load: Value| {
+            json!({"type": "machine_updated",
+                "machine": {"hostId": "aso", "status": status, "load": load}})
+        };
+        hosts.receive(update("online", json!({"cpu": 12, "memory": 41})));
+        assert_eq!(
+            hosts.list[aso].load,
+            Some(Load {
+                cpu: 12,
+                memory: 41
+            })
+        );
+        hosts.receive(update("online", json!({"cpu": 97, "memory": 43})));
+        assert_eq!(
+            hosts.list[aso].load,
+            Some(Load {
+                cpu: 97,
+                memory: 43
+            })
+        );
+        // Malformed: no load shown rather than a wrong one.
+        hosts.receive(update("online", json!({"cpu": 250, "memory": 43})));
+        assert_eq!(hosts.list[aso].load, None);
+        hosts.receive(update("offline", Value::Null));
+        assert_eq!(hosts.list[aso].load, None);
     }
 
     #[test]
