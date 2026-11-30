@@ -1480,7 +1480,8 @@ impl Hosts {
         match self.list.iter().position(|h| h.host_id == host_id) {
             Some(ix) => ix,
             None => {
-                let local = crate::hub::is_this_computer(host_id, &self.hostname);
+                let local = !self.hostname.is_empty()
+                    && crate::hub::is_this_computer(host_id, &self.hostname);
                 self.list.push(Host::new(host_id.to_owned(), local));
                 self.list.len() - 1
             }
@@ -2965,6 +2966,26 @@ mod tests {
             )
         );
         assert!(hosts.inbox().is_empty());
+    }
+
+    #[test]
+    fn account_hosts_isolate_equal_host_ids_and_remote_accounts_have_no_local_host() {
+        let mut own_account = Hosts::new("own-account", "aso.home");
+        let mut other_account = Hosts::new("other-account", "");
+        let update = |status| json!({"type": "machine_updated", "machine": {"hostId": "aso", "status": status}});
+
+        own_account.receive(update("online"));
+        other_account.receive(update("offline"));
+
+        assert_eq!(own_account.list.len(), 1);
+        assert_eq!(other_account.list.len(), 1);
+        assert!(own_account.list[0].local);
+        assert!(!other_account.list[0].local);
+        assert_eq!(own_account.list[0].status, Status::Online);
+        assert_eq!(
+            other_account.list[0].status,
+            Status::Offline("not linked to the hub other-account".into())
+        );
     }
 
     #[test]
