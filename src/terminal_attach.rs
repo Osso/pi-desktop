@@ -8,11 +8,11 @@ use anyhow::{Context as _, Result, bail};
 use serde_json::Value;
 
 /// The terminal command that runs a program: `$TERMINAL -e`, else
-/// `wezterm start --`.
+/// `rio -e`.
 fn terminal() -> Vec<String> {
     match std::env::var("TERMINAL") {
         Ok(terminal) if !terminal.trim().is_empty() => vec![terminal, "-e".to_owned()],
-        _ => vec!["wezterm".to_owned(), "start".to_owned(), "--".to_owned()],
+        _ => vec!["rio".to_owned(), "-e".to_owned()],
     }
 }
 
