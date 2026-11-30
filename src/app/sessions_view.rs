@@ -509,7 +509,13 @@ impl ChatView {
     /// The list in place of the transcript.
     pub(super) fn render_sessions_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let view = self.sessions_view()?;
-        let accent = cx.theme().accent;
+        let theme = cx.theme();
+        let (accent, primary, primary_hover, primary_foreground) = (
+            theme.accent,
+            theme.primary,
+            theme.primary_hover,
+            theme.primary_foreground,
+        );
         let muted = tokens::muted_text(cx);
         let shown = self.filtered_entries(cx);
         let selected = shown.get(view.selected.index(&shown)).map(Entry::key);
@@ -562,9 +568,13 @@ impl ChatView {
                     .rounded_md()
                     .text_sm()
                     .cursor_pointer()
+                    // The highlight color, as the sidebar's selected row.
                     .map(|el| match is_selected {
-                        true => el.bg(accent),
-                        false => el.hover(|el| el.bg(accent.opacity(0.5))),
+                        true => el
+                            .bg(primary)
+                            .text_color(primary_foreground)
+                            .hover(|el| el.bg(primary_hover)),
+                        false => el.hover(|el| el.bg(accent)),
                     })
                     // A click selects; Enter opens. The click takes the focus
                     // from the search field: give it back, so typing filters.
@@ -598,7 +608,10 @@ impl ChatView {
                         div()
                             .flex_none()
                             .text_xs()
-                            .text_color(muted)
+                            .text_color(match is_selected {
+                                true => primary_foreground.opacity(0.8),
+                                false => muted,
+                            })
                             .child(entry.detail.clone()),
                     )
                     .map(|el| match view.archived {
