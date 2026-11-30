@@ -177,7 +177,7 @@ pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64, archived: b
                 session_id: session.session_id.clone(),
                 label: session.label(),
                 running: session.running,
-                machine: host.host_id.clone(),
+                machine: host.label.clone(),
                 cwd: session.cwd.clone(),
                 offline: !host.is_online(),
                 detail: format!("{}  ·  {state}", age(session.last_active_at, now)),

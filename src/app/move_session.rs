@@ -14,10 +14,12 @@ use crate::server::{Host, SessionMove, SessionSummary};
 /// The machines Move to… offers for a session on machine `from`: the other
 /// online ones, in the hub's order.
 pub(super) fn move_targets(hosts: &[Host], from: usize) -> Vec<String> {
+    // A session moves within its account: its hub reaches only those machines.
+    let account = hosts[from].account;
     hosts
         .iter()
         .enumerate()
-        .filter(|&(ix, host)| ix != from && host.is_online())
+        .filter(|&(ix, host)| ix != from && host.account == account && host.is_online())
         .map(|(_, host)| host.host_id.clone())
         .collect()
 }
@@ -133,7 +135,10 @@ impl ChatView {
             "Moved “{label}” to {}. {folder} The archived copy stays on {archived_on}.",
             moved.to
         );
-        let Some(to) = self.hosts.list.iter().position(|h| h.host_id == moved.to) else {
+        let account = self.hosts.list[from].account;
+        let to =
+            (self.hosts.list.iter()).position(|h| h.account == account && h.host_id == moved.to);
+        let Some(to) = to else {
             self.notice(text, false, cx);
             self.notice(
                 format!("The hub has no machine named {}", moved.to),

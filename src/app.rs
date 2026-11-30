@@ -68,7 +68,8 @@ pub struct ChatView {
     /// sessions list (offline machines start folded).
     toggled_groups: std::collections::HashSet<sessions_view::Group>,
     /// The hub transport.
-    link: hosts::Link,
+    /// One hub transport per account, as [`Hosts::accounts`].
+    links: Vec<hosts::Link>,
     /// The open session, attached or attaching.
     selected: Option<hosts::Selected>,
     /// A command given with no session open (a prompt, Ctrl+M), sent once the session started for it opens.
@@ -173,14 +174,22 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self::without_hub(open, window, cx);
-        match crate::hub::load().and_then(|hub| Ok((hub, crate::hub::hostname()?))) {
-            Ok((hub, hostname)) => {
-                view.hosts = Hosts::new(&hub.name, &hostname);
-                view.link.argv = hub.argv;
-                view.connect_hub(cx);
+        match crate::hub::load().and_then(|hubs| Ok((hubs, crate::hub::hostname()?))) {
+            Ok((hubs, hostname)) => {
+                view.hosts = Hosts::new(&hubs[0].name, &hostname);
+                for hub in &hubs[1..] {
+                    view.hosts.add_account(&hub.name);
+                }
+                view.links = (hubs.into_iter())
+                    .map(|hub| hosts::Link::new(hub.argv))
+                    .collect();
+                for account in 0..view.links.len() {
+                    view.connect_hub(account, cx);
+                }
             }
             Err(err) => {
-                view.hosts.status = crate::server::Status::Offline(format!("hub file: {err:#}"))
+                view.hosts.accounts[0].status =
+                    crate::server::Status::Offline(format!("hub file: {err:#}"))
             }
         }
         view
@@ -221,7 +230,7 @@ impl ChatView {
             hosts: Hosts::new("", ""),
             project_icons: crate::project_icons::ProjectIcons::load(),
             toggled_groups: Default::default(),
-            link: hosts::Link::default(),
+            links: vec![hosts::Link::default()],
             selected: None,
             pending_command: None,
             pending_agent: None,
@@ -299,7 +308,7 @@ impl ChatView {
                     if this.run_started.is_some() || this.has_review_countdown() {
                         this.refresh_running_tools(cx);
                         cx.notify();
-                    } else if this.link.retry_at.is_some() {
+                    } else if this.links.iter().any(|link| link.retry_at.is_some()) {
                         // The hub error counts down to the next attempt.
                         cx.notify();
                     }
@@ -1531,24 +1540,24 @@ mod tests {
     /// The hub agent-server online, its running session s1 attached.
     fn attached_hub() -> Hosts {
         let mut hosts = Hosts::new("agent-server", "elsewhere");
-        hosts.connected();
-        let hello = hosts.take_outbox().remove(0);
+        hosts.connected(0);
+        let hello = hosts.take_outbox(0).remove(0);
         let hello_data = json!({"version": 1, "hostId": "agent-server"});
-        hosts.receive(ok(&hello["id"], "hello", hello_data));
-        let lists = hosts.take_outbox();
+        hosts.receive(0, ok(&hello["id"], "hello", hello_data));
+        let lists = hosts.take_outbox(0);
         let machines = json!({"machines": [{"hostId": "agent-server", "status": "online"}]});
-        hosts.receive(ok(&lists[0]["id"], "list_machines", machines));
+        hosts.receive(0, ok(&lists[0]["id"], "list_machines", machines));
         let session = json!({"sessionId": "s1", "name": null, "cwd": "/p", "status": "running",
             "owner": "server", "attachment": "rpc", "runtimeInstanceId": "r1",
             "lastActiveAt": "2026-11-28T10:00:00.000Z"});
         let sessions = json!({"sessions": [session.clone()], "revision": 1});
-        hosts.receive(ok(&lists[1]["id"], "list_sessions", sessions));
+        hosts.receive(0, ok(&lists[1]["id"], "list_sessions", sessions));
         hosts.attach(0, "s1").unwrap();
-        let attach = hosts.take_outbox().remove(0);
+        let attach = hosts.take_outbox(0).remove(0);
         let attached = json!({"session": session, "runtimeInstanceId": "r1", "firstSequence": 0,
             "mode": "control"});
-        hosts.receive(ok(&attach["id"], "attach_session", attached));
-        hosts.take_outbox();
+        hosts.receive(0, ok(&attach["id"], "attach_session", attached));
+        hosts.take_outbox(0);
         hosts
     }
 
@@ -1671,12 +1680,14 @@ mod tests {
         chat.update(cx, |chat, cx| {
             cx.notify();
             chat.main.restore_dialogs(&[]);
-            chat.hosts
-                .receive(json!({"type": "question_updated", "revision": 10,
+            chat.hosts.receive(
+                0,
+                json!({"type": "question_updated", "revision": 10,
                 "question": {"questionId": "s1:q1", "sessionId": "s1", "agentId": null,
                 "toolCallId": "call-1", "blocking": true, "createdAt": "2026-11-28T10:00:00Z",
                 "state": "pending", "review": "none", "answerable": true,
-                "questions": questions}}));
+                "questions": questions}}),
+            );
         });
         draw(cx, window);
 
@@ -1719,7 +1730,7 @@ mod tests {
         draw(cx, window);
         cx.update_window(window, |_, window, cx| {
             chat.update(cx, |chat, cx| {
-                chat.hosts.disconnected("ssh: connection reset".into());
+                chat.hosts.disconnected(0, "ssh: connection reset".into());
                 chat.input
                     .update(cx, |input, cx| input.set_value(text, window, cx));
                 chat.submit(window, cx);

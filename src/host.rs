@@ -181,9 +181,9 @@ mod tests {
             }
         };
         let mut hosts = Hosts::new("agent-server", "aso");
-        hosts.connected();
-        hosts.disconnected(reason.clone());
-        assert_eq!(hosts.status, Status::Offline(reason.clone()));
+        hosts.connected(0);
+        hosts.disconnected(0, reason.clone());
+        assert_eq!(hosts.accounts[0].status, Status::Offline(reason.clone()));
         assert!(reason.contains("No such file or directory"));
         drop(conn);
     }
@@ -249,7 +249,7 @@ mod tests {
             .into();
             let (conn, lines) = HostConnection::spawn("agent-server", &argv).unwrap();
             let mut hosts = Hosts::new("agent-server", "aso");
-            hosts.connected();
+            hosts.connected(0);
             let mut fake = Self {
                 hosts,
                 conn,
@@ -279,7 +279,7 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(10);
             let mut events = Vec::new();
             loop {
-                for command in self.hosts.take_outbox() {
+                for command in self.hosts.take_outbox(0) {
                     self.conn.send(&command).unwrap();
                 }
                 if done(&self.hosts, &events) {
@@ -290,7 +290,7 @@ mod tests {
                     "timed out; events so far: {events:?}"
                 );
                 match self.lines.try_recv() {
-                    Ok(Incoming::Event(message)) => events.extend(self.hosts.receive(message)),
+                    Ok(Incoming::Event(message)) => events.extend(self.hosts.receive(0, message)),
                     Ok(Incoming::Malformed { line, error }) => panic!("{error}: {line}"),
                     Ok(Incoming::Closed(reason)) => panic!("closed: {reason}"),
                     Err(TryRecvError::Closed) => panic!("stream ended"),
@@ -370,7 +370,10 @@ mod tests {
     #[test]
     fn a_session_round_trip_through_the_fake_hub_is_routed_by_host_id() {
         let mut fake = Fake::start("round-trip", state());
-        assert_eq!(fake.hosts.hub_host_id.as_deref(), Some("agent-server"));
+        assert_eq!(
+            fake.hosts.accounts[0].hub_host_id.as_deref(),
+            Some("agent-server")
+        );
         let ids: Vec<_> = fake.hosts.list.iter().map(|h| h.host_id.as_str()).collect();
         assert_eq!(ids, ["agent-server", "aso", "travel-laptop"]);
         let (aso, laptop) = (fake.ix("aso"), fake.ix("travel-laptop"));
@@ -594,8 +597,8 @@ mod tests {
                 None => panic!("no close"),
             }
         };
-        fake.hosts.disconnected(reason);
-        assert!(matches!(fake.hosts.status, Status::Offline(_)));
+        fake.hosts.disconnected(0, reason);
+        assert!(matches!(fake.hosts.accounts[0].status, Status::Offline(_)));
         assert!(fake.hosts.list.iter().all(|h| h.status == Status::Unknown));
         let sessions: Vec<_> = fake.hosts.list.iter().map(|h| h.sessions.len()).collect();
         assert_eq!(sessions, [1, 3, 1]);

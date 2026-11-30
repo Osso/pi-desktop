@@ -41,7 +41,7 @@ impl ChatView {
         }
         let items = self.hosts.inbox();
         let escalated_unavailable = self.hosts.question_store_offline();
-        let list_error = self.hosts.question_error.clone();
+        let list_error = self.hosts.question_error();
         let empty = items.is_empty();
         let rows: Vec<AnyElement> = items
             .into_iter()

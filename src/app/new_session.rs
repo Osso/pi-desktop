@@ -102,25 +102,21 @@ pub(super) struct NewSessionPage {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Every machine the hub reports; the hub and machines that are not online say so.
-fn machine_choices(hosts: &[Host], hub: Option<&str>) -> Vec<MachineChoice> {
-    crate::server::shown_order(hosts)
+/// Every machine the hubs report; the hubs and machines that are not online say so.
+fn machine_choices(hosts: &crate::server::Hosts) -> Vec<MachineChoice> {
+    crate::server::shown_order(&hosts.list)
         .into_iter()
-        .map(|ix| (ix, &hosts[ix]))
+        .map(|ix| (ix, &hosts.list[ix]))
         .map(|(ix, host)| {
             let state = match &host.status {
                 crate::server::Status::Online => "",
                 crate::server::Status::Unknown => " · not connected",
                 crate::server::Status::Offline(_) => " · offline",
             };
-            let hub = if hub == Some(host.host_id.as_str()) {
-                " (hub)"
-            } else {
-                ""
-            };
+            let hub = if hosts.is_hub(ix) { " (hub)" } else { "" };
             MachineChoice {
                 ix,
-                title: format!("{}{hub}{state}", host.host_id).into(),
+                title: format!("{}{hub}{state}", host.label).into(),
                 offline: !host.is_online(),
             }
         })
@@ -171,9 +167,10 @@ impl ChatView {
         self.new_session_page().is_some()
     }
 
+    /// The user's own hub.
     fn hub_index(&self) -> Option<usize> {
-        let hub = self.hosts.hub_host_id.as_deref()?;
-        self.hosts.list.iter().position(|h| h.host_id == hub)
+        let hub = self.hosts.accounts[0].hub_host_id.as_deref()?;
+        (self.hosts.list.iter()).position(|h| h.account == 0 && h.host_id == hub)
     }
 
     fn online_machines(&self) -> Vec<bool> {
@@ -229,7 +226,7 @@ impl ChatView {
             self.hub_index(),
             &self.online_machines(),
         );
-        let choices = machine_choices(&self.hosts.list, self.hosts.hub_host_id.as_deref());
+        let choices = machine_choices(&self.hosts);
         let selected = host.map(IndexPath::new);
         let items = choices.clone();
         let machines = cx.new(|cx| MachineSelect::new(items, selected, window, cx));
@@ -266,7 +263,7 @@ impl ChatView {
             path,
             highlight: Some(0),
             listing: None,
-            error: self.hosts.require_hub().err(),
+            error: self.hosts.require_hub(0).err(),
             start: Start::Idle,
             previous: Box::new(previous),
             scroll: ScrollHandle::new(),
@@ -345,7 +342,7 @@ impl ChatView {
         let Some(page) = self.new_session_page() else {
             return;
         };
-        let choices = machine_choices(&self.hosts.list, self.hosts.hub_host_id.as_deref());
+        let choices = machine_choices(&self.hosts);
         if choices == page.choices {
             return;
         }
@@ -765,18 +762,21 @@ mod tests {
     /// The hub agent-server and this computer (aso), both online.
     fn hub_with_this_computer() -> Hosts {
         let mut hosts = Hosts::new("agent-server", "aso");
-        hosts.connected();
-        let hello = hosts.take_outbox().remove(0);
-        hosts.receive(ok(
-            &hello["id"],
-            "hello",
-            json!({"version": 1, "hostId": "agent-server"}),
-        ));
-        let lists = hosts.take_outbox();
+        hosts.connected(0);
+        let hello = hosts.take_outbox(0).remove(0);
+        hosts.receive(
+            0,
+            ok(
+                &hello["id"],
+                "hello",
+                json!({"version": 1, "hostId": "agent-server"}),
+            ),
+        );
+        let lists = hosts.take_outbox(0);
         let machines = json!({"machines": [{"hostId": "agent-server", "status": "online"},
             {"hostId": "aso", "status": "online"}]});
-        hosts.receive(ok(&lists[0]["id"], "list_machines", machines));
-        hosts.take_outbox();
+        hosts.receive(0, ok(&lists[0]["id"], "list_machines", machines));
+        hosts.take_outbox(0);
         hosts
     }
 

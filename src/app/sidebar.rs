@@ -429,7 +429,10 @@ impl ChatView {
                             .py_2()
                             .gap_1()
                             .child(section_label("MACHINES", cx))
-                            .children(self.render_hub_status(cx))
+                            .children(
+                                (0..self.hosts.accounts.len())
+                                    .filter_map(|account| self.render_hub_status(account, cx)),
+                            )
                             .children(machines),
                     ),
             )
@@ -449,14 +452,15 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// Above the machines while the hub is not connected: connecting, or
-    /// the one hub error with its reason and the next attempt.
-    fn render_hub_status(&self, cx: &App) -> Option<AnyElement> {
+    /// Above the machines while account `account`'s hub is not connected:
+    /// connecting, or its error with the reason and the next attempt.
+    fn render_hub_status(&self, account: usize, cx: &App) -> Option<AnyElement> {
         let theme = cx.theme();
-        let hub = &self.hosts.hub;
-        let reason = match &self.hosts.status {
+        let acc = &self.hosts.accounts[account];
+        let hub = &acc.hub;
+        let reason = match &acc.status {
             HostStatus::Online => return None,
-            HostStatus::Unknown if self.hosts.list.is_empty() => {
+            HostStatus::Unknown if !self.hosts.list.iter().any(|h| h.account == account) => {
                 return Some(
                     div()
                         .h(rpx(24.))
@@ -481,7 +485,7 @@ impl ChatView {
         let full = reason.clone();
         Some(
             h_flex()
-                .id("hub-error")
+                .id(("hub-error", account))
                 .mx_1()
                 .mb_1()
                 .px_2()
@@ -523,7 +527,7 @@ impl ChatView {
                             div()
                                 .text_size(rems(0.75))
                                 .text_color(tokens::muted_text(cx).opacity(0.85))
-                                .child(self.hub_retry_text()),
+                                .child(self.hub_retry_text(account)),
                         ),
                 )
                 .into_any_element(),
@@ -541,7 +545,7 @@ impl ChatView {
     ) -> AnyElement {
         let host = &self.hosts.list[ix];
         let (status, color, tip) = machine_status(host, cx);
-        let is_hub = self.hosts.hub_host_id.as_deref() == Some(host.host_id.as_str());
+        let is_hub = self.hosts.is_hub(ix);
         let online = host.is_online();
         let theme = cx.theme();
         let header = h_flex()
@@ -579,7 +583,7 @@ impl ChatView {
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.foreground)
-                    .child(host.host_id.clone()),
+                    .child(host.label.clone()),
             )
             .child(
                 h_flex()

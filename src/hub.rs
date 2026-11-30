@@ -82,10 +82,10 @@ fn parse(text: &str, hostname: &str, pi: &str) -> Result<Vec<Hub>> {
         }
     }
 
-    destinations
+    Ok(destinations
         .into_iter()
         .map(|name| build_hub(name, hostname, pi))
-        .collect()
+        .collect())
 }
 
 fn parse_destination_line(line: &str) -> Result<Option<&str>> {

@@ -1,6 +1,6 @@
-//! The hub connection and the open session. pi-desktop has one connection,
-//! to the hub (`hub.rs`), reconnected with backoff when it ends; the hub
-//! reaches every machine. The open session is a `(machine, session id)`
+//! The hub connections and the open session. pi-desktop has one connection
+//! per account (`hub.rs`), each reconnected with backoff when it ends; an
+//! account's hub reaches every machine of that account. The open session is a `(machine, session id)`
 //! pair: opening one attaches to its worker (an ended one is resumed first);
 //! leaving it detaches, and its worker keeps running. All of the session's
 //! RPC goes through [`crate::server::Hosts`] as `session_rpc` envelopes
@@ -27,8 +27,8 @@ pub(super) struct Selected {
     pub session_id: String,
 }
 
-/// The hub transport. `generation` tells apart the lines of an earlier
-/// connection that are still queued.
+/// One account's hub transport. `generation` tells apart the lines of an
+/// earlier connection that are still queued.
 #[derive(Default)]
 pub(super) struct Link {
     /// The command that reaches the hub; empty when the hub file is broken.
@@ -38,6 +38,15 @@ pub(super) struct Link {
     retries: u32,
     /// When the next connection attempt starts, while the hub is down.
     pub retry_at: Option<Instant>,
+}
+
+impl Link {
+    pub(super) fn new(argv: Vec<String>) -> Self {
+        Self {
+            argv,
+            ..Default::default()
+        }
+    }
 }
 
 /// 2 s doubling to 60 s, plus up to a quarter of jitter.
@@ -50,24 +59,26 @@ fn reconnect_delay(retries: u32) -> Duration {
 }
 
 impl ChatView {
-    pub(super) fn connect_hub(&mut self, cx: &mut Context<Self>) {
-        let link = &mut self.link;
+    /// Connect account `account`'s hub.
+    pub(super) fn connect_hub(&mut self, account: usize, cx: &mut Context<Self>) {
+        let link = &mut self.links[account];
         link.generation += 1;
         link.retry_at = None;
         let generation = link.generation;
-        match HostConnection::spawn(&self.hosts.hub, &link.argv) {
+        match HostConnection::spawn(&self.hosts.accounts[account].hub, &link.argv) {
             Ok((conn, lines)) => {
                 link.conn = Some(conn);
-                self.hosts.connected();
+                self.hosts.connected(account);
                 self.flush(cx);
-                self.listen(generation, lines, cx);
+                self.listen(account, generation, lines, cx);
             }
-            Err(err) => self.connection_lost(format!("{err:#}"), cx),
+            Err(err) => self.connection_lost(account, format!("{err:#}"), cx),
         }
     }
 
     fn listen(
         &mut self,
+        account: usize,
         generation: u64,
         mut lines: UnboundedReceiver<Incoming>,
         cx: &mut Context<Self>,
@@ -79,7 +90,8 @@ impl ChatView {
                 while let Ok(next) = lines.try_recv() {
                     batch.push(next);
                 }
-                let applied = this.update(cx, |this, cx| this.receive(generation, batch, cx));
+                let applied =
+                    this.update(cx, |this, cx| this.receive(account, generation, batch, cx));
                 if applied.is_err() {
                     break;
                 }
@@ -88,65 +100,75 @@ impl ChatView {
         .detach();
     }
 
-    fn receive(&mut self, generation: u64, batch: Vec<Incoming>, cx: &mut Context<Self>) {
+    fn receive(
+        &mut self,
+        account: usize,
+        generation: u64,
+        batch: Vec<Incoming>,
+        cx: &mut Context<Self>,
+    ) {
         for incoming in batch {
-            if self.link.generation != generation {
+            if self.links[account].generation != generation {
                 return;
             }
             match incoming {
                 Incoming::Event(message) => {
-                    let events = self.hosts.receive(message);
+                    let events = self.hosts.receive(account, message);
                     self.flush(cx);
                     for event in events {
-                        self.on_hub_event(event, cx);
+                        self.on_hub_event(account, event, cx);
                     }
                 }
                 Incoming::Malformed { line, error } => {
-                    log::warn!("{}: unreadable line ({error}): {line}", self.hosts.hub);
+                    let hub = &self.hosts.accounts[account].hub;
+                    log::warn!("{hub}: unreadable line ({error}): {line}");
                 }
-                Incoming::Closed(reason) => self.connection_lost(reason, cx),
+                Incoming::Closed(reason) => self.connection_lost(account, reason, cx),
             }
         }
         cx.notify();
     }
 
-    /// Write the queued commands to the hub.
+    /// Write each account's queued commands to its hub.
     pub(super) fn flush(&mut self, cx: &mut Context<Self>) {
-        let commands = self.hosts.take_outbox();
-        let Some(conn) = self.link.conn.as_mut() else {
-            return;
-        };
-        for command in commands {
-            if let Err(err) = conn.send(&command) {
-                self.connection_lost(format!("{err:#}"), cx);
-                return;
+        for account in 0..self.links.len() {
+            let commands = self.hosts.take_outbox(account);
+            let Some(conn) = self.links[account].conn.as_mut() else {
+                continue;
+            };
+            let failed = commands.iter().find_map(|command| conn.send(command).err());
+            if let Some(err) = failed {
+                self.connection_lost(account, format!("{err:#}"), cx);
             }
         }
     }
 
     /// End the transport and try again later. Every machine keeps its last
     /// known sessions; the header and the machines list show the reason.
-    fn connection_lost(&mut self, reason: String, cx: &mut Context<Self>) {
-        let link = &mut self.link;
+    fn connection_lost(&mut self, account: usize, reason: String, cx: &mut Context<Self>) {
+        let link = &mut self.links[account];
         link.conn = None;
         link.generation += 1;
         let reason = reason.trim().to_owned();
-        log::warn!("hub {}: {reason}", self.hosts.hub);
-        if self.hosts.disconnected(reason).is_some() {
+        log::warn!("hub {}: {reason}", self.hosts.accounts[account].hub);
+        if self.hosts.disconnected(account, reason).is_some() {
             self.end_turn_display();
         }
+        let in_account = |ix: &usize| self.hosts.list[*ix].account == account;
         // A pending resume is lost with the link.
-        self.loading = still_opening(self.loading, self.selected.as_ref());
+        if self.selected.as_ref().is_none_or(|s| in_account(&s.host)) {
+            self.loading = still_opening(self.loading, self.selected.as_ref());
+        }
         // So is the New session page's start: it gets no answer.
-        if let Some(ix) = self.new_session_start_host() {
+        if let Some(ix) = self.new_session_start_host().filter(in_account) {
             let error = "The link to the hub was lost before the session started.";
             self.end_new_session_start(ix, error.to_owned(), cx);
         }
-        self.schedule_reconnect(cx);
+        self.schedule_reconnect(account, cx);
     }
 
-    fn schedule_reconnect(&mut self, cx: &mut Context<Self>) {
-        let link = &mut self.link;
+    fn schedule_reconnect(&mut self, account: usize, cx: &mut Context<Self>) {
+        let link = &mut self.links[account];
         let delay = reconnect_delay(link.retries);
         link.retries += 1;
         link.retry_at = Some(Instant::now() + delay);
@@ -154,8 +176,9 @@ impl ChatView {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |this, cx| {
-                if this.link.generation == generation && this.link.conn.is_none() {
-                    this.connect_hub(cx);
+                let link = &this.links[account];
+                if link.generation == generation && link.conn.is_none() {
+                    this.connect_hub(account, cx);
                     cx.notify();
                 }
             });
@@ -163,10 +186,10 @@ impl ChatView {
         .detach();
     }
 
-    fn on_hub_event(&mut self, event: Event, cx: &mut Context<Self>) {
+    fn on_hub_event(&mut self, account: usize, event: Event, cx: &mut Context<Self>) {
         match event {
-            Event::HubOnline => self.link.retries = 0,
-            Event::Rejected(reason) => self.connection_lost(reason, cx),
+            Event::HubOnline => self.links[account].retries = 0,
+            Event::Rejected(reason) => self.connection_lost(account, reason, cx),
             Event::Changed => self.open_requested_session(cx),
             Event::Failed(text) => self.notice(text, true, cx),
             Event::Host(ix, event) => self.on_host_event(ix, event, cx),
@@ -279,9 +302,9 @@ impl ChatView {
         self.notice("The session was deleted or archived.".into(), false, cx);
     }
 
-    /// When the hub is down: when the next attempt starts.
-    pub(super) fn hub_retry_text(&self) -> String {
-        match self.link.retry_at {
+    /// When account `account`'s hub is down: when the next attempt starts.
+    pub(super) fn hub_retry_text(&self, account: usize) -> String {
+        match self.links[account].retry_at {
             Some(at) => {
                 let left = at.saturating_duration_since(Instant::now());
                 match left.as_secs_f32().ceil() as u64 {
@@ -377,6 +400,12 @@ impl ChatView {
 
     /// A running TUI session opens in a terminal through remote-agent.
     fn open_in_terminal(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
+        // remote-agent reaches a machine as this user, not as another account.
+        if self.hosts.list[ix].account != 0 {
+            let error = "This session runs in a terminal of another account: open it there.";
+            self.notice(error.to_owned(), true, cx);
+            return;
+        }
         let host = self.hosts.list[ix].host_id.clone();
         let session_id = session_id.to_owned();
         let opening = cx
@@ -465,7 +494,7 @@ impl ChatView {
                 self.new_session(ix, &cwd, cx)
             }
             None => {
-                let why = self.hosts.require_hub().err().unwrap_or_else(|| {
+                let why = self.hosts.require_hub(0).err().unwrap_or_else(|| {
                     "This computer is not among the hub's machines: pick a project in the sidebar and use its New session button.".to_owned()
                 });
                 self.notice(why, true, cx);
@@ -531,10 +560,12 @@ impl ChatView {
         let Some((machine, session_id)) = self.open_on_start.clone() else {
             return;
         };
-        let position = self.hosts.list.iter().position(|h| h.host_id == machine);
+        // The user's own account: `--session` names a host id.
+        let position =
+            (self.hosts.list.iter()).position(|h| h.account == 0 && h.host_id == machine);
         let Some(ix) = position else {
             // The hub reports all its machines at once, after hello.
-            if self.hosts.is_online() && !self.hosts.list.is_empty() {
+            if self.hosts.accounts[0].is_online() && !self.hosts.list.is_empty() {
                 self.open_on_start = None;
                 self.notice(format!("The hub has no machine named {machine}"), true, cx);
             }

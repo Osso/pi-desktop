@@ -1,6 +1,6 @@
 //! The client side of the `pi server` hub protocol (docs/pi-server-design.md
-//! §4 and §7). pi-desktop has one connection, to the hub; [`Hosts`] holds its
-//! status and the machines the hub reports (`list_machines`,
+//! §4 and §7). pi-desktop has one hub connection per account; [`Hosts`]
+//! holds each one's status and the machines its hub reports (`list_machines`,
 //! `machine_updated`). Each [`Host`] keeps one machine's status, session
 //! directory and open questions, wraps the attached session's RPC in
 //! `session_rpc` envelopes and unwraps `session_event`s. Commands for a
@@ -401,6 +401,11 @@ impl Load {
 #[derive(Debug)]
 pub struct Host {
     pub host_id: String,
+    /// The account (hub connection) that reports this machine: an index
+    /// into [`Hosts::accounts`]; 0 is the user's own.
+    pub account: usize,
+    /// The name shown: the host id, and for another account its user.
+    pub label: String,
     /// From `list_machines` / `machine_updated`; Unknown while the hub is
     /// unreachable.
     pub status: Status,
@@ -440,7 +445,9 @@ pub struct Host {
 impl Host {
     pub(crate) fn new(host_id: String, local: bool) -> Self {
         Self {
+            label: host_id.clone(),
             host_id,
+            account: 0,
             status: Status::Unknown,
             local,
             home: None,
@@ -1247,11 +1254,10 @@ impl InboxState {
     }
 }
 
-/// The hub connection and the machines it reports. Machines are never
-/// removed, so their indices stay valid; the hub lists itself first.
+/// One account: a hub connection (an SSH destination) and what its hub said.
 #[derive(Debug)]
-pub struct Hosts {
-    /// The hub's configured name.
+pub struct Account {
+    /// The hub's configured name (the SSH destination).
     pub hub: String,
     /// The hub connection.
     pub status: Status,
@@ -1261,34 +1267,24 @@ pub struct Hosts {
     pub question_store_host: Option<String>,
     /// Last `list_questions` error, shown above the inbox.
     pub question_error: Option<String>,
-    pub list: Vec<Host>,
     /// This computer's hostname: the machine with this host id is local.
+    /// Empty for another user's account, which has no local machine.
     hostname: String,
-    next_id: u64,
     /// Outer command ids: the machine they were for (None: the hub's own
     /// commands) and what they were for.
     pending: HashMap<String, (Option<usize>, Pending)>,
     outbox: Vec<Value>,
 }
 
-/// Machine indices in display order: this computer first, then hub order.
-pub fn shown_order(hosts: &[Host]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..hosts.len()).collect();
-    order.sort_by_key(|&ix| !hosts[ix].local);
-    order
-}
-
-impl Hosts {
-    pub fn new(hub: &str, hostname: &str) -> Self {
+impl Account {
+    fn new(hub: &str, hostname: &str) -> Self {
         Self {
             hub: hub.to_owned(),
             status: Status::Unknown,
             hub_host_id: None,
             question_store_host: None,
             question_error: None,
-            list: Vec::new(),
             hostname: hostname.to_owned(),
-            next_id: 0,
             pending: HashMap::new(),
             outbox: Vec::new(),
         }
@@ -1298,27 +1294,85 @@ impl Hosts {
         self.status == Status::Online
     }
 
-    /// A new hub connection is up: say hello.
-    pub fn connected(&mut self) {
-        self.pending.clear();
-        self.outbox.clear();
-        self.status = Status::Unknown;
+    /// The user part of the destination (`allison@agent-server` → `allison`).
+    fn user(&self) -> &str {
+        self.hub.split_once('@').map_or(&self.hub, |(user, _)| user)
+    }
+}
+
+/// The accounts and the machines their hubs report. Machines are never
+/// removed, so their indices stay valid; each hub lists itself first. A
+/// machine belongs to one account: equal host ids of two accounts are two
+/// machines, and commands go through their own account's connection.
+#[derive(Debug)]
+pub struct Hosts {
+    /// Account 0 is the user's own; others are added with [`Hosts::add_account`].
+    pub accounts: Vec<Account>,
+    pub list: Vec<Host>,
+    next_id: u64,
+}
+
+/// Machine indices in display order: this computer first, then by account,
+/// then hub order.
+pub fn shown_order(hosts: &[Host]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..hosts.len()).collect();
+    order.sort_by_key(|&ix| (!hosts[ix].local, hosts[ix].account));
+    order
+}
+
+impl Hosts {
+    /// The user's own account, reached through `hub`.
+    pub fn new(hub: &str, hostname: &str) -> Self {
+        Self {
+            accounts: vec![Account::new(hub, hostname)],
+            list: Vec::new(),
+            next_id: 0,
+        }
+    }
+
+    /// Another user's account: none of its machines is this computer.
+    pub fn add_account(&mut self, hub: &str) -> usize {
+        self.accounts.push(Account::new(hub, ""));
+        self.accounts.len() - 1
+    }
+
+    /// The account of machine `ix`.
+    pub fn account_of(&self, ix: usize) -> &Account {
+        &self.accounts[self.list[ix].account]
+    }
+
+    /// Whether machine `ix` is its account's hub.
+    pub fn is_hub(&self, ix: usize) -> bool {
+        self.account_of(ix).hub_host_id.as_deref() == Some(self.list[ix].host_id.as_str())
+    }
+
+    /// Account `account`'s hub connection is up: say hello.
+    pub fn connected(&mut self, account: usize) {
+        let acc = &mut self.accounts[account];
+        acc.pending.clear();
+        acc.outbox.clear();
+        acc.status = Status::Unknown;
         self.request(
+            account,
             None,
             json!({"type": "hello", "version": PROTOCOL_VERSION}),
             Pending::Hello,
         );
     }
 
-    /// The hub connection ended: every machine is unreachable, with its
-    /// sessions and questions as last known. Returns the machine and
-    /// session that were attached.
-    pub fn disconnected(&mut self, reason: String) -> Option<(usize, String)> {
-        self.pending.clear();
-        self.outbox.clear();
-        self.status = Status::Offline(reason);
+    /// Account `account`'s hub connection ended: its machines are
+    /// unreachable, with their sessions and questions as last known.
+    /// Returns the machine and session that were attached.
+    pub fn disconnected(&mut self, account: usize, reason: String) -> Option<(usize, String)> {
+        let acc = &mut self.accounts[account];
+        acc.pending.clear();
+        acc.outbox.clear();
+        acc.status = Status::Offline(reason);
         let mut lost = None;
         for (ix, host) in self.list.iter_mut().enumerate() {
+            if host.account != account {
+                continue;
+            }
             if let Some(session_id) = host.reset_link() {
                 lost = Some((ix, session_id));
             }
@@ -1327,11 +1381,11 @@ impl Hosts {
         lost
     }
 
-    /// Commands to write to the hub, in order.
     /// The RPC command types sent and not yet answered, sorted.
     #[cfg(test)]
     pub fn unanswered_rpc_types(&self) -> Vec<String> {
-        let mut types: Vec<String> = (self.pending.values())
+        let mut types: Vec<String> = (self.accounts.iter())
+            .flat_map(|acc| acc.pending.values())
             .filter_map(|(_, pending)| match pending {
                 Pending::Rpc { command, .. } => command["type"].as_str().map(str::to_owned),
                 _ => None,
@@ -1341,35 +1395,44 @@ impl Hosts {
         types
     }
 
-    pub fn take_outbox(&mut self) -> Vec<Value> {
-        std::mem::take(&mut self.outbox)
+    /// Commands to write to account `account`'s hub, in order.
+    pub fn take_outbox(&mut self, account: usize) -> Vec<Value> {
+        std::mem::take(&mut self.accounts[account].outbox)
     }
 
-    fn request(&mut self, host: Option<usize>, mut command: Value, pending: Pending) {
+    fn request(
+        &mut self,
+        account: usize,
+        host: Option<usize>,
+        mut command: Value,
+        pending: Pending,
+    ) {
         self.next_id += 1;
         let id = format!("c{}", self.next_id);
         command["id"] = json!(id);
         if let Some(ix) = host {
             command["hostId"] = json!(self.list[ix].host_id);
         }
-        self.pending.insert(id, (host, pending));
-        self.outbox.push(command);
+        let acc = &mut self.accounts[account];
+        acc.pending.insert(id, (host, pending));
+        acc.outbox.push(command);
     }
 
-    /// Move machine `ix`'s queued commands to the hub outbox.
+    /// Move machine `ix`'s queued commands to its hub's outbox.
     fn drain(&mut self, ix: usize) {
+        let account = self.list[ix].account;
         for (command, pending) in std::mem::take(&mut self.list[ix].requests) {
-            self.request(Some(ix), command, pending);
+            self.request(account, Some(ix), command, pending);
         }
     }
 
-    pub fn require_hub(&self) -> Result<(), String> {
-        match &self.status {
+    /// Whether account `account`'s hub is connected, else why not.
+    pub fn require_hub(&self, account: usize) -> Result<(), String> {
+        let acc = &self.accounts[account];
+        match &acc.status {
             Status::Online => Ok(()),
-            Status::Unknown => Err(format!("Not connected to the hub {} yet", self.hub)),
-            Status::Offline(reason) => {
-                Err(format!("The hub {} is unreachable: {reason}", self.hub))
-            }
+            Status::Unknown => Err(format!("Not connected to the hub {} yet", acc.hub)),
+            Status::Offline(reason) => Err(format!("The hub {} is unreachable: {reason}", acc.hub)),
         }
     }
 
@@ -1379,7 +1442,7 @@ impl Hosts {
         ix: usize,
         command: impl FnOnce(&mut Host) -> Result<T, String>,
     ) -> Result<T, String> {
-        self.require_hub()?;
+        self.require_hub(self.list[ix].account)?;
         let result = command(&mut self.list[ix]);
         self.drain(ix);
         result
@@ -1419,9 +1482,9 @@ impl Hosts {
 
     /// Ask every online machine for its archived sessions.
     pub fn list_archived_sessions(&mut self) -> Result<(), String> {
-        self.require_hub()?;
+        self.require_hub(0)?;
         for ix in 0..self.list.len() {
-            if self.list[ix].is_online() {
+            if self.list[ix].is_online() && self.account_of(ix).is_online() {
                 self.on_host(ix, Host::list_archived)?;
             }
         }
@@ -1475,56 +1538,66 @@ impl Hosts {
         self.on_host(ix, |host| host.move_session(session_id, to, dry_run))
     }
 
-    /// The machine with `host_id`, added when the hub reports a new one.
-    fn host_index(&mut self, host_id: &str) -> usize {
-        match self.list.iter().position(|h| h.host_id == host_id) {
-            Some(ix) => ix,
-            None => {
-                let local = !self.hostname.is_empty()
-                    && crate::hub::is_this_computer(host_id, &self.hostname);
-                self.list.push(Host::new(host_id.to_owned(), local));
-                self.list.len() - 1
-            }
+    /// Account `account`'s machine with `host_id`, added when its hub
+    /// reports a new one.
+    fn host_index(&mut self, account: usize, host_id: &str) -> usize {
+        let found = (self.list.iter()).position(|h| h.account == account && h.host_id == host_id);
+        if let Some(ix) = found {
+            return ix;
         }
+        let acc = &self.accounts[account];
+        let local =
+            !acc.hostname.is_empty() && crate::hub::is_this_computer(host_id, &acc.hostname);
+        let mut host = Host::new(host_id.to_owned(), local);
+        host.account = account;
+        if account != 0 {
+            host.label = format!("{host_id} ({})", acc.user());
+        }
+        self.list.push(host);
+        self.list.len() - 1
     }
 
-    /// The machine an event or list entry belongs to: its `hostId` tag, else
-    /// the hub itself.
-    fn route(&mut self, value: &Value) -> Option<usize> {
+    /// The machine an event or list entry of account `account` belongs to:
+    /// its `hostId` tag, else the hub itself.
+    fn route(&mut self, account: usize, value: &Value) -> Option<usize> {
         let host_id = value["hostId"]
             .as_str()
             .map(str::to_owned)
-            .or_else(|| self.hub_host_id.clone())?;
-        Some(self.host_index(&host_id))
+            .or_else(|| self.accounts[account].hub_host_id.clone())?;
+        Some(self.host_index(account, &host_id))
     }
 
-    /// Apply one line from the hub.
-    pub fn receive(&mut self, message: Value) -> Vec<Event> {
+    /// Apply one line from account `account`'s hub.
+    pub fn receive(&mut self, account: usize, message: Value) -> Vec<Event> {
         match message["type"].as_str() {
-            Some("response") => self.on_response(&message),
+            Some("response") => self.on_response(account, &message),
             Some("machine_updated") => {
-                let mut events = self.apply_machine(&message["machine"]);
+                let mut events = self.apply_machine(account, &message["machine"]);
                 events.push(Event::Changed);
                 events
             }
-            _ => match self.route(&message) {
+            _ => match self.route(account, &message) {
                 Some(ix) => {
                     let events = self.list[ix].receive(message);
                     self.drain(ix);
                     at(ix, events)
                 }
                 None => {
-                    log::warn!("{}: event before hello: {message}", self.hub);
+                    log::warn!(
+                        "{}: event before hello: {message}",
+                        self.accounts[account].hub
+                    );
                     Vec::new()
                 }
             },
         }
     }
 
-    fn on_response(&mut self, message: &Value) -> Vec<Event> {
+    fn on_response(&mut self, account: usize, message: &Value) -> Vec<Event> {
         let id = message["id"].as_str().unwrap_or_default();
-        let Some((host, pending)) = self.pending.remove(id) else {
-            log::warn!("{}: response to unknown id {id:?}", self.hub);
+        let acc = &mut self.accounts[account];
+        let Some((host, pending)) = acc.pending.remove(id) else {
+            log::warn!("{}: response to unknown id {id:?}", acc.hub);
             return Vec::new();
         };
         match host {
@@ -1533,24 +1606,26 @@ impl Hosts {
                 self.drain(ix);
                 at(ix, events)
             }
-            None if message["success"] == true => self.on_hub_data(pending, &message["data"]),
-            None => self.on_hub_failure(pending, &message["error"]),
+            None if message["success"] == true => {
+                self.on_hub_data(account, pending, &message["data"])
+            }
+            None => self.on_hub_failure(account, pending, &message["error"]),
         }
     }
 
-    fn on_hub_data(&mut self, pending: Pending, data: &Value) -> Vec<Event> {
+    fn on_hub_data(&mut self, account: usize, pending: Pending, data: &Value) -> Vec<Event> {
         match pending {
-            Pending::Hello => self.on_hello(data),
+            Pending::Hello => self.on_hello(account, data),
             Pending::ListMachines => {
                 let mut events = Vec::new();
                 for machine in data["machines"].as_array().into_iter().flatten() {
-                    events.extend(self.apply_machine(machine));
+                    events.extend(self.apply_machine(account, machine));
                 }
                 events.push(Event::Changed);
                 events
             }
             Pending::ListSessions => {
-                for (ix, sessions) in self.group_by_host(&data["sessions"]) {
+                for (ix, sessions) in self.group_by_host(account, &data["sessions"]) {
                     let host = &mut self.list[ix];
                     host.sessions = parse_list(&Value::Array(sessions), SessionSummary::from_value);
                     host.sessions_revision = None;
@@ -1558,8 +1633,8 @@ impl Hosts {
                 vec![Event::Changed]
             }
             Pending::ListQuestions => {
-                self.question_error = None;
-                for (ix, questions) in self.group_by_host(&data["questions"]) {
+                self.accounts[account].question_error = None;
+                for (ix, questions) in self.group_by_host(account, &data["questions"]) {
                     let host = &mut self.list[ix];
                     host.questions = parse_questions(&Value::Array(questions));
                     host.questions_revision = None;
@@ -1567,35 +1642,38 @@ impl Hosts {
                 vec![Event::Changed]
             }
             other => {
-                log::warn!("{}: hub response for a machine command {other:?}", self.hub);
+                let hub = &self.accounts[account].hub;
+                log::warn!("{hub}: hub response for a machine command {other:?}");
                 Vec::new()
             }
         }
     }
 
-    fn on_hub_failure(&mut self, pending: Pending, error: &Value) -> Vec<Event> {
+    fn on_hub_failure(&mut self, account: usize, pending: Pending, error: &Value) -> Vec<Event> {
         let text = error_text(error);
+        let acc = &mut self.accounts[account];
         match pending {
             Pending::Hello => {
                 let reason = format!("hello refused: {text}");
-                self.status = Status::Offline(reason.clone());
+                acc.status = Status::Offline(reason.clone());
                 vec![Event::Rejected(reason)]
             }
             Pending::ListQuestions => {
-                self.question_error = Some(text);
+                acc.question_error = Some(text);
                 vec![Event::Changed]
             }
-            _ => vec![Event::Failed(format!("{}: {text}", self.hub))],
+            _ => vec![Event::Failed(format!("{}: {text}", acc.hub))],
         }
     }
 
-    /// A merged snapshot's entries by machine: every known machine gets its
-    /// list (empty when the hub has none for it), so the snapshot replaces
-    /// what was cached.
-    fn group_by_host(&mut self, entries: &Value) -> Vec<(usize, Vec<Value>)> {
+    /// A merged snapshot's entries by machine: every known machine of
+    /// account `account` gets its list (empty when the hub has none for
+    /// it), so the snapshot replaces what was cached. Other accounts'
+    /// machines are not in it.
+    fn group_by_host(&mut self, account: usize, entries: &Value) -> Vec<(usize, Vec<Value>)> {
         let mut groups: Vec<Vec<Value>> = Vec::new();
         for entry in entries.as_array().into_iter().flatten() {
-            let Some(ix) = self.route(entry) else {
+            let Some(ix) = self.route(account, entry) else {
                 continue;
             };
             if groups.len() <= ix {
@@ -1604,39 +1682,46 @@ impl Hosts {
             groups[ix].push(entry.clone());
         }
         groups.resize(self.list.len(), Vec::new());
-        groups.into_iter().enumerate().collect()
+        let list = &self.list;
+        (groups.into_iter().enumerate())
+            .filter(|(ix, _)| list[*ix].account == account)
+            .collect()
     }
 
-    fn on_hello(&mut self, data: &Value) -> Vec<Event> {
+    fn on_hello(&mut self, account: usize, data: &Value) -> Vec<Event> {
+        let acc = &mut self.accounts[account];
         if data["version"].as_u64() != Some(PROTOCOL_VERSION) {
             let reason = format!(
                 "protocol version {} (pi-desktop speaks {PROTOCOL_VERSION})",
                 data["version"]
             );
-            self.status = Status::Offline(reason.clone());
+            acc.status = Status::Offline(reason.clone());
             return vec![Event::Rejected(reason)];
         }
         let Some(host_id) = data["hostId"].as_str() else {
             let reason = "hello without a hostId".to_owned();
-            self.status = Status::Offline(reason.clone());
+            acc.status = Status::Offline(reason.clone());
             return vec![Event::Rejected(reason)];
         };
-        self.hub_host_id = Some(host_id.to_owned());
-        self.question_store_host = data["questionStoreHost"].as_str().map(str::to_owned);
-        self.question_error = None;
-        self.status = Status::Online;
+        acc.hub_host_id = Some(host_id.to_owned());
+        acc.question_store_host = data["questionStoreHost"].as_str().map(str::to_owned);
+        acc.question_error = None;
+        acc.status = Status::Online;
         // Machines first: the merged lists name them.
         self.request(
+            account,
             None,
             json!({"type": "list_machines"}),
             Pending::ListMachines,
         );
         self.request(
+            account,
             None,
             json!({"type": "list_sessions", "includeEnded": true}),
             Pending::ListSessions,
         );
         self.request(
+            account,
             None,
             json!({"type": "list_questions"}),
             Pending::ListQuestions,
@@ -1646,13 +1731,17 @@ impl Hosts {
 
     /// Apply one `{hostId, status, lastSeenAt, home?, load?}` of `list_machines` or
     /// `machine_updated`.
-    fn apply_machine(&mut self, machine: &Value) -> Vec<Event> {
+    fn apply_machine(&mut self, account: usize, machine: &Value) -> Vec<Event> {
         let Some(host_id) = machine["hostId"].as_str() else {
-            log::warn!("{}: machine without a hostId: {machine}", self.hub);
+            log::warn!(
+                "{}: machine without a hostId: {machine}",
+                self.accounts[account].hub
+            );
             return Vec::new();
         };
-        let ix = self.host_index(host_id);
-        let hub = self.hub_host_id.as_deref().unwrap_or(&self.hub);
+        let ix = self.host_index(account, host_id);
+        let acc = &self.accounts[account];
+        let hub = acc.hub_host_id.as_deref().unwrap_or(&acc.hub);
         let reason = format!("not linked to the hub {hub}");
         let host = &mut self.list[ix];
         host.last_seen_at = unix_seconds_of(&machine["lastSeenAt"]);
@@ -1683,12 +1772,12 @@ impl Hosts {
     /// Open questions for the user from every machine, oldest first;
     /// questions of an unreachable machine stay as last known.
     pub fn inbox(&self) -> Vec<InboxItem> {
-        let store_offline = self.question_store_offline();
         let mut items: Vec<InboxItem> = self
             .list
             .iter()
             .enumerate()
             .flat_map(|(ix, host)| {
+                let store_offline = self.store_offline(host.account);
                 let questions = host.questions.values().filter(|q| q.is_for_user());
                 questions.map(move |q| self.inbox_item(ix, q, store_offline))
             })
@@ -1745,23 +1834,43 @@ impl Hosts {
         session_id: &str,
         anywhere: bool,
     ) -> Option<(&Host, &SessionSummary)> {
+        let account = self.list[first].account;
         let others = if anywhere { &self.list[..] } else { &[] };
+        let others = others.iter().filter(|host| host.account == account);
         std::iter::once(&self.list[first])
             .chain(others)
             .find_map(|host| Some((host, host.session(session_id)?)))
     }
 
-    /// Whether the machine that owns the escalated-question store is
-    /// offline while the hub is up (a down hub is its own error).
+    /// Whether, in some account, the machine that owns the
+    /// escalated-question store is offline while its hub is up.
     pub fn question_store_offline(&self) -> bool {
-        let Some(store_host) = self.question_store_host.as_deref() else {
+        (0..self.accounts.len()).any(|account| self.store_offline(account))
+    }
+
+    /// Whether account `account`'s question-store machine is offline while
+    /// its hub is up (a down hub is its own error).
+    fn store_offline(&self, account: usize) -> bool {
+        let acc = &self.accounts[account];
+        let Some(store_host) = acc.question_store_host.as_deref() else {
             return false;
         };
-        self.is_online()
-            && self
-                .list
-                .iter()
-                .any(|host| host.host_id == store_host && !host.is_online())
+        acc.is_online()
+            && self.list.iter().any(|host| {
+                host.account == account && host.host_id == store_host && !host.is_online()
+            })
+    }
+
+    /// The first account's `list_questions` error, with its hub when it is
+    /// not the user's own.
+    pub fn question_error(&self) -> Option<String> {
+        self.accounts.iter().enumerate().find_map(|(account, acc)| {
+            let error = acc.question_error.as_ref()?;
+            Some(match account {
+                0 => error.clone(),
+                _ => format!("{}: {error}", acc.hub),
+            })
+        })
     }
 
     /// The question behind an inbox row, if it is still open.
@@ -1931,7 +2040,7 @@ mod tests {
     }
 
     fn sent(hosts: &mut Hosts) -> Vec<Value> {
-        hosts.take_outbox()
+        hosts.take_outbox(0)
     }
 
     fn ix(hosts: &Hosts, host_id: &str) -> usize {
@@ -1947,7 +2056,7 @@ mod tests {
     /// `sessions` and `questions` snapshots.
     fn hub(hello: Value, sessions: Vec<Value>, questions: Vec<Value>) -> Hosts {
         let mut hosts = Hosts::new("agent-server", "aso.home");
-        hosts.connected();
+        hosts.connected(0);
         let hello_command = sent(&mut hosts).remove(0);
         assert_eq!(hello_command["type"], "hello");
         let mut data = json!({"version": 1, "hostId": "agent-server", "serverInstanceId": "s", "features": []});
@@ -1955,7 +2064,7 @@ mod tests {
             .unwrap()
             .extend(hello.as_object().cloned().unwrap_or_default());
         assert_eq!(
-            hosts.receive(ok(&hello_command["id"], "hello", data)),
+            hosts.receive(0, ok(&hello_command["id"], "hello", data)),
             [Event::HubOnline, Event::Changed]
         );
         let lists = sent(&mut hosts);
@@ -1971,17 +2080,23 @@ mod tests {
             {"hostId": "aso", "status": "online", "lastSeenAt": "2026-11-26T10:00:00.000Z"},
             {"hostId": "travel-laptop", "status": "offline", "lastSeenAt": "2026-11-26T09:00:00.000Z"},
         ]});
-        hosts.receive(ok(&lists[0]["id"], "list_machines", machines));
-        hosts.receive(ok(
-            &lists[1]["id"],
-            "list_sessions",
-            json!({"sessions": sessions, "revision": 5}),
-        ));
-        hosts.receive(ok(
-            &lists[2]["id"],
-            "list_questions",
-            json!({"questions": questions, "revision": 3}),
-        ));
+        hosts.receive(0, ok(&lists[0]["id"], "list_machines", machines));
+        hosts.receive(
+            0,
+            ok(
+                &lists[1]["id"],
+                "list_sessions",
+                json!({"sessions": sessions, "revision": 5}),
+            ),
+        );
+        hosts.receive(
+            0,
+            ok(
+                &lists[2]["id"],
+                "list_questions",
+                json!({"questions": questions, "revision": 3}),
+            ),
+        );
         hosts
     }
 
@@ -1992,13 +2107,16 @@ mod tests {
         let command = sent(hosts).remove(0);
         assert_eq!(command["type"], "attach_session");
         assert_eq!(command["hostId"], json!(hosts.list[host].host_id));
-        hosts.receive(ok(
-            &command["id"],
-            "attach_session",
-            json!({
+        hosts.receive(
+            0,
+            ok(
+                &command["id"],
+                "attach_session",
+                json!({
             "session": session(session_id, "/p", Some(runtime)),
             "runtimeInstanceId": runtime, "firstSequence": 10, "mode": "control"}),
-        ))
+            ),
+        )
     }
 
     #[test]
@@ -2103,10 +2221,13 @@ mod tests {
         );
         let inner = json!({"type": "response", "id": "agent-messages:a1", "command": "get_agent_messages",
             "success": true, "data": {"messages": []}});
-        let events = hosts.receive(on(
-            "aso",
-            ok(&envelope["id"], "session_rpc", json!({"response": inner})),
-        ));
+        let events = hosts.receive(
+            0,
+            on(
+                "aso",
+                ok(&envelope["id"], "session_rpc", json!({"response": inner})),
+            ),
+        );
         assert_eq!(events, [Event::Host(aso, HostEvent::Rpc(inner))]);
     }
 
@@ -2125,9 +2246,9 @@ mod tests {
         let event = json!({"type": "session_event", "sessionId": "s1", "runtimeInstanceId": "r1",
             "sequence": 10, "event": {"type": "agent_start"}});
         // The same session id and runtime on the hub is another session.
-        assert!(hosts.receive(event.clone()).is_empty());
+        assert!(hosts.receive(0, event.clone()).is_empty());
         assert_eq!(
-            hosts.receive(on("aso", event)),
+            hosts.receive(0, on("aso", event)),
             [Event::Host(
                 aso,
                 HostEvent::Rpc(json!({"type": "agent_start"}))
@@ -2135,7 +2256,10 @@ mod tests {
         );
         let mut renamed = session("s1", "/srv", Some("r1"));
         renamed["name"] = json!("Hub work");
-        hosts.receive(json!({"type": "session_updated", "revision": 6, "session": renamed}));
+        hosts.receive(
+            0,
+            json!({"type": "session_updated", "revision": 6, "session": renamed}),
+        );
         assert_eq!(hosts.list[hub_ix].sessions[0].label(), "Hub work");
         assert_eq!(hosts.list[aso].sessions[0].label(), "Session s1");
         assert!(hosts.list[aso].attachment().is_some());
@@ -2156,7 +2280,7 @@ mod tests {
         let envelope = sent(&mut hosts).remove(0);
         let inner_id = envelope["command"]["id"].clone();
         assert!(inner_id.is_string(), "commands without an id get one");
-        let events = hosts.receive(json!({"type": "response", "id": envelope["id"], "command": "session_rpc",
+        let events = hosts.receive(0, json!({"type": "response", "id": envelope["id"], "command": "session_rpc",
             "hostId": "aso", "success": false, "error": {"code": "identity_change", "message": "use start_session"}}));
         assert_eq!(
             events,
@@ -2198,7 +2322,7 @@ mod tests {
             event("s1", "r1", 10, "duplicate"),
             event("s1", "r1", 11, "second"),
         ] {
-            seen.extend(hosts.receive(message));
+            seen.extend(hosts.receive(0, message));
         }
         let texts: Vec<_> = seen
             .iter()
@@ -2222,13 +2346,16 @@ mod tests {
         let request = sent(&mut hosts).remove(0);
         let dialog = json!({"type": "extension_ui_request", "id": "d1", "method": "input",
             "title": "Ask secret", "secret": true});
-        let events = hosts.receive(ok(
-            &request["id"],
-            "attach_session",
-            json!({
+        let events = hosts.receive(
+            0,
+            ok(
+                &request["id"],
+                "attach_session",
+                json!({
             "session": session("s1", "/p", Some("r1")), "runtimeInstanceId": "r1",
             "firstSequence": 10, "mode": "control", "snapshot": {"pending_dialogs": [dialog]}}),
-        ));
+            ),
+        );
         assert_eq!(
             events,
             at(
@@ -2255,28 +2382,33 @@ mod tests {
         let aso = ix(&hosts, "aso");
         hosts.attach(aso, "s1").unwrap();
         let first = sent(&mut hosts).remove(0);
-        let busy = hosts.receive(
-            json!({"type": "response", "id": first["id"], "command": "attach_session", "success": false,
-            "error": {"code": "controller_busy", "message": "another client controls it"}}),
-        );
+        let message = json!({"type": "response", "id": first["id"], "command": "attach_session", "success": false,
+            "error": {"code": "controller_busy", "message": "another client controls it"}});
+        let busy = hosts.receive(0, message);
         assert!(busy.is_empty());
         let retry = sent(&mut hosts).remove(0);
         assert_eq!(
             (&retry["mode"], &retry["hostId"]),
             (&json!("observe"), &json!("aso"))
         );
-        hosts.receive(on(
-            "aso",
-            json!({"type": "session_event", "sessionId": "s1", "runtimeInstanceId": "r1",
+        hosts.receive(
+            0,
+            on(
+                "aso",
+                json!({"type": "session_event", "sessionId": "s1", "runtimeInstanceId": "r1",
             "sequence": 10, "event": {"type": "agent_start"}}),
-        ));
-        let events = hosts.receive(ok(
-            &retry["id"],
-            "attach_session",
-            json!({
+            ),
+        );
+        let events = hosts.receive(
+            0,
+            ok(
+                &retry["id"],
+                "attach_session",
+                json!({
             "session": session("s1", "/p", Some("r1")), "runtimeInstanceId": "r1",
             "firstSequence": 10, "mode": "observe"}),
-        ));
+            ),
+        );
         assert_eq!(
             events,
             at(
@@ -2304,10 +2436,9 @@ mod tests {
         let aso = ix(&hosts, "aso");
         hosts.attach(aso, "s1").unwrap();
         let request = sent(&mut hosts).remove(0);
-        let events = hosts.receive(
-            json!({"type": "response", "id": request["id"], "command": "attach_session", "success": false,
-            "hostId": "aso", "error": {"code": "not_running", "message": "Session is not running"}}),
-        );
+        let message = json!({"type": "response", "id": request["id"], "command": "attach_session", "success": false,
+            "hostId": "aso", "error": {"code": "not_running", "message": "Session is not running"}});
+        let events = hosts.receive(0, message);
         assert_eq!(
             events,
             at(
@@ -2342,14 +2473,17 @@ mod tests {
             (&command["type"], &command["hostId"], &command["sessionId"]),
             (&json!("delete_session"), &json!("aso"), &json!("old"))
         );
-        let events = hosts.receive(on(
-            "aso",
-            ok(
-                &command["id"],
-                "delete_session",
-                json!({"sessionId": "old"}),
+        let events = hosts.receive(
+            0,
+            on(
+                "aso",
+                ok(
+                    &command["id"],
+                    "delete_session",
+                    json!({"sessionId": "old"}),
+                ),
             ),
-        ));
+        );
         assert_eq!(events, [Event::Host(aso, HostEvent::Changed)]);
         assert!(hosts.list[aso].session("old").is_none());
         assert!(hosts.list[aso].session("live").is_some());
@@ -2371,14 +2505,17 @@ mod tests {
                 &json!("Footer fix")
             )
         );
-        hosts.receive(on(
-            "aso",
-            ok(
-                &command["id"],
-                "rename_session",
-                json!({"sessionId": "old", "name": "Footer fix"}),
+        hosts.receive(
+            0,
+            on(
+                "aso",
+                ok(
+                    &command["id"],
+                    "rename_session",
+                    json!({"sessionId": "old", "name": "Footer fix"}),
+                ),
             ),
-        ));
+        );
         assert_eq!(
             hosts.list[aso].session("old").unwrap().name.as_deref(),
             Some("Footer fix")
@@ -2386,14 +2523,17 @@ mod tests {
         hosts.archive_session(aso, "old").unwrap();
         let command = sent(&mut hosts).remove(0);
         assert_eq!(command["type"], "archive_session");
-        hosts.receive(on(
-            "aso",
-            ok(
-                &command["id"],
-                "archive_session",
-                json!({"sessionId": "old"}),
+        hosts.receive(
+            0,
+            on(
+                "aso",
+                ok(
+                    &command["id"],
+                    "archive_session",
+                    json!({"sessionId": "old"}),
+                ),
             ),
-        ));
+        );
         assert!(hosts.list[aso].session("old").is_none());
     }
 
@@ -2419,14 +2559,17 @@ mod tests {
         old["status"] = json!("ended");
         old["owner"] = json!("external");
         old["firstMessage"] = json!("fix the footer");
-        let events = hosts.receive(on(
-            "aso",
-            ok(
-                &commands[1]["id"],
-                "list_archived_sessions",
-                json!({"sessions": [old.clone()]}),
+        let events = hosts.receive(
+            0,
+            on(
+                "aso",
+                ok(
+                    &commands[1]["id"],
+                    "list_archived_sessions",
+                    json!({"sessions": [old.clone()]}),
+                ),
             ),
-        ));
+        );
         assert_eq!(events, [Event::Host(aso, HostEvent::Changed)]);
         let archived: Vec<_> = hosts.list[aso].archived.iter().map(|s| s.label()).collect();
         assert_eq!(archived, ["fix the footer"]);
@@ -2443,10 +2586,13 @@ mod tests {
             command,
             json!({"type": "unarchive_session", "sessionId": "old", "id": command["id"], "hostId": "aso"})
         );
-        let events = hosts.receive(on(
-            "aso",
-            ok(&command["id"], "unarchive_session", json!({"session": old})),
-        ));
+        let events = hosts.receive(
+            0,
+            on(
+                "aso",
+                ok(&command["id"], "unarchive_session", json!({"session": old})),
+            ),
+        );
         assert_eq!(
             events,
             [
@@ -2475,7 +2621,7 @@ mod tests {
         let refused = json!({"type": "response", "id": command["id"], "command": "unarchive_session",
             "success": false, "error": {"code": "not_found", "message": "No archived session has this ID"}});
         assert_eq!(
-            hosts.receive(refused),
+            hosts.receive(0, refused),
             [Event::Host(
                 aso,
                 HostEvent::Failed(
@@ -2496,7 +2642,7 @@ mod tests {
         let refused = json!({"type": "response", "id": command["id"], "command": "start_session",
             "success": false, "error": {"code": "not_found", "message": "No such directory"}});
         assert_eq!(
-            hosts.receive(refused),
+            hosts.receive(0, refused),
             [Event::Host(
                 aso,
                 HostEvent::StartFailed(
@@ -2519,7 +2665,7 @@ mod tests {
         hosts.session_rpc(aso, prompt.clone()).unwrap();
         let rpc = sent(&mut hosts).remove(0);
         // The hub restarted and no longer has this client attached.
-        let events = hosts.receive(json!({"type": "response", "id": rpc["id"], "command": "session_rpc",
+        let events = hosts.receive(0, json!({"type": "response", "id": rpc["id"], "command": "session_rpc",
             "success": false, "error": {"code": "not_attached", "message": "Attach to the session first"}}));
         assert!(events.is_empty(), "no failure is reported: {events:?}");
         let reattach = sent(&mut hosts).remove(0);
@@ -2529,7 +2675,7 @@ mod tests {
             .session_rpc(aso, json!({"type": "get_state"}))
             .unwrap();
         assert!(sent(&mut hosts).is_empty());
-        hosts.receive(ok(&reattach["id"], "attach_session", json!({
+        hosts.receive(0, ok(&reattach["id"], "attach_session", json!({
             "session": session("s1", "/p", Some("r1")), "runtimeInstanceId": "r1", "firstSequence": 0, "mode": "control"})));
         let resent = sent(&mut hosts);
         let inner: Vec<_> = resent
@@ -2564,22 +2710,22 @@ mod tests {
                 json!({"type": "session_updated", "revision": revision, "session": session("s1", "/p", runtime)}),
             )
         };
-        let resumed = hosts.receive(updated(6, Some("r2")));
+        let resumed = hosts.receive(0, updated(6, Some("r2")));
         assert_eq!(resumed, [Event::Host(aso, HostEvent::Changed)]);
         let again = sent(&mut hosts).remove(0);
         assert_eq!(
             (&again["type"], &again["hostId"], &again["sessionId"]),
             (&json!("attach_session"), &json!("aso"), &json!("s1"))
         );
-        hosts.receive(ok(&again["id"], "attach_session", json!({
+        hosts.receive(0, ok(&again["id"], "attach_session", json!({
             "session": session("s1", "/p", Some("r2")), "runtimeInstanceId": "r2", "firstSequence": 0, "mode": "control"})));
         assert_eq!(
             hosts.list[aso].attachment().unwrap().runtime_instance_id,
             "r2"
         );
         // A stale revision changes nothing.
-        assert!(hosts.receive(updated(6, None)).is_empty());
-        let ended = hosts.receive(updated(7, None));
+        assert!(hosts.receive(0, updated(6, None)).is_empty());
+        let ended = hosts.receive(0, updated(7, None));
         assert_eq!(
             ended,
             at(
@@ -2608,11 +2754,14 @@ mod tests {
         );
         let mut response_session = session("reserved-id", "/p", Some("runtime"));
         response_session["sessionPath"] = json!("/sessions/actual.jsonl");
-        let events = hosts.receive(ok(
-            &start["id"],
-            "start_session",
-            json!({"session": response_session}),
-        ));
+        let events = hosts.receive(
+            0,
+            ok(
+                &start["id"],
+                "start_session",
+                json!({"session": response_session}),
+            ),
+        );
         assert!(events.contains(&Event::Host(
             aso,
             HostEvent::Started {
@@ -2621,10 +2770,13 @@ mod tests {
         )));
         let mut event_session = session("actual-id", "/p", Some("runtime"));
         event_session["sessionPath"] = json!("/sessions/actual.jsonl");
-        hosts.receive(on(
-            "aso",
-            json!({"type": "session_updated", "revision": 1, "session": event_session}),
-        ));
+        hosts.receive(
+            0,
+            on(
+                "aso",
+                json!({"type": "session_updated", "revision": 1, "session": event_session}),
+            ),
+        );
         assert_eq!(hosts.list[aso].sessions.len(), 1);
         assert_eq!(hosts.list[aso].sessions[0].session_id, "reserved-id");
     }
@@ -2641,7 +2793,7 @@ mod tests {
         );
         let aso = ix(&hosts, "aso");
         attach(&mut hosts, aso, "s1", "r1");
-        let events = hosts.receive(json!({"type": "machine_updated",
+        let events = hosts.receive(0, json!({"type": "machine_updated",
             "machine": {"hostId": "aso", "status": "offline", "lastSeenAt": "2026-11-26T10:30:00.000Z"}}));
         assert_eq!(
             events,
@@ -2677,7 +2829,7 @@ mod tests {
         );
         assert!(sent(&mut hosts).is_empty());
 
-        let events = hosts.receive(json!({"type": "machine_updated",
+        let events = hosts.receive(0, json!({"type": "machine_updated",
             "machine": {"hostId": "aso", "status": "online", "lastSeenAt": "2026-11-26T10:40:00.000Z"}}));
         assert_eq!(
             events,
@@ -2689,16 +2841,19 @@ mod tests {
             .map(|c| (c["type"].as_str().unwrap(), c["hostId"].as_str().unwrap()))
             .collect();
         assert_eq!(kinds, [("list_sessions", "aso"), ("list_questions", "aso")]);
-        hosts.receive(ok(
+        hosts.receive(0, ok(
             &lists[0]["id"],
             "list_sessions",
             json!({"sessions": [session("s1", "/p", Some("r2")), session("s3", "/p", None)], "revision": 40}),
         ));
-        hosts.receive(ok(
-            &lists[1]["id"],
-            "list_questions",
-            json!({"questions": [], "revision": 41}),
-        ));
+        hosts.receive(
+            0,
+            ok(
+                &lists[1]["id"],
+                "list_questions",
+                json!({"questions": [], "revision": 41}),
+            ),
+        );
         assert_eq!(hosts.list[aso].sessions.len(), 2);
         assert_eq!(hosts.inbox().len(), 1);
     }
@@ -2713,11 +2868,11 @@ mod tests {
         let aso = ix(&hosts, "aso");
         attach(&mut hosts, aso, "s1", "r1");
         assert_eq!(
-            hosts.disconnected("ssh: connection reset".into()),
+            hosts.disconnected(0, "ssh: connection reset".into()),
             Some((aso, "s1".into()))
         );
         assert_eq!(
-            hosts.status,
+            hosts.accounts[0].status,
             Status::Offline("ssh: connection reset".into())
         );
         assert!(hosts.list.iter().all(|h| h.status == Status::Unknown));
@@ -2729,7 +2884,7 @@ mod tests {
             hosts.start_session(aso, "/p", None),
             Err("The hub agent-server is unreachable: ssh: connection reset".into())
         );
-        hosts.connected();
+        hosts.connected(0);
         let hello: Vec<_> = sent(&mut hosts)
             .into_iter()
             .map(|c| c["type"].clone())
@@ -2784,13 +2939,19 @@ mod tests {
         // A parent-reviewed question escalated later joins the inbox; an
         // answered one leaves it.
         let escalated = question("q2", "s1", "escalated", "2026-11-26T10:00:00Z");
-        hosts.receive(on(
-            "aso",
-            json!({"type": "question_updated", "revision": 4, "question": escalated}),
-        ));
+        hosts.receive(
+            0,
+            on(
+                "aso",
+                json!({"type": "question_updated", "revision": 4, "question": escalated}),
+            ),
+        );
         let mut answered = question("q1", "s9abcdef0", "escalated", "2026-11-26T10:01:00Z");
         answered["state"] = json!("answered");
-        hosts.receive(json!({"type": "question_updated", "revision": 5, "question": answered}));
+        hosts.receive(
+            0,
+            json!({"type": "question_updated", "revision": 5, "question": answered}),
+        );
         let ids: Vec<_> = hosts
             .inbox()
             .into_iter()
@@ -2892,9 +3053,13 @@ mod tests {
             vec![],
             vec![question("q1", "s1", "escalated", "2026-11-26T10:00:00Z")],
         );
-        assert_eq!(hosts.question_store_host.as_deref(), Some("aso"));
+        assert_eq!(
+            hosts.accounts[0].question_store_host.as_deref(),
+            Some("aso")
+        );
         assert_eq!(hosts.inbox()[0].state, InboxState::Escalated);
         hosts.receive(
+            0,
             json!({"type": "machine_updated", "machine": {"hostId": "aso", "status": "offline"}}),
         );
         assert!(hosts.question_store_offline());
@@ -2904,21 +3069,27 @@ mod tests {
     #[test]
     fn a_question_list_error_is_kept_for_the_inbox() {
         let mut hosts = Hosts::new("agent-server", "aso");
-        hosts.connected();
+        hosts.connected(0);
         let hello = sent(&mut hosts).remove(0);
-        hosts.receive(ok(
-            &hello["id"],
-            "hello",
-            json!({"version": 1, "hostId": "agent-server"}),
-        ));
+        hosts.receive(
+            0,
+            ok(
+                &hello["id"],
+                "hello",
+                json!({"version": 1, "hostId": "agent-server"}),
+            ),
+        );
         let lists = sent(&mut hosts);
-        let events = hosts.receive(json!({
-            "type": "response", "id": lists[2]["id"], "command": "list_questions",
-            "success": false, "error": {"code": "store_offline", "message": "store is offline"}
-        }));
+        let events = hosts.receive(
+            0,
+            json!({
+                "type": "response", "id": lists[2]["id"], "command": "list_questions",
+                "success": false, "error": {"code": "store_offline", "message": "store is offline"}
+            }),
+        );
         assert_eq!(events, [Event::Changed]);
         assert_eq!(
-            hosts.question_error.as_deref(),
+            hosts.accounts[0].question_error.as_deref(),
             Some("store is offline (store_offline)")
         );
     }
@@ -2950,11 +3121,14 @@ mod tests {
         assert_eq!(hosts.inbox()[0].state, InboxState::Sending);
         let mut answered = question("q7", "s1", "none", "2026-11-26T10:00:00Z");
         answered["state"] = json!("answered");
-        let events = hosts.receive(ok(
-            &command["id"],
-            "answer_question",
-            json!({"question": answered, "delivery": "delivered"}),
-        ));
+        let events = hosts.receive(
+            0,
+            ok(
+                &command["id"],
+                "answer_question",
+                json!({"question": answered, "delivery": "delivered"}),
+            ),
+        );
         assert_eq!(
             events[1],
             Event::Host(
@@ -2968,30 +3142,127 @@ mod tests {
         assert!(hosts.inbox().is_empty());
     }
 
+    /// Account `account` says hello as `hub_id` and lists its machines and sessions.
+    fn link_account(
+        hosts: &mut Hosts,
+        account: usize,
+        hub_id: &str,
+        machines: Value,
+        sessions: Value,
+    ) {
+        hosts.connected(account);
+        let hello = hosts.take_outbox(account).remove(0);
+        let data = json!({"version": 1, "hostId": hub_id, "serverInstanceId": "s", "features": []});
+        hosts.receive(account, ok(&hello["id"], "hello", data));
+        let lists = hosts.take_outbox(account);
+        hosts.receive(
+            account,
+            ok(
+                &lists[0]["id"],
+                "list_machines",
+                json!({"machines": machines}),
+            ),
+        );
+        let sessions = json!({"sessions": sessions, "revision": 1});
+        hosts.receive(account, ok(&lists[1]["id"], "list_sessions", sessions));
+        hosts.receive(
+            account,
+            ok(&lists[2]["id"], "list_questions", json!({"questions": []})),
+        );
+    }
+
     #[test]
-    fn account_hosts_isolate_equal_host_ids_and_remote_accounts_have_no_local_host() {
-        let mut own_account = Hosts::new("own-account", "aso.home");
-        let mut other_account = Hosts::new("other-account", "");
-        let update = |status| json!({"type": "machine_updated", "machine": {"hostId": "aso", "status": status}});
-
-        own_account.receive(update("online"));
-        other_account.receive(update("offline"));
-
-        assert_eq!(own_account.list.len(), 1);
-        assert_eq!(other_account.list.len(), 1);
-        assert!(own_account.list[0].local);
-        assert!(!other_account.list[0].local);
-        assert_eq!(own_account.list[0].status, Status::Online);
+    fn two_accounts_on_one_machine_keep_their_machines_sessions_and_commands_apart() {
+        // From aso: the user's hub agent-server, and Allison's account on it.
+        let mut hosts = Hosts::new("agent-server", "aso.home");
+        let allison = hosts.add_account("allison@agent-server");
+        let online = |id: &str| json!({"hostId": id, "status": "online", "lastSeenAt": "2026-11-30T10:00:00Z"});
+        link_account(
+            &mut hosts,
+            0,
+            "agent-server",
+            json!([online("agent-server"), online("aso")]),
+            json!([session("mine", "/home/osso/p", Some("r1"))]),
+        );
+        link_account(
+            &mut hosts,
+            allison,
+            "agent-server",
+            json!([online("agent-server")]),
+            json!([session("hers", "/home/allison/p", Some("r2"))]),
+        );
+        let names: Vec<_> = hosts
+            .list
+            .iter()
+            .map(|h| (h.account, h.label.as_str(), h.local))
+            .collect();
         assert_eq!(
-            other_account.list[0].status,
-            Status::Offline("not linked to the hub other-account".into())
+            names,
+            [
+                (0, "agent-server", false),
+                (0, "aso", true),
+                (1, "agent-server (allison)", false)
+            ]
+        );
+        let ids: Vec<_> = hosts
+            .list
+            .iter()
+            .map(|h| {
+                h.sessions
+                    .iter()
+                    .map(|s| s.session_id.as_str())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(ids, [vec!["mine"], vec![], vec!["hers"]]);
+        // Shown: this computer, then the user's hub, then Allison's.
+        assert_eq!(shown_order(&hosts.list), [1, 0, 2]);
+        assert!(hosts.is_hub(0) && hosts.is_hub(2) && !hosts.is_hub(1));
+
+        // A command for Allison's machine goes only to her hub.
+        hosts.attach(2, "hers").unwrap();
+        assert!(hosts.take_outbox(0).is_empty());
+        let attach = hosts.take_outbox(allison).remove(0);
+        assert_eq!(
+            (attach["type"].as_str(), attach["hostId"].as_str()),
+            (Some("attach_session"), Some("agent-server"))
+        );
+        // The same response id on the user's hub is not hers.
+        let attached = json!({"session": session("hers", "/home/allison/p", Some("r2")),
+            "runtimeInstanceId": "r2", "firstSequence": 1, "mode": "control"});
+        assert!(
+            hosts
+                .receive(0, ok(&attach["id"], "attach_session", attached.clone()))
+                .is_empty()
+        );
+        assert!(hosts.list[2].attachment().is_none());
+        hosts.receive(allison, ok(&attach["id"], "attach_session", attached));
+        assert!(hosts.list[2].attachment().is_some());
+
+        // A new snapshot of the user's sessions (a reconnect) leaves Allison's alone.
+        let machines = json!([online("agent-server"), online("aso")]);
+        link_account(&mut hosts, 0, "agent-server", machines, json!([]));
+        assert!(hosts.list[0].sessions.is_empty());
+        assert_eq!(hosts.list[2].sessions.len(), 1);
+        assert!(hosts.list[2].attachment().is_some());
+
+        // Her hub going down leaves the user's machines online.
+        hosts.disconnected(allison, "ssh: connection refused".into());
+        assert!(hosts.accounts[0].is_online() && hosts.list[0].is_online());
+        assert_eq!(hosts.list[2].status, Status::Unknown);
+        assert_eq!(hosts.require_hub(0), Ok(()));
+        assert!(
+            hosts
+                .attach(2, "hers")
+                .unwrap_err()
+                .contains("allison@agent-server")
         );
     }
 
     #[test]
     fn a_machine_reported_later_is_added_after_the_others() {
         let mut hosts = hub(json!({}), vec![], vec![]);
-        hosts.receive(json!({"type": "machine_updated", "machine": {"hostId": "build-box", "status": "online"}}));
+        hosts.receive(0, json!({"type": "machine_updated", "machine": {"hostId": "build-box", "status": "online"}}));
         let ids: Vec<_> = hosts.list.iter().map(|h| h.host_id.as_str()).collect();
         assert_eq!(ids, ["agent-server", "aso", "travel-laptop", "build-box"]);
         assert!(hosts.list[3].is_online());
@@ -3004,15 +3275,24 @@ mod tests {
         assert_eq!(hosts.list[0].home.as_deref(), Some("/home/osso"));
         assert_eq!(hosts.list[aso].home, None);
         // aso's pi is updated: its next link reports its home.
-        hosts.receive(json!({"type": "machine_updated",
-            "machine": {"hostId": "aso", "status": "online", "home": "/home/ana"}}));
+        hosts.receive(
+            0,
+            json!({"type": "machine_updated",
+            "machine": {"hostId": "aso", "status": "online", "home": "/home/ana"}}),
+        );
         assert_eq!(hosts.list[aso].home.as_deref(), Some("/home/ana"));
-        hosts.receive(json!({"type": "machine_updated",
-            "machine": {"hostId": "build-box", "status": "online", "home": "/Users/ci"}}));
+        hosts.receive(
+            0,
+            json!({"type": "machine_updated",
+            "machine": {"hostId": "build-box", "status": "online", "home": "/Users/ci"}}),
+        );
         let build = ix(&hosts, "build-box");
         assert_eq!(hosts.list[build].home.as_deref(), Some("/Users/ci"));
-        hosts.receive(json!({"type": "machine_updated",
-            "machine": {"hostId": "build-box", "status": "offline", "home": "/Users/ci"}}));
+        hosts.receive(
+            0,
+            json!({"type": "machine_updated",
+            "machine": {"hostId": "build-box", "status": "offline", "home": "/Users/ci"}}),
+        );
         assert_eq!(hosts.list[build].home.as_deref(), Some("/Users/ci"));
     }
 
@@ -3025,7 +3305,7 @@ mod tests {
             json!({"type": "machine_updated",
                 "machine": {"hostId": "aso", "status": status, "load": load}})
         };
-        hosts.receive(update("online", json!({"cpu": 12, "memory": 41})));
+        hosts.receive(0, update("online", json!({"cpu": 12, "memory": 41})));
         assert_eq!(
             hosts.list[aso].load,
             Some(Load {
@@ -3033,7 +3313,7 @@ mod tests {
                 memory: 41
             })
         );
-        hosts.receive(update("online", json!({"cpu": 97, "memory": 43})));
+        hosts.receive(0, update("online", json!({"cpu": 97, "memory": 43})));
         assert_eq!(
             hosts.list[aso].load,
             Some(Load {
@@ -3042,9 +3322,9 @@ mod tests {
             })
         );
         // Malformed: no load shown rather than a wrong one.
-        hosts.receive(update("online", json!({"cpu": 250, "memory": 43})));
+        hosts.receive(0, update("online", json!({"cpu": 250, "memory": 43})));
         assert_eq!(hosts.list[aso].load, None);
-        hosts.receive(update("offline", Value::Null));
+        hosts.receive(0, update("offline", Value::Null));
         assert_eq!(hosts.list[aso].load, None);
     }
 
@@ -3068,7 +3348,7 @@ mod tests {
             {"name": "notes.txt", "dir": false},
         ]});
         assert_eq!(
-            hosts.receive(on("aso", ok(&command["id"], "list_directory", entries))),
+            hosts.receive(0, on("aso", ok(&command["id"], "list_directory", entries))),
             [Event::Host(
                 aso,
                 HostEvent::Listed {
@@ -3084,7 +3364,7 @@ mod tests {
         let missing = json!({"type": "response", "id": command["id"], "command": "list_directory",
             "success": false, "hostId": "aso", "error": {"code": "not_found", "message": "No such directory"}});
         assert_eq!(
-            hosts.receive(missing),
+            hosts.receive(0, missing),
             [Event::Host(
                 aso,
                 HostEvent::Listed {
@@ -3135,7 +3415,7 @@ mod tests {
             archived_on: None,
         };
         assert_eq!(
-            hosts.receive(on("aso", ok(&command["id"], "move_session", plan))),
+            hosts.receive(0, on("aso", ok(&command["id"], "move_session", plan))),
             [Event::Host(
                 aso,
                 HostEvent::MovePlanned(Box::new(planned.clone()))
@@ -3156,7 +3436,7 @@ mod tests {
             "folder": {"action": "existing", "message": "Uses the existing folder /p."},
             "targetSessionPath": "/home/osso/.config/pi/agent/sessions/--p--/s1.jsonl",
             "archivedOn": "aso", "archivedPath": "/home/ana/s1.jsonl.zst"});
-        let events = hosts.receive(on("aso", ok(&command["id"], "move_session", moved)));
+        let events = hosts.receive(0, on("aso", ok(&command["id"], "move_session", moved)));
         let result = SessionMove {
             tail: true,
             bytes: 60_000_000,
@@ -3189,7 +3469,7 @@ mod tests {
             "success": false, "hostId": "aso",
             "error": {"code": "not_idle", "message": "Only an idle session can move: a turn is running."}});
         assert_eq!(
-            hosts.receive(refused),
+            hosts.receive(0, refused),
             [Event::Host(
                 aso,
                 HostEvent::Failed(
@@ -3244,13 +3524,16 @@ mod tests {
     #[test]
     fn an_unsupported_protocol_version_is_refused() {
         let mut hosts = Hosts::new("agent-server", "aso");
-        hosts.connected();
+        hosts.connected(0);
         let hello = sent(&mut hosts).remove(0);
-        let events = hosts.receive(ok(
-            &hello["id"],
-            "hello",
-            json!({"version": 2, "hostId": "agent-server"}),
-        ));
+        let events = hosts.receive(
+            0,
+            ok(
+                &hello["id"],
+                "hello",
+                json!({"version": 2, "hostId": "agent-server"}),
+            ),
+        );
         assert_eq!(
             events,
             [Event::Rejected(
@@ -3292,18 +3575,24 @@ mod tests {
         let in_flight = sent(&mut hosts);
         assert!(
             hosts
-                .receive(failed(&in_flight[0]["id"], "session_rpc", "not_attached"))
+                .receive(
+                    0,
+                    failed(&in_flight[0]["id"], "session_rpc", "not_attached")
+                )
                 .is_empty()
         );
         assert!(
             hosts
-                .receive(failed(&in_flight[1]["id"], "session_rpc", "not_attached"))
+                .receive(
+                    0,
+                    failed(&in_flight[1]["id"], "session_rpc", "not_attached")
+                )
                 .is_empty()
         );
         let reattach = sent(&mut hosts);
         let kinds: Vec<_> = reattach.iter().map(|c| &c["type"]).collect();
         assert_eq!(kinds, ["attach_session"]);
-        hosts.receive(ok(&reattach[0]["id"], "attach_session", json!({
+        hosts.receive(0, ok(&reattach[0]["id"], "attach_session", json!({
             "session": session("s1", "/p", Some("r1")), "runtimeInstanceId": "r1", "firstSequence": 0, "mode": "control"})));
         assert_eq!(inner(&sent(&mut hosts)), ["prompt", "steer"]);
     }
@@ -3321,18 +3610,20 @@ mod tests {
             .session_rpc(aso, json!({"type": "clear_queue", "id": "q"}))
             .unwrap();
         let clear = sent(&mut hosts).remove(0);
-        hosts.receive(on(
-            "aso",
-            json!({"type": "resync_required", "scope": "session", "sessionId": "s1"}),
-        ));
+        hosts.receive(
+            0,
+            on(
+                "aso",
+                json!({"type": "resync_required", "scope": "session", "sessionId": "s1"}),
+            ),
+        );
         assert_eq!(sent(&mut hosts)[0]["type"], "attach_session");
         let restored = json!({"type": "response", "id": "q", "command": "clear_queue", "success": true,
             "data": {"steering": ["typed earlier"], "followUp": []}});
-        let events = hosts.receive(ok(
-            &clear["id"],
-            "session_rpc",
-            json!({"response": restored}),
-        ));
+        let events = hosts.receive(
+            0,
+            ok(&clear["id"], "session_rpc", json!({"response": restored})),
+        );
         assert_eq!(events, [Event::Host(aso, HostEvent::Rpc(restored))]);
     }
 
@@ -3351,7 +3642,7 @@ mod tests {
             .unwrap();
         hosts.detach(aso);
         // The first attach comes back after the user left: it is undone.
-        hosts.receive(ok(&first["id"], "attach_session", json!({
+        hosts.receive(0, ok(&first["id"], "attach_session", json!({
             "session": session("s1", "/p", Some("r1")), "runtimeInstanceId": "r1", "firstSequence": 0, "mode": "control"})));
         assert_eq!(sent(&mut hosts)[0]["type"], "detach_session");
         attach(&mut hosts, aso, "s1", "r1");
@@ -3386,12 +3677,12 @@ mod tests {
         );
         assert!(
             hosts
-                .receive(ok(&first["id"], "attach_session", attached(5)))
+                .receive(0, ok(&first["id"], "attach_session", attached(5)))
                 .contains(&opened)
         );
         assert!(
             hosts
-                .receive(ok(&second["id"], "attach_session", attached(8)))
+                .receive(0, ok(&second["id"], "attach_session", attached(8)))
                 .contains(&opened)
         );
         assert!(
@@ -3405,8 +3696,11 @@ mod tests {
                     "sequence": sequence, "event": {"type": "agent_start", "n": sequence}}),
             )
         };
-        assert!(hosts.receive(event(7)).is_empty(), "in the second snapshot");
-        assert_eq!(hosts.receive(event(8)).len(), 1);
+        assert!(
+            hosts.receive(0, event(7)).is_empty(),
+            "in the second snapshot"
+        );
+        assert_eq!(hosts.receive(0, event(8)).len(), 1);
     }
 
     #[test]
@@ -3419,13 +3713,19 @@ mod tests {
         let aso = ix(&hosts, "aso");
         hosts.attach(aso, "s1").unwrap();
         sent(&mut hosts);
-        hosts.receive(json!({"type": "machine_updated",
-            "machine": {"hostId": "aso", "status": "offline"}}));
+        hosts.receive(
+            0,
+            json!({"type": "machine_updated",
+            "machine": {"hostId": "aso", "status": "offline"}}),
+        );
         hosts
             .session_rpc(aso, json!({"type": "prompt", "message": "later"}))
             .unwrap();
-        hosts.receive(json!({"type": "machine_updated",
-            "machine": {"hostId": "aso", "status": "online"}}));
+        hosts.receive(
+            0,
+            json!({"type": "machine_updated",
+            "machine": {"hostId": "aso", "status": "online"}}),
+        );
         sent(&mut hosts);
         attach(&mut hosts, aso, "s1", "r1");
         assert_eq!(inner(&sent(&mut hosts)), ["prompt"]);
@@ -3443,7 +3743,7 @@ mod tests {
         hosts.detach(aso);
         let detach = sent(&mut hosts).remove(0);
         assert_eq!(detach["type"], "detach_session");
-        let events = hosts.receive(failed(&detach["id"], "detach_session", "not_attached"));
+        let events = hosts.receive(0, failed(&detach["id"], "detach_session", "not_attached"));
         assert_eq!(events, []);
     }
 }
