@@ -227,7 +227,10 @@ impl ChatView {
             &self.online_machines(),
         );
         let choices = machine_choices(&self.hosts);
-        let selected = host.map(IndexPath::new);
+        // The select counts rows in shown order, not machine indices.
+        let selected = host
+            .and_then(|ix| choices.iter().position(|c| c.ix == ix))
+            .map(IndexPath::new);
         let items = choices.clone();
         let machines = cx.new(|cx| MachineSelect::new(items, selected, window, cx));
         let path =
@@ -801,6 +804,9 @@ mod tests {
                 chat.open_new_session_page(None, window, cx);
                 let page = chat.new_session_page().expect("the page is shown");
                 assert_eq!(chat.hosts.list[page.host.unwrap()].host_id, "aso");
+                // The select shows that machine, though it is listed first and is not machine 0.
+                let shown = *page.machines.read(cx).selected_value().unwrap();
+                assert_eq!(chat.hosts.list[shown].host_id, "aso");
                 let home = std::env::var("HOME").unwrap();
                 let (found, _) = chat.new_session_suggestions(cx);
                 assert_eq!(found.first(), Some(&format!("{home}/claude")));
