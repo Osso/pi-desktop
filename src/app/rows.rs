@@ -138,7 +138,7 @@ pub(super) fn render_row(
         return render_work_row(ix, row, slot, rcx, cx);
     }
     let content = match row {
-        Row::User(text) => render_user(markdown_or_plain(text, markdown), cx),
+        Row::User(text) | Row::Incoming(text) => render_user(markdown_or_plain(text, markdown), cx),
         Row::UserImage(image) => h_flex()
             .justify_end()
             .child(

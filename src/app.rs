@@ -532,7 +532,7 @@ impl ChatView {
             for row in rows {
                 let reused = old.next().flatten();
                 new.push(match row {
-                    Row::Text(text) | Row::User(text) => Some(match reused {
+                    Row::Text(text) | Row::User(text) | Row::Incoming(text) => Some(match reused {
                         Some(state) => {
                             state.update(cx, |state, cx| state.set_text(text, cx));
                             state

@@ -15,7 +15,6 @@ use serde_json::{Value, json};
 
 use super::ChatView;
 use crate::theme::tokens;
-use crate::transcript::Row;
 
 /// Messages pi holds until the agent can take them (`queue_update`).
 #[derive(Debug, Default)]
@@ -251,15 +250,7 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let prompts: Vec<&String> = self
-            .main
-            .rows()
-            .iter()
-            .filter_map(|row| match row {
-                Row::User(text) => Some(text),
-                _ => None,
-            })
-            .collect();
+        let prompts = self.main.typed_prompts();
         let current = self.input.read(cx).value().to_string();
         let browsing = self
             .history

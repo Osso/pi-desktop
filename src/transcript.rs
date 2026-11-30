@@ -15,7 +15,11 @@ use crate::questions::QuestionsRequest;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
+    /// Text the user typed; Up/Down in the composer recalls these.
     User(String),
+    /// User-role text the user did not type (agent mailbox messages, extension
+    /// prompts): shown like a user message, never recalled as a prompt.
+    Incoming(String),
     /// An image the user sent, under their message.
     UserImage(std::sync::Arc<gpui_kit::Image>),
     Text(String),
@@ -207,6 +211,17 @@ fn status_groups(statuses: &[Status]) -> Vec<Status> {
 impl Transcript {
     pub fn rows(&self) -> &[Row] {
         &self.rows
+    }
+
+    /// The prompts the user typed, oldest first: what Up/Down recalls.
+    pub fn typed_prompts(&self) -> Vec<&String> {
+        self.rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::User(text) => Some(text),
+                _ => None,
+            })
+            .collect()
     }
 
     /// True between `agent_start` and `agent_settled`.
@@ -530,7 +545,10 @@ impl Transcript {
             false => text,
         };
         if !text.is_empty() {
-            self.rows.push(Row::User(text));
+            self.rows.push(match extension {
+                true => Row::Incoming(text),
+                false => Row::User(text),
+            });
         }
         self.rows
             .extend(user_images(&message["content"]).map(Row::UserImage));
@@ -1059,9 +1077,33 @@ mod tests {
         })]);
         assert_eq!(
             transcript.rows(),
-            &[Row::User(
+            &[Row::Incoming(
                 "From agent_2 @ aso / session-4:\nPlease review this change.".into()
             )]
+        );
+    }
+
+    // 2026-11-30: Up in the composer recalled an agent mailbox message as a prompt.
+    #[test]
+    fn prompt_recall_offers_typed_prompts_but_not_extension_messages() {
+        let mut transcript = Transcript::default();
+        transcript.load_messages(&[
+            json!({"role": "user", "inputSource": "interactive", "content": "fix the minimap"}),
+            json!({
+                "role": "user",
+                "inputSource": "extension",
+                "content": "From:\n- session: 623b7b8c\n- agent: main\n\nMessage:\nR88h110 delivered."
+            }),
+            json!({"role": "user", "inputSource": "extension", "content": "Continue working toward this objective"}),
+            json!({"role": "user", "content": "check the handoff"}),
+        ]);
+        assert_eq!(
+            transcript.typed_prompts(),
+            ["fix the minimap", "check the handoff"]
+        );
+        assert_eq!(
+            transcript.rows()[1],
+            Row::Incoming("From main / 623b7b8c:\nR88h110 delivered.".into())
         );
     }
 
