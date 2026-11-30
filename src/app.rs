@@ -1796,6 +1796,36 @@ mod tests {
         assert_eq!(sent, ["abort"]);
     }
 
+    /// The report: a machine or project in the sessions list could not be
+    /// folded. A click on its header folds it, a second click unfolds it.
+    #[gpui_kit::test]
+    fn a_click_on_a_sessions_list_header_folds_and_unfolds_it(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| chat.toggle_sessions_view(window, cx));
+        })
+        .unwrap();
+        draw(cx, window);
+        let shown = |cx: &mut TestAppContext| {
+            chat.read_with(cx, |chat, cx| chat.filtered_entries(cx).len())
+        };
+        assert_eq!(shown(cx), 1);
+        let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+        for (header, after) in [
+            ("project-header-agent-server-/p", 0),
+            ("project-header-agent-server-/p", 1),
+            ("machine-header-agent-server", 0),
+        ] {
+            let bounds = cx.debug_bounds(header).expect(header);
+            cx.simulate_click(bounds.center(), Default::default());
+            cx.run_until_parked();
+            assert_eq!(shown(&mut cx), after, "after a click on {header}");
+        }
+        // The folded machine keeps its header; its project's is hidden.
+        assert!(cx.debug_bounds("machine-header-agent-server").is_some());
+        assert!(cx.debug_bounds("project-header-agent-server-/p").is_none());
+    }
+
     #[test]
     fn a_digit_picks_in_the_highlighted_or_first_unanswered_question() {
         use super::numbered_option;

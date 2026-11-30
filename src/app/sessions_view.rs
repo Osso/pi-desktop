@@ -303,7 +303,7 @@ impl ChatView {
 
     /// The entries that can be selected: the matching ones outside folded
     /// machines and projects.
-    fn filtered_entries(&self, cx: &App) -> Vec<Entry> {
+    pub(super) fn filtered_entries(&self, cx: &App) -> Vec<Entry> {
         let mut entries = self.matching_entries(cx);
         entries.retain(|entry| !is_folded(&self.folded_groups, entry));
         entries
@@ -821,7 +821,8 @@ fn machine_header(
     let id = SharedString::from(format!("machine-header-{}", entry.machine));
     let theme = cx.theme();
     h_flex()
-        .id(id)
+        .id(id.clone())
+        .debug_selector(|| id.to_string())
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, window, cx| {
             this.focus_sessions_filter(window, cx);
@@ -873,7 +874,8 @@ fn project_header(
     });
     let theme = cx.theme();
     h_flex()
-        .id(id)
+        .id(id.clone())
+        .debug_selector(|| id.to_string())
         .cursor_pointer()
         .on_click(on_click)
         .pl(rpx(PROJECT_INDENT))
