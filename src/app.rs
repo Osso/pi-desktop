@@ -1827,6 +1827,30 @@ mod tests {
         assert!(cx.debug_bounds("project-header-agent-server-/p").is_none());
     }
 
+    /// The report: a click on a running session in the sessions list only
+    /// selected it. It now opens it, and the list closes.
+    #[gpui_kit::test]
+    fn a_click_on_a_running_session_in_the_sessions_list_opens_it(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, _| chat.selected = None);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| chat.toggle_sessions_view(window, cx));
+        })
+        .unwrap();
+        draw(cx, window);
+        let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+        let bounds = cx.debug_bounds("session-entry-s1").expect("row");
+        cx.simulate_click(bounds.center(), Default::default());
+        cx.run_until_parked();
+        chat.read_with(&cx, |chat, _| {
+            assert!(chat.sessions_view().is_none(), "the list closed");
+            assert_eq!(
+                chat.selected.as_ref().map(|s| s.session_id.as_str()),
+                Some("s1")
+            );
+        });
+    }
+
     #[test]
     fn a_digit_picks_in_the_highlighted_or_first_unanswered_question() {
         use super::numbered_option;

@@ -570,6 +570,7 @@ impl ChatView {
                 });
                 let row = h_flex()
                     .id(("session-entry", ix))
+                    .debug_selector(|| format!("session-entry-{}", entry.session_id))
                     .ml(rpx(SESSION_INDENT))
                     .px_3()
                     .py(rpx(1.))
@@ -585,7 +586,8 @@ impl ChatView {
                             .hover(|el| el.bg(primary_hover)),
                         false => el.hover(|el| el.bg(accent)),
                     })
-                    // A click selects; Enter opens. The click takes the focus
+                    // A click selects, and opens a running session (nothing
+                    // to resume); Enter opens any. The click takes the focus
                     // from the search field: give it back, so typing filters.
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let entries = this.filtered_entries(cx);
@@ -594,6 +596,10 @@ impl ChatView {
                         if let (Some(view), Some(index)) = (this.sessions_view_mut(), index) {
                             view.selected.select(&entries, index);
                             view.armed = None;
+                        }
+                        if index.is_some_and(|index| entries[index].running) {
+                            this.open_selected_entry(window, cx);
+                            return;
                         }
                         this.focus_sessions_filter(window, cx);
                         cx.notify();
