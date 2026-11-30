@@ -1271,6 +1271,13 @@ pub struct Hosts {
     outbox: Vec<Value>,
 }
 
+/// Machine indices in display order: this computer first, then hub order.
+pub fn shown_order(hosts: &[Host]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..hosts.len()).collect();
+    order.sort_by_key(|&ix| !hosts[ix].local);
+    order
+}
+
 impl Hosts {
     pub fn new(hub: &str, hostname: &str) -> Self {
         Self {

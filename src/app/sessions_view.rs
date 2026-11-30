@@ -147,7 +147,7 @@ pub(super) struct SessionsView {
 
 /// Every machine's sessions (its archived ones when `archived`) whose
 /// label, machine or directory contain every word of `query` (ignoring
-/// case), grouped by machine (in machine order), then by directory in each
+/// case), grouped by machine (this computer first, then hub order), then by directory in each
 /// machine. The directory with the newest started session is first in its
 /// machine, and the newest started session is first in its directory.
 /// Start times never change, so activity does not reorder the list.
@@ -197,11 +197,13 @@ pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64, archived: b
             .or_default();
         *project = (*project).max(*at);
     }
+    let order = crate::server::shown_order(hosts);
+    let rank = |host: usize| order.iter().position(|&ix| ix == host);
     let mut keyed: Vec<_> = listed
         .iter()
         .map(|(at, entry)| {
             let key = (
-                entry.host,
+                rank(entry.host),
                 Reverse(project_newest[&(entry.host, entry.cwd.as_str())]),
                 entry.cwd.as_str(),
                 Reverse(*at),
@@ -1070,6 +1072,26 @@ mod tests {
             .map(|e| e.session_id)
             .collect();
         assert_eq!(active, ["a1"]);
+    }
+
+    #[test]
+    fn this_computer_comes_first_then_the_hub_order() {
+        let session = |id: &str| {
+            json!({"sessionId": id, "name": id, "cwd": "/p", "status": "ended",
+                   "sessionPath": format!("/s/2026-11-01T00-00-00Z_{id}.jsonl"),
+                   "lastActiveAt": "2026-11-01T00:00:00Z"})
+        };
+        let mut hosts = [
+            host("agent-server", &[session("s1")]),
+            host("laptop", &[session("l1")]),
+            host("aso", &[session("a1")]),
+        ];
+        hosts[2].local = true;
+        let machines: Vec<_> = session_entries(&hosts, "", 1_795_000_000, false)
+            .into_iter()
+            .map(|e| e.machine)
+            .collect();
+        assert_eq!(machines, ["aso", "agent-server", "laptop"]);
     }
 
     #[test]

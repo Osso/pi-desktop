@@ -104,9 +104,9 @@ pub(super) struct NewSessionPage {
 
 /// Every machine the hub reports; the hub and machines that are not online say so.
 fn machine_choices(hosts: &[Host], hub: Option<&str>) -> Vec<MachineChoice> {
-    hosts
-        .iter()
-        .enumerate()
+    crate::server::shown_order(hosts)
+        .into_iter()
+        .map(|ix| (ix, &hosts[ix]))
         .map(|(ix, host)| {
             let state = match &host.status {
                 crate::server::Status::Online => "",

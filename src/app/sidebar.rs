@@ -359,7 +359,8 @@ impl ChatView {
     pub(super) fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let running = running_sessions(self.hosts.list.iter().map(|h| h.sessions.as_slice()));
         let previous = self.sidebar.shown_block.take();
-        let machines: Vec<AnyElement> = (0..self.hosts.list.len())
+        let machines: Vec<AnyElement> = crate::server::shown_order(&self.hosts.list)
+            .into_iter()
             .map(|ix| self.render_machine(ix, &running, cx))
             .collect();
         if needs_reveal(
