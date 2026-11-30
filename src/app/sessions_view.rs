@@ -563,7 +563,7 @@ impl ChatView {
                     .id(("session-entry", ix))
                     .ml(rpx(SESSION_INDENT))
                     .px_3()
-                    .py_1()
+                    .py(rpx(1.))
                     .gap_2()
                     .rounded_md()
                     .text_sm()
@@ -643,7 +643,7 @@ impl ChatView {
                 .min_h_0()
                 .px_6()
                 .pt_4()
-                .gap_3()
+                .gap_2()
                 .key_context(SESSIONS_CONTEXT)
                 .on_action(
                     cx.listener(|this, _: &RenameSelected, window, cx| {
@@ -841,12 +841,12 @@ fn machine_header(
             this.focus_sessions_filter(window, cx);
             this.toggle_group(group.clone(), cx);
         }))
-        .h(rpx(28.))
+        .h(rpx(22.))
         .px_3()
         .gap_2()
         .when(!first, |el| {
-            el.mt(rpx(10.))
-                .pt(rpx(4.))
+            el.mt(rpx(4.))
+                .pt(rpx(2.))
                 .border_t_1()
                 .border_color(theme.border)
         })
@@ -893,8 +893,7 @@ fn project_header(
         .on_click(on_click)
         .pl(rpx(PROJECT_INDENT))
         .pr_3()
-        .pt(if first_in_machine { rpx(0.) } else { rpx(6.) })
-        .pb(rpx(2.))
+        .pt(if first_in_machine { rpx(0.) } else { rpx(2.) })
         .gap(rpx(6.))
         .child(fold_chevron(folded, cx))
         .child(super::sidebar::project_image(image, cx))
