@@ -627,15 +627,11 @@ impl ChatView {
             })
             .collect::<Vec<_>>();
         let count = format!("{} sessions", entries.len());
-        let (title, keys) = match view.archived {
-            true => (
-                "Archived sessions",
-                "↑↓ or click select  ·  Enter restore and open  ·  Ctrl+H active sessions  ·  Esc close",
-            ),
-            false => (
-                "Sessions",
-                "↑↓ or click select  ·  Enter open  ·  Ctrl+R rename  ·  Ctrl+D delete  ·  Ctrl+A archive  ·  Ctrl+H archived  ·  Esc close",
-            ),
+        let keys = match view.archived {
+            true => "Enter restore and open · Ctrl+H active · Esc close",
+            false => {
+                "Enter open · Ctrl+R rename · Ctrl+D delete · Ctrl+A archive · Ctrl+H archived · Esc close"
+            }
         };
         Some(
             v_flex()
@@ -661,17 +657,6 @@ impl ChatView {
                 }))
                 .child(
                     h_flex()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_base()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title),
-                        )
-                        .child(div().text_xs().text_color(muted).child(count)),
-                )
-                .child(
-                    h_flex()
                         .gap_2()
                         .child(
                             div()
@@ -679,7 +664,8 @@ impl ChatView {
                                 .key_context(FILTER_CONTEXT)
                                 .child(Input::new(&view.filter).small()),
                         )
-                        .child(archived_toggle(view.archived, cx)),
+                        .child(archived_toggle(view.archived, cx))
+                        .child(div().flex_none().text_xs().text_color(muted).child(count)),
                 )
                 .child(
                     div()
@@ -692,7 +678,15 @@ impl ChatView {
                         .flex_col()
                         .children(rows),
                 )
-                .child(div().pb_3().text_xs().text_color(muted).child(keys))
+                .child(
+                    div()
+                        .pb_2()
+                        .text_xs()
+                        .text_color(muted)
+                        .whitespace_nowrap()
+                        .truncate()
+                        .child(keys),
+                )
                 .into_any_element(),
         )
     }

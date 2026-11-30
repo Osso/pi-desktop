@@ -34,11 +34,12 @@ impl ChatView {
         let theme = cx.theme();
         let agent = self.shown_agent();
         // The inbox, the sessions list and the New session page replace the
-        // session: their own title only.
+        // session: their own title only. The sessions list has none: the
+        // sidebar's highlighted Search sessions says what is shown.
         let body_view = if self.inbox_shown() {
             Some("Inbox")
         } else if self.sessions_view().is_some() {
-            Some("Sessions")
+            Some("")
         } else if self.new_session_shown() {
             Some("New session")
         } else {
