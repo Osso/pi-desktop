@@ -56,6 +56,8 @@ pub struct SessionSummary {
     /// Unix seconds.
     pub last_active_at: Option<i64>,
     pub session_path: Option<String>,
+    /// `"<provider>/<modelId>"` of the main thread; absent until the session records one.
+    pub model: Option<String>,
     /// The session's active sub-agents; the hub omits `agents` when there are none.
     pub agents: Vec<Agent>,
     /// The configured Supervisor session (Ctrl+0).
@@ -81,6 +83,7 @@ impl SessionSummary {
             runtime_instance_id: value["runtimeInstanceId"].as_str().map(str::to_owned),
             last_active_at: unix_seconds_of(&value["lastActiveAt"]),
             session_path: value["sessionPath"].as_str().map(str::to_owned),
+            model: text("model"),
             agents: value["agents"]
                 .as_array()
                 .map(|agents| agents.iter().filter_map(Agent::from_summary).collect())

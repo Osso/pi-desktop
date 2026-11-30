@@ -688,7 +688,7 @@ impl ChatView {
                     ..Default::default()
                 },
                 label,
-                "terminal".into(),
+                after_model(session.model.as_deref(), "terminal".into()),
                 cx,
             )
             .tooltip(|window, cx| {
@@ -719,6 +719,7 @@ impl ChatView {
             false => None,
         }
         .unwrap_or_else(|| age(session.last_active_at, unix_now()));
+        let trailing = after_model(session.model.as_deref(), trailing);
         let stop_id = session.session_id.clone();
         thread_row(id, look, label, trailing, cx)
             .cursor_pointer()
@@ -821,13 +822,8 @@ fn agent_row(id: String, agent: &Agent, depth: usize, look: RowLook, cx: &App) -
         lead: agent_status(agent).map_or(Lead::None, Lead::Status),
         ..look
     };
-    // The model's id without its provider, after the agent type.
     let trailing = match agent.model.as_deref() {
-        Some(model) => format!(
-            "{} · {}",
-            agent.agent_type,
-            model.rsplit('/').next().unwrap_or(model)
-        ),
+        Some(model) => format!("{} · {}", agent.agent_type, model_name(model)),
         None => agent.agent_type.clone(),
     };
     thread_row(id.into(), look, label, trailing, cx)
@@ -928,6 +924,19 @@ struct RowLook {
     project: Option<AnyElement>,
 }
 
+/// The model's id without its provider (`proxy/claude-opus-5-5` → `claude-opus-5-5`).
+fn model_name(model: &str) -> &str {
+    model.rsplit('/').next().unwrap_or(model)
+}
+
+/// A session row's trailing text after its main thread's model, when the hub reports one.
+fn after_model(model: Option<&str>, text: String) -> String {
+    match model {
+        Some(model) => format!("{} · {text}", model_name(model)),
+        None => text,
+    }
+}
+
 /// A session row (`resolveThreadRowClassName`): lead, title, and trailing text.
 fn thread_row(
     id: SharedString,
@@ -1025,7 +1034,7 @@ fn status_label(status: Status) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::{
-        OpenBlock, SidebarState, needs_reveal, reveal_scroll_top, running_sessions,
+        OpenBlock, SidebarState, after_model, needs_reveal, reveal_scroll_top, running_sessions,
         shortcut_numbers, summary_agent_rows,
     };
     use crate::server::SessionSummary;
@@ -1080,6 +1089,23 @@ mod tests {
         };
         assert!(needs_reveal(Some(&open), Some(&other_host)));
         assert!(!needs_reveal(Some(&open), None));
+    }
+
+    #[test]
+    fn a_session_row_shows_its_main_thread_model_before_its_age() {
+        let summary = |model: serde_json::Value| {
+            SessionSummary::from_value(&json!({"sessionId": "s1", "cwd": "/p",
+                "status": "idle", "model": model}))
+            .unwrap()
+        };
+        let session = summary(json!("proxy/claude-opus-5-5"));
+        assert_eq!(
+            after_model(session.model.as_deref(), "3m".into()),
+            "claude-opus-5-5 · 3m"
+        );
+        // An older pi, or a session before its first answer: the age alone.
+        let session = summary(serde_json::Value::Null);
+        assert_eq!(after_model(session.model.as_deref(), "3m".into()), "3m");
     }
 
     #[test]
