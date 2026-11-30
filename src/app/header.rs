@@ -31,11 +31,12 @@ impl ChatView {
     }
 
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let search = self.render_sessions_search(cx);
         let theme = cx.theme();
         let agent = self.shown_agent();
         // The inbox, the sessions list and the New session page replace the
-        // session: their own title only. The sessions list has none: the
-        // sidebar's highlighted Search sessions says what is shown.
+        // session: their own title only. The sessions list has its search
+        // row instead (the sidebar's highlighted Search sessions names it).
         let body_view = if self.inbox_shown() {
             Some("Inbox")
         } else if self.sessions_view().is_some() {
@@ -72,40 +73,45 @@ impl ChatView {
                     .tooltip("Toggle sidebar (Ctrl+Shift+B)")
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx))),
             )
-            .child(
-                // The title, and under it where the session runs: its
-                // machine and its full working directory.
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(title),
-                            )
-                            .when_some(detail, |el, detail| {
-                                el.child(
+            .children(search)
+            .when(self.sessions_view().is_none(), |el| {
+                el.child(
+                    // The title, and under it where the session runs: its
+                    // machine and its full working directory.
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .child(
+                            h_flex()
+                                .min_w_0()
+                                .gap_3()
+                                .child(
                                     div()
-                                        .flex_none()
-                                        .text_xs()
-                                        .text_color(tokens::muted_text(cx))
-                                        .child(detail),
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(title),
                                 )
-                            }),
-                    )
-                    .when_some(
-                        machine.filter(|_| agent.is_none() && body_view.is_none()),
-                        |el, machine| el.child(place_line(machine, cwd, self.branch.clone(), cx)),
-                    ),
-            )
+                                .when_some(detail, |el, detail| {
+                                    el.child(
+                                        div()
+                                            .flex_none()
+                                            .text_xs()
+                                            .text_color(tokens::muted_text(cx))
+                                            .child(detail),
+                                    )
+                                }),
+                        )
+                        .when_some(
+                            machine.filter(|_| agent.is_none() && body_view.is_none()),
+                            |el, machine| {
+                                el.child(place_line(machine, cwd, self.branch.clone(), cx))
+                            },
+                        ),
+                )
+            })
             .children(hub_error)
             .children(
                 body_view

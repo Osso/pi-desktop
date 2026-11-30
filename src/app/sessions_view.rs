@@ -626,7 +626,6 @@ impl ChatView {
                     .when(!folded, |el| el.child(row))
             })
             .collect::<Vec<_>>();
-        let count = format!("{} sessions", entries.len());
         let keys = match view.archived {
             true => "Enter restore and open · Ctrl+H active · Esc close",
             false => {
@@ -638,7 +637,7 @@ impl ChatView {
                 .flex_1()
                 .min_h_0()
                 .px_6()
-                .pt_4()
+                .pt_2()
                 .gap_2()
                 .key_context(SESSIONS_CONTEXT)
                 .on_action(
@@ -655,18 +654,6 @@ impl ChatView {
                 .on_action(cx.listener(|this, _: &ToggleArchived, window, cx| {
                     this.toggle_archived(window, cx)
                 }))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .key_context(FILTER_CONTEXT)
-                                .child(Input::new(&view.filter).small()),
-                        )
-                        .child(archived_toggle(view.archived, cx))
-                        .child(div().flex_none().text_xs().text_color(muted).child(count)),
-                )
                 .child(
                     div()
                         .id("session-entries")
@@ -686,6 +673,34 @@ impl ChatView {
                         .whitespace_nowrap()
                         .truncate()
                         .child(keys),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The window header's row while the list is shown, in place of a
+    /// title: the search field, the Archived button and the count.
+    pub(super) fn render_sessions_search(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let view = self.sessions_view()?;
+        let count = format!("{} sessions", self.matching_entries(cx).len());
+        Some(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .key_context(FILTER_CONTEXT)
+                        .child(Input::new(&view.filter).small()),
+                )
+                .child(archived_toggle(view.archived, cx))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(tokens::muted_text(cx))
+                        .child(count),
                 )
                 .into_any_element(),
         )
