@@ -5,10 +5,10 @@
 //!
 //! On the hub itself (the name is this computer's hostname) pi-desktop runs
 //! `pi server --stdio` (`PI_DESKTOP_PI` names another pi executable);
-//! elsewhere `ssh -T -o BatchMode=yes -o ConnectTimeout=10 <hub> ~/.local/bin/pi server --stdio`. The hub
-//! reaches every other machine.
+//! elsewhere pi-desktop uses SSH with batch mode, a 10-second connect timeout,
+//! and a persistent multiplexed connection. The hub reaches every other machine.
 
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf};
 
 use anyhow::{Context as _, Result, bail};
 
@@ -64,58 +64,75 @@ pub fn load() -> Result<Vec<Hub>> {
 const REMOTE_PI: &str = "~/.local/bin/pi";
 
 fn parse(text: &str, hostname: &str, pi: &str) -> Result<Vec<Hub>> {
-    let mut hubs = Vec::new();
-    for line in text.lines() {
-        let entry = line
-            .split('#')
-            .next()
-            .unwrap_or_default()
-            .split_whitespace()
-            .collect::<Vec<_>>();
-        if entry.is_empty() {
-            continue;
-        }
-        if entry.len() != 1 {
-            bail!("one hub destination expected per line");
-        }
-        let name = entry[0];
-        if hubs.iter().any(|hub: &Hub| hub.name == name) {
-            bail!("duplicate hub destination {name:?}");
-        }
-        let local = !name.contains('@') && is_this_computer(name, hostname);
-        let mut argv: Vec<String> = if local {
-            vec![pi.to_owned()]
-        } else {
-            // ~/.local/bin (the pi install) is not on a non-interactive SSH PATH; the remote shell expands `~`.
-            [
-                "ssh",
-                "-T",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=10",
-                "-o",
-                "ControlMaster=auto",
-                "-o",
-                "ControlPath=~/.ssh/pi-desktop-%C",
-                "-o",
-                "ControlPersist=10m",
-                name,
-                REMOTE_PI,
-            ]
-            .map(str::to_owned)
-            .into()
-        };
-        argv.extend(["server".to_owned(), "--stdio".to_owned()]);
-        hubs.push(Hub {
-            name: name.to_owned(),
-            argv,
-        });
-    }
-    if hubs.is_empty() {
+    let destinations = text
+        .lines()
+        .map(parse_destination_line)
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    if destinations.is_empty() {
         bail!("no hub named");
     }
-    Ok(hubs)
+
+    let mut seen = HashSet::new();
+    for name in &destinations {
+        if !seen.insert(*name) {
+            bail!("duplicate hub destination {name:?}");
+        }
+    }
+
+    destinations
+        .into_iter()
+        .map(|name| build_hub(name, hostname, pi))
+        .collect()
+}
+
+fn parse_destination_line(line: &str) -> Result<Option<&str>> {
+    let mut names = line
+        .split('#')
+        .next()
+        .unwrap_or_default()
+        .split_whitespace();
+    let Some(name) = names.next() else {
+        return Ok(None);
+    };
+    if names.next().is_some() {
+        bail!("one hub destination expected per line");
+    }
+    Ok(Some(name))
+}
+
+fn build_hub(name: &str, hostname: &str, pi: &str) -> Hub {
+    let local = !name.contains('@') && is_this_computer(name, hostname);
+    let mut argv: Vec<String> = if local {
+        vec![pi.to_owned()]
+    } else {
+        // ~/.local/bin (the pi install) is not on a non-interactive SSH PATH; the remote shell expands `~`.
+        [
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "ControlMaster=auto",
+            "-o",
+            "ControlPath=~/.ssh/pi-desktop-%C",
+            "-o",
+            "ControlPersist=10m",
+            name,
+            REMOTE_PI,
+        ]
+        .map(str::to_owned)
+        .into()
+    };
+    argv.extend(["server".to_owned(), "--stdio".to_owned()]);
+    Hub {
+        name: name.to_owned(),
+        argv,
+    }
 }
 
 #[cfg(test)]
@@ -169,5 +186,6 @@ mod tests {
     fn empty_files_and_duplicate_destinations_are_errors() {
         assert!(parse("# nothing\n\n", "aso", "pi").is_err());
         assert!(parse("agent-server\nagent-server\n", "aso", "pi").is_err());
+        assert!(parse("agent-server other-host\n", "aso", "pi").is_err());
     }
 }
