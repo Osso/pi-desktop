@@ -180,7 +180,7 @@ fn running_sessions<'a>(
 
 /// When the session started: pi names session files
 /// `<start time>_<session id>.jsonl`, and that time sorts as text.
-fn started_at(session: &SessionSummary) -> &str {
+pub(super) fn started_at(session: &SessionSummary) -> &str {
     session
         .session_path
         .as_deref()

@@ -9,7 +9,7 @@
 //! (`unarchive_session`), Enter restores and opens it.
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::Sizable as _;
@@ -79,6 +79,16 @@ impl Entry {
     }
 }
 
+/// A machine (by host id, `None`) or one of its projects (`Some(cwd)`),
+/// which a click on its header folds or unfolds in the sessions list.
+pub(super) type Group = (String, Option<String>);
+
+/// Whether `entry`'s machine or project is folded.
+fn is_folded(folded: &HashSet<Group>, entry: &Entry) -> bool {
+    folded.contains(&(entry.machine.clone(), None))
+        || folded.contains(&(entry.machine.clone(), Some(entry.cwd.clone())))
+}
+
 /// What the next press of a destructive key confirms.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Removal {
@@ -86,8 +96,8 @@ enum Removal {
     Archive,
 }
 
-/// The selected entry: the session, while the list refreshes and reorders
-/// (a running session's activity moves it up), else its place.
+/// The selected entry: the session, while the list refreshes (a session
+/// starts or is removed), else its place.
 #[derive(Debug, Default)]
 struct Selection {
     key: Option<(usize, String)>,
@@ -129,14 +139,14 @@ pub(super) struct SessionsView {
 
 /// Every machine's sessions (its archived ones when `archived`) whose
 /// label, machine or directory contain every word of `query` (ignoring
-/// case), grouped by machine, then by directory in each machine. The
-/// machine with the newest session is first, the directory with the newest
-/// session is first in its machine, and the newest session is first in its
-/// directory.
+/// case), grouped by machine (in machine order), then by directory in each
+/// machine. The directory with the newest started session is first in its
+/// machine, and the newest started session is first in its directory.
+/// Start times never change, so activity does not reorder the list.
 pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64, archived: bool) -> Vec<Entry> {
     let query = query.to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
-    let listed: Vec<(Option<i64>, Entry)> = hosts
+    let listed: Vec<(&str, Entry)> = hosts
         .iter()
         .enumerate()
         .flat_map(|(ix, host)| {
@@ -163,7 +173,7 @@ pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64, archived: b
                 cwd: session.cwd.clone(),
                 detail: format!("{}  ·  {state}", age(session.last_active_at, now)),
             };
-            (session.last_active_at, entry)
+            (super::sidebar::started_at(session), entry)
         })
         .filter(|(_, entry)| {
             let text = format!("{} {} {}", entry.label, entry.machine, entry.cwd);
@@ -171,11 +181,8 @@ pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64, archived: b
             words.iter().all(|word| text.contains(word))
         })
         .collect();
-    let mut machine_newest: HashMap<usize, Option<i64>> = HashMap::new();
-    let mut project_newest: HashMap<(usize, &str), Option<i64>> = HashMap::new();
+    let mut project_newest: HashMap<(usize, &str), &str> = HashMap::new();
     for (at, entry) in &listed {
-        let machine = machine_newest.entry(entry.host).or_default();
-        *machine = (*machine).max(*at);
         let project = project_newest
             .entry((entry.host, entry.cwd.as_str()))
             .or_default();
@@ -185,7 +192,6 @@ pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64, archived: b
         .iter()
         .map(|(at, entry)| {
             let key = (
-                Reverse(machine_newest[&entry.host]),
                 entry.host,
                 Reverse(project_newest[&(entry.host, entry.cwd.as_str())]),
                 entry.cwd.as_str(),
@@ -295,7 +301,27 @@ impl ChatView {
         cx.notify();
     }
 
+    /// The entries that can be selected: the matching ones outside folded
+    /// machines and projects.
     fn filtered_entries(&self, cx: &App) -> Vec<Entry> {
+        let mut entries = self.matching_entries(cx);
+        entries.retain(|entry| !is_folded(&self.folded_groups, entry));
+        entries
+    }
+
+    /// Fold or unfold a machine or project.
+    fn toggle_group(&mut self, group: Group, cx: &mut Context<Self>) {
+        if !self.folded_groups.remove(&group) {
+            self.folded_groups.insert(group);
+        }
+        if let Some(view) = self.sessions_view_mut() {
+            view.armed = None;
+        }
+        cx.notify();
+    }
+
+    /// Every entry matching the search, folded ones too (their headers show).
+    fn matching_entries(&self, cx: &App) -> Vec<Entry> {
         let (query, archived) = self
             .sessions_view()
             .map(|view| (view.filter.read(cx).value().to_string(), view.archived))
@@ -370,6 +396,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> bool {
         let entries = self.filtered_entries(cx);
+        let matching = self.matching_entries(cx);
         let Some(view) = self.sessions_view_mut() else {
             return false;
         };
@@ -396,7 +423,13 @@ impl ChatView {
                 };
                 view.selected.select(&entries, next);
                 view.armed = None;
-                view.scroll.scroll_to_item(view.selected.index);
+                // One child per matching entry: scroll to the selected one's.
+                if let Some(item) = matching
+                    .iter()
+                    .position(|e| Some(e.key()) == view.selected.key)
+                {
+                    view.scroll.scroll_to_item(item);
+                }
             }
             _ => return false,
         }
@@ -478,13 +511,16 @@ impl ChatView {
         let view = self.sessions_view()?;
         let accent = cx.theme().accent;
         let muted = tokens::muted_text(cx);
-        let entries = self.filtered_entries(cx);
-        let selected = view.selected.index(&entries);
+        let shown = self.filtered_entries(cx);
+        let selected = shown.get(view.selected.index(&shown)).map(Entry::key);
+        let entries = self.matching_entries(cx);
         let rows = entries
             .iter()
             .enumerate()
             .map(|(ix, entry)| {
-                let is_selected = ix == selected;
+                let is_selected = selected.as_ref() == Some(&entry.key());
+                let machine_folded = self.folded_groups.contains(&(entry.machine.clone(), None));
+                let folded = is_folded(&self.folded_groups, entry);
                 let renaming = view
                     .rename
                     .as_ref()
@@ -507,10 +543,11 @@ impl ChatView {
                 let previous = ix.checked_sub(1).map(|ix| &entries[ix]);
                 let new_machine = previous.is_none_or(|p| p.host != entry.host);
                 let new_project = new_machine || previous.is_some_and(|p| p.cwd != entry.cwd);
-                let machine = new_machine.then(|| machine_header(entry, ix == 0, cx));
-                let project = new_project.then(|| {
+                let machine =
+                    new_machine.then(|| machine_header(entry, ix == 0, machine_folded, cx));
+                let project = (new_project && !machine_folded).then(|| {
                     let image = self.project_icons.for_cwd(&entry.cwd);
-                    project_header(entry, image, new_machine, cx)
+                    project_header(entry, image, new_machine, folded, cx)
                 });
                 let note = armed.map(|removal| match removal {
                     Removal::Delete => "Ctrl+D again deletes this session",
@@ -533,8 +570,10 @@ impl ChatView {
                     // from the search field: give it back, so typing filters.
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let entries = this.filtered_entries(cx);
-                        if let Some(view) = this.sessions_view_mut() {
-                            view.selected.select(&entries, ix);
+                        let key = this.matching_entries(cx).get(ix).map(Entry::key);
+                        let index = entries.iter().position(|e| Some(e.key()) == key);
+                        if let (Some(view), Some(index)) = (this.sessions_view_mut(), index) {
+                            view.selected.select(&entries, index);
                             view.armed = None;
                         }
                         this.focus_sessions_filter(window, cx);
@@ -566,8 +605,12 @@ impl ChatView {
                         true => el.child(self.restore_button(ix, entry, cx)),
                         false => el.when(is_selected, |el| el.child(self.entry_actions(entry, cx))),
                     });
-                // One child per entry, so the scroll handle's item index is the entry's.
-                v_flex().children(machine).children(project).child(row)
+                // One child per matching entry, so the scroll handle's item
+                // index is the entry's; a folded entry has only its headers.
+                v_flex()
+                    .children(machine)
+                    .children(project)
+                    .when(!folded, |el| el.child(row))
             })
             .collect::<Vec<_>>();
         let count = format!("{} sessions", entries.len());
@@ -753,11 +796,37 @@ fn archived_toggle(on: bool, cx: &mut Context<ChatView>) -> impl IntoElement {
         .child("Archived")
 }
 
-/// The first level above a machine's sessions: a server icon and the
-/// machine name. A line above it separates it from the previous machine.
-fn machine_header(entry: &Entry, first: bool, cx: &App) -> AnyElement {
+/// A header's fold chevron: right when folded, down when not.
+fn fold_chevron(folded: bool, cx: &App) -> Icon {
+    let icon = if folded {
+        Lucide::ChevronRight
+    } else {
+        Lucide::ChevronDown
+    };
+    Icon::new(icon)
+        .size(rpx(12.))
+        .text_color(tokens::muted_text(cx))
+}
+
+/// The first level above a machine's sessions: a fold chevron, a server
+/// icon and the machine name; a click folds or unfolds the machine. A line
+/// above it separates it from the previous machine.
+fn machine_header(
+    entry: &Entry,
+    first: bool,
+    folded: bool,
+    cx: &mut Context<ChatView>,
+) -> AnyElement {
+    let group: Group = (entry.machine.clone(), None);
+    let id = SharedString::from(format!("machine-header-{}", entry.machine));
     let theme = cx.theme();
     h_flex()
+        .id(id)
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.focus_sessions_filter(window, cx);
+            this.toggle_group(group.clone(), cx);
+        }))
         .h(rpx(28.))
         .px_3()
         .gap_2()
@@ -767,6 +836,7 @@ fn machine_header(entry: &Entry, first: bool, cx: &App) -> AnyElement {
                 .border_t_1()
                 .border_color(theme.border)
         })
+        .child(fold_chevron(folded, cx))
         .child(
             Icon::new(Lucide::Server)
                 .size(rpx(14.))
@@ -784,22 +854,34 @@ fn machine_header(entry: &Entry, first: bool, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The second level, under the machine: the project image, the last
-/// component of the directory, then the full directory in a muted color.
+/// The second level, under the machine: a fold chevron, the project image,
+/// the last component of the directory, then the full directory in a muted
+/// color; a click folds or unfolds the project.
 fn project_header(
     entry: &Entry,
     image: Option<std::path::PathBuf>,
     first_in_machine: bool,
-    cx: &App,
+    folded: bool,
+    cx: &mut Context<ChatView>,
 ) -> AnyElement {
-    let theme = cx.theme();
+    let group: Group = (entry.machine.clone(), Some(entry.cwd.clone()));
+    let id = SharedString::from(format!("project-header-{}-{}", entry.machine, entry.cwd));
     let name = project_name(&entry.cwd);
+    let on_click = cx.listener(move |this, _, window, cx| {
+        this.focus_sessions_filter(window, cx);
+        this.toggle_group(group.clone(), cx);
+    });
+    let theme = cx.theme();
     h_flex()
+        .id(id)
+        .cursor_pointer()
+        .on_click(on_click)
         .pl(rpx(PROJECT_INDENT))
         .pr_3()
         .pt(if first_in_machine { rpx(0.) } else { rpx(6.) })
         .pb(rpx(2.))
         .gap(rpx(6.))
+        .child(fold_chevron(folded, cx))
         .child(super::sidebar::project_image(image, cx))
         .child(
             div()
@@ -824,9 +906,10 @@ fn project_header(
 
 #[cfg(test)]
 mod tests {
-    use super::{Selection, project_name, session_entries};
+    use super::{Group, Selection, is_folded, project_name, session_entries};
     use crate::server::{Host, SessionSummary};
     use serde_json::json;
+    use std::collections::HashSet;
 
     fn host(id: &str, sessions: &[serde_json::Value]) -> Host {
         let mut host = Host::new(id.to_owned(), false);
@@ -838,27 +921,27 @@ mod tests {
     }
 
     #[test]
-    fn groups_by_machine_then_project_newest_first_and_filters_by_every_word() {
+    fn groups_by_machine_then_project_newest_started_first_and_filters_by_every_word() {
         let hosts = [
             host(
                 "aso",
                 &[
-                    json!({"sessionId": "a1", "name": "Footer fix", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-11-01T00:00:00Z"}),
-                    json!({"sessionId": "a2", "firstMessage": "deploy the hub", "cwd": "/p/pi", "status": "running", "owner": "server", "runtimeInstanceId": "r", "lastActiveAt": "2026-11-02T00:00:00Z"}),
-                    json!({"sessionId": "a3", "name": "Theme", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-11-05T00:00:00Z"}),
+                    json!({"sessionId": "a1", "name": "Footer fix", "cwd": "/p/desk", "status": "ended", "sessionPath": "/s/2026-11-01T00-00-00Z_X.jsonl", "lastActiveAt": "2026-11-01T00:00:00Z"}),
+                    json!({"sessionId": "a2", "firstMessage": "deploy the hub", "cwd": "/p/pi", "status": "running", "owner": "server", "runtimeInstanceId": "r", "sessionPath": "/s/2026-11-02T00-00-00Z_X.jsonl", "lastActiveAt": "2026-11-02T00:00:00Z"}),
+                    json!({"sessionId": "a3", "name": "Theme", "cwd": "/p/desk", "status": "ended", "sessionPath": "/s/2026-11-05T00-00-00Z_X.jsonl", "lastActiveAt": "2026-11-05T00:00:00Z"}),
                 ],
             ),
             host(
                 "laptop",
                 &[
-                    json!({"sessionId": "l1", "name": "Sidebar", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-11-03T00:00:00Z"}),
-                    json!({"sessionId": "l2", "name": "Notes", "cwd": "/p/notes", "status": "ended", "lastActiveAt": "2026-11-04T00:00:00Z"}),
+                    json!({"sessionId": "l1", "name": "Sidebar", "cwd": "/p/desk", "status": "ended", "sessionPath": "/s/2026-11-03T00-00-00Z_X.jsonl", "lastActiveAt": "2026-11-03T00:00:00Z"}),
+                    json!({"sessionId": "l2", "name": "Notes", "cwd": "/p/notes", "status": "ended", "sessionPath": "/s/2026-11-04T00-00-00Z_X.jsonl", "lastActiveAt": "2026-11-04T00:00:00Z"}),
                 ],
             ),
             host(
                 "agent-server",
                 &[
-                    json!({"sessionId": "s1", "name": "Relay", "cwd": "/home/osso/Repos/pi", "status": "ended", "lastActiveAt": "2026-11-06T00:00:00Z"}),
+                    json!({"sessionId": "s1", "name": "Relay", "cwd": "/home/osso/Repos/pi", "status": "ended", "sessionPath": "/s/2026-11-06T00-00-00Z_X.jsonl", "lastActiveAt": "2026-11-06T00:00:00Z"}),
                 ],
             ),
         ];
@@ -868,24 +951,23 @@ mod tests {
             .iter()
             .map(|e| (e.machine.as_str(), e.cwd.as_str(), e.session_id.as_str()))
             .collect();
-        // agent-server holds the newest session, then aso (11-05), then laptop
-        // (11-04). In aso, /p/desk (11-05) comes before /p/pi (11-02), although
-        // laptop's sessions are newer than /p/pi's: a machine stays together.
+        // Machines keep their order. In aso, /p/desk (started 11-05) comes
+        // before /p/pi (11-02).
         assert_eq!(
             order,
             [
-                ("agent-server", "/home/osso/Repos/pi", "s1"),
                 ("aso", "/p/desk", "a3"),
                 ("aso", "/p/desk", "a1"),
                 ("aso", "/p/pi", "a2"),
                 ("laptop", "/p/notes", "l2"),
                 ("laptop", "/p/desk", "l1"),
+                ("agent-server", "/home/osso/Repos/pi", "s1"),
             ]
         );
-        assert_eq!(all[3].host, 0);
-        assert_eq!(all[3].label, "deploy the hub");
-        assert!(all[3].running);
-        assert!(all[3].detail.ends_with("running"));
+        assert_eq!(all[2].host, 0);
+        assert_eq!(all[2].label, "deploy the hub");
+        assert!(all[2].running);
+        assert!(all[2].detail.ends_with("running"));
         let desk: Vec<_> = session_entries(&hosts, "DESK laptop", now, false)
             .into_iter()
             .map(|e| e.session_id)
@@ -901,20 +983,20 @@ mod tests {
         let mut aso = host(
             "aso",
             &[
-                json!({"sessionId": "a1", "name": "Footer fix", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-11-01T00:00:00Z"}),
+                json!({"sessionId": "a1", "name": "Footer fix", "cwd": "/p/desk", "status": "ended", "sessionPath": "/s/2026-11-01T00-00-00Z_X.jsonl", "lastActiveAt": "2026-11-01T00:00:00Z"}),
             ],
         );
         aso.archived = vec![
             summary(
-                json!({"sessionId": "x1", "name": "Old theme", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-10-01T00:00:00Z"}),
+                json!({"sessionId": "x1", "name": "Old theme", "cwd": "/p/desk", "status": "ended", "sessionPath": "/s/2026-10-01T00-00-00Z_X.jsonl", "lastActiveAt": "2026-10-01T00:00:00Z"}),
             ),
             summary(
-                json!({"sessionId": "x2", "firstMessage": "relay notes", "cwd": "/p/pi", "status": "ended", "lastActiveAt": "2026-10-03T00:00:00Z"}),
+                json!({"sessionId": "x2", "firstMessage": "relay notes", "cwd": "/p/pi", "status": "ended", "sessionPath": "/s/2026-10-03T00-00-00Z_X.jsonl", "lastActiveAt": "2026-10-03T00:00:00Z"}),
             ),
         ];
         let mut laptop = host("laptop", &[]);
         laptop.archived = vec![summary(
-            json!({"sessionId": "y1", "name": "Old sidebar", "cwd": "/p/desk", "status": "ended", "lastActiveAt": "2026-10-05T00:00:00Z"}),
+            json!({"sessionId": "y1", "name": "Old sidebar", "cwd": "/p/desk", "status": "ended", "sessionPath": "/s/2026-10-05T00-00-00Z_X.jsonl", "lastActiveAt": "2026-10-05T00:00:00Z"}),
         )];
         let hosts = [aso, laptop];
         let now = 1_795_000_000;
@@ -926,9 +1008,9 @@ mod tests {
         assert_eq!(
             order,
             [
-                ("laptop", "/p/desk", "y1"),
                 ("aso", "/p/pi", "x2"),
                 ("aso", "/p/desk", "x1"),
+                ("laptop", "/p/desk", "y1"),
             ]
         );
         assert!(
@@ -936,12 +1018,12 @@ mod tests {
                 .iter()
                 .all(|e| e.detail.ends_with("archived") && !e.running)
         );
-        assert_eq!(archived[1].label, "relay notes");
+        assert_eq!(archived[0].label, "relay notes");
         let old: Vec<_> = session_entries(&hosts, "old desk", now, true)
             .into_iter()
             .map(|e| e.session_id)
             .collect();
-        assert_eq!(old, ["y1", "x1"]);
+        assert_eq!(old, ["x1", "y1"]);
         // Back to the active list: no archived session in it.
         let active: Vec<_> = session_entries(&hosts, "", now, false)
             .into_iter()
@@ -951,33 +1033,84 @@ mod tests {
     }
 
     #[test]
-    fn the_selection_stays_on_its_session_while_activity_reorders_the_list() {
-        let session = |id: &str, active: &str| json!({"sessionId": id, "name": id, "cwd": "/p", "status": "ended", "lastActiveAt": active});
+    fn activity_does_not_reorder_the_list_and_the_selection_follows_its_session() {
+        let session = |id: &str, started: &str, active: &str| {
+            json!({"sessionId": id, "name": id, "cwd": "/p", "status": "ended",
+                   "sessionPath": format!("/s/{started}_{id}.jsonl"), "lastActiveAt": active})
+        };
         let now = 1_795_000_000;
         let mut hosts = [host(
             "aso",
             &[
-                session("a", "2026-11-03T00:00:00Z"),
-                session("b", "2026-11-02T00:00:00Z"),
-                session("c", "2026-11-01T00:00:00Z"),
+                session("a", "2026-11-03T00-00-00", "2026-11-03T00:00:00Z"),
+                session("b", "2026-11-02T00-00-00", "2026-11-02T00:00:00Z"),
+                session("c", "2026-11-01T00-00-00", "2026-11-01T00:00:00Z"),
             ],
         )];
+        let ids = |hosts: &[_]| -> Vec<String> {
+            session_entries(hosts, "", now, false)
+                .into_iter()
+                .map(|e| e.session_id)
+                .collect()
+        };
+        assert_eq!(ids(&hosts), ["a", "b", "c"]);
         let entries = session_entries(&hosts, "", now, false);
         let mut selection = Selection::default();
         // Down to "b".
         selection.select(&entries, selection.index(&entries) + 1);
-        assert_eq!(entries[selection.index(&entries)].session_id, "b");
-        // "c" becomes active and moves to the top: "b" is now the third row.
-        hosts[0].sessions[2] =
-            SessionSummary::from_value(&session("c", "2026-11-04T00:00:00Z")).unwrap();
+        // "c" becomes the most recently active: the order stays.
+        hosts[0].sessions[2] = SessionSummary::from_value(&session(
+            "c",
+            "2026-11-01T00-00-00",
+            "2026-11-04T00:00:00Z",
+        ))
+        .unwrap();
+        assert_eq!(ids(&hosts), ["a", "b", "c"]);
+        // A new session starts: it goes first and the selection stays on "b".
+        hosts[0].sessions.push(
+            SessionSummary::from_value(&session(
+                "d",
+                "2026-11-05T00-00-00",
+                "2026-11-05T00:00:00Z",
+            ))
+            .unwrap(),
+        );
         let entries = session_entries(&hosts, "", now, false);
-        assert_eq!(entries[1].session_id, "a");
+        assert_eq!(ids(&hosts), ["d", "a", "b", "c"]);
         assert_eq!(entries[selection.index(&entries)].session_id, "b");
         // "b" is deleted: the selection keeps its place, clamped, and Up moves at once.
         hosts[0].sessions.retain(|s| s.session_id != "b");
         let entries = session_entries(&hosts, "", now, false);
+        // "b" was selected as the second row: "a" is the second row now.
         assert_eq!(entries[selection.index(&entries)].session_id, "a");
         selection.select(&entries, selection.index(&entries).saturating_sub(1));
-        assert_eq!(entries[selection.index(&entries)].session_id, "c");
+        assert_eq!(entries[selection.index(&entries)].session_id, "d");
+    }
+
+    #[test]
+    fn a_folded_machine_or_project_hides_its_sessions() {
+        let session = |id: &str, cwd: &str| json!({"sessionId": id, "name": id, "cwd": cwd, "status": "ended"});
+        let hosts = [
+            host("aso", &[session("a1", "/p/desk"), session("a2", "/p/pi")]),
+            host("laptop", &[session("l1", "/p/desk")]),
+        ];
+        let entries = session_entries(&hosts, "", 1_795_000_000, false);
+        let shown = |folded: &HashSet<Group>| -> Vec<&str> {
+            entries
+                .iter()
+                .filter(|e| !is_folded(folded, e))
+                .map(|e| e.session_id.as_str())
+                .collect()
+        };
+        let mut folded = HashSet::new();
+        assert_eq!(shown(&folded), ["a1", "a2", "l1"]);
+        // aso's /p/desk only: laptop's /p/desk stays.
+        folded.insert(("aso".to_owned(), Some("/p/desk".to_owned())));
+        assert_eq!(shown(&folded), ["a2", "l1"]);
+        folded.insert(("laptop".to_owned(), None));
+        assert_eq!(shown(&folded), ["a2"]);
+        folded.clear();
+        folded.insert(("aso".to_owned(), None));
+        assert_eq!(shown(&folded), ["l1"]);
     }
 }
