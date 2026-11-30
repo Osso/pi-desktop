@@ -9,6 +9,7 @@ use std::ops::Range;
 
 use serde_json::Value;
 
+use crate::custom_message::CustomMessage;
 use crate::dialog::Dialog;
 use crate::narration::assistant_block_text;
 use crate::questions::QuestionsRequest;
@@ -39,7 +40,7 @@ pub enum Row {
     },
     /// A displayed custom message (Supervisor requests and instructions, loop
     /// prompts): a labelled card whose body expands on click.
-    Custom(Box<crate::custom_message::CustomMessage>),
+    Custom(Box<CustomMessage>),
 }
 
 /// The countdown after the latest `[Supervisor]` line, as the TUI's.
@@ -515,10 +516,12 @@ impl Transcript {
                 format!("[branch summary] {}", str_field(message, "summary")),
                 false,
             ),
-            "compactionSummary" if end => self.push_notice(
-                format!("[compaction summary] {}", str_field(message, "summary")),
-                false,
-            ),
+            // Collapsed, as in the TUI: its token counts, the summary once expanded.
+            "compactionSummary" if end => self.push_row(Row::Custom(Box::new(CustomMessage {
+                label: "[compaction]".into(),
+                summary: compaction_line(message),
+                body: str_field(message, "summary").trim().to_owned(),
+            }))),
             "" | "bashExecution" | "custom" | "branchSummary" | "compactionSummary" => Vec::new(),
             other if end => self.push_notice(format!("[{other} message]"), false),
             _ => Vec::new(),
@@ -882,6 +885,37 @@ const SUMMARY_KEYS: &[&str] = &[
     "action",
     "name",
 ];
+
+/// The TUI's collapsed compaction line: "Compacted from 9.0k to 1.2k tokens;
+/// kept 800 tokens in 3.4s".
+fn compaction_line(message: &Value) -> String {
+    let tokens = |key: &str| message[key].as_u64().map(token_count);
+    let before = tokens("tokensBefore").unwrap_or_else(|| "?".into());
+    let mut line = match tokens("tokensAfter") {
+        Some(after) => format!("Compacted from {before} to {after} tokens"),
+        None => format!("Compacted from {before} tokens"),
+    };
+    if let Some(kept) = tokens("keptFromPreviousContextTokens") {
+        line.push_str(&format!("; kept {kept} tokens"));
+    }
+    if let Some(remote) = tokens("compactedResultTokens") {
+        line.push_str(&format!("; remote result {remote} tokens"));
+    }
+    match message["durationMs"].as_u64() {
+        Some(ms) if ms < 1000 => line.push_str(&format!(" in {ms}ms")),
+        Some(ms) => line.push_str(&format!(" in {:.1}s", ms as f64 / 1000.)),
+        None => {}
+    }
+    line
+}
+
+/// `formatTokenCount`: under 1000 as is, else thousands with one decimal.
+fn token_count(tokens: u64) -> String {
+    match tokens < 1000 {
+        true => tokens.to_string(),
+        false => format!("{:.1}k", tokens as f64 / 1000.),
+    }
+}
 
 /// One line for the card header: the main argument, whitespace collapsed.
 pub(crate) fn tool_summary(name: &str, args: &Value) -> String {
@@ -1372,7 +1406,7 @@ mod tests {
     }
 
     #[test]
-    fn branch_and_compaction_summaries_show_their_text() {
+    fn a_branch_summary_shows_its_text_and_a_compaction_starts_collapsed() {
         let mut t = Transcript::default();
         feed(
             &mut t,
@@ -1388,11 +1422,22 @@ mod tests {
                     text: "[branch summary] Tried GAMMA".into(),
                     error: false
                 },
-                Row::Notice {
-                    text: "[compaction summary] Earlier work".into(),
-                    error: false
-                },
+                Row::Custom(Box::new(CustomMessage {
+                    label: "[compaction]".into(),
+                    summary: "Compacted from 9.0k tokens".into(),
+                    body: "Earlier work".into(),
+                })),
             ]
+        );
+    }
+
+    #[test]
+    fn the_compaction_line_has_the_tui_token_counts_and_duration() {
+        let message = json!({"tokensBefore": 182_400, "tokensAfter": 950,
+            "keptFromPreviousContextTokens": 12_000, "durationMs": 3_450});
+        assert_eq!(
+            super::compaction_line(&message),
+            "Compacted from 182.4k to 950 tokens; kept 12.0k tokens in 3.5s"
         );
     }
 
