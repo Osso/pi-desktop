@@ -29,7 +29,7 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
-use gpui_kit::component::text::TextViewState;
+use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -1061,11 +1061,16 @@ impl ChatView {
                             .child(title),
                     )
                 })
+                // Selectable, so the text can be copied.
                 .child(
                     div()
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(q.question.clone()),
+                        .debug_selector(move || format!("question-text-{qi}"))
+                        .child(selectable_text(
+                            format!("question-{}-{qi}", form.request.id),
+                            &q.question,
+                        )),
                 )
                 .when(q.multi_select, |el| {
                     el.child(
@@ -1076,10 +1081,15 @@ impl ChatView {
                     )
                 })
                 .child(h_flex().flex_wrap().gap_2().children(options))
-                .children(
-                    descriptions
-                        .map(|d| div().text_xs().text_color(tokens::muted_text(cx)).child(d)),
-                )
+                .children(descriptions.enumerate().map(|(di, d)| {
+                    div()
+                        .text_xs()
+                        .text_color(tokens::muted_text(cx))
+                        .child(selectable_text(
+                            format!("question-{}-{qi}-{di}", form.request.id),
+                            &d,
+                        ))
+                }))
                 .child(Textarea::new(&panel.inputs[qi]))
         });
         let complete = form.is_complete();
@@ -1259,6 +1269,11 @@ fn same_request(
         _ => listed_as(&a.id, &b.id) || listed_as(&b.id, &a.id),
     };
     same_call && a.questions == b.questions
+}
+
+/// Text the mouse can select and copy (as markdown, as the TUI shows it).
+fn selectable_text(id: String, text: &str) -> TextView {
+    TextView::markdown(SharedString::from(id), text.to_owned()).selectable(true)
 }
 
 /// Each question's option count.
@@ -1654,6 +1669,40 @@ mod tests {
         draw(cx, window);
         cx.simulate_keystrokes(window, "2");
         assert!(picked(cx));
+    }
+
+    /// The report: a question's text could not be copied. A drag over it
+    /// selects it, and Ctrl+C copies it.
+    #[gpui_kit::test]
+    fn a_question_text_can_be_selected_and_copied(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        let questions = json!([{"question": "Load the extension via vivaldi://extensions?",
+            "options": [{"label": "Worked", "description": "the sign-in passed"}]}]);
+        chat.update(cx, |chat, cx| {
+            cx.notify();
+            chat.main
+                .apply(&json!({"type": "extension_ui_request", "id": "q1",
+                "method": "questions", "toolCallId": "call-1", "questions": questions}));
+        });
+        draw(cx, window);
+        let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+        let text = cx.debug_bounds("question-text-0").expect("question text");
+        let (start, end) = (
+            gpui::point(text.left() + gpui::px(1.), text.center().y),
+            gpui::point(text.right() - gpui::px(1.), text.center().y),
+        );
+        cx.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
+        cx.run_until_parked();
+        cx.simulate_mouse_move(end, gpui::MouseButton::Left, Default::default());
+        cx.run_until_parked();
+        cx.simulate_mouse_up(end, gpui::MouseButton::Left, Default::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("ctrl-c");
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+        assert_eq!(
+            copied.as_deref(),
+            Some("Load the extension via vivaldi://extensions?")
+        );
     }
 
     /// A reattach clears the session's questions queue; the request comes
