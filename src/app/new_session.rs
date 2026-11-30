@@ -263,7 +263,10 @@ impl ChatView {
             path,
             highlight: Some(0),
             listing: None,
-            error: self.hosts.require_hub(0).err(),
+            // The chosen machine's hub, else the user's own.
+            error: (self.hosts)
+                .require_hub(host.map_or(0, |ix| self.hosts.list[ix].account))
+                .err(),
             start: Start::Idle,
             previous: Box::new(previous),
             scroll: ScrollHandle::new(),

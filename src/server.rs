@@ -1482,7 +1482,10 @@ impl Hosts {
 
     /// Ask every online machine for its archived sessions.
     pub fn list_archived_sessions(&mut self) -> Result<(), String> {
-        self.require_hub(0)?;
+        // An error only when no hub is connected: the others still list theirs.
+        if !self.accounts.iter().any(Account::is_online) {
+            self.require_hub(0)?;
+        }
         for ix in 0..self.list.len() {
             if self.list[ix].is_online() && self.account_of(ix).is_online() {
                 self.on_host(ix, Host::list_archived)?;
