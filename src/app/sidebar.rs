@@ -631,7 +631,8 @@ impl ChatView {
                 ]
             })
             .collect();
-        if rows.is_empty() {
+        // An offline machine's header already says why nothing runs.
+        if rows.is_empty() && online {
             rows.push(hint_row("No running sessions", cx));
         }
         v_flex()
