@@ -190,13 +190,13 @@ impl ChatView {
         }
     }
 
-    /// Machine `ix`'s projects: this directory on this computer, then the
-    /// directories of its sessions.
+    /// Machine `ix`'s projects: `~/claude` on this computer (the default),
+    /// then the directories of its sessions.
     fn machine_projects(&self, ix: usize) -> Vec<String> {
         let host = &self.hosts.list[ix];
         let mut dirs: Vec<String> = Vec::new();
-        if host.local {
-            dirs.push(super::hosts::app_cwd());
+        if let (true, Some(home)) = (host.local, self.machine_home(ix)) {
+            dirs.push(format!("{}/claude", home.trim_end_matches('/')));
         }
         for session in &host.sessions {
             if !session.cwd.is_empty() && !dirs.contains(&session.cwd) {
@@ -207,7 +207,7 @@ impl ChatView {
     }
 
     /// Open the page on the machine whose button was clicked (`clicked`),
-    /// else the hub. When shown already, a click switches its machine.
+    /// else this computer, else the hub. When shown already, a click switches its machine.
     pub(super) fn open_new_session_page(
         &mut self,
         clicked: Option<usize>,
@@ -223,7 +223,12 @@ impl ChatView {
             }
             return;
         }
-        let host = default_machine(clicked, self.hub_index(), &self.online_machines());
+        let host = default_machine(
+            clicked,
+            self.local_host(),
+            self.hub_index(),
+            &self.online_machines(),
+        );
         let choices = machine_choices(&self.hosts.list, self.hosts.hub_host_id.as_deref());
         let selected = host.map(IndexPath::new);
         let items = choices.clone();
@@ -344,9 +349,14 @@ impl ChatView {
         if choices == page.choices {
             return;
         }
-        let host = page
-            .host
-            .or_else(|| default_machine(page.clicked, self.hub_index(), &self.online_machines()));
+        let host = page.host.or_else(|| {
+            default_machine(
+                page.clicked,
+                self.local_host(),
+                self.hub_index(),
+                &self.online_machines(),
+            )
+        });
         let Some(page) = self.new_session_page_mut() else {
             return;
         };
@@ -739,4 +749,60 @@ fn unknown_home(machine: &str) -> String {
     format!(
         "{machine}'s home directory is unknown: its pi server is too old to report it. Type the full path, or ~ alone to start in its home."
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ChatView;
+    use crate::server::Hosts;
+    use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
+    use serde_json::{Value, json};
+
+    fn ok(id: &Value, command: &str, data: Value) -> Value {
+        json!({"type": "response", "id": id, "command": command, "success": true, "data": data})
+    }
+
+    /// The hub agent-server and this computer (aso), both online.
+    fn hub_with_this_computer() -> Hosts {
+        let mut hosts = Hosts::new("agent-server", "aso");
+        hosts.connected();
+        let hello = hosts.take_outbox().remove(0);
+        hosts.receive(ok(
+            &hello["id"],
+            "hello",
+            json!({"version": 1, "hostId": "agent-server"}),
+        ));
+        let lists = hosts.take_outbox();
+        let machines = json!({"machines": [{"hostId": "agent-server", "status": "online"},
+            {"hostId": "aso", "status": "online"}]});
+        hosts.receive(ok(&lists[0]["id"], "list_machines", machines));
+        hosts.take_outbox();
+        hosts
+    }
+
+    #[gpui_kit::test]
+    fn a_new_session_starts_on_this_computer_in_its_claude_directory(cx: &mut TestAppContext) {
+        let (window, chat) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| {
+                    let mut chat = ChatView::without_hub(None, window, cx);
+                    chat.hosts = hub_with_this_computer();
+                    chat
+                })
+            })
+            .expect("open test window")
+        });
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.open_new_session_page(None, window, cx);
+                let page = chat.new_session_page().expect("the page is shown");
+                assert_eq!(chat.hosts.list[page.host.unwrap()].host_id, "aso");
+                let home = std::env::var("HOME").unwrap();
+                let (found, _) = chat.new_session_suggestions(cx);
+                assert_eq!(found.first(), Some(&format!("{home}/claude")));
+            })
+        })
+        .unwrap();
+    }
 }

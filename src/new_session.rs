@@ -14,10 +14,11 @@ pub const MAX_SUGGESTIONS: usize = 50;
 /// else the hub; a machine that is not online is never chosen.
 pub fn default_machine(
     clicked: Option<usize>,
+    local: Option<usize>,
     hub: Option<usize>,
     online: &[bool],
 ) -> Option<usize> {
-    [clicked, hub]
+    [clicked, local, hub]
         .into_iter()
         .flatten()
         .find(|&ix| online.get(ix).copied().unwrap_or(false))
@@ -288,15 +289,17 @@ mod tests {
     }
 
     #[test]
-    fn the_clicked_machine_is_chosen_first_then_the_hub() {
-        let online = [true, true, false];
-        assert_eq!(default_machine(Some(1), Some(0), &online), Some(1));
-        assert_eq!(default_machine(None, Some(0), &online), Some(0));
-        // An offline machine is not chosen: the hub instead.
-        assert_eq!(default_machine(Some(2), Some(0), &online), Some(0));
-        assert_eq!(default_machine(None, Some(2), &online), None);
-        assert_eq!(default_machine(None, None, &online), None);
-        assert_eq!(default_machine(Some(7), None, &online), None);
+    fn the_clicked_machine_is_chosen_first_then_this_one_then_the_hub() {
+        let online = [true, true, false, true];
+        assert_eq!(default_machine(Some(1), Some(3), Some(0), &online), Some(1));
+        assert_eq!(default_machine(None, Some(3), Some(0), &online), Some(3));
+        assert_eq!(default_machine(None, None, Some(0), &online), Some(0));
+        // An offline machine is not chosen: this one, else the hub.
+        assert_eq!(default_machine(Some(2), Some(3), Some(0), &online), Some(3));
+        assert_eq!(default_machine(None, Some(2), Some(0), &online), Some(0));
+        assert_eq!(default_machine(None, None, Some(2), &online), None);
+        assert_eq!(default_machine(None, None, None, &online), None);
+        assert_eq!(default_machine(Some(7), None, None, &online), None);
     }
 
     /// `/home/osso` holds `Projects`, `Pictures` and `.config`;
