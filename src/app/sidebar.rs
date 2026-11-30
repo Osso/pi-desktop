@@ -1154,7 +1154,10 @@ mod tests {
             "2026-11-26T10:00:01Z",
         )];
         // The hub lists the laptop first; this computer (aso) shows first.
-        let mut hosts = [Host::new("laptop".into(), false), Host::new("aso".into(), true)];
+        let mut hosts = [
+            Host::new("laptop".into(), false),
+            Host::new("aso".into(), true),
+        ];
         hosts[0].sessions = laptop;
         hosts[1].sessions = aso;
         let running: Vec<(usize, &str)> = running_sessions(&hosts)
@@ -1174,7 +1177,10 @@ mod tests {
         let sessions: Vec<SessionSummary> =
             (0..11).map(|n| session(&format!("s{n}"), n == 2)).collect();
         let running: Vec<(usize, &SessionSummary)> = sessions.iter().map(|s| (0, s)).collect();
-        let mut hosts = [Host::new("agent-server".into(), false), Host::new("agent-server".into(), false)];
+        let mut hosts = [
+            Host::new("agent-server".into(), false),
+            Host::new("agent-server".into(), false),
+        ];
         let numbers = shortcut_numbers(&running, &hosts);
         assert_eq!(numbers[0], Some(1));
         assert_eq!(numbers[1], Some(2));
