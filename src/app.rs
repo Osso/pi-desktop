@@ -64,8 +64,9 @@ pub struct ChatView {
     hosts: Hosts,
     /// The sidebar's project images (see [`crate::project_icons`]).
     project_icons: crate::project_icons::ProjectIcons,
-    /// The machines and projects folded in the sessions list.
-    folded_groups: std::collections::HashSet<sessions_view::Group>,
+    /// The machines and projects whose fold the user flipped in the
+    /// sessions list (offline machines start folded).
+    toggled_groups: std::collections::HashSet<sessions_view::Group>,
     /// The hub transport.
     link: hosts::Link,
     /// The open session, attached or attaching.
@@ -219,7 +220,7 @@ impl ChatView {
         let mut view = Self {
             hosts: Hosts::new("", ""),
             project_icons: crate::project_icons::ProjectIcons::load(),
-            folded_groups: Default::default(),
+            toggled_groups: Default::default(),
             link: hosts::Link::default(),
             selected: None,
             pending_command: None,

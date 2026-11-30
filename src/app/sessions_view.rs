@@ -70,6 +70,8 @@ pub(super) struct Entry {
     pub cwd: String,
     /// Age and state.
     pub detail: String,
+    /// The machine is not online: its group starts folded.
+    pub offline: bool,
 }
 
 impl Entry {
@@ -83,10 +85,16 @@ impl Entry {
 /// which a click on its header folds or unfolds in the sessions list.
 pub(super) type Group = (String, Option<String>);
 
-/// Whether `entry`'s machine or project is folded.
-fn is_folded(folded: &HashSet<Group>, entry: &Entry) -> bool {
-    folded.contains(&(entry.machine.clone(), None))
-        || folded.contains(&(entry.machine.clone(), Some(entry.cwd.clone())))
+/// Whether `entry`'s machine is folded: an offline machine starts folded,
+/// an online one unfolded; a click (an entry in `toggled`) flips it.
+fn is_machine_folded(toggled: &HashSet<Group>, entry: &Entry) -> bool {
+    entry.offline != toggled.contains(&(entry.machine.clone(), None))
+}
+
+/// Whether `entry`'s machine or project is folded (projects start unfolded).
+fn is_folded(toggled: &HashSet<Group>, entry: &Entry) -> bool {
+    is_machine_folded(toggled, entry)
+        || toggled.contains(&(entry.machine.clone(), Some(entry.cwd.clone())))
 }
 
 /// What the next press of a destructive key confirms.
@@ -171,6 +179,7 @@ pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64, archived: b
                 running: session.running,
                 machine: host.host_id.clone(),
                 cwd: session.cwd.clone(),
+                offline: !host.is_online(),
                 detail: format!("{}  ·  {state}", age(session.last_active_at, now)),
             };
             (super::sidebar::started_at(session), entry)
@@ -305,14 +314,14 @@ impl ChatView {
     /// machines and projects.
     pub(super) fn filtered_entries(&self, cx: &App) -> Vec<Entry> {
         let mut entries = self.matching_entries(cx);
-        entries.retain(|entry| !is_folded(&self.folded_groups, entry));
+        entries.retain(|entry| !is_folded(&self.toggled_groups, entry));
         entries
     }
 
     /// Fold or unfold a machine or project.
     fn toggle_group(&mut self, group: Group, cx: &mut Context<Self>) {
-        if !self.folded_groups.remove(&group) {
-            self.folded_groups.insert(group);
+        if !self.toggled_groups.remove(&group) {
+            self.toggled_groups.insert(group);
         }
         if let Some(view) = self.sessions_view_mut() {
             view.armed = None;
@@ -525,8 +534,8 @@ impl ChatView {
             .enumerate()
             .map(|(ix, entry)| {
                 let is_selected = selected.as_ref() == Some(&entry.key());
-                let machine_folded = self.folded_groups.contains(&(entry.machine.clone(), None));
-                let folded = is_folded(&self.folded_groups, entry);
+                let machine_folded = is_machine_folded(&self.toggled_groups, entry);
+                let folded = is_folded(&self.toggled_groups, entry);
                 let renaming = view
                     .rename
                     .as_ref()
@@ -930,12 +939,14 @@ fn project_header(
 #[cfg(test)]
 mod tests {
     use super::{Group, Selection, is_folded, project_name, session_entries};
+    use crate::server::Status;
     use crate::server::{Host, SessionSummary};
     use serde_json::json;
     use std::collections::HashSet;
 
     fn host(id: &str, sessions: &[serde_json::Value]) -> Host {
         let mut host = Host::new(id.to_owned(), false);
+        host.status = Status::Online;
         host.sessions = sessions
             .iter()
             .map(|s| SessionSummary::from_value(s).unwrap())
@@ -1135,5 +1146,26 @@ mod tests {
         folded.clear();
         folded.insert(("aso".to_owned(), None));
         assert_eq!(shown(&folded), ["l1"]);
+    }
+
+    #[test]
+    fn an_offline_machine_starts_folded_and_a_click_unfolds_it() {
+        let session =
+            |id: &str| json!({"sessionId": id, "name": id, "cwd": "/p", "status": "ended"});
+        let mut laptop = host("laptop", &[session("l1")]);
+        laptop.status = Status::Offline("not linked".into());
+        let hosts = [host("aso", &[session("a1")]), laptop];
+        let entries = session_entries(&hosts, "", 1_795_000_000, false);
+        let shown = |toggled: &HashSet<Group>| -> Vec<&str> {
+            entries
+                .iter()
+                .filter(|e| !is_folded(toggled, e))
+                .map(|e| e.session_id.as_str())
+                .collect()
+        };
+        let mut toggled = HashSet::new();
+        assert_eq!(shown(&toggled), ["a1"]);
+        toggled.insert(("laptop".to_owned(), None));
+        assert_eq!(shown(&toggled), ["a1", "l1"]);
     }
 }
