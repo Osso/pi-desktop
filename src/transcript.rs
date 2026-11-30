@@ -444,19 +444,26 @@ impl Transcript {
         self.results.clear();
         self.open = None;
         self.user_open = false;
-        let first_at = messages
-            .first()
-            .and_then(|m| m["timestamp"].as_i64())
-            .map(|ms| ms / 1000);
-        // Lines from before the first kept message (compacted away) are left out, as their messages are.
-        let mut statuses = status_groups(&self.statuses)
-            .into_iter()
-            .filter(|s| s.at >= first_at)
-            .peekable();
+        // A compaction summary is stamped when the compaction ran, not where
+        // its messages were: it neither bounds nor places the lines.
+        let at_of = |m: &Value| match str_field(m, "role") {
+            "compactionSummary" => None,
+            _ => m["timestamp"].as_i64().map(|ms| ms / 1000),
+        };
+        let first_at = messages.iter().find_map(at_of);
+        // Lines from before the first kept message (compacted away) are left
+        // out, as their messages are; with none kept, only the latest line.
+        let mut groups = status_groups(&self.statuses);
+        match first_at {
+            Some(first) => groups.retain(|s| s.at >= Some(first)),
+            None => groups = groups.pop().into_iter().collect(),
+        }
+        let mut statuses = groups.into_iter().peekable();
         for message in messages {
-            let at = message["timestamp"].as_i64().map(|ms| ms / 1000);
-            while let Some(status) = statuses.next_if(|s| s.at < at) {
-                self.push_status(&status);
+            if let Some(at) = at_of(message) {
+                while let Some(status) = statuses.next_if(|s| s.at < Some(at)) {
+                    self.push_status(&status);
+                }
             }
             self.on_message(message, true);
         }
@@ -1439,6 +1446,64 @@ mod tests {
             super::compaction_line(&message),
             "Compacted from 182.4k to 950 tokens; kept 12.0k tokens in 3.5s"
         );
+    }
+
+    #[test]
+    fn a_supervisor_wait_stays_shown_after_an_idle_compaction() {
+        let mut t = Transcript::default();
+        let status = |id: &str, message: &str, at: &str| {
+            json!({"type": "custom", "customType": "supervisor-status", "id": id, "timestamp": at,
+                "data": {"message": message, "displayId": id, "reviewAt": "2099-01-01T00:00:00.000Z"}})
+        };
+        let user = |text: &str, at: &str| {
+            let ms = chrono_ms(at);
+            json!({"role": "user", "content": text, "timestamp": ms})
+        };
+        // The 623b7b8c case: the wait at 19:24:58, an idle compaction at
+        // 19:32:30 that keeps the turn from 19:20.
+        t.apply(&json!({"type": "response", "command": "get_entries", "success": true, "data": {"entries": [
+            status("e1", "Waiting: R88h122 was delivered", "2026-11-30T19:24:58.921Z"),
+        ]}}));
+        let summary = json!({"role": "compactionSummary", "summary": "Earlier work",
+            "tokensBefore": 9000, "timestamp": chrono_ms("2026-11-30T19:32:30.020Z")});
+        t.apply(&json!({"type": "response", "command": "get_messages", "success": true, "data": {"messages": [
+            summary.clone(),
+            user("kept turn", "2026-11-30T19:20:00.000Z"),
+        ]}}));
+        let kinds = |t: &Transcript| -> Vec<String> {
+            t.rows()
+                .iter()
+                .map(|row| match row {
+                    Row::Custom(card) => card.label.clone(),
+                    Row::User(text) => text.clone(),
+                    Row::Supervisor {
+                        message, review_at, ..
+                    } => {
+                        format!("{message} {}", review_at.is_some())
+                    }
+                    other => format!("{other:?}"),
+                })
+                .collect()
+        };
+        assert_eq!(
+            kinds(&t),
+            [
+                "[compaction]",
+                "kept turn",
+                "Waiting: R88h122 was delivered true"
+            ]
+        );
+        // The compaction kept no message: the latest line still shows.
+        t.apply(&json!({"type": "response", "command": "get_messages", "success": true, "data": {"messages": [summary]}}));
+        assert_eq!(
+            kinds(&t),
+            ["[compaction]", "Waiting: R88h122 was delivered true"]
+        );
+    }
+
+    /// Unix milliseconds of an RFC 3339 time.
+    fn chrono_ms(at: &str) -> i64 {
+        crate::picker::unix_seconds(at).unwrap() * 1000 + at[20..23].parse::<i64>().unwrap()
     }
 
     #[test]
