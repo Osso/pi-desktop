@@ -166,16 +166,16 @@ impl Status {
 /// The running sessions of every machine (one session list per machine,
 /// in machine order), by machine, then newest started first. Start order
 /// never changes while they run, unlike `last_active_at`, so rows keep their place.
-fn running_sessions<'a>(
-    machines: impl IntoIterator<Item = &'a [SessionSummary]>,
-) -> Vec<(usize, &'a SessionSummary)> {
-    let mut running: Vec<(usize, &SessionSummary)> = machines
+fn running_sessions(hosts: &[Host]) -> Vec<(usize, &SessionSummary)> {
+    let order = crate::server::shown_order(hosts);
+    order
         .into_iter()
-        .enumerate()
-        .flat_map(|(ix, sessions)| sessions.iter().filter(|s| s.running).map(move |s| (ix, s)))
-        .collect();
-    running.sort_by(|(ha, a), (hb, b)| ha.cmp(hb).then(started_at(b).cmp(started_at(a))));
-    running
+        .flat_map(|ix| {
+            let mut running: Vec<_> = hosts[ix].sessions.iter().filter(|s| s.running).collect();
+            running.sort_by(|a, b| started_at(b).cmp(started_at(a)));
+            running.into_iter().map(move |s| (ix, s))
+        })
+        .collect()
 }
 
 /// When the session started: pi names session files
@@ -189,14 +189,14 @@ pub(super) fn started_at(session: &SessionSummary) -> &str {
         .map_or("", |(start, _)| start)
 }
 
-/// Each running row's Ctrl+<number>: the Supervisor is always 0, the
-/// others 1-9 in sidebar order; later rows have none.
-fn shortcut_numbers(running: &[(usize, &SessionSummary)]) -> Vec<Option<usize>> {
+/// Each running row's Ctrl+<number>: the user's own Supervisor is always 0,
+/// the others 1-9 in sidebar order; later rows have none.
+fn shortcut_numbers(running: &[(usize, &SessionSummary)], hosts: &[Host]) -> Vec<Option<usize>> {
     let mut next = 1;
     running
         .iter()
-        .map(|(_, session)| {
-            if session.supervisor {
+        .map(|(ix, session)| {
+            if session.supervisor && hosts[*ix].account == 0 {
                 return Some(0);
             }
             let n = (next <= 9).then_some(next);
@@ -232,9 +232,9 @@ fn running_index(step: isize, current: Option<usize>, len: usize) -> Option<usiz
 impl ChatView {
     /// Open a running session by its number in the sidebar.
     pub(super) fn switch_running(&mut self, target: RunningTarget, cx: &mut Context<Self>) {
-        let summaries = running_sessions(self.hosts.list.iter().map(|h| h.sessions.as_slice()));
+        let summaries = running_sessions(&self.hosts.list);
         let ix = match target {
-            RunningTarget::Number(n) => shortcut_numbers(&summaries)
+            RunningTarget::Number(n) => shortcut_numbers(&summaries, &self.hosts.list)
                 .iter()
                 .position(|slot| *slot == Some(n)),
             RunningTarget::Step(step) => {
@@ -357,7 +357,7 @@ impl ChatView {
     }
 
     pub(super) fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let running = running_sessions(self.hosts.list.iter().map(|h| h.sessions.as_slice()));
+        let running = running_sessions(&self.hosts.list);
         let previous = self.sidebar.shown_block.take();
         let machines: Vec<AnyElement> = crate::server::shown_order(&self.hosts.list)
             .into_iter()
@@ -611,7 +611,7 @@ impl ChatView {
                 )
             });
         // Rows carry their Ctrl+<number> shortcut.
-        let numbers = shortcut_numbers(running);
+        let numbers = shortcut_numbers(running, &self.hosts.list);
         let mut rows: Vec<AnyElement> = running
             .iter()
             .zip(numbers)
@@ -1042,7 +1042,7 @@ mod tests {
         OpenBlock, SidebarState, after_model, needs_reveal, reveal_scroll_top, running_sessions,
         shortcut_numbers, summary_agent_rows,
     };
-    use crate::server::SessionSummary;
+    use crate::server::{Host, SessionSummary};
     use gpui_kit::px;
     use serde_json::json;
 
@@ -1153,11 +1153,15 @@ mod tests {
             "2026-11-26T10-00-00-000Z",
             "2026-11-26T10:00:01Z",
         )];
-        let running: Vec<(usize, &str)> = running_sessions([aso.as_slice(), laptop.as_slice()])
+        // The hub lists the laptop first; this computer (aso) shows first.
+        let mut hosts = [Host::new("laptop".into(), false), Host::new("aso".into(), true)];
+        hosts[0].sessions = laptop;
+        hosts[1].sessions = aso;
+        let running: Vec<(usize, &str)> = running_sessions(&hosts)
             .into_iter()
             .map(|(ix, s)| (ix, s.session_id.as_str()))
             .collect();
-        assert_eq!(running, [(0, "a-old"), (1, "l-new")]);
+        assert_eq!(running, [(1, "a-old"), (0, "l-new")]);
     }
 
     #[test]
@@ -1170,13 +1174,18 @@ mod tests {
         let sessions: Vec<SessionSummary> =
             (0..11).map(|n| session(&format!("s{n}"), n == 2)).collect();
         let running: Vec<(usize, &SessionSummary)> = sessions.iter().map(|s| (0, s)).collect();
-        let numbers = shortcut_numbers(&running);
+        let mut hosts = [Host::new("agent-server".into(), false), Host::new("agent-server".into(), false)];
+        let numbers = shortcut_numbers(&running, &hosts);
         assert_eq!(numbers[0], Some(1));
         assert_eq!(numbers[1], Some(2));
         assert_eq!(numbers[2], Some(0));
         assert_eq!(numbers[3], Some(3));
         assert_eq!(numbers[9], Some(9));
         assert_eq!(numbers[10], None);
+        // Another account's Supervisor is an ordinary row: Ctrl+0 is the user's own.
+        hosts[1].account = 1;
+        let theirs: Vec<(usize, &SessionSummary)> = vec![(1, &sessions[2]), (0, &sessions[0])];
+        assert_eq!(shortcut_numbers(&theirs, &hosts), [Some(1), Some(2)]);
     }
 
     #[test]
