@@ -570,14 +570,7 @@ impl ChatView {
                 let reused = old.next().flatten();
                 new.push(match row {
                     Row::Text(text) | Row::User(text) | Row::Incoming(text) => {
-                        let text = image_view::linkify_paths(text);
-                        Some(match reused {
-                            Some(state) => {
-                                state.update(cx, |state, cx| state.set_text(&text, cx));
-                                state
-                            }
-                            None => cx.new(|cx| TextViewState::markdown(&text, cx)),
-                        })
+                        Some(image_view::sync_message_markdown(text, reused, cx))
                     }
                     _ => None,
                 });

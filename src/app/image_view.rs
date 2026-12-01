@@ -5,8 +5,11 @@ use std::{borrow::Cow, path::PathBuf, sync::Arc, time::Duration};
 use anyhow::{Context as _, Result, anyhow, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures::{channel::oneshot, future::Either, future::select};
-use gpui_kit::component::{ActiveTheme as _, notification::Notification, text::TextView};
-use gpui_kit::prelude::*;
+use gpui_kit::component::{
+    ActiveTheme as _, WindowExt as _,
+    notification::Notification,
+    text::{TextView, TextViewState},
+};
 use gpui_kit::*;
 use markdown::{ParseOptions, mdast::Node, to_mdast};
 use reqwest::Url;
@@ -52,6 +55,21 @@ fn image_format(path: &str) -> Option<ImageFormat> {
 
 fn is_image_ref(reference: &str) -> bool {
     ImageRef::parse(reference).is_some()
+}
+
+pub(super) fn sync_message_markdown(
+    text: &str,
+    cached: Option<Entity<TextViewState>>,
+    cx: &mut App,
+) -> Entity<TextViewState> {
+    let text = linkify_paths(text);
+    match cached {
+        Some(state) => {
+            state.update(cx, |state, cx| state.set_text(&text, cx));
+            state
+        }
+        None => cx.new(|cx| TextViewState::markdown(&text, cx)),
+    }
 }
 
 pub(super) fn linkify_paths(source: &str) -> Cow<'_, str> {
@@ -262,6 +280,10 @@ fn decode_read_response(response: &Value, format: ImageFormat) -> Result<(Vec<u8
         .iter()
         .find(|block| block["type"] == "image")
         .ok_or_else(|| anyhow!("the session did not return an image"))?;
+    decode_image_block(image)
+}
+
+fn decode_image_block(image: &Value) -> Result<(Vec<u8>, ImageFormat)> {
     let mime = image["mimeType"].as_str().unwrap_or_default();
     let format = ImageFormat::from_mime_type(mime)
         .ok_or_else(|| anyhow!("unsupported image type: {mime}"))?;
@@ -503,8 +525,14 @@ fn render_image(image: &Arc<RenderImage>, viewport: Size<Pixels>) -> AnyElement 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{ChatView, LinkOrigin, STANDARD, is_image_ref, linkify_paths, open_link};
     use crate::app::tests::{draw, open_chat};
+    use base64::Engine as _;
+    use gpui_kit::{
+        AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext, point, px,
+        size,
+    };
+    use serde_json::json;
 
     const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=";
 
