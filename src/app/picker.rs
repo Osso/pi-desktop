@@ -652,6 +652,7 @@ mod tests {
     fn wheel_scroll_reveals_and_click_selects_an_initially_hidden_model(cx: &mut TestAppContext) {
         let (window, chat) = open_many_model_picker(cx);
         let mut visual = VisualTestContext::from_window(window, cx);
+        visual.update(|window, cx| window.draw(cx).clear(cx));
         let list = visual.debug_bounds("picker-items").expect("picker list");
         visual.simulate_event(gpui_kit::ScrollEvent {
             position: list.center(),
