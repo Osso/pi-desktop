@@ -27,6 +27,9 @@ use crate::picker::{
 use crate::theme::tokens;
 use crate::tree::{summary_items, tree_items};
 
+/// Request id of the double-Esc `get_tree`.
+const USER_ONLY_TREE: &str = "tree-user-only";
+
 /// The open picker, or one that arrived with a response and opens at the next render.
 pub(super) enum PickerState {
     Pending(Picker),
@@ -99,6 +102,17 @@ pub(super) struct PickerPanel {
 }
 
 impl ChatView {
+    /// The open picker's rows, as shown.
+    #[cfg(test)]
+    pub(super) fn picker_labels(&self) -> Vec<String> {
+        let picker = match self.picker.as_ref() {
+            Some(PickerState::Pending(picker)) => picker,
+            Some(PickerState::Open(panel)) => &panel.picker,
+            None => return Vec::new(),
+        };
+        picker.filtered().iter().map(|i| i.label.clone()).collect()
+    }
+
     /// Run session/model commands handled by this picker.
     pub(super) fn run_builtin(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         let Some((command, argument)) = parse_builtin(text) else {
@@ -120,6 +134,12 @@ impl ChatView {
             _ => return false,
         }
         true
+    }
+
+    /// Double Esc on an empty, idle composer: the tree with only the user
+    /// messages, to roll back to one (the TUI's default `doubleEscapeAction`).
+    pub(super) fn request_rollback_picker(&mut self, cx: &mut Context<Self>) {
+        self.send(json!({"type": "get_tree", "id": USER_ONLY_TREE}), cx);
     }
 
     pub(super) fn request_model_picker(&mut self, query: &str, cx: &mut Context<Self>) {
@@ -270,7 +290,7 @@ impl ChatView {
     ) {
         match command {
             "get_available_models" => self.open_model_picker(event, data),
-            "get_tree" => self.open_tree_picker(data, cx),
+            "get_tree" => self.open_tree_picker(event, data, cx),
             "navigate_tree" => self.handle_tree_navigation(data, cx),
             "clear_queue" => self.restore_to_composer(super::composer::queued_text(data)),
             "abort_branch_summary" => {}
@@ -316,12 +336,13 @@ impl ChatView {
         self.picker = Some(PickerState::Pending(picker));
     }
 
-    fn open_tree_picker(&mut self, data: &Value, cx: &mut Context<Self>) {
+    fn open_tree_picker(&mut self, event: &Value, data: &Value, cx: &mut Context<Self>) {
         let tree = data["tree"]
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let (items, current) = tree_items(tree, data["leafId"].as_str());
+        let user_only = event["id"] == USER_ONLY_TREE;
+        let (items, current) = tree_items(tree, data["leafId"].as_str(), user_only);
         if items.is_empty() {
             self.notice("No entries in session".into(), false, cx);
             return;

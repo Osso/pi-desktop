@@ -22,10 +22,16 @@ const SETTINGS_ENTRIES: [&str; 5] = [
 
 /// Rows in depth-first order, with `├─`/`└─` gutters where the tree branches, and the
 /// index of the current leaf. The leaf's row has a null command: picking it
-/// changes nothing.
-pub fn tree_items(tree: &[Value], leaf_id: Option<&str>) -> (Vec<PickerItem>, Option<usize>) {
+/// changes nothing. `user_only` (the TUI's double Esc) keeps the user
+/// messages and compactions, and selects the last one before the leaf.
+pub fn tree_items(
+    tree: &[Value],
+    leaf_id: Option<&str>,
+    user_only: bool,
+) -> (Vec<PickerItem>, Option<usize>) {
     let mut items = Vec::new();
     let mut current = None;
+    let on_path = leaf_path(tree, leaf_id);
     // An assistant entry is visited before its tool results, which are its descendants.
     let mut calls = ToolCalls::new();
     // (node, own gutter, gutter for its descendants); children are pushed in
@@ -47,7 +53,14 @@ pub fn tree_items(tree: &[Value], leaf_id: Option<&str>) -> (Vec<PickerItem>, Op
                 calls.insert(call_id, part);
             }
         }
-        if let Some(text) = entry_text(entry, is_leaf, &calls) {
+        let shown = !user_only
+            || entry["type"] == "compaction"
+            || (entry["type"] == "message" && entry["message"]["role"] == "user");
+        if user_only && shown && on_path.contains(id) {
+            current = Some(items.len());
+        }
+        let is_leaf = is_leaf && !user_only;
+        if let Some(text) = entry_text(entry, is_leaf, &calls).filter(|_| shown) {
             if is_leaf {
                 current = Some(items.len());
             }
@@ -81,6 +94,28 @@ pub fn tree_items(tree: &[Value], leaf_id: Option<&str>) -> (Vec<PickerItem>, Op
         }));
     }
     (items, current)
+}
+
+/// Ids of the leaf and its ancestors.
+fn leaf_path<'a>(tree: &'a [Value], leaf_id: Option<&str>) -> std::collections::HashSet<&'a str> {
+    let mut parents: HashMap<&str, Option<&str>> = HashMap::new();
+    let mut stack: Vec<(&Value, Option<&str>)> = tree.iter().map(|node| (node, None)).collect();
+    while let Some((node, parent)) = stack.pop() {
+        let id = node["entry"]["id"].as_str().unwrap_or_default();
+        parents.insert(id, parent);
+        let children = node["children"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        stack.extend(children.iter().map(|child| (child, Some(id))));
+    }
+    let mut path = std::collections::HashSet::new();
+    let mut next = leaf_id.and_then(|leaf| parents.get_key_value(leaf).map(|(id, _)| *id));
+    while let Some(id) = next {
+        path.insert(id);
+        next = parents.get(id).copied().flatten();
+    }
+    path
 }
 
 /// The `/tree` follow-up choice for `entry_id`, as in the TUI. The custom
@@ -254,7 +289,7 @@ mod tests {
                 )],
             )],
         )];
-        let (items, current) = tree_items(&tree, Some("u2"));
+        let (items, current) = tree_items(&tree, Some("u2"), false);
         let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(
             labels,
@@ -271,6 +306,16 @@ mod tests {
         assert_eq!(
             items[2].command,
             json!({"type": "navigate_tree", "entryId": "a2"})
+        );
+
+        // Double Esc: only the user messages; the leaf a2 is under u1.
+        let (items, current) = tree_items(&tree, Some("a2"), true);
+        let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, ["user: fix the bug", "   user: retry"]);
+        assert_eq!(current, Some(0));
+        assert_eq!(
+            items[0].command,
+            json!({"type": "navigate_tree", "entryId": "u1"})
         );
     }
 }

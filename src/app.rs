@@ -103,6 +103,8 @@ pub struct ChatView {
     queue: composer::Queue,
     /// Text for the composer from `/fork`, `/tree` or Alt+Up, applied at the next render.
     composer_restore: Option<String>,
+    /// The first Esc of a double Esc (the rollback picker).
+    last_escape: Option<std::time::Instant>,
     /// Unsent composer text of the sessions not open, by session id; the
     /// composer shows the open session's own draft.
     drafts: std::collections::HashMap<String, String>,
@@ -249,6 +251,7 @@ impl ChatView {
             commands: Commands::default(),
             queue: composer::Queue::default(),
             composer_restore: None,
+            last_escape: None,
             drafts: Default::default(),
             draft_owner: None,
             expanded_workflows: Default::default(),
@@ -1150,6 +1153,24 @@ impl ChatView {
         )
     }
 
+    /// Esc twice within 500 ms on an idle session with an empty composer
+    /// opens the rollback picker, as in the TUI. True on the second Esc.
+    fn on_idle_escape(&mut self, cx: &mut Context<Self>) -> bool {
+        let idle = self.selected.is_some()
+            && !self.body_view()
+            && self.questions.is_none()
+            && self.input.read(cx).value().trim().is_empty();
+        let now = std::time::Instant::now();
+        let double = self
+            .last_escape
+            .is_some_and(|at| now.duration_since(at) < std::time::Duration::from_millis(500));
+        self.last_escape = (idle && !double).then_some(now);
+        if idle && double {
+            self.request_rollback_picker(cx);
+        }
+        idle && double
+    }
+
     /// Typing while the keyboard is elsewhere (the transcript, a click on
     /// the window) goes to the prompt box, which takes the focus. Panels
     /// with their own fields (questions, dialogs, pickers) keep it.
@@ -1216,6 +1237,9 @@ impl ChatView {
         }
         if escape && self.main.is_running() {
             self.abort(cx);
+            return true;
+        }
+        if escape && self.on_idle_escape(cx) {
             return true;
         }
         self.select_slot(keystroke, cx)
@@ -1708,6 +1732,49 @@ mod tests {
                 sent.iter()
                     .any(|m| m["type"] == "attach_session" && m["sessionId"] == "s1"),
                 "reattached: {sent:?}"
+            );
+        });
+    }
+
+    /// The report: no way to roll a conversation back. Esc twice on an idle
+    /// session opens the TUI's rollback picker: only the user messages, and
+    /// a pick sends `navigate_tree` to that message.
+    #[gpui_kit::test]
+    fn a_double_escape_opens_the_rollback_picker_of_user_messages(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, _| chat.links.clear());
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "escape escape");
+        let request = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let request = request
+            .iter()
+            .find(|m| m["command"]["type"] == "get_tree")
+            .unwrap_or_else(|| panic!("get_tree sent: {request:?}"))
+            .clone();
+        let user = |id: &str, text: &str, children: Value| {
+            json!({"entry": {"type": "message", "id": id,
+                "message": {"role": "user", "content": text}}, "children": children})
+        };
+        let reply = json!({"entry": {"type": "message", "id": "a1", "message": {"role": "assistant",
+            "content": [{"type": "text", "text": "Done."}], "stopReason": "stop"}},
+            "children": [user("u2", "now the tests", json!([]))]});
+        let tree = json!([user("u1", "fix the bug", json!([reply]))]);
+        let response = json!({"type": "session_event", "sessionId": "s1", "runtimeInstanceId": "r1",
+            "sequence": 1, "event": {"type": "response", "id": request["command"]["id"], "command": "get_tree",
+            "success": true, "data": {"tree": tree, "leafId": "u2"}}});
+        cx.update_window(window, |_, _, cx| {
+            chat.update(cx, |chat, cx| {
+                for event in chat.hosts.receive(0, response) {
+                    chat.on_hub_event(0, event, cx);
+                }
+            })
+        })
+        .unwrap();
+        draw(cx, window);
+        chat.read_with(cx, |chat, _| {
+            assert_eq!(
+                chat.picker_labels(),
+                ["user: fix the bug", "user: now the tests"]
             );
         });
     }
