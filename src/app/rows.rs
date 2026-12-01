@@ -157,6 +157,7 @@ pub(super) fn render_row(
         Row::Text(text) => div()
             .px_1()
             .text_sm()
+            .debug_selector(move || format!("message-text-{ix}"))
             .child(markdown_or_plain(text, markdown, rcx))
             .into_any_element(),
         Row::Notice { text, error } => render_notice(text, *error, cx),

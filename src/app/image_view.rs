@@ -183,7 +183,19 @@ pub(super) fn with_image_links(
     origin: LinkOrigin,
 ) -> TextView {
     let view = view.clone();
-    text.on_link_click(move |url, _, window, cx| open_link(&view, &origin, url, window, cx))
+    text.on_link_click(move |url, event, window, cx| {
+        // Match TextView's default activation rules, including ignoring right clicks.
+        let activate = match event {
+            ClickEvent::Mouse(click) => {
+                matches!(click.up.button, MouseButton::Left | MouseButton::Middle)
+            }
+            ClickEvent::Keyboard(_) => true,
+            ClickEvent::Touch(click) => !click.long_press,
+        };
+        if activate {
+            open_link(&view, &origin, url, window, cx);
+        }
+    })
 }
 
 fn open_link(
@@ -396,14 +408,10 @@ impl ChatView {
         origin: &LinkOrigin,
         cx: &mut Context<Self>,
     ) -> Result<(ImageSource, Option<PendingRead>)> {
-        if let LinkOrigin::Inbox { host, question_id } = origin {
-            let session_open = self
-                .hosts
-                .question(*host, question_id)
-                .is_some_and(|question| self.is_open(*host, &question.session_id));
-            if !session_open {
-                bail!("Open the question's session to view its image.");
-            }
+        if let LinkOrigin::Inbox { host, question_id } = origin
+            && !self.inbox_image_session_open(*host, question_id)
+        {
+            bail!("Open the question's session to view its image.");
         }
         let host = self
             .selected_host()
@@ -430,6 +438,19 @@ impl ChatView {
             ImageSource::Remote(receiver, format),
             Some(PendingRead { id, response }),
         ))
+    }
+
+    fn inbox_image_session_open(&self, host: usize, question_id: &str) -> bool {
+        let Some(question) = self.hosts.question(host, question_id) else {
+            return false;
+        };
+        let Some(selected) = &self.selected else {
+            return false;
+        };
+        // The Supervisor stores escalated questions on its own machine.
+        let same_account = self.hosts.list[host].account == self.hosts.list[selected.host].account;
+        selected.session_id == question.session_id
+            && (selected.host == host || (question.review == "escalated" && same_account))
     }
 
     fn finish_image_load(
@@ -525,9 +546,15 @@ fn render_image(image: &Arc<RenderImage>, viewport: Size<Pixels>) -> AnyElement 
 
 #[cfg(test)]
 mod tests {
-    use super::{ChatView, LinkOrigin, STANDARD, is_image_ref, linkify_paths, open_link};
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::net::TcpListener;
+
+    use super::{
+        ChatView, LinkOrigin, STANDARD, fetch_image, is_image_ref, linkify_paths, open_link,
+    };
     use crate::app::tests::{draw, open_chat};
     use base64::Engine as _;
+    use gpui_kit::component::WindowExt as _;
     use gpui_kit::{
         AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext, point, px,
         size,
@@ -570,6 +597,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn web_image_fetch_keeps_the_query_string() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!(
+            "http://{}/preview.png?revision=2",
+            listener.local_addr().unwrap()
+        );
+        let png = STANDARD.decode(PNG).unwrap();
+        let body = png.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            let mut reader = BufReader::new(&mut stream);
+            reader.read_line(&mut request).unwrap();
+            assert_eq!(request, "GET /preview.png?revision=2 HTTP/1.1\r\n");
+            while request != "\r\n" {
+                request.clear();
+                assert_ne!(reader.read_line(&mut request).unwrap(), 0);
+            }
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(&body).unwrap();
+        });
+        assert_eq!(fetch_image(url.parse().unwrap()).unwrap(), png);
+        server.join().unwrap();
+    }
+
     fn invoke_message_link(
         cx: &mut TestAppContext,
         window: AnyWindowHandle,
@@ -608,27 +666,68 @@ mod tests {
         let path = directory.path().join("preview.PNG");
         std::fs::write(&path, STANDARD.decode(PNG).unwrap()).unwrap();
         let (window, chat) = open_chat(cx);
-        chat.update(cx, |chat, _| {
+        chat.update(cx, |chat, cx| {
             chat.hosts.list[0].local = true;
+            let link = format!("`{}`", path.display());
+            chat.apply_rpc(
+                json!({"type": "message_end", "message": {"role": "assistant",
+                "content": [{"type": "text", "text": link}]}}),
+                cx,
+            );
             chat.main.set_running(true);
+            cx.notify();
         });
         draw(cx, window);
-        let path = path.to_str().unwrap();
-        invoke_message_link(cx, window, &chat, path);
-        assert_decoded(&chat, cx);
-        cx.simulate_keystrokes(window, "escape");
-        chat.read_with(cx, |chat, _| {
+        let mut visual = VisualTestContext::from_window(window, cx);
+        click_first_text(&mut visual, "message-text-0");
+        assert_decoded(&chat, &mut visual);
+        draw(&mut visual, window);
+        visual.simulate_keystrokes(window, "escape");
+        chat.read_with(&visual, |chat, _| {
             assert!(!chat.image_viewer.is_open());
             assert!(chat.main.is_running());
         });
 
-        invoke_message_link(cx, window, &chat, path);
-        let mut visual = VisualTestContext::from_window(window, cx);
+        draw(&mut visual, window);
+        click_first_text(&mut visual, "message-text-0");
+        draw(&mut visual, window);
         let center = visual.debug_bounds("image-preview").unwrap().center();
         visual.simulate_click(center, Default::default());
         assert_decoded(&chat, &mut visual);
         visual.simulate_click(point(px(4.), px(4.)), Default::default());
         assert!(!chat.read_with(&visual, |chat, _| chat.image_viewer.is_open()));
+    }
+
+    fn click_first_text(visual: &mut VisualTestContext, selector: &str) {
+        let bounds = visual.debug_bounds(selector).unwrap();
+        let first_character = point(bounds.left() + px(6.), bounds.center().y);
+        visual.simulate_click(first_character, Default::default());
+        visual.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn an_unopened_inbox_session_cannot_read_an_image_from_the_open_session(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let question = json!({"questionId": "s2:q1", "sessionId": "s2", "state": "pending",
+                "questions": [{"question": "[Review the screenshot](/tmp/preview.png)", "options": [{"label": "Done"}]}]});
+            let message = json!({"type": "question_updated", "revision": 10, "question": question});
+            for event in chat.hosts.receive(0, message) {
+                chat.on_hub_event(0, event, cx);
+            }
+            chat.open_next_question(cx);
+        });
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        click_first_text(&mut visual, "question-text-0");
+        assert!(!chat.read_with(&visual, |chat, _| chat.image_viewer.is_open()));
+        chat.update(&mut visual, |chat, _| {
+            assert!(chat.hosts.take_outbox(0).is_empty())
+        });
+        visual.update(|window, cx| assert_eq!(window.notifications(cx).len(), 1));
     }
 
     #[gpui_kit::test]
@@ -646,10 +745,12 @@ mod tests {
             let command = &request["command"];
             assert_eq!(command["toolName"], "read");
             assert_eq!(command["params"]["path"], "~/remote.png");
-            let response = json!({"type": "response", "id": request["id"], "command": "session_rpc", "success": true,
-                "data": {"response": {"type": "response", "id": command["id"], "command": "call_tool", "success": true,
-                    "data": {"result": {"content": [{"type": "text", "text": "Read image file [image/png]"},
-                        {"type": "image", "mimeType": "image/png", "data": PNG}]}}}}});
+            let content = json!([{"type": "text", "text": "Read image file [image/png]"},
+                {"type": "image", "mimeType": "image/png", "data": PNG}]);
+            let tool_response = json!({"type": "response", "id": command["id"], "command": "call_tool",
+                "success": true, "data": {"result": {"content": content}}});
+            let response = json!({"type": "response", "id": request["id"], "command": "session_rpc",
+                "success": true, "data": {"response": tool_response}});
             for event in chat.hosts.receive(0, response) {
                 chat.on_hub_event(0, event, cx);
             }
