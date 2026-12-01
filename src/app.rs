@@ -10,6 +10,7 @@ mod diffview;
 mod footer;
 mod header;
 mod hosts;
+mod image_view;
 mod inbox;
 mod move_session;
 pub mod new_session;
@@ -162,6 +163,7 @@ pub struct ChatView {
     dialog: Option<dialog::DialogPanel>,
     /// Form for the transcript's active `ask_questions` request.
     questions: Option<QuestionsPanel>,
+    image_viewer: image_view::ImageViewer,
     workflows: crate::workflows::Workflows,
     /// Keeps the window's shortcuts working while no composer is shown.
     root_focus: FocusHandle,
@@ -280,6 +282,7 @@ impl ChatView {
             picker: None,
             dialog: None,
             questions: None,
+            image_viewer: image_view::ImageViewer::new(cx),
             workflows: crate::workflows::Workflows::default(),
             _subscriptions: vec![subscription],
         };
@@ -289,7 +292,9 @@ impl ChatView {
         view._subscriptions
             .push(cx.intercept_keystrokes(move |event, window, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    if this.on_suggestion_key(&event.keystroke, window, cx) {
+                    if !this.image_viewer.is_open()
+                        && this.on_suggestion_key(&event.keystroke, window, cx)
+                    {
                         cx.stop_propagation();
                     }
                 });
@@ -399,7 +404,8 @@ impl ChatView {
             }
             _ => {}
         }
-        if self.on_workflow_event(&event, cx)
+        if self.image_viewer.receive_rpc(&event)
+            || self.on_workflow_event(&event, cx)
             || self.on_footer_event(&event, cx)
             || self.on_agent_event(&event, cx)
             || self.on_picker_event(&event, cx)
@@ -563,13 +569,16 @@ impl ChatView {
             for row in rows {
                 let reused = old.next().flatten();
                 new.push(match row {
-                    Row::Text(text) | Row::User(text) | Row::Incoming(text) => Some(match reused {
-                        Some(state) => {
-                            state.update(cx, |state, cx| state.set_text(text, cx));
-                            state
-                        }
-                        None => cx.new(|cx| TextViewState::markdown(text, cx)),
-                    }),
+                    Row::Text(text) | Row::User(text) | Row::Incoming(text) => {
+                        let text = image_view::linkify_paths(text);
+                        Some(match reused {
+                            Some(state) => {
+                                state.update(cx, |state, cx| state.set_text(&text, cx));
+                                state
+                            }
+                            None => cx.new(|cx| TextViewState::markdown(&text, cx)),
+                        })
+                    }
                     _ => None,
                 });
             }
@@ -1022,6 +1031,13 @@ impl ChatView {
         let panel = self.questions.as_ref()?;
         let theme = cx.theme();
         let form = &panel.form;
+        let origin = panel.inbox.map_or(image_view::LinkOrigin::Session, |host| {
+            image_view::LinkOrigin::Inbox {
+                host,
+                question_id: form.request.id.clone(),
+            }
+        });
+        let view = cx.weak_entity();
         let count = form.request.questions.len();
         let questions = form.request.questions.iter().enumerate().map(|(qi, q)| {
             let options = q.options.iter().enumerate().map(|(oi, option)| {
@@ -1089,6 +1105,8 @@ impl ChatView {
                         .child(selectable_text(
                             format!("question-{}-{qi}", form.request.id),
                             &q.question,
+                            &view,
+                            &origin,
                         )),
                 )
                 .when(q.multi_select, |el| {
@@ -1107,6 +1125,8 @@ impl ChatView {
                         .child(selectable_text(
                             format!("question-{}-{qi}-{di}", form.request.id),
                             &d,
+                            &view,
+                            &origin,
                         ))
                 }))
                 .child(Textarea::new(&panel.inputs[qi]))
@@ -1233,6 +1253,12 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> bool {
         let escape = keystroke.key == "escape";
+        if self.image_viewer.is_open() {
+            if escape {
+                self.close_image(window, cx);
+            }
+            return true;
+        }
         if self.on_sessions_key(keystroke, window, cx)
             || (escape && self.close_body_view(window, cx))
             || self.on_questions_key(keystroke, window, cx)
@@ -1312,8 +1338,15 @@ fn same_request(
 }
 
 /// Text the mouse can select and copy (as markdown, as the TUI shows it).
-fn selectable_text(id: String, text: &str) -> TextView {
-    TextView::markdown(SharedString::from(id), text.to_owned()).selectable(true)
+fn selectable_text(
+    id: String,
+    text: &str,
+    view: &WeakEntity<ChatView>,
+    origin: &image_view::LinkOrigin,
+) -> TextView {
+    let text = image_view::linkify_paths(text);
+    let markdown = TextView::markdown(SharedString::from(id), text.into_owned()).selectable(true);
+    image_view::with_image_links(markdown, view, origin.clone())
 }
 
 /// Each question's option count.
@@ -1398,6 +1431,7 @@ impl Render for ChatView {
             && self.sessions_view().is_none()
             && !self.new_session_shown()
             && self.picker.is_none()
+            && !self.image_viewer.is_open()
             && !self.root_focus.contains_focused(window, cx)
         {
             self.root_focus.focus(window, cx);
@@ -1495,6 +1529,7 @@ impl Render for ChatView {
             .children(widgets_below)
         };
         v_flex()
+            .relative()
             .size_full()
             .key_context(picker::CHAT_CONTEXT)
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -1578,6 +1613,7 @@ impl Render for ChatView {
                     )
                     .children(diff_panel),
             )
+            .children(self.render_image_viewer(window, cx))
     }
 }
 
@@ -1617,7 +1653,7 @@ mod tests {
     }
 
     /// The chat window with session s1 of [`attached_hub`] open and loaded.
-    fn open_chat(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<ChatView>) {
+    pub(super) fn open_chat(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<ChatView>) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
@@ -1635,7 +1671,7 @@ mod tests {
         })
     }
 
-    fn draw(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    pub(super) fn draw(cx: &mut TestAppContext, window: AnyWindowHandle) {
         cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
     }

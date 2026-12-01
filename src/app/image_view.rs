@@ -1,0 +1,632 @@
+//! Image links shared by the transcript and the questions panel.
+
+use std::{borrow::Cow, path::PathBuf, sync::Arc, time::Duration};
+
+use anyhow::{Context as _, Result, anyhow, bail};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use futures::{channel::oneshot, future::Either, future::select};
+use gpui_kit::component::{ActiveTheme as _, notification::Notification, text::TextView};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use markdown::{ParseOptions, mdast::Node, to_mdast};
+use reqwest::Url;
+use serde_json::{Value, json};
+
+use super::ChatView;
+
+const READ_ID_PREFIX: &str = "image-read-";
+const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
+const OVERLAY_MARGIN: f32 = 24.;
+
+enum ImageRef<'a> {
+    Web(Url, ImageFormat),
+    File(&'a str, ImageFormat),
+}
+
+impl<'a> ImageRef<'a> {
+    fn parse(reference: &'a str) -> Option<Self> {
+        if let Ok(url) = Url::parse(reference) {
+            if !matches!(url.scheme(), "http" | "https") {
+                return None;
+            }
+            let format = image_format(url.path())?;
+            return Some(Self::Web(url, format));
+        }
+        let path = reference.split(['?', '#']).next()?;
+        Some(Self::File(path, image_format(path)?))
+    }
+}
+
+fn image_format(path: &str) -> Option<ImageFormat> {
+    let (_, extension) = path.rsplit_once('.')?;
+    match extension.to_ascii_lowercase().as_str() {
+        "png" => Some(ImageFormat::Png),
+        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
+        "gif" => Some(ImageFormat::Gif),
+        "webp" => Some(ImageFormat::Webp),
+        "bmp" => Some(ImageFormat::Bmp),
+        "svg" => Some(ImageFormat::Svg),
+        _ => None,
+    }
+}
+
+fn is_image_ref(reference: &str) -> bool {
+    ImageRef::parse(reference).is_some()
+}
+
+pub(super) fn linkify_paths(source: &str) -> Cow<'_, str> {
+    if !source.contains('/') {
+        return Cow::Borrowed(source);
+    }
+    let Ok(tree) = to_mdast(source, &ParseOptions::gfm()) else {
+        return Cow::Borrowed(source);
+    };
+    let mut output = String::new();
+    let mut copied = 0;
+    linkify_node(&tree, source, &mut output, &mut copied);
+    if copied == 0 {
+        return Cow::Borrowed(source);
+    }
+    output.push_str(&source[copied..]);
+    Cow::Owned(output)
+}
+
+fn linkify_node(node: &Node, source: &str, output: &mut String, copied: &mut usize) {
+    let Some(position) = node.position() else {
+        return;
+    };
+    let start = position.start.offset;
+    let end = position.end.offset;
+    match node {
+        Node::Text(_) => linkify_text(&source[start..end], source, start, output, copied),
+        Node::InlineCode(code) if is_bare_image_path(&code.value) => {
+            output.push_str(&source[*copied..start]);
+            append_link(output, &source[start..end], &code.value);
+            *copied = end;
+        }
+        Node::Link(_) | Node::LinkReference(_) | Node::Image(_) | Node::ImageReference(_) => {}
+        _ => {
+            if let Some(children) = node.children() {
+                for child in children {
+                    linkify_node(child, source, output, copied);
+                }
+            }
+        }
+    }
+}
+
+fn is_bare_image_path(text: &str) -> bool {
+    (text.starts_with('/') || text.starts_with("~/"))
+        && !text.starts_with("//")
+        && !text.contains(['\n', '\r'])
+        && is_image_ref(text)
+}
+
+fn path_delimiter(ch: char) -> bool {
+    ch.is_whitespace()
+        || matches!(
+            ch,
+            '`' | '*' | '[' | ']' | '(' | ')' | '<' | '>' | '\'' | '"'
+        )
+}
+
+fn linkify_text(text: &str, source: &str, start: usize, output: &mut String, copied: &mut usize) {
+    let mut offset = start;
+    for token in text.split_inclusive(path_delimiter) {
+        let path = token
+            .trim_end_matches(path_delimiter)
+            .trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        if is_bare_image_path(path) {
+            output.push_str(&source[*copied..offset]);
+            let label = escape_path_label(path);
+            append_link(output, &label, path);
+            *copied = offset + path.len();
+        }
+        offset += token.len();
+    }
+}
+
+fn escape_path_label(path: &str) -> String {
+    let mut label = String::new();
+    for ch in path.chars() {
+        if matches!(ch, '\\' | '[' | ']' | '_' | '~' | '&') {
+            label.push('\\');
+        }
+        label.push(ch);
+    }
+    label
+}
+
+fn append_link(output: &mut String, label: &str, path: &str) {
+    output.push('[');
+    output.push_str(label);
+    output.push_str("](<");
+    for ch in path.chars() {
+        match ch {
+            '&' => output.push_str("&amp;"),
+            '<' => output.push_str("&lt;"),
+            '>' => output.push_str("&gt;"),
+            '\\' => output.push_str("&#92;"),
+            _ => output.push(ch),
+        }
+    }
+    output.push_str(">)");
+}
+
+#[derive(Clone)]
+pub(super) enum LinkOrigin {
+    Session,
+    Inbox { host: usize, question_id: String },
+}
+
+pub(super) fn with_image_links(
+    text: TextView,
+    view: &WeakEntity<ChatView>,
+    origin: LinkOrigin,
+) -> TextView {
+    let view = view.clone();
+    text.on_link_click(move |url, _, window, cx| open_link(&view, &origin, url, window, cx))
+}
+
+fn open_link(
+    view: &WeakEntity<ChatView>,
+    origin: &LinkOrigin,
+    url: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(reference) = ImageRef::parse(url) else {
+        cx.open_url(url);
+        return;
+    };
+    if let Err(err) = view.update(cx, |chat, cx| {
+        chat.open_image(reference, origin, window, cx)
+    }) {
+        log::warn!("Could not open image link: {err}");
+    }
+}
+
+enum ImageSource {
+    Web(Url, ImageFormat),
+    Local(PathBuf, ImageFormat),
+    Remote(oneshot::Receiver<Value>, ImageFormat),
+}
+
+impl ImageSource {
+    async fn load(
+        self,
+        renderer: SvgRenderer,
+        executor: BackgroundExecutor,
+    ) -> Result<Arc<RenderImage>> {
+        let (bytes, format) = match self {
+            Self::Web(url, format) => (fetch_image(url)?, format),
+            Self::Local(path, format) => {
+                let bytes =
+                    std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+                (bytes, format)
+            }
+            Self::Remote(response, format) => {
+                let timeout = executor.timer(LOAD_TIMEOUT);
+                match select(response, timeout).await {
+                    Either::Left((response, _)) => decode_read_response(&response?, format)?,
+                    Either::Right(_) => bail!("the session did not finish reading the image"),
+                }
+            }
+        };
+        let image = Image::from_bytes(format, bytes).to_image_data(renderer)?;
+        if image.frame_count() == 0 {
+            bail!("the image has no frames");
+        }
+        Ok(image)
+    }
+}
+
+fn fetch_image(url: Url) -> Result<Vec<u8>> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(LOAD_TIMEOUT)
+        .build()?;
+    let response = client
+        .get(url)
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .map_err(reqwest::Error::without_url)?;
+    Ok(response
+        .bytes()
+        .map_err(reqwest::Error::without_url)?
+        .to_vec())
+}
+
+fn decode_read_response(response: &Value, format: ImageFormat) -> Result<(Vec<u8>, ImageFormat)> {
+    if response["success"] != true {
+        bail!(
+            "{}",
+            response["error"]
+                .as_str()
+                .unwrap_or("the session could not read the file")
+        );
+    }
+    let result = &response["data"]["result"];
+    let content = result["content"]
+        .as_array()
+        .ok_or_else(|| anyhow!("the session did not return image content"))?;
+    if format == ImageFormat::Svg {
+        // Pi's read tool returns SVG as text, subject to its text size limit.
+        if result["details"]["truncation"]["truncated"] == true {
+            bail!("the SVG exceeds the session's read limit");
+        }
+        if let Some(text) = content.iter().find_map(|block| block["text"].as_str()) {
+            return Ok((text.as_bytes().to_vec(), format));
+        }
+    }
+    let image = content
+        .iter()
+        .find(|block| block["type"] == "image")
+        .ok_or_else(|| anyhow!("the session did not return an image"))?;
+    let mime = image["mimeType"].as_str().unwrap_or_default();
+    let format = ImageFormat::from_mime_type(mime)
+        .ok_or_else(|| anyhow!("unsupported image type: {mime}"))?;
+    let data = image["data"]
+        .as_str()
+        .ok_or_else(|| anyhow!("the session did not return image bytes"))?;
+    Ok((
+        STANDARD
+            .decode(data)
+            .context("invalid image data from the session")?,
+        format,
+    ))
+}
+
+struct PendingRead {
+    id: String,
+    response: oneshot::Sender<Value>,
+}
+
+struct Overlay {
+    image: Option<Arc<RenderImage>>,
+    previous_focus: Option<FocusHandle>,
+    read: Option<PendingRead>,
+    _load: Task<()>,
+}
+
+pub(super) struct ImageViewer {
+    focus: FocusHandle,
+    open: Option<Overlay>,
+    next_read: u64,
+}
+
+impl ImageViewer {
+    pub(super) fn new(cx: &App) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            open: None,
+            next_read: 0,
+        }
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    pub(super) fn receive_rpc(&mut self, event: &Value) -> bool {
+        let Some(id) = event["id"]
+            .as_str()
+            .filter(|id| id.starts_with(READ_ID_PREFIX))
+        else {
+            return false;
+        };
+        if event["type"] != "response" || event["command"] != "call_tool" {
+            return false;
+        }
+        if let Some(overlay) = &mut self.open
+            && overlay.read.as_ref().is_some_and(|read| read.id == id)
+            && let Some(read) = overlay.read.take()
+        {
+            let _ = read.response.send(event.clone());
+        }
+        true
+    }
+}
+
+impl ChatView {
+    fn open_image(
+        &mut self,
+        reference: ImageRef<'_>,
+        origin: &LinkOrigin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let source = match reference {
+            ImageRef::Web(url, format) => Ok((ImageSource::Web(url, format), None)),
+            ImageRef::File(path, format) => self.file_image_source(path, format, origin, cx),
+        };
+        let (source, read) = match source {
+            Ok(source) => source,
+            Err(err) => {
+                show_image_error(&err, window, cx);
+                return;
+            }
+        };
+        self.close_image(window, cx);
+        let previous_focus = window.focused(cx);
+        let renderer = cx.svg_renderer();
+        let executor = cx.background_executor().clone();
+        let loading = executor.spawn(source.load(renderer, executor.clone()));
+        let load = cx.spawn_in(window, async move |view, cx| {
+            let result = loading.await;
+            let _ = view.update_in(cx, |chat, window, cx| {
+                chat.finish_image_load(result, window, cx)
+            });
+        });
+        self.image_viewer.open = Some(Overlay {
+            image: None,
+            previous_focus,
+            read,
+            _load: load,
+        });
+        window.focus(&self.image_viewer.focus, cx);
+        cx.notify();
+    }
+
+    fn file_image_source(
+        &mut self,
+        path: &str,
+        format: ImageFormat,
+        origin: &LinkOrigin,
+        cx: &mut Context<Self>,
+    ) -> Result<(ImageSource, Option<PendingRead>)> {
+        if let LinkOrigin::Inbox { host, question_id } = origin {
+            let session_open = self
+                .hosts
+                .question(*host, question_id)
+                .is_some_and(|question| self.is_open(*host, &question.session_id));
+            if !session_open {
+                bail!("Open the question's session to view its image.");
+            }
+        }
+        let host = self
+            .selected_host()
+            .ok_or_else(|| anyhow!("Open the session to view its image."))?;
+        if host.local {
+            let path = if let Some(relative) = path.strip_prefix("~/") {
+                let home = std::env::home_dir()
+                    .ok_or_else(|| anyhow!("Could not find the home directory"))?;
+                home.join(relative)
+            } else {
+                PathBuf::from(self.session_cwd()).join(path)
+            };
+            return Ok((ImageSource::Local(path, format), None));
+        }
+        self.image_viewer.next_read += 1;
+        let id = format!("{READ_ID_PREFIX}{}", self.image_viewer.next_read);
+        self.queue_rpc(
+            json!({"type": "call_tool", "id": id, "toolName": "read", "params": {"path": path}}),
+            cx,
+        )
+        .map_err(anyhow::Error::msg)?;
+        let (response, receiver) = oneshot::channel();
+        Ok((
+            ImageSource::Remote(receiver, format),
+            Some(PendingRead { id, response }),
+        ))
+    }
+
+    fn finish_image_load(
+        &mut self,
+        result: Result<Arc<RenderImage>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(overlay) = &mut self.image_viewer.open else {
+            return;
+        };
+        match result {
+            Ok(image) => {
+                overlay.image = Some(image);
+                cx.notify();
+            }
+            Err(err) => {
+                self.close_image(window, cx);
+                show_image_error(&err, window, cx);
+            }
+        }
+    }
+
+    pub(super) fn close_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(overlay) = self.image_viewer.open.take() {
+            let focus = overlay.previous_focus.as_ref().unwrap_or(&self.root_focus);
+            window.focus(focus, cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn render_image_viewer(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let overlay = self.image_viewer.open.as_ref()?;
+        let content = match &overlay.image {
+            Some(image) => render_image(image, window.viewport_size()),
+            None => div()
+                .occlude()
+                .px_4()
+                .py_2()
+                .rounded_md()
+                .bg(cx.theme().background)
+                .child("Loading image…")
+                .into_any_element(),
+        };
+        Some(
+            div()
+                .id("image-viewer")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .track_focus(&self.image_viewer.focus)
+                .child(
+                    div()
+                        .id("image-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .bg(black().opacity(0.8))
+                        .on_click(cx.listener(|chat, _, window, cx| chat.close_image(window, cx))),
+                )
+                .child(content)
+                .into_any_element(),
+        )
+    }
+}
+
+fn show_image_error(err: &anyhow::Error, window: &mut Window, cx: &mut App) {
+    window.push_notification(
+        Notification::error(format!("Could not view image: {err:#}")),
+        cx,
+    );
+}
+
+fn render_image(image: &Arc<RenderImage>, viewport: Size<Pixels>) -> AnyElement {
+    let natural = image.size(0).map(|dimension| px(dimension.0 as f32));
+    let available = viewport.map(|dimension| (dimension - px(2. * OVERLAY_MARGIN)).max(px(1.)));
+    let scale = (available.width / natural.width)
+        .min(available.height / natural.height)
+        .min(1.);
+    img(image.clone())
+        .w(natural.width * scale)
+        .h(natural.height * scale)
+        .occlude()
+        .debug_selector(|| "image-preview".into())
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::{draw, open_chat};
+
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=";
+
+    #[test]
+    fn image_references_use_the_path_suffix_not_the_query_or_fragment() {
+        for reference in [
+            "https://example.com/shot.PNG?key=jpg#preview",
+            "http://example.com/shot.jpg",
+            "~/shot.JPEG",
+            "/tmp/shot.Gif",
+            "shot.webp",
+            "/tmp/shot.bmp",
+            "https://example.com/shot.svg",
+        ] {
+            assert!(is_image_ref(reference), "{reference}");
+        }
+        for reference in [
+            "https://example.com/readme?img=shot.png",
+            "https://example.png",
+            "https://example.com/img.png/",
+            "/tmp/shot.png.txt",
+            "ftp://example.com/img.png",
+        ] {
+            assert!(!is_image_ref(reference), "{reference}");
+        }
+    }
+
+    #[test]
+    fn linkifies_bare_paths_and_path_code_spans_without_rewriting_existing_links_or_blocks() {
+        let source = "See (/tmp/a.png), ~/B.JPG, and `/tmp/has spaces.svg`.\n\n[link](/tmp/already.png) <https://host/a.gif> https://host/b.webp\n\n```sh\necho /tmp/ignore.bmp\n```\n\n    /tmp/indented.bmp\n\n`cat /tmp/ignore.png` or relative/skip.png.";
+        let links = linkify_paths(source);
+        assert_eq!(
+            links,
+            "See ([/tmp/a.png](</tmp/a.png>)), [\\~/B.JPG](<~/B.JPG>), and [`/tmp/has spaces.svg`](</tmp/has spaces.svg>).\n\n[link](/tmp/already.png) <https://host/a.gif> https://host/b.webp\n\n```sh\necho /tmp/ignore.bmp\n```\n\n    /tmp/indented.bmp\n\n`cat /tmp/ignore.png` or relative/skip.png."
+        );
+    }
+
+    fn invoke_message_link(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        chat: &Entity<ChatView>,
+        path: &str,
+    ) {
+        cx.update_window(window, |_, window, cx| {
+            open_link(&chat.downgrade(), &LinkOrigin::Session, path, window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        draw(cx, window);
+    }
+
+    fn assert_decoded(chat: &Entity<ChatView>, cx: &mut TestAppContext) {
+        chat.read_with(cx, |chat, _| {
+            let image = chat
+                .image_viewer
+                .open
+                .as_ref()
+                .unwrap()
+                .image
+                .as_ref()
+                .unwrap();
+            assert_eq!(image.size(0).map(|dimension| dimension.0), size(2, 1));
+            assert_eq!(
+                image.as_bytes(0),
+                Some([0, 0, 255, 255, 0, 255, 0, 255].as_slice())
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_local_message_image_opens_and_escape_or_the_backdrop_closes_it(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("preview.PNG");
+        std::fs::write(&path, STANDARD.decode(PNG).unwrap()).unwrap();
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, _| {
+            chat.hosts.list[0].local = true;
+            chat.main.set_running(true);
+        });
+        draw(cx, window);
+        let path = path.to_str().unwrap();
+        invoke_message_link(cx, window, &chat, path);
+        assert_decoded(&chat, cx);
+        cx.simulate_keystrokes(window, "escape");
+        chat.read_with(cx, |chat, _| {
+            assert!(!chat.image_viewer.is_open());
+            assert!(chat.main.is_running());
+        });
+
+        invoke_message_link(cx, window, &chat, path);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let center = visual.debug_bounds("image-preview").unwrap().center();
+        visual.simulate_click(center, Default::default());
+        assert_decoded(&chat, &mut visual);
+        visual.simulate_click(point(px(4.), px(4.)), Default::default());
+        assert!(!chat.read_with(&visual, |chat, _| chat.image_viewer.is_open()));
+    }
+
+    #[gpui_kit::test]
+    fn a_remote_message_image_uses_the_open_sessions_read_tool(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, _| chat.links.clear());
+        draw(cx, window);
+        invoke_message_link(cx, window, &chat, "~/remote.png");
+        chat.update(cx, |chat, cx| {
+            let requests = chat.hosts.take_outbox(0);
+            assert_eq!(requests.len(), 1);
+            let request = &requests[0];
+            assert_eq!(request["type"], "session_rpc");
+            assert_eq!(request["sessionId"], "s1");
+            let command = &request["command"];
+            assert_eq!(command["toolName"], "read");
+            assert_eq!(command["params"]["path"], "~/remote.png");
+            let response = json!({"type": "response", "id": request["id"], "command": "session_rpc", "success": true,
+                "data": {"response": {"type": "response", "id": command["id"], "command": "call_tool", "success": true,
+                    "data": {"result": {"content": [{"type": "text", "text": "Read image file [image/png]"},
+                        {"type": "image", "mimeType": "image/png", "data": PNG}]}}}}});
+            for event in chat.hosts.receive(0, response) {
+                chat.on_hub_event(0, event, cx);
+            }
+        });
+        cx.run_until_parked();
+        assert_decoded(&chat, cx);
+    }
+}

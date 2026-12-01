@@ -15,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
+use super::image_view::{LinkOrigin, with_image_links};
 use super::rpx;
 use super::tools;
 use crate::theme::tokens;
@@ -138,7 +139,9 @@ pub(super) fn render_row(
         return render_work_row(ix, row, slot, rcx, cx);
     }
     let content = match row {
-        Row::User(text) | Row::Incoming(text) => render_user(markdown_or_plain(text, markdown), cx),
+        Row::User(text) | Row::Incoming(text) => {
+            render_user(markdown_or_plain(text, markdown, rcx), cx)
+        }
         Row::UserImage(image) => h_flex()
             .justify_end()
             .child(
@@ -154,7 +157,7 @@ pub(super) fn render_row(
         Row::Text(text) => div()
             .px_1()
             .text_sm()
-            .child(markdown_or_plain(text, markdown))
+            .child(markdown_or_plain(text, markdown, rcx))
             .into_any_element(),
         Row::Notice { text, error } => render_notice(text, *error, cx),
         Row::Supervisor {
@@ -169,9 +172,18 @@ pub(super) fn render_row(
 
 /// Markdown messages render from their cached state, which exists once the
 /// row has been synced.
-fn markdown_or_plain(text: &str, markdown: Option<&Entity<TextViewState>>) -> AnyElement {
+fn markdown_or_plain(
+    text: &str,
+    markdown: Option<&Entity<TextViewState>>,
+    rcx: &RowContext,
+) -> AnyElement {
     match markdown {
-        Some(md) => TextView::new(md).selectable(true).into_any_element(),
+        Some(md) => with_image_links(
+            TextView::new(md).selectable(true),
+            &rcx.view,
+            LinkOrigin::Session,
+        )
+        .into_any_element(),
         None => div().child(text.to_owned()).into_any_element(),
     }
 }
