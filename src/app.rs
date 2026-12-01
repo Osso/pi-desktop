@@ -1337,7 +1337,7 @@ fn selectable_text(
     view: &WeakEntity<ChatView>,
     origin: &image_view::LinkOrigin,
 ) -> TextView {
-    let text = image_view::linkify_paths(text);
+    let text = image_view::linkify_markdown(text);
     let markdown = TextView::markdown(SharedString::from(id), text.into_owned()).selectable(true);
     image_view::with_image_links(markdown, view, origin.clone())
 }

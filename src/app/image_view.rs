@@ -1,4 +1,4 @@
-//! Image links shared by the transcript and the questions panel.
+//! The image viewer and shared Markdown link handling.
 
 use std::{borrow::Cow, path::PathBuf, sync::Arc, time::Duration};
 
@@ -62,7 +62,7 @@ pub(super) fn sync_message_markdown(
     cached: Option<Entity<TextViewState>>,
     cx: &mut App,
 ) -> Entity<TextViewState> {
-    let text = linkify_paths(text);
+    let text = linkify_markdown(text);
     match cached {
         Some(state) => {
             state.update(cx, |state, cx| state.set_text(&text, cx));
@@ -72,8 +72,8 @@ pub(super) fn sync_message_markdown(
     }
 }
 
-pub(super) fn linkify_paths(source: &str) -> Cow<'_, str> {
-    if !source.contains('/') {
+pub(super) fn linkify_markdown(source: &str) -> Cow<'_, str> {
+    if !source.contains('.') {
         return Cow::Borrowed(source);
     }
     let Ok(tree) = to_mdast(source, &ParseOptions::gfm()) else {
@@ -95,11 +95,18 @@ fn linkify_node(node: &Node, source: &str, output: &mut String, copied: &mut usi
     };
     let start = position.start.offset;
     let end = position.end.offset;
+    let raw = &source[start..end];
     match node {
-        Node::Text(_) => linkify_text(&source[start..end], source, start, output, copied),
+        Node::Text(_) => linkify_text(raw, source, start, output, copied),
         Node::InlineCode(code) if is_bare_image_path(&code.value) => {
             output.push_str(&source[*copied..start]);
-            append_link(output, &source[start..end], &code.value);
+            append_link(output, raw, &code.value);
+            *copied = end;
+        }
+        // GFM already handles HTTP(S), but gives bare www links an HTTP destination.
+        Node::Link(link) if link.url.strip_prefix("http://") == Some(raw) => {
+            output.push_str(&source[*copied..start]);
+            append_link(output, &escape_link_label(raw), &format!("https://{raw}"));
             *copied = end;
         }
         Node::Link(_) | Node::LinkReference(_) | Node::Image(_) | Node::ImageReference(_) => {}
@@ -120,7 +127,7 @@ fn is_bare_image_path(text: &str) -> bool {
         && is_image_ref(text)
 }
 
-fn path_delimiter(ch: char) -> bool {
+fn link_delimiter(ch: char) -> bool {
     ch.is_whitespace()
         || matches!(
             ch,
@@ -130,21 +137,57 @@ fn path_delimiter(ch: char) -> bool {
 
 fn linkify_text(text: &str, source: &str, start: usize, output: &mut String, copied: &mut usize) {
     let mut offset = start;
-    for token in text.split_inclusive(path_delimiter) {
-        let path = token
-            .trim_end_matches(path_delimiter)
+    for token in text.split_inclusive(link_delimiter) {
+        let label = token
+            .trim_end_matches(link_delimiter)
             .trim_end_matches(['.', ',', ';', ':', '!', '?']);
-        if is_bare_image_path(path) {
+        if let Some(destination) = bare_link_destination(label) {
             output.push_str(&source[*copied..offset]);
-            let label = escape_path_label(path);
-            append_link(output, &label, path);
-            *copied = offset + path.len();
+            append_link(output, &escape_link_label(label), &destination);
+            *copied = offset + label.len();
         }
         offset += token.len();
     }
 }
 
-fn escape_path_label(path: &str) -> String {
+fn bare_link_destination(text: &str) -> Option<Cow<'_, str>> {
+    if is_bare_image_path(text) {
+        return Some(Cow::Borrowed(text));
+    }
+    let host = text.split(['/', '?', '#']).next()?;
+    let (_, suffix) = host.rsplit_once('.')?;
+    let has_domain_labels = host.split('.').all(is_domain_label);
+    let has_letter_suffix = suffix.bytes().all(|b| b.is_ascii_alphabetic());
+    if !(has_domain_labels && has_letter_suffix) {
+        return None;
+    }
+    let has_path = text[host.len()..].starts_with('/');
+    (has_path || is_common_web_suffix(suffix)).then(|| Cow::Owned(format!("https://{text}")))
+}
+
+fn is_domain_label(label: &str) -> bool {
+    !label.is_empty()
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+// Without a path, use common web suffixes, not every registered TLD: some
+// registered TLDs are also common file extensions, such as .rs and .md.
+fn is_common_web_suffix(suffix: &str) -> bool {
+    const SUFFIXES: &[&str] = &[
+        "ai", "app", "au", "biz", "ca", "cloud", "co", "com", "de", "dev", "edu", "eu", "fr",
+        "gov", "info", "io", "jp", "me", "mil", "net", "online", "org", "store", "tech", "uk",
+        "us", "xyz",
+    ];
+    SUFFIXES
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(suffix))
+}
+
+fn escape_link_label(path: &str) -> String {
     let mut label = String::new();
     for ch in path.chars() {
         if matches!(ch, '\\' | '[' | ']' | '_' | '~' | '&') {
@@ -550,7 +593,7 @@ mod tests {
     use std::net::TcpListener;
 
     use super::{
-        ChatView, LinkOrigin, STANDARD, fetch_image, is_image_ref, linkify_paths, open_link,
+        ChatView, LinkOrigin, STANDARD, fetch_image, is_image_ref, linkify_markdown, open_link,
     };
     use crate::app::tests::{draw, open_chat};
     use base64::Engine as _;
@@ -590,10 +633,70 @@ mod tests {
     #[test]
     fn linkifies_bare_paths_and_path_code_spans_without_rewriting_existing_links_or_blocks() {
         let source = "See (/tmp/a.png), ~/B.JPG, and `/tmp/has spaces.svg`.\n\n[link](/tmp/already.png) <https://host/a.gif> https://host/b.webp\n\n```sh\necho /tmp/ignore.bmp\n```\n\n    /tmp/indented.bmp\n\n`cat /tmp/ignore.png` or relative/skip.png.";
-        let links = linkify_paths(source);
+        let links = linkify_markdown(source);
         assert_eq!(
             links,
             "See ([/tmp/a.png](</tmp/a.png>)), [\\~/B.JPG](<~/B.JPG>), and [`/tmp/has spaces.svg`](</tmp/has spaces.svg>).\n\n[link](/tmp/already.png) <https://host/a.gif> https://host/b.webp\n\n```sh\necho /tmp/ignore.bmp\n```\n\n    /tmp/indented.bmp\n\n`cat /tmp/ignore.png` or relative/skip.png."
+        );
+    }
+
+    fn markdown_links(source: &str) -> Vec<(String, String)> {
+        fn collect_links(node: &markdown::mdast::Node, links: &mut Vec<(String, String)>) {
+            if let markdown::mdast::Node::Link(link) = node {
+                links.push((node.to_string(), link.url.clone()));
+            }
+            if let Some(children) = node.children() {
+                for child in children {
+                    collect_links(child, links);
+                }
+            }
+        }
+        let tree =
+            markdown::to_mdast(&linkify_markdown(source), &markdown::ParseOptions::gfm()).unwrap();
+        let mut links = Vec::new();
+        collect_links(&tree, &mut links);
+        links
+    }
+
+    #[test]
+    fn linkifies_the_amo_title_without_linking_the_jwt_issuer() {
+        let title = "AMO API key (JWT issuer, like user:12345:67) from addons.mozilla.org/developers/addon/api/key/";
+        assert_eq!(
+            markdown_links(title),
+            vec![(
+                "addons.mozilla.org/developers/addon/api/key/".into(),
+                "https://addons.mozilla.org/developers/addon/api/key/".into(),
+            )]
+        );
+    }
+
+    #[test]
+    fn preserves_http_schemes_and_link_targets_without_trailing_punctuation() {
+        let source = "(https://example.com/guide). http://example.org/help:, example.net;, \
+                      (example.internal/guide?name=abc&show=all): www.example.com.";
+        let expected = [
+            ("https://example.com/guide", "https://example.com/guide"),
+            ("http://example.org/help", "http://example.org/help"),
+            ("example.net", "https://example.net"),
+            (
+                "example.internal/guide?name=abc&show=all",
+                "https://example.internal/guide?name=abc&show=all",
+            ),
+            ("www.example.com", "https://www.example.com"),
+        ];
+        assert_eq!(
+            markdown_links(source),
+            expected.map(|(label, url)| (label.to_owned(), url.to_owned()))
+        );
+    }
+
+    #[test]
+    fn does_not_link_filenames_versions_code_or_existing_link_labels() {
+        let source = "foo.rs, chapter.md, v1.2.3, or 1.2.3/path. [example.com](http://example.net) \
+                      and `example.com https://example.org`.\n\n```sh\ncurl example.com\n```";
+        assert_eq!(
+            markdown_links(source),
+            vec![("example.com".into(), "http://example.net".into())]
         );
     }
 

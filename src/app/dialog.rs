@@ -11,7 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 
-use super::ChatView;
+use super::{ChatView, image_view::LinkOrigin, selectable_text};
 use crate::dialog::{Dialog, DialogKind};
 
 pub(super) struct DialogPanel {
@@ -145,6 +145,15 @@ impl ChatView {
     pub(super) fn render_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panel = self.dialog.as_ref()?;
         let theme = cx.theme();
+        let view = cx.entity().downgrade();
+        let dialog_text = |part, text| {
+            selectable_text(
+                format!("dialog-{}-{part}", panel.dialog.id),
+                text,
+                &view,
+                &LinkOrigin::Session,
+            )
+        };
         let body = match (&panel.dialog.kind, &panel.text) {
             (DialogKind::Select { options }, _) => v_flex()
                 .gap_1()
@@ -169,7 +178,9 @@ impl ChatView {
                         }))
                 }))
                 .into_any_element(),
-            (DialogKind::Confirm { message }, _) => div().child(message.clone()).into_any_element(),
+            (DialogKind::Confirm { message }, _) => {
+                dialog_text("message", message).into_any_element()
+            }
             (DialogKind::Input { secret, .. }, Some(TextEntry::Input(input))) => {
                 dialog_input(input, *secret).into_any_element()
             }
@@ -189,7 +200,8 @@ impl ChatView {
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(panel.dialog.title.clone()),
+                        .debug_selector(|| "dialog-title".into())
+                        .child(dialog_text("title", &panel.dialog.title)),
                 )
                 .child(body)
                 .child(
@@ -282,10 +294,13 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
         AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-        Styled as _, TestAppContext, Window, WindowOptions, div,
+        Styled as _, TestAppContext, VisualTestContext, Window, WindowOptions, div, point, px,
+        size,
     };
+    use serde_json::json;
 
     use super::dialog_input;
+    use crate::app::tests::{draw, open_chat};
 
     /// An `input` dialog's field alone, masked as a secret one starts.
     struct Field {
@@ -329,6 +344,30 @@ mod tests {
             );
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn secret_dialog_title_opens_the_bare_link_over_https(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, _| {
+            window.resize(size(px(1280.), px(800.)))
+        })
+        .unwrap();
+        chat.update(cx, |chat, cx| {
+            chat.main.apply(&json!({"type": "extension_ui_request", "id": "amo",
+                "method": "input", "secret": true, "title":
+                "AMO API key (JWT issuer, like user:12345:67) from addons.mozilla.org/developers/addon/api/key/"}));
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let bounds = visual.debug_bounds("dialog-title").unwrap();
+        let on_link = point(bounds.left() + bounds.size.width * 0.65, bounds.center().y);
+        visual.simulate_click(on_link, Default::default());
+        assert_eq!(
+            visual.opened_url().as_deref(),
+            Some("https://addons.mozilla.org/developers/addon/api/key/"),
+        );
     }
 
     #[gpui_kit::test]
