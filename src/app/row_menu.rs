@@ -13,7 +13,7 @@
 //! other online machines; picking one asks pi for the plan (`move_session`
 //! dry run), asks to confirm it with the target and the folder action, then
 //! moves the session and opens it on the target. An eligible remote main
-//! session also has an action for this computer's remote-execution allow file.
+//! session can be granted remote execution on this computer's Pi server.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -31,7 +31,7 @@ use super::agents::{close_agent_command, set_agent_thinking_command};
 use super::composer_card::level_title;
 use super::move_session::move_targets;
 use crate::agents::Agent;
-use crate::remote_allow;
+use crate::remote_grants::{self, Change};
 use crate::server::{Host, Hosts, SessionSummary};
 
 /// How long a Restart, Archive or Delete waits for the worker to stop.
@@ -215,16 +215,16 @@ fn sub_items(menu: PopupMenu, view: &WeakEntity<ChatView>, items: &[SubItem]) ->
     })
 }
 
-/// The action shown by an eligible session's menu when it opens.
-struct RemoteExecutionItem {
+/// The session and the local policy that lets its row offer a grant.
+#[derive(Clone)]
+struct RemoteExecutionTarget {
     agent_dir: PathBuf,
     local_host_id: String,
     remote_host_id: String,
     session_id: String,
-    allow: bool,
 }
 
-impl RemoteExecutionItem {
+impl RemoteExecutionTarget {
     fn read_for_row(
         hosts: &Hosts,
         target: &RowTarget,
@@ -233,79 +233,170 @@ impl RemoteExecutionItem {
         let RowTarget::Session { host, session_id } = target else {
             return Ok(None);
         };
-        let remote = &hosts.list[*host];
+        let Some(remote) = hosts.list.get(*host) else {
+            return Ok(None);
+        };
         if remote.local || remote.account != 0 {
             return Ok(None);
         }
         let Some(local) = hosts.list.iter().find(|host| host.local) else {
             return Ok(None);
         };
-        if !remote_allow::read_exceptions_enabled(agent_dir)? {
+        if !remote_grants::read_exceptions_enabled(agent_dir)? {
             return Ok(None);
         }
-        let list = remote_allow::read(&agent_dir.join(remote_allow::FILE_NAME))?;
         Ok(Some(Self {
             agent_dir: agent_dir.to_owned(),
             local_host_id: local.host_id.clone(),
             remote_host_id: remote.host_id.clone(),
             session_id: session_id.clone(),
-            allow: !list.contains(&remote.host_id, session_id),
         }))
     }
 
-    fn label(&self) -> String {
-        let verb = if self.allow { "Allow" } else { "Revoke" };
+    fn label(&self, change: Change) -> String {
+        let verb = match change {
+            Change::Grant => "Allow",
+            Change::Revoke => "Revoke",
+        };
         format!("{verb} tools and sub-agents on {}", self.local_host_id)
     }
 
-    fn write_allow_file(&self) -> anyhow::Result<()> {
-        if !remote_allow::read_exceptions_enabled(&self.agent_dir)? {
-            anyhow::bail!("Local settings no longer refuse remote execution");
-        }
-        remote_allow::set_allowed(
-            &self.agent_dir.join(remote_allow::FILE_NAME),
-            &self.remote_host_id,
-            &self.session_id,
-            self.allow,
-        )
+    fn menu_item(self, change: Change) -> PopupMenuItem {
+        PopupMenuItem::new(self.label(change))
+            .on_click(move |_, window, cx| self.apply(change, window, cx))
     }
 
-    fn apply(&self, window: &mut Window, cx: &mut App) {
-        let notice = match self.write_allow_file() {
-            Ok(()) => {
-                let state = if self.allow { "allowed" } else { "revoked" };
-                Notification::success(format!(
-                    "Remote execution {state} on {}",
-                    self.local_host_id
-                ))
+    fn apply(&self, change: Change, window: &mut Window, cx: &mut App) {
+        let target = self.clone();
+        let executor = cx.background_executor().clone();
+        let task = cx.background_executor().spawn(async move {
+            if !remote_grants::read_exceptions_enabled(&target.agent_dir)? {
+                anyhow::bail!("Local settings no longer refuse remote execution");
             }
-            Err(err) => {
-                log::warn!("Update remote execution: {err:#}");
-                Notification::error(format!("Could not update remote execution: {err}"))
-            }
-        };
-        window.push_notification(notice, cx);
+            change
+                .send(&target.remote_host_id, &target.session_id, &executor)
+                .await
+        });
+        let host = self.local_host_id.clone();
+        window
+            .spawn(cx, async move |cx| {
+                let notice = match task.await {
+                    Ok(()) => {
+                        let state = match change {
+                            Change::Grant => "allowed",
+                            Change::Revoke => "revoked",
+                        };
+                        Notification::success(format!("Remote execution {state} on {host}"))
+                    }
+                    Err(err) => remote_execution_error("update remote execution", &err),
+                };
+                let _ = cx.update(|window, cx| window.push_notification(notice, cx));
+            })
+            .detach();
     }
 }
 
-fn append_remote_execution_item(
-    menu: PopupMenu,
-    view: &WeakEntity<ChatView>,
-    target: &RowTarget,
-    cx: &App,
-) -> PopupMenu {
-    let (Some(view), Some(dir)) = (view.upgrade(), remote_allow::agent_dir()) else {
-        return menu;
-    };
-    match RemoteExecutionItem::read_for_row(&view.read(cx).hosts, target, &dir) {
-        Ok(Some(item)) => menu.separator().item(
-            PopupMenuItem::new(item.label()).on_click(move |_, window, cx| item.apply(window, cx)),
-        ),
-        Ok(None) => menu,
-        Err(err) => {
-            log::warn!("Read remote execution settings: {err:#}");
-            menu
+fn remote_execution_error(operation: &str, err: &anyhow::Error) -> Notification {
+    let message = format!("Could not {operation}: {err:#}");
+    log::warn!("{message}");
+    Notification::error(message)
+}
+
+struct RowMenuItems {
+    view: WeakEntity<ChatView>,
+    target: RowTarget,
+    actions: Vec<RowAction>,
+    thinking: Rc<Vec<SubItem>>,
+    moves: Rc<Vec<SubItem>>,
+}
+
+impl RowMenuItems {
+    fn build(
+        &self,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        self.actions.iter().fold(menu, |menu, &action| {
+            // The worker's actions after a line.
+            let menu = match action {
+                RowAction::Restart | RowAction::Close => menu.separator(),
+                _ => menu,
+            };
+            match action {
+                RowAction::ThinkingLevel => self.submenu(menu, action, &self.thinking, window, cx),
+                RowAction::MoveTo => self.submenu(menu, action, &self.moves, window, cx),
+                _ => menu.item(self.action_item(action)),
+            }
+        })
+    }
+
+    fn submenu(
+        &self,
+        menu: PopupMenu,
+        action: RowAction,
+        items: &Rc<Vec<SubItem>>,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        if items.is_empty() {
+            return menu.item(PopupMenuItem::new(action.label()).disabled(true));
         }
+        let (view, items) = (self.view.clone(), items.clone());
+        menu.submenu(action.label(), window, cx, move |menu, _, _| {
+            sub_items(menu, &view, &items)
+        })
+    }
+
+    fn action_item(&self, action: RowAction) -> PopupMenuItem {
+        let (view, target) = (self.view.clone(), self.target.clone());
+        PopupMenuItem::new(action.label()).on_click(move |_, window, cx| {
+            if let Err(err) = view.update(cx, |this, cx| {
+                this.run_row_action(&target, action, window, cx)
+            }) {
+                log::warn!("{}: {err}", action.label());
+            }
+        })
+    }
+
+    fn read_remote_target(&self, cx: &App) -> anyhow::Result<Option<RemoteExecutionTarget>> {
+        let (Some(view), Some(dir)) = (self.view.upgrade(), remote_grants::agent_dir()) else {
+            return Ok(None);
+        };
+        RemoteExecutionTarget::read_for_row(&view.read(cx).hosts, &self.target, &dir)
+    }
+
+    fn fetch_remote_item(
+        self: Rc<Self>,
+        target: RemoteExecutionTarget,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) {
+        let executor = cx.background_executor().clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { remote_grants::fetch_list(&executor).await });
+        cx.spawn_in(window, async move |menu, cx| {
+            let result = task.await;
+            let _ = menu.update_in(cx, |menu, window, cx| {
+                let item = match result {
+                    Ok(grants) => {
+                        let change = grants.change_for(&target.remote_host_id, &target.session_id);
+                        Some(target.menu_item(change))
+                    }
+                    Err(err) => {
+                        let notice = remote_execution_error("list remote execution grants", &err);
+                        window.push_notification(notice, cx);
+                        None
+                    }
+                };
+                menu.rebuild(window, cx, |menu, window, cx| {
+                    self.build(menu, window, cx)
+                        .when_some(item, |menu, item| menu.separator().item(item))
+                });
+            });
+        })
+        .detach();
     }
 }
 
@@ -318,46 +409,29 @@ impl ChatView {
         actions: Vec<RowAction>,
         cx: &Context<Self>,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
-        let view = cx.entity().downgrade();
-        let thinking = Rc::new(self.thinking_items(&target));
-        let moves = Rc::new(self.move_items(&target));
+        let items = Rc::new(RowMenuItems {
+            view: cx.entity().downgrade(),
+            actions,
+            thinking: Rc::new(self.thinking_items(&target)),
+            moves: Rc::new(self.move_items(&target)),
+            target,
+        });
         move |menu, window, cx| {
-            let menu = actions.iter().fold(menu, |menu, &action| {
-                // The worker's actions after a line.
-                let menu = match action {
-                    RowAction::Restart | RowAction::Close => menu.separator(),
-                    _ => menu,
-                };
-                let submenu = match action {
-                    RowAction::ThinkingLevel => Some(&thinking),
-                    RowAction::MoveTo => Some(&moves),
-                    _ => None,
-                };
-                match submenu {
-                    Some(items) if items.is_empty() => {
-                        menu.item(PopupMenuItem::new(action.label()).disabled(true))
-                    }
-                    Some(items) => {
-                        let (view, items) = (view.clone(), items.clone());
-                        menu.submenu(action.label(), window, cx, move |menu, _, _| {
-                            sub_items(menu, &view, &items)
-                        })
-                    }
-                    None => {
-                        let (view, target) = (view.clone(), target.clone());
-                        menu.item(PopupMenuItem::new(action.label()).on_click(
-                            move |_, window, cx| {
-                                if let Err(err) = view.update(cx, |this, cx| {
-                                    this.run_row_action(&target, action, window, cx)
-                                }) {
-                                    log::warn!("{}: {err}", action.label());
-                                }
-                            },
-                        ))
-                    }
+            let menu = items.build(menu, window, cx);
+            match items.read_remote_target(cx) {
+                Ok(Some(target)) => {
+                    items.clone().fetch_remote_item(target, window, cx);
+                    menu.separator().item(
+                        PopupMenuItem::new("Checking remote execution grants…").disabled(true),
+                    )
                 }
-            });
-            append_remote_execution_item(menu, &view, &target, cx)
+                Ok(None) => menu,
+                Err(err) => {
+                    let notice = remote_execution_error("read remote execution settings", &err);
+                    window.push_notification(notice, cx);
+                    menu
+                }
+            }
         }
     }
 
@@ -651,9 +725,9 @@ pub(super) const AGENT_MODELS_PREFIX: &str = "agent-models:";
 #[cfg(test)]
 mod tests {
     use super::{
-        AfterStop, Agent, Host, Hosts, Instant, RemoteExecutionItem, RowAction, RowTarget,
-        SessionSummary, StopStep, StopThen, after_stop_step, agent_actions, session_actions,
-        take_finished_stops,
+        AfterStop, Agent, Change, Host, Hosts, Instant, RemoteExecutionTarget, RowAction,
+        RowTarget, SessionSummary, StopStep, StopThen, after_stop_step, agent_actions,
+        session_actions, take_finished_stops,
     };
     use serde_json::json;
     use std::fs;
@@ -712,7 +786,7 @@ mod tests {
     }
 
     #[test]
-    fn the_remote_execution_item_follows_local_policy_and_the_session_permission() {
+    fn the_remote_execution_item_requires_local_policy_and_an_own_remote_main_session() {
         let dir = tempfile::tempdir().unwrap();
         let settings = dir.path().join("settings.json");
         let mut hosts = Hosts::new("agent-server", "aso");
@@ -728,16 +802,22 @@ mod tests {
             session_id: "s1".into(),
         };
         let item_for =
-            |target| RemoteExecutionItem::read_for_row(&hosts, &target, dir.path()).unwrap();
+            |target| RemoteExecutionTarget::read_for_row(&hosts, &target, dir.path()).unwrap();
         assert!(item_for(session(1)).is_none());
         for implicit_or_enabled in [r#"{}"#, r#"{"server":{"allowRemoteExecution":true}}"#] {
             fs::write(&settings, implicit_or_enabled).unwrap();
             assert!(item_for(session(1)).is_none());
         }
         fs::write(&settings, r#"{"server":{"allowRemoteExecution":false}}"#).unwrap();
-        let allow = item_for(session(1)).unwrap();
-        assert_eq!(allow.label(), "Allow tools and sub-agents on aso");
-        allow.write_allow_file().unwrap();
+        let target = item_for(session(1)).unwrap();
+        assert_eq!(
+            target.label(Change::Grant),
+            "Allow tools and sub-agents on aso"
+        );
+        assert_eq!(
+            target.label(Change::Revoke),
+            "Revoke tools and sub-agents on aso"
+        );
         assert!(item_for(session(0)).is_none());
         assert!(item_for(session(2)).is_none());
         assert!(
@@ -746,14 +826,8 @@ mod tests {
             })
             .is_none()
         );
-        let revoke = item_for(session(1)).unwrap();
-        assert_eq!(revoke.label(), "Revoke tools and sub-agents on aso");
         fs::write(&settings, r#"{"server":{"allowRemoteExecution":true}}"#).unwrap();
-        assert!(revoke.write_allow_file().is_err());
-        fs::write(&settings, r#"{"server":{"allowRemoteExecution":false}}"#).unwrap();
-        assert_eq!(item_for(session(1)).unwrap().label(), revoke.label());
-        revoke.write_allow_file().unwrap();
-        assert_eq!(item_for(session(1)).unwrap().label(), allow.label());
+        assert!(item_for(session(1)).is_none());
     }
 
     #[test]

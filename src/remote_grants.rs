@@ -1,0 +1,262 @@
+//! Session grants on this computer's Pi server, never on the hub connection.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context as _, Result, bail};
+use futures::StreamExt as _;
+use futures::channel::mpsc::UnboundedReceiver;
+use futures::future::{Either, select};
+use gpui_kit::BackgroundExecutor;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::host::{HostConnection, Incoming};
+use crate::server::PROTOCOL_VERSION;
+
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(crate) fn agent_dir() -> Option<PathBuf> {
+    let override_dir = std::env::var_os("PI_CODING_AGENT_DIR").map(PathBuf::from);
+    resolve_agent_dir(override_dir, std::env::home_dir())
+}
+
+fn resolve_agent_dir(override_dir: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    let Some(dir) = override_dir.filter(|dir| !dir.as_os_str().is_empty()) else {
+        return Some(home?.join(".config/pi/agent"));
+    };
+    match dir.strip_prefix("~") {
+        Ok(relative) => Some(home?.join(relative)),
+        Err(_) => Some(dir),
+    }
+}
+
+/// An exception applies only when local settings explicitly refuse remote execution.
+pub(crate) fn read_exceptions_enabled(agent_dir: &Path) -> Result<bool> {
+    let path = agent_dir.join("settings.json");
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err).with_context(|| format!("Read {}", path.display())),
+    };
+    let settings: Value =
+        serde_json::from_slice(&bytes).with_context(|| format!("Parse {}", path.display()))?;
+    Ok(settings.pointer("/server/allowRemoteExecution") == Some(&Value::Bool(false)))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Change {
+    Grant,
+    Revoke,
+}
+
+impl Change {
+    fn frame(self, host_id: &str, session_id: &str) -> Value {
+        let (id, command) = match self {
+            Self::Grant => ("1", "grant_remote_execution"),
+            Self::Revoke => ("3", "revoke_remote_execution"),
+        };
+        json!({"id": id, "type": command, "hostId": host_id, "sessionId": session_id})
+    }
+
+    pub(crate) async fn send(
+        self,
+        host_id: &str,
+        session_id: &str,
+        executor: &BackgroundExecutor,
+    ) -> Result<()> {
+        request(self.frame(host_id, session_id), executor).await?;
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct GrantList {
+    grants: Vec<Grant>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Grant {
+    host_id: String,
+    session_id: String,
+}
+
+impl GrantList {
+    pub(crate) fn change_for(&self, host_id: &str, session_id: &str) -> Change {
+        let granted = self
+            .grants
+            .iter()
+            .any(|grant| grant.host_id == host_id && grant.session_id == session_id);
+        if granted {
+            Change::Revoke
+        } else {
+            Change::Grant
+        }
+    }
+}
+
+pub(crate) async fn fetch_list(executor: &BackgroundExecutor) -> Result<GrantList> {
+    let data = request(list_frame(), executor).await?;
+    serde_json::from_value(data).context("Read the local Pi grant list")
+}
+
+fn list_frame() -> Value {
+    json!({"id": "2", "type": "list_remote_grants"})
+}
+
+fn hello_frame() -> Value {
+    json!({"id": "0", "type": "hello", "version": PROTOCOL_VERSION})
+}
+
+fn find_local_pi() -> String {
+    if let Ok(program) = std::env::var("PI_DESKTOP_PI") {
+        return program;
+    }
+    if let Some(path) = std::env::home_dir().map(|home| home.join(".local/bin/pi"))
+        && path.is_file()
+        && let Some(path) = path.to_str()
+    {
+        return path.to_owned();
+    }
+    "pi".to_owned()
+}
+
+async fn request(frame: Value, executor: &BackgroundExecutor) -> Result<Value> {
+    let program = find_local_pi();
+    let timeout = executor.timer(RESPONSE_TIMEOUT);
+    match select(Box::pin(exchange(&program, frame)), timeout).await {
+        Either::Left((result, _)) => result,
+        Either::Right(_) => bail!("The local Pi server did not respond in time"),
+    }
+}
+
+async fn exchange(program: &str, command: Value) -> Result<Value> {
+    let argv = [program.to_owned(), "server".into(), "--stdio".into()];
+    let (mut connection, mut incoming) = HostConnection::spawn("local Pi", &argv)?;
+    send_frame(&mut connection, &mut incoming, hello_frame()).await?;
+    send_frame(&mut connection, &mut incoming, command).await
+}
+
+async fn send_frame(
+    connection: &mut HostConnection,
+    incoming: &mut UnboundedReceiver<Incoming>,
+    frame: Value,
+) -> Result<Value> {
+    connection.send(&frame)?;
+    while let Some(message) = incoming.next().await {
+        match message {
+            Incoming::Event(message) => {
+                if let Some(data) = response_data(message, &frame)? {
+                    return Ok(data);
+                }
+            }
+            Incoming::Malformed { error, .. } => bail!("Invalid local Pi reply: {error}"),
+            Incoming::Closed(reason) => bail!("Local Pi server: {reason}"),
+        }
+    }
+    bail!("The local Pi server closed without a reply")
+}
+
+fn response_data(mut message: Value, frame: &Value) -> Result<Option<Value>> {
+    if message["type"] != "response" || message["id"] != frame["id"] {
+        return Ok(None);
+    }
+    let command = &frame["type"];
+    if message["command"] != *command {
+        bail!("Expected a reply to {command}, got {}", message["command"]);
+    }
+    match message["success"].as_bool() {
+        Some(true) => Ok(Some(
+            message
+                .get_mut("data")
+                .context("Pi reply has no data")?
+                .take(),
+        )),
+        Some(false) => {
+            let error = message["error"]["message"]
+                .as_str()
+                .context("Pi reply has no error message")?;
+            let code = message["error"]["code"]
+                .as_str()
+                .context("Pi reply has no error code")?;
+            bail!("{error} ({code})");
+        }
+        None => bail!("Pi reply has no success flag"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_agent_dir_uses_the_local_home_or_the_override() {
+        let home = PathBuf::from("/home/osso");
+        let custom = PathBuf::from("/custom/pi");
+        assert_eq!(
+            resolve_agent_dir(None, Some(home.clone())),
+            Some(home.join(".config/pi/agent"))
+        );
+        assert_eq!(resolve_agent_dir(Some(custom.clone()), None), Some(custom));
+        assert_eq!(
+            resolve_agent_dir(Some("~/pi-test".into()), Some(home.clone())),
+            Some(home.join("pi-test"))
+        );
+    }
+
+    #[test]
+    fn the_remote_grant_requests_use_the_local_server_frames() {
+        assert_eq!(hello_frame(), json!({"id":"0","type":"hello","version":1}));
+        assert_eq!(list_frame(), json!({"id":"2","type":"list_remote_grants"}));
+        assert_eq!(
+            Change::Grant.frame("agent-server", "s1"),
+            json!({
+                "id":"1", "type":"grant_remote_execution", "hostId":"agent-server", "sessionId":"s1"
+            })
+        );
+        assert_eq!(
+            Change::Revoke.frame("agent-server", "s1"),
+            json!({
+                "id":"3", "type":"revoke_remote_execution", "hostId":"agent-server", "sessionId":"s1"
+            })
+        );
+    }
+
+    #[test]
+    fn remote_grant_replies_match_id_and_command_and_keep_server_errors() {
+        let frame = Change::Grant.frame("agent-server", "not-running");
+        let mut response = json!({"type":"response", "id":"1", "command":"grant_remote_execution",
+            "success":false, "error":{"code":"not_managed","message":"Session not running"}});
+        let err = response_data(response.clone(), &frame).unwrap_err();
+        assert_eq!(err.to_string(), "Session not running (not_managed)");
+        response["id"] = json!("99");
+        assert_eq!(response_data(response.clone(), &frame).unwrap(), None);
+        response["id"] = json!("1");
+        response["command"] = json!("list_remote_grants");
+        assert!(response_data(response, &frame).is_err());
+    }
+
+    #[test]
+    fn remote_grants_round_trip_through_local_stdio() {
+        let program = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/fake_pi_grants.py"
+        );
+        let exchange = |frame| futures::executor::block_on(exchange(program, frame));
+        let grants: GrantList = serde_json::from_value(exchange(list_frame()).unwrap()).unwrap();
+        assert_eq!(grants.change_for("agent-server", "s1"), Change::Revoke);
+        assert_eq!(grants.change_for("agent-server", "s2"), Change::Grant);
+        assert_eq!(grants.change_for("another-machine", "s1"), Change::Grant);
+        for change in [Change::Grant, Change::Revoke] {
+            assert_eq!(
+                exchange(change.frame("agent-server", "s1")).unwrap(),
+                json!({})
+            );
+        }
+        let error = exchange(Change::Grant.frame("agent-server", "s2")).unwrap_err();
+        assert_eq!(error.to_string(), "Session not running (not_managed)");
+    }
+}
