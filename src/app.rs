@@ -2022,7 +2022,8 @@ mod tests {
         cx.run_until_parked();
         cx.simulate_mouse_up(end, gpui::MouseButton::Left, Default::default());
         cx.run_until_parked();
-        cx.simulate_keystrokes("ctrl-c");
+        // Copy is Cmd+C on macOS, Ctrl+C elsewhere.
+        cx.simulate_keystrokes("secondary-c");
         let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
         assert_eq!(
             copied.as_deref(),

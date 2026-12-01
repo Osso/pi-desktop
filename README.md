@@ -1,5 +1,9 @@
 # pi-desktop
 
+![pi-desktop with a demo hub: machines and sessions on the left, a session transcript on the right](docs/screenshots/main.png)
+
+The screenshot uses invented data from `scripts/demo-hub.py`, a fake `pi server --stdio` (run instructions in the script).
+
 Native desktop client for our pi fork, built on [gpui-kit](https://crates.io/crates/gpui-kit). It connects to the `pi server` hub, which reaches every machine, and replaces the TUI chat loop. Sessions run in the servers' workers: closing pi-desktop or losing the connection does not stop them. The protocol is sections 4 and 7 of [docs/pi-server-design.md](docs/pi-server-design.md).
 
 ## Run
