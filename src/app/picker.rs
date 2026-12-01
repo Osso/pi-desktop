@@ -14,7 +14,7 @@
 //! the session list between this project and all projects.
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -607,7 +607,10 @@ impl ChatView {
                         .min_h_0()
                         .overflow_y_scroll()
                         .track_scroll(&panel.scroll)
-                        .child(v_flex().gap_px().children(rows)),
+                        .flex()
+                        .flex_col()
+                        .gap_px()
+                        .children(rows),
                 )
                 .child(
                     h_flex()
@@ -628,8 +631,9 @@ mod tests {
     use gpui_kit::{TestAppContext, VisualTestContext, point, px};
     use serde_json::json;
 
-    #[gpui_kit::test]
-    fn wheel_scroll_reveals_and_click_selects_an_initially_hidden_model(cx: &mut TestAppContext) {
+    fn open_many_model_picker(
+        cx: &mut TestAppContext,
+    ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<super::ChatView>) {
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, _| chat.links.clear());
         let models: Vec<_> = (0..16)
@@ -639,7 +643,12 @@ mod tests {
             chat.open_model_picker(&json!({}), &json!({"models": models}));
         });
         draw(cx, window);
+        (window, chat)
+    }
 
+    #[gpui_kit::test]
+    fn wheel_scroll_reveals_and_click_selects_an_initially_hidden_model(cx: &mut TestAppContext) {
+        let (window, chat) = open_many_model_picker(cx);
         let mut visual = VisualTestContext::from_window(window, cx);
         let list = visual.debug_bounds("picker-items").expect("picker list");
         visual.simulate_event(gpui_kit::ScrollEvent {
@@ -663,6 +672,24 @@ mod tests {
                 );
             });
         });
+    }
+
+    #[gpui_kit::test]
+    fn keyboard_navigation_scrolls_the_selected_model_into_view(cx: &mut TestAppContext) {
+        let (window, _) = open_many_model_picker(cx);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_keystrokes(
+            "down down down down down down down down down down down down down down down",
+        );
+
+        let list = visual.debug_bounds("picker-items").expect("picker list");
+        let selected = visual
+            .debug_bounds("picker-row-15")
+            .expect("keyboard selection reveals row 15");
+        assert!(
+            selected.top() >= list.top() && selected.bottom() <= list.bottom(),
+            "selected row {selected:?} must be inside list bounds {list:?}"
+        );
     }
 }
 
