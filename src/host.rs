@@ -581,7 +581,8 @@ mod tests {
             HostEvent::Attached {
                 session_id: "live".into(),
                 read_only: false,
-                dialogs: Vec::new()
+                dialogs: Vec::new(),
+                history: Value::Null,
             }
         )));
     }

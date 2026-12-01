@@ -20,6 +20,8 @@ use crate::host::{HostConnection, Incoming};
 use crate::server::{Event, Host, HostEvent, SessionSummary};
 use crate::theme::tokens;
 
+pub(super) const ATTACH_STATUS_PREFIX: &str = "attach-status:";
+
 /// The open session: a machine index and a session id.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Selected {
@@ -236,6 +238,7 @@ impl ChatView {
                 session_id,
                 read_only,
                 dialogs,
+                history,
             } => {
                 let selected = Selected {
                     host: ix,
@@ -245,7 +248,7 @@ impl ChatView {
                     // Dialogs sent before this attachment, e.g. while another
                     // session was open or the link was down.
                     self.main.restore_dialogs(&dialogs);
-                    self.session_attached(read_only, cx);
+                    self.session_attached(read_only, &history, cx);
                 }
             }
             HostEvent::AttachmentEnded { session_id } => {
@@ -533,9 +536,13 @@ impl ChatView {
         self.after_request(stopped, cx);
     }
 
-    /// The machine is attached: load the session as `/resume` did.
-    fn session_attached(&mut self, read_only: bool, cx: &mut Context<Self>) {
-        self.reload_session(cx);
+    /// Paint the snapshot before the hub's buffered live events.
+    fn session_attached(&mut self, read_only: bool, history: &Value, cx: &mut Context<Self>) {
+        self.select_main(cx);
+        self.collapse_thinking();
+        self.loading = false;
+        self.load_attach_history(history, cx);
+        self.refresh_session_metadata(cx);
         self.send(json!({"type": "get_commands"}), cx);
         if read_only {
             self.notice(
@@ -547,6 +554,27 @@ impl ChatView {
         if let Some(command) = self.pending_command.take() {
             self.send(command, cx);
         }
+    }
+
+    fn load_attach_history(&mut self, history: &Value, cx: &mut Context<Self>) {
+        self.attach_status_request += 1;
+        if !history["messages"].is_array() {
+            self.notice(
+                "The attach snapshot did not contain session messages.".into(),
+                true,
+                cx,
+            );
+            return;
+        }
+        let splices = self.main.load_attach_history(history);
+        self.show_loaded_history(splices, cx);
+        self.request_status_entries(
+            Some(format!(
+                "{ATTACH_STATUS_PREFIX}{}",
+                self.attach_status_request
+            )),
+            cx,
+        );
     }
 
     /// Clear what belonged to the previous session before the next one loads.

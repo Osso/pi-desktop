@@ -93,8 +93,8 @@ pub struct ChatView {
     loading: bool,
     /// The highlighted slash-command suggestion (Up/Down), 0 when the text changes.
     suggestion: usize,
-    /// While `loading`: the open's responses still to come (see `reload_session`).
-    awaiting: Vec<&'static str>,
+    /// Distinguishes status requests from successive attachments of a session.
+    attach_status_request: u64,
     /// The open session's worker stopped: a Resume button replaces the composer.
     worker_stopped: bool,
     footer: Footer,
@@ -245,7 +245,7 @@ impl ChatView {
             view: View::Transcript,
             loading: false,
             suggestion: 0,
-            awaiting: Vec::new(),
+            attach_status_request: 0,
             worker_stopped: false,
             footer: Footer::default(),
             commands: Commands::default(),
@@ -363,14 +363,6 @@ impl ChatView {
 
     /// Apply an RPC event or response of the open session.
     fn apply_rpc(&mut self, event: Value, cx: &mut Context<Self>) {
-        // The session shows once everything the open asked for has answered.
-        if self.loading && event["type"] == "response" {
-            self.awaiting.retain(|command| event["command"] != *command);
-            if self.awaiting.is_empty() {
-                self.loading = false;
-                cx.notify();
-            }
-        }
         match event["type"].as_str() {
             Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
             Some("message_start" | "message_end") if event["message"]["role"] == "user" => {
@@ -416,23 +408,46 @@ impl ChatView {
         {
             return;
         }
-        let splices = self.main.apply(&event);
-        // The history follows the status entries it places (see `reload_session`);
-        // a pi without `customType` fails here and loads without them.
         if event["type"] == "response" && event["command"] == "get_entries" {
-            self.send(json!({"type": "get_messages"}), cx);
+            self.apply_status_entries(&event, cx);
+            return;
         }
+        let splices = self.main.apply(&event);
+        if event["command"] == "get_messages" {
+            self.show_loaded_history(splices, cx);
+        } else if self.child.is_none() {
+            self.sync_rows(splices, cx);
+        }
+    }
+
+    fn apply_status_entries(&mut self, event: &Value, cx: &mut Context<Self>) {
+        let attach_request = event["id"]
+            .as_str()
+            .and_then(|id| id.strip_prefix(hosts::ATTACH_STATUS_PREFIX));
+        let splices = match attach_request {
+            Some(id) if id.parse::<u64>() == Ok(self.attach_status_request) => {
+                self.main.apply_attach_statuses(event)
+            }
+            Some(_) => return,
+            // A tree reload needs new history after it gets the status entries.
+            None => {
+                let splices = self.main.apply(event);
+                self.send(json!({"type": "get_messages"}), cx);
+                splices
+            }
+        };
         if self.child.is_none() {
             self.sync_rows(splices, cx);
-            // A loaded or reloaded session opens at its latest message.
-            if event["command"] == "get_messages" {
-                self.scroller
-                    .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
-            }
         }
-        if event["command"] == "get_messages" {
-            self.show_moved_notice(cx);
+    }
+
+    fn show_loaded_history(&mut self, splices: Vec<Splice>, cx: &mut Context<Self>) {
+        if self.child.is_none() {
+            self.sync_rows(splices, cx);
+            self.scroller
+                .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
         }
+        self.show_moved_notice(cx);
     }
 
     /// Ctrl+B: move the open session's running tool call to a background
@@ -1623,6 +1638,143 @@ mod tests {
     fn draw(cx: &mut TestAppContext, window: AnyWindowHandle) {
         cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn opening_a_session_paints_snapshot_history_before_status_entries(cx: &mut TestAppContext) {
+        use crate::transcript::Row;
+
+        let (window, chat) = open_chat(cx);
+        let attach = chat.update(cx, |chat, cx| {
+            // With no hub links, the transport leaves commands in the outbox.
+            chat.links.clear();
+            chat.leave_session(cx);
+            chat.open_session(0, "s1", cx);
+            assert!(chat.loading);
+            chat.hosts
+                .take_outbox(0)
+                .into_iter()
+                .find(|frame| frame["type"] == "attach_session")
+                .unwrap()
+        });
+        let receive = |frame, cx: &mut TestAppContext| {
+            chat.update(cx, |chat, cx| {
+                for event in chat.hosts.receive(0, frame) {
+                    chat.on_hub_event(0, event, cx);
+                }
+                cx.notify();
+            });
+        };
+        let live = |sequence, event| {
+            json!({"type": "session_event", "sessionId": "s1",
+            "runtimeInstanceId": "r1", "sequence": sequence, "event": event})
+        };
+        let user =
+            |text, timestamp| json!({"role": "user", "content": text, "timestamp": timestamp});
+        let assistant = |text| {
+            json!({"role": "assistant", "timestamp": 1_795_755_720_000_i64,
+            "content": [{"type": "text", "text": text}]})
+        };
+        receive(
+            live(
+                9,
+                json!({"type": "message_end", "message": user("already covered", 0)}),
+            ),
+            cx,
+        );
+        receive(
+            live(
+                10,
+                json!({"type": "message_start", "message": assistant("live partial")}),
+            ),
+            cx,
+        );
+        receive(
+            ok(
+                &attach["id"],
+                "attach_session",
+                json!({"mode": "control",
+                "runtimeInstanceId": "r1", "firstSequence": 10, "snapshot": {"get_messages": {
+                    "messages": [user("snapshot first", 1_795_755_600_000_i64),
+                                 user("snapshot second", 1_795_755_660_000_i64)]
+                }}}),
+            ),
+            cx,
+        );
+        draw(cx, window);
+        let entries = chat.update(cx, |chat, _| {
+            assert!(!chat.loading);
+            assert_eq!(
+                chat.shown().rows(),
+                [
+                    Row::User("snapshot first".into()),
+                    Row::User("snapshot second".into()),
+                    Row::Text("live partial".into())
+                ]
+            );
+            let sent = chat.hosts.take_outbox(0);
+            assert!(
+                !sent
+                    .iter()
+                    .any(|frame| frame["command"]["type"] == "get_messages")
+            );
+            sent.into_iter()
+                .find(|frame| frame["command"]["type"] == "get_entries")
+                .unwrap()
+        });
+
+        let status = |id, at, message| {
+            json!({"type": "custom", "customType": "supervisor-status",
+            "id": id, "timestamp": at, "data": {"displayId": "wait", "message": message}})
+        };
+        receive(
+            live(
+                11,
+                json!({"type": "entry_appended", "entry":
+            status("e2", "2026-11-27T05:02:00.000Z", "Live status") }),
+            ),
+            cx,
+        );
+        let response = ok(
+            &entries["command"]["id"],
+            "get_entries",
+            json!({"entries": [
+            status("e1", "2026-11-27T05:00:30.000Z", "Old status")]}),
+        );
+        receive(
+            ok(&entries["id"], "session_rpc", json!({"response": response})),
+            cx,
+        );
+        receive(
+            live(
+                12,
+                json!({"type": "message_end", "message": assistant("live final")}),
+            ),
+            cx,
+        );
+        draw(cx, window);
+        chat.update(cx, |chat, _| {
+            assert_eq!(
+                chat.shown().rows(),
+                [
+                    Row::User("snapshot first".into()),
+                    Row::Supervisor {
+                        key: "wait".into(),
+                        message: "Live status".into(),
+                        review_at: None,
+                    },
+                    Row::User("snapshot second".into()),
+                    Row::Text("live final".into())
+                ]
+            );
+            assert!(
+                !chat
+                    .hosts
+                    .take_outbox(0)
+                    .iter()
+                    .any(|frame| frame["command"]["type"] == "get_messages")
+            );
+        });
     }
 
     /// The report: Esc on a tool approval prompt stopped the whole turn

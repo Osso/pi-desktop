@@ -365,27 +365,23 @@ impl ChatView {
         }
     }
 
-    /// After opening a session or moving in its tree: reload the
-    /// transcript, agents and footer.
-    pub(super) fn reload_session(&mut self, cx: &mut Context<Self>) {
+    /// After moving in the tree, fetch status entries before replacing history.
+    fn reload_session(&mut self, cx: &mut Context<Self>) {
         self.select_main(cx);
         self.collapse_thinking();
-        if self.loading {
-            self.awaiting = vec![
-                "get_entries",
-                "get_messages",
-                "get_agents",
-                "get_state",
-                "get_session_stats",
-            ];
+        self.request_status_entries(None, cx);
+        self.refresh_session_metadata(cx);
+    }
+
+    pub(super) fn request_status_entries(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        let mut command = json!({"type": "get_entries", "customType": "supervisor-status"});
+        if let Some(id) = id {
+            command["id"] = json!(id);
         }
-        // Status lines first: the history load places them among the
-        // messages. pi may answer two commands out of order, so the history
-        // is asked for once the entries are in (`apply_rpc`).
-        self.send(
-            json!({"type": "get_entries", "customType": "supervisor-status"}),
-            cx,
-        );
+        self.send(command, cx);
+    }
+
+    pub(super) fn refresh_session_metadata(&mut self, cx: &mut Context<Self>) {
         self.send(json!({"type": "get_agents"}), cx);
         self.refresh_footer(cx);
     }

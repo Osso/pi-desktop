@@ -193,6 +193,8 @@ pub enum HostEvent {
         /// The snapshot's `pending_dialogs`: the `extension_ui_request`
         /// frames of the dialogs open when the client attached.
         dialogs: Vec<Value>,
+        /// The snapshot's `get_messages` data, including tool start times.
+        history: Value,
     },
     /// The attached session's worker stopped or the session went away.
     AttachmentEnded { session_id: String },
@@ -755,11 +757,11 @@ impl Host {
         }
     }
 
-    fn on_response(&mut self, pending: Pending, message: &Value) -> Vec<HostEvent> {
-        let data = &message["data"];
+    fn on_response(&mut self, pending: Pending, mut message: Value) -> Vec<HostEvent> {
         if message["success"] != true {
             return self.on_failure(pending, &message["error"]);
         }
+        let data = &mut message["data"];
         match pending {
             Pending::ListSessions => {
                 self.sessions_revision = data["revision"].as_u64();
@@ -968,7 +970,7 @@ impl Host {
         }
     }
 
-    fn on_attached(&mut self, session_id: String, data: &Value) -> Vec<HostEvent> {
+    fn on_attached(&mut self, session_id: String, data: &mut Value) -> Vec<HostEvent> {
         let runtime = data["runtimeInstanceId"]
             .as_str()
             .unwrap_or_default()
@@ -1000,10 +1002,11 @@ impl Host {
             HostEvent::Attached {
                 session_id,
                 read_only,
-                dialogs: data["snapshot"]["pending_dialogs"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default(),
+                history: data["snapshot"]["get_messages"].take(),
+                dialogs: match data["snapshot"]["pending_dialogs"].take() {
+                    Value::Array(dialogs) => dialogs,
+                    _ => Vec::new(),
+                },
             },
         ];
         for message in early {
@@ -1573,7 +1576,7 @@ impl Hosts {
     /// Apply one line from account `account`'s hub.
     pub fn receive(&mut self, account: usize, message: Value) -> Vec<Event> {
         match message["type"].as_str() {
-            Some("response") => self.on_response(account, &message),
+            Some("response") => self.on_response(account, message),
             Some("machine_updated") => {
                 let mut events = self.apply_machine(account, &message["machine"]);
                 events.push(Event::Changed);
@@ -1596,7 +1599,7 @@ impl Hosts {
         }
     }
 
-    fn on_response(&mut self, account: usize, message: &Value) -> Vec<Event> {
+    fn on_response(&mut self, account: usize, message: Value) -> Vec<Event> {
         let id = message["id"].as_str().unwrap_or_default();
         let acc = &mut self.accounts[account];
         let Some((host, pending)) = acc.pending.remove(id) else {
@@ -2194,7 +2197,8 @@ mod tests {
                     HostEvent::Attached {
                         session_id: "s1".into(),
                         read_only: false,
-                        dialogs: Vec::new()
+                        dialogs: Vec::new(),
+                        history: Value::Null,
                     }
                 )
             ]
@@ -2369,6 +2373,7 @@ mod tests {
                         session_id: "s1".into(),
                         read_only: false,
                         dialogs: vec![dialog],
+                        history: Value::Null,
                     },
                 ]
             )
@@ -2421,7 +2426,8 @@ mod tests {
                     HostEvent::Attached {
                         session_id: "s1".into(),
                         read_only: true,
-                        dialogs: Vec::new()
+                        dialogs: Vec::new(),
+                        history: Value::Null,
                     },
                     HostEvent::Rpc(json!({"type": "agent_start"})),
                 ]
@@ -3676,6 +3682,7 @@ mod tests {
                 session_id: "s1".into(),
                 read_only: false,
                 dialogs: Vec::new(),
+                history: Value::Null,
             },
         );
         assert!(
