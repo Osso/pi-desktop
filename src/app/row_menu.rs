@@ -12,8 +12,10 @@
 //! archive or delete it. Archive and Delete ask first. Move to… lists the
 //! other online machines; picking one asks pi for the plan (`move_session`
 //! dry run), asks to confirm it with the target and the folder action, then
-//! moves the session and opens it on the target.
+//! moves the session and opens it on the target. An eligible remote main
+//! session also has an action for this computer's remote-execution allow file.
 
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -21,6 +23,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 
 use super::ChatView;
@@ -28,7 +31,8 @@ use super::agents::{close_agent_command, set_agent_thinking_command};
 use super::composer_card::level_title;
 use super::move_session::move_targets;
 use crate::agents::Agent;
-use crate::server::{Host, SessionSummary};
+use crate::remote_allow;
+use crate::server::{Host, Hosts, SessionSummary};
 
 /// How long a Restart, Archive or Delete waits for the worker to stop.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -211,6 +215,100 @@ fn sub_items(menu: PopupMenu, view: &WeakEntity<ChatView>, items: &[SubItem]) ->
     })
 }
 
+/// The action shown by an eligible session's menu when it opens.
+struct RemoteExecutionItem {
+    agent_dir: PathBuf,
+    local_host_id: String,
+    remote_host_id: String,
+    session_id: String,
+    allow: bool,
+}
+
+impl RemoteExecutionItem {
+    fn read_for_row(
+        hosts: &Hosts,
+        target: &RowTarget,
+        agent_dir: &Path,
+    ) -> anyhow::Result<Option<Self>> {
+        let RowTarget::Session { host, session_id } = target else {
+            return Ok(None);
+        };
+        let remote = &hosts.list[*host];
+        if remote.local || remote.account != 0 {
+            return Ok(None);
+        }
+        let Some(local) = hosts.list.iter().find(|host| host.local) else {
+            return Ok(None);
+        };
+        if !remote_allow::read_exceptions_enabled(agent_dir)? {
+            return Ok(None);
+        }
+        let list = remote_allow::read(&agent_dir.join(remote_allow::FILE_NAME))?;
+        Ok(Some(Self {
+            agent_dir: agent_dir.to_owned(),
+            local_host_id: local.host_id.clone(),
+            remote_host_id: remote.host_id.clone(),
+            session_id: session_id.clone(),
+            allow: !list.contains(&remote.host_id, session_id),
+        }))
+    }
+
+    fn label(&self) -> String {
+        let verb = if self.allow { "Allow" } else { "Revoke" };
+        format!("{verb} tools and sub-agents on {}", self.local_host_id)
+    }
+
+    fn write_allow_file(&self) -> anyhow::Result<()> {
+        if !remote_allow::read_exceptions_enabled(&self.agent_dir)? {
+            anyhow::bail!("Local settings no longer refuse remote execution");
+        }
+        remote_allow::set_allowed(
+            &self.agent_dir.join(remote_allow::FILE_NAME),
+            &self.remote_host_id,
+            &self.session_id,
+            self.allow,
+        )
+    }
+
+    fn apply(&self, window: &mut Window, cx: &mut App) {
+        let notice = match self.write_allow_file() {
+            Ok(()) => {
+                let state = if self.allow { "allowed" } else { "revoked" };
+                Notification::success(format!(
+                    "Remote execution {state} on {}",
+                    self.local_host_id
+                ))
+            }
+            Err(err) => {
+                log::warn!("Update remote execution: {err:#}");
+                Notification::error(format!("Could not update remote execution: {err}"))
+            }
+        };
+        window.push_notification(notice, cx);
+    }
+}
+
+fn append_remote_execution_item(
+    menu: PopupMenu,
+    view: &WeakEntity<ChatView>,
+    target: &RowTarget,
+    cx: &App,
+) -> PopupMenu {
+    let (Some(view), Some(dir)) = (view.upgrade(), remote_allow::agent_dir()) else {
+        return menu;
+    };
+    match RemoteExecutionItem::read_for_row(&view.read(cx).hosts, target, &dir) {
+        Ok(Some(item)) => menu.separator().item(
+            PopupMenuItem::new(item.label()).on_click(move |_, window, cx| item.apply(window, cx)),
+        ),
+        Ok(None) => menu,
+        Err(err) => {
+            log::warn!("Read remote execution settings: {err:#}");
+            menu
+        }
+    }
+}
+
 impl ChatView {
     /// The menu of a row with `actions`; the thinking levels are the open
     /// session's model's.
@@ -224,7 +322,7 @@ impl ChatView {
         let thinking = Rc::new(self.thinking_items(&target));
         let moves = Rc::new(self.move_items(&target));
         move |menu, window, cx| {
-            actions.iter().fold(menu, |menu, &action| {
+            let menu = actions.iter().fold(menu, |menu, &action| {
                 // The worker's actions after a line.
                 let menu = match action {
                     RowAction::Restart | RowAction::Close => menu.separator(),
@@ -258,7 +356,8 @@ impl ChatView {
                         ))
                     }
                 }
-            })
+            });
+            append_remote_execution_item(menu, &view, &target, cx)
         }
     }
 
@@ -552,10 +651,12 @@ pub(super) const AGENT_MODELS_PREFIX: &str = "agent-models:";
 #[cfg(test)]
 mod tests {
     use super::{
-        AfterStop, Agent, Host, Instant, RowAction, SessionSummary, StopStep, StopThen,
-        after_stop_step, agent_actions, session_actions, take_finished_stops,
+        AfterStop, Agent, Host, Hosts, Instant, RemoteExecutionItem, RowAction, RowTarget,
+        SessionSummary, StopStep, StopThen, after_stop_step, agent_actions, session_actions,
+        take_finished_stops,
     };
     use serde_json::json;
+    use std::fs;
 
     fn agent(agent_type: &str, lifecycle: &str) -> Agent {
         Agent::from_summary(&json!({"id": "agent_1", "displayName": "helper",
@@ -608,6 +709,51 @@ mod tests {
         );
         // A terminal session has no server worker to stop, restart or move.
         assert_eq!(session_actions(false, false, false), [Rename]);
+    }
+
+    #[test]
+    fn the_remote_execution_item_follows_local_policy_and_the_session_permission() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings.json");
+        let mut hosts = Hosts::new("agent-server", "aso");
+        let mut foreign = Host::new("agent-server".into(), false);
+        foreign.account = hosts.add_account("allison@agent-server");
+        hosts.list = vec![
+            Host::new("aso".into(), true),
+            Host::new("agent-server".into(), false),
+            foreign,
+        ];
+        let session = |host| RowTarget::Session {
+            host,
+            session_id: "s1".into(),
+        };
+        let item_for =
+            |target| RemoteExecutionItem::read_for_row(&hosts, &target, dir.path()).unwrap();
+        assert!(item_for(session(1)).is_none());
+        for implicit_or_enabled in [r#"{}"#, r#"{"server":{"allowRemoteExecution":true}}"#] {
+            fs::write(&settings, implicit_or_enabled).unwrap();
+            assert!(item_for(session(1)).is_none());
+        }
+        fs::write(&settings, r#"{"server":{"allowRemoteExecution":false}}"#).unwrap();
+        let allow = item_for(session(1)).unwrap();
+        assert_eq!(allow.label(), "Allow tools and sub-agents on aso");
+        allow.write_allow_file().unwrap();
+        assert!(item_for(session(0)).is_none());
+        assert!(item_for(session(2)).is_none());
+        assert!(
+            item_for(RowTarget::Agent {
+                id: "agent_1".into()
+            })
+            .is_none()
+        );
+        let revoke = item_for(session(1)).unwrap();
+        assert_eq!(revoke.label(), "Revoke tools and sub-agents on aso");
+        fs::write(&settings, r#"{"server":{"allowRemoteExecution":true}}"#).unwrap();
+        assert!(revoke.write_allow_file().is_err());
+        fs::write(&settings, r#"{"server":{"allowRemoteExecution":false}}"#).unwrap();
+        assert_eq!(item_for(session(1)).unwrap().label(), revoke.label());
+        revoke.write_allow_file().unwrap();
+        assert_eq!(item_for(session(1)).unwrap().label(), allow.label());
     }
 
     #[test]

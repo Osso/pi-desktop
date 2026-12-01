@@ -15,6 +15,7 @@ mod new_session;
 mod picker;
 mod project_icons;
 mod questions;
+mod remote_allow;
 mod server;
 mod terminal_attach;
 mod theme;

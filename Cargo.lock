@@ -5354,7 +5354,9 @@ dependencies = [
  "gpui-kit",
  "ignore",
  "log",
+ "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
