@@ -132,7 +132,7 @@ impl Selection {
 }
 
 pub(super) struct SessionsView {
-    filter: Entity<InputState>,
+    pub(super) filter: Entity<InputState>,
     selected: Selection,
     /// The new name being typed for a session: (machine, session id).
     rename: Option<((usize, String), Entity<InputState>)>,

@@ -835,7 +835,8 @@ impl ChatView {
                 _subscriptions: subscriptions,
             }
         });
-        if closed && self.questions.is_none() && picker_closed {
+        // Not when a page (the sessions list, Settings) replaced the transcript: it keeps the keyboard.
+        if closed && self.questions.is_none() && picker_closed && !self.body_view() {
             // pi dismissed the questions: give the keyboard back to the composer.
             self.input.update(cx, |input, cx| input.focus(window, cx));
         }
@@ -1732,6 +1733,40 @@ mod tests {
                 sent.iter()
                     .any(|m| m["type"] == "attach_session" && m["sessionId"] == "s1"),
                 "reattached: {sent:?}"
+            );
+        });
+    }
+
+    /// The report: after Ctrl+L, typed text did not reach the search field
+    /// until it was clicked: the hidden questions form gave the keyboard
+    /// back to the composer. It now filters at once.
+    #[gpui_kit::test]
+    fn typing_after_ctrl_l_filters_the_sessions_list(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        cx.update(|cx| {
+            super::picker::bind_keys(cx);
+            super::sessions_view::bind_keys(cx);
+        });
+        // An open questions form: the sessions list hides it.
+        chat.update(cx, |chat, cx| {
+            cx.notify();
+            chat.main
+                .apply(&json!({"type": "extension_ui_request", "id": "q1",
+                "method": "questions", "toolCallId": "call-1",
+                "questions": [{"question": "Which?", "options": [{"label": "A"}]}]}));
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-l");
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "z z");
+        draw(cx, window);
+        chat.read_with(cx, |chat, cx| {
+            let view = chat.sessions_view().expect("the sessions list is shown");
+            assert_eq!(view.filter.read(cx).value(), "zz");
+            assert_eq!(
+                chat.input.read(cx).value(),
+                "",
+                "nothing went to the composer"
             );
         });
     }
