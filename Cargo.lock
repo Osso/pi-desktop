@@ -5345,13 +5345,14 @@ dependencies = [
 
 [[package]]
 name = "pi-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "chrono",
  "env_logger",
  "futures",
+ "gethostname",
  "gpui-kit",
  "gpui-pre-reqwest",
  "ignore",
@@ -5359,6 +5360,7 @@ dependencies = [
  "markdown",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 

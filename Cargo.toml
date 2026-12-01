@@ -1,6 +1,6 @@
 [package]
 name = "pi-desktop"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [features]
@@ -16,6 +16,8 @@ base64 = "0.22"
 # Local date and time in the work log's duration tooltips (already built for gpui).
 chrono = "0.4"
 env_logger = "0.11.12"
+# This computer's hostname on Linux and macOS (no /proc on macOS).
+gethostname = "1"
 futures = "0.3.34"
 ignore = "0.4.35"
 # Code-block highlighting in the transcript (JSON comes with tree-sitter).
@@ -44,6 +46,8 @@ reqwest = { package = "gpui-pre-reqwest", version = "0.12.15", default-features 
 # Typed JSON for Pi's remote-execution grants.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.154"
+# Verifies self-update downloads against the release's SHA256SUMS.
+sha2 = "0.10"
 
 [dev-dependencies]
 # Temporary local settings and scripts in tests.

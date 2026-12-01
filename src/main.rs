@@ -21,6 +21,7 @@ mod terminal_attach;
 mod theme;
 mod transcript;
 mod tree;
+mod update;
 mod workflows;
 mod worklog;
 
@@ -91,6 +92,7 @@ fn main() {
         };
         if let Err(err) = gpui_kit::open_window(options, cx, |window, cx| {
             let view = cx.new(|cx| app::ChatView::new(open, window, cx));
+            view.update(cx, |view, cx| view.start_update_checks(cx));
             if let Some(mode) = bench {
                 bench::start(mode, view.clone(), window, cx);
             }

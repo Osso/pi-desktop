@@ -34,10 +34,9 @@ pub fn config_dir() -> Option<PathBuf> {
 
 /// This computer's hostname, which a machine's host id names when it is here.
 pub fn hostname() -> Result<String> {
-    Ok(std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .context("read the hostname")?
-        .trim()
-        .to_owned())
+    gethostname::gethostname()
+        .into_string()
+        .map_err(|name| anyhow::anyhow!("the hostname {name:?} is not UTF-8"))
 }
 
 /// Whether host id or SSH name `name` is this computer.

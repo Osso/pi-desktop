@@ -436,6 +436,7 @@ impl ChatView {
                             .children(machines),
                     ),
             )
+            .children(self.render_update(cx))
             .child(
                 div().p_2().child(
                     menu_button(

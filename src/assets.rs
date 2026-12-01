@@ -18,6 +18,7 @@ gpui_kit::assets::icon_assets!(
         Columns2,
         CornerDownRight,
         Diff,
+        Download,
         Folder,
         Hammer,
         Inbox,

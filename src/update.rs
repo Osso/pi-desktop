@@ -1,0 +1,289 @@
+//! Self-update from the repository's GitHub Releases
+//! (`docs/specs/self-update.md`).
+//!
+//! A release carries one binary per platform (`pi-desktop-linux-x86_64`,
+//! `pi-desktop-macos-aarch64`) and `SHA256SUMS`. [`check`] reports a release
+//! newer than this build; [`install`] downloads the platform binary, checks it
+//! against `SHA256SUMS` (integrity, not a signature) and only then renames it
+//! over the executable; [`restart`] runs the new executable in this process.
+
+use std::{
+    io::Write as _,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use anyhow::{Context as _, Result, bail};
+use serde::Deserialize;
+use sha2::{Digest as _, Sha256};
+
+/// The latest release of the repository this app is built from.
+pub const RELEASES_API: &str = "https://api.github.com/repos/Osso/pi-desktop/releases/latest";
+
+const SUMS_ASSET: &str = "SHA256SUMS";
+
+/// This build's release asset name; `None` on platforms without releases.
+pub fn asset_name() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => Some("pi-desktop-linux-x86_64"),
+        ("macos", "aarch64") => Some("pi-desktop-macos-aarch64"),
+        _ => None,
+    }
+}
+
+/// A release newer than this build, with the URLs [`install`] needs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Update {
+    /// The release version without the leading `v`, e.g. `0.2.1`.
+    pub version: String,
+    binary_url: String,
+    sums_url: String,
+}
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    browser_download_url: String,
+}
+
+fn client(timeout: Duration) -> Result<reqwest::blocking::Client> {
+    Ok(reqwest::blocking::Client::builder()
+        .timeout(timeout)
+        .user_agent(concat!("pi-desktop/", env!("CARGO_PKG_VERSION")))
+        .build()?)
+}
+
+fn get(url: &str, timeout: Duration) -> Result<Vec<u8>> {
+    let response = client(timeout)?
+        .get(url)
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .with_context(|| format!("GET {url}"))?;
+    Ok(response
+        .bytes()
+        .with_context(|| format!("read {url}"))?
+        .to_vec())
+}
+
+/// The release at `api` when it is newer than `current` and has `asset`.
+pub fn check(api: &str, current: &str, asset: &str) -> Result<Option<Update>> {
+    let release: Release = serde_json::from_slice(&get(api, Duration::from_secs(30))?)
+        .context("read the latest release")?;
+    let version = release.tag_name.trim_start_matches('v');
+    if !is_newer(version, current)? {
+        return Ok(None);
+    }
+    let url = |name: &str| {
+        release
+            .assets
+            .iter()
+            .find(|a| a.name == name)
+            .map(|a| a.browser_download_url.clone())
+            .with_context(|| format!("release {} has no {name}", release.tag_name))
+    };
+    Ok(Some(Update {
+        version: version.to_owned(),
+        binary_url: url(asset)?,
+        sums_url: url(SUMS_ASSET)?,
+    }))
+}
+
+fn parse_version(version: &str) -> Result<Vec<u64>> {
+    version
+        .split('.')
+        .map(|part| part.parse::<u64>())
+        .collect::<Result<_, _>>()
+        .with_context(|| format!("version {version:?} is not numeric x.y.z"))
+}
+
+fn is_newer(candidate: &str, current: &str) -> Result<bool> {
+    Ok(parse_version(candidate)? > parse_version(current)?)
+}
+
+/// `asset`'s hex digest in a `sha256sum` listing (`<hex>  <name>`).
+fn expected_digest(sums: &str, asset: &str) -> Result<String> {
+    sums.lines()
+        .find_map(|line| {
+            let (digest, name) = line.split_once(char::is_whitespace)?;
+            (name.trim_start().trim_start_matches('*') == asset).then(|| digest.to_lowercase())
+        })
+        .with_context(|| format!("{SUMS_ASSET} lists no {asset}"))
+}
+
+fn hex_digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Download `update`'s `asset`, verify it against the release's
+/// `SHA256SUMS`, and replace `exe` with it. On any error `exe` is unchanged.
+pub fn install(update: &Update, asset: &str, exe: &Path) -> Result<()> {
+    let sums = String::from_utf8(get(&update.sums_url, Duration::from_secs(30))?)
+        .context("SHA256SUMS is not text")?;
+    let expected = expected_digest(&sums, asset)?;
+    let binary = get(&update.binary_url, Duration::from_secs(600))?;
+    let actual = hex_digest(&binary);
+    if actual != expected {
+        bail!("checksum mismatch for {asset}: expected {expected}, downloaded {actual}");
+    }
+    replace_executable(exe, &binary)
+}
+
+/// Write `binary` next to `exe`, then rename it over `exe` (atomic on one
+/// filesystem, and allowed while `exe` runs).
+fn replace_executable(exe: &Path, binary: &[u8]) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let staged = exe.with_file_name(format!(".pi-desktop-update-{}", std::process::id()));
+    let write = || -> Result<()> {
+        let mut file = std::fs::File::create(&staged)?;
+        file.write_all(binary)?;
+        file.sync_all()?;
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(&staged, exe)?;
+        Ok(())
+    };
+    write()
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&staged);
+        })
+        .with_context(|| format!("replace {}", exe.display()))
+}
+
+/// The running executable, resolved before [`install`] renames over it (on
+/// Linux the process's own link then names the deleted file).
+pub fn current_exe() -> Result<PathBuf> {
+    std::env::current_exe()?
+        .canonicalize()
+        .context("resolve the running executable")
+}
+
+/// Replace this process with `exe` and the same arguments; returns only on failure.
+pub fn restart(exe: &Path) -> anyhow::Error {
+    use std::os::unix::process::CommandExt as _;
+    let err = std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .exec();
+    anyhow::Error::new(err).context(format!("restart {}", exe.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        collections::HashMap,
+        io::{BufRead as _, BufReader},
+        net::TcpListener,
+        os::unix::fs::PermissionsExt as _,
+    };
+
+    const ASSET: &str = "pi-desktop-linux-x86_64";
+
+    /// A real HTTP server on localhost with release `tag`: its JSON at
+    /// `/latest`, the binary `binary`, and a SHA256SUMS listing `digest`.
+    /// Returns the API URL.
+    fn release(tag: &str, binary: &[u8], digest: &str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let json = serde_json::json!({"tag_name": tag, "assets": [
+            {"name": ASSET, "browser_download_url": format!("{base}/dl/{ASSET}")},
+            {"name": "SHA256SUMS", "browser_download_url": format!("{base}/dl/SHA256SUMS")},
+        ]});
+        let files: HashMap<String, Vec<u8>> = HashMap::from([
+            ("/latest".to_owned(), json.to_string().into_bytes()),
+            (format!("/dl/{ASSET}"), binary.to_vec()),
+            (
+                "/dl/SHA256SUMS".to_owned(),
+                format!("{digest}  {ASSET}\n0000  pi-desktop-macos-aarch64\n").into_bytes(),
+            ),
+        ]);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                // Read the whole request head: closing with unread bytes resets the connection.
+                let mut reader = BufReader::new(&stream);
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                let mut header = String::new();
+                while reader.read_line(&mut header).unwrap() > 2 {
+                    header.clear();
+                }
+                let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
+                let (status, body) = match files.get(&path) {
+                    Some(body) => ("200 OK", body.clone()),
+                    None => ("404 Not Found", Vec::new()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        });
+        format!("{base}/latest")
+    }
+
+    fn installed(dir: &Path) -> PathBuf {
+        let exe = dir.join("pi-desktop");
+        std::fs::write(&exe, b"old build").unwrap();
+        exe
+    }
+
+    #[test]
+    fn a_newer_release_is_an_update_and_the_same_or_older_is_not() {
+        let new = b"new build";
+        let api = release("v0.2.1", new, &hex_digest(new));
+        let update = check(&api, "0.2.0", ASSET).unwrap().expect("0.2.1 > 0.2.0");
+        assert_eq!(update.version, "0.2.1");
+        assert_eq!(check(&api, "0.2.1", ASSET).unwrap(), None);
+        assert_eq!(
+            check(&api, "0.10.0", ASSET).unwrap(),
+            None,
+            "numeric, not text, order"
+        );
+    }
+
+    #[test]
+    fn a_bad_checksum_leaves_the_installed_executable_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = installed(dir.path());
+        let api = release("v0.2.1", b"tampered build", &hex_digest(b"new build"));
+        let update = check(&api, "0.2.0", ASSET).unwrap().unwrap();
+        let err = install(&update, ASSET, &exe).unwrap_err();
+        assert!(err.to_string().contains("checksum mismatch"), "{err:#}");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old build");
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(leftovers.len(), 1, "no staged file left behind");
+    }
+
+    #[test]
+    fn a_verified_download_replaces_the_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = installed(dir.path());
+        let new = b"#!/bin/sh\necho new build\n";
+        let api = release("v0.2.1", new, &hex_digest(new));
+        let update = check(&api, "0.2.0", ASSET).unwrap().unwrap();
+        install(&update, ASSET, &exe).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), new);
+        let mode = std::fs::metadata(&exe).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+        let out = std::process::Command::new(&exe).output().unwrap();
+        assert_eq!(out.stdout, b"new build\n");
+    }
+
+    #[test]
+    fn the_sha256_of_known_bytes() {
+        assert_eq!(
+            hex_digest(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+}

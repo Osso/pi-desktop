@@ -23,6 +23,7 @@ pub mod sessions_view;
 mod settings;
 mod sidebar;
 mod tools;
+mod update;
 mod workflows;
 
 use crate::theme::tokens;
@@ -63,6 +64,8 @@ pub struct ChatView {
     /// The hub connection's state and the machines it reports: status,
     /// sessions and questions.
     hosts: Hosts,
+    /// A newer release and its install progress (`app/update.rs`).
+    update_state: update::UpdateState,
     /// The sidebar's project images (see [`crate::project_icons`]).
     project_icons: crate::project_icons::ProjectIcons,
     /// The machines and projects whose fold the user flipped in the
@@ -232,6 +235,7 @@ impl ChatView {
         .detach();
         let mut view = Self {
             hosts: Hosts::new("", ""),
+            update_state: Default::default(),
             project_icons: crate::project_icons::ProjectIcons::load(),
             toggled_groups: Default::default(),
             links: vec![hosts::Link::default()],
