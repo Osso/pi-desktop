@@ -682,7 +682,7 @@ mod tests {
         click_first_text(&mut visual, "message-text-0");
         assert_decoded(&chat, &mut visual);
         draw(&mut visual, window);
-        visual.simulate_keystrokes(window, "escape");
+        visual.simulate_keystrokes("escape");
         chat.read_with(&visual, |chat, _| {
             assert!(!chat.image_viewer.is_open());
             assert!(chat.main.is_running());
@@ -698,7 +698,7 @@ mod tests {
         assert!(!chat.read_with(&visual, |chat, _| chat.image_viewer.is_open()));
     }
 
-    fn click_first_text(visual: &mut VisualTestContext, selector: &str) {
+    fn click_first_text(visual: &mut VisualTestContext, selector: &'static str) {
         let bounds = visual.debug_bounds(selector).unwrap();
         let first_character = point(bounds.left() + px(6.), bounds.center().y);
         visual.simulate_click(first_character, Default::default());
