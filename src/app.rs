@@ -611,7 +611,7 @@ impl ChatView {
             return;
         }
         let files = std::mem::take(&mut self.attachments);
-        self.send_when_copied(
+        self.submit_message(
             attach::WaitingSend {
                 typed,
                 files,
@@ -2127,6 +2127,36 @@ mod tests {
             assert_eq!(chat.sending, None);
             assert!(chat.run_started.is_none());
         });
+    }
+
+    #[gpui_kit::test]
+    fn archive_cancels_the_open_turn_even_when_enter_queues(cx: &mut TestAppContext) {
+        for enter_queues in [false, true] {
+            let (window, chat) = open_chat(cx);
+            draw(cx, window);
+            cx.update_window(window, |_, window, cx| {
+                chat.update(cx, |chat, cx| {
+                    chat.links.clear();
+                    chat.hosts.take_outbox(0);
+                    chat.main.set_running(true);
+                    chat.enter_queues = enter_queues;
+                    chat.input
+                        .update(cx, |input, cx| input.set_value("/archive", window, cx));
+                    chat.submit(window, cx);
+                    let sent = chat.hosts.take_outbox(0);
+                    let types: Vec<_> =
+                        sent.iter().map(|frame| &frame["command"]["type"]).collect();
+                    assert_eq!(types, [&json!("abort"), &json!("prompt")]);
+                    assert_eq!(sent[1]["command"]["message"], "/archive");
+                    for frame in sent {
+                        assert_eq!(frame["sessionId"], "s1");
+                        assert_eq!(frame["runtimeInstanceId"], "r1");
+                    }
+                    assert!(chat.sending.is_none());
+                });
+            })
+            .unwrap();
+        }
     }
 
     /// A `!command` the hub cannot take ends its card instead of running forever.

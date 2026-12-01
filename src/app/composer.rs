@@ -156,6 +156,29 @@ impl ChatView {
         });
     }
 
+    /// Both Enter modes run a bare /archive immediately, even if a file is still uploading.
+    pub(super) fn submit_message(
+        &mut self,
+        message: super::attach::WaitingSend,
+        cx: &mut Context<Self>,
+    ) {
+        if self.child.is_none() && message.files.is_empty() && message.typed == "/archive" {
+            if let Err(error) = self.abort_and_archive(cx) {
+                self.notice(error, true, cx);
+                self.restore_to_composer(message.typed);
+            }
+            return;
+        }
+        self.waiting.push_back(message);
+        self.send_copied(cx);
+    }
+
+    fn abort_and_archive(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        // The archive extension requests shutdown; RPC waits for streaming to end before quitting.
+        self.queue_rpc(json!({"type": "abort"}), cx)?;
+        self.queue_rpc(json!({"type": "prompt", "message": "/archive"}), cx)
+    }
+
     /// Alt+Enter: queue the composer text until the agent finishes.
     pub(super) fn submit_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.input.read(cx).value().trim().to_owned();
@@ -165,7 +188,7 @@ impl ChatView {
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
         let files = std::mem::take(&mut self.attachments);
-        self.send_when_copied(
+        self.submit_message(
             super::attach::WaitingSend {
                 typed,
                 files,

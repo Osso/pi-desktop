@@ -253,12 +253,6 @@ impl ChatView {
         }
     }
 
-    /// Wait for the copies of `message`'s files, then send it.
-    pub(super) fn send_when_copied(&mut self, message: WaitingSend, cx: &mut Context<Self>) {
-        self.waiting.push_back(message);
-        self.send_copied(cx);
-    }
-
     /// Send the waiting messages whose copies have ended.
     pub(super) fn send_copied(&mut self, cx: &mut Context<Self>) {
         // Another session opened since: the next render returns the waiting
