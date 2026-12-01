@@ -19,10 +19,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::ChatView;
+use super::{ChatView, rpx};
 use crate::commands::parse_builtin;
 use crate::picker::{
-    Listed, Picker, PickerItem, PickerKind, SessionScope, VISIBLE_ROWS, model_items, session_items,
+    Listed, Picker, PickerItem, PickerKind, SessionScope, model_items, session_items,
 };
 use crate::theme::tokens;
 use crate::tree::{summary_items, tree_items};
@@ -98,6 +98,7 @@ pub(super) const NO_FORK: &str = "/fork and /clone are not available for server 
 pub(super) struct PickerPanel {
     picker: Picker,
     filter: Entity<InputState>,
+    scroll: ScrollHandle,
     _subscription: Subscription,
 }
 
@@ -413,6 +414,7 @@ impl ChatView {
                     let query = input.read(cx).value().to_string();
                     if let Some(PickerState::Open(panel)) = this.picker.as_mut() {
                         panel.picker.set_query(&query);
+                        panel.scroll.scroll_to_item(0);
                     }
                     cx.notify();
                 }
@@ -421,9 +423,12 @@ impl ChatView {
             },
         );
         filter.update(cx, |input, cx| input.focus(window, cx));
+        let scroll = ScrollHandle::new();
+        scroll.scroll_to_item(picker.selected());
         self.picker = Some(PickerState::Open(PickerPanel {
             picker,
             filter,
+            scroll,
             _subscription: subscription,
         }));
         cx.notify();
@@ -492,15 +497,19 @@ impl ChatView {
     }
 
     fn on_picker_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "escape" {
+            self.close_picker(window, cx);
+            return;
+        }
         let Some(PickerState::Open(panel)) = self.picker.as_mut() else {
             return;
         };
         match event.keystroke.key.as_str() {
-            "escape" => self.close_picker(window, cx),
             "up" => panel.picker.move_selection(false),
             "down" => panel.picker.move_selection(true),
             _ => return,
         }
+        panel.scroll.scroll_to_item(panel.picker.selected());
         cx.stop_propagation();
         cx.notify();
     }
@@ -538,49 +547,42 @@ impl ChatView {
         let selected = panel.picker.selected();
         // Tree gutters line up only in a monospace font.
         let mono = matches!(panel.picker.kind, PickerKind::Tree { .. });
-        // Keep the selection inside the visible window of rows.
-        let first = selected.saturating_sub(VISIBLE_ROWS - 1);
-        let rows = filtered
-            .iter()
-            .enumerate()
-            .skip(first)
-            .take(VISIBLE_ROWS)
-            .map(|(ix, item)| {
-                div()
-                    .id(("picker-row", ix))
-                    .px_2()
-                    .py_1p5()
-                    .rounded_md()
-                    .text_sm()
-                    .cursor_pointer()
-                    .when(ix == selected, |el| {
-                        el.bg(theme.accent).text_color(theme.accent_foreground)
-                    })
-                    .when(ix != selected, |el| {
-                        el.hover(|el| el.bg(theme.accent.opacity(0.5)))
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if let Some(PickerState::Open(panel)) = this.picker.as_mut() {
-                            panel.picker.select(ix);
-                        }
-                        this.choose_picked(window, cx);
-                    }))
-                    .child(
+        let rows = filtered.iter().enumerate().map(|(ix, item)| {
+            div()
+                .id(("picker-row", ix))
+                .px_2()
+                .py_1p5()
+                .rounded_md()
+                .text_sm()
+                .cursor_pointer()
+                .when(ix == selected, |el| {
+                    el.bg(theme.accent).text_color(theme.accent_foreground)
+                })
+                .when(ix != selected, |el| {
+                    el.hover(|el| el.bg(theme.accent.opacity(0.5)))
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(PickerState::Open(panel)) = this.picker.as_mut() {
+                        panel.picker.select(ix);
+                    }
+                    this.choose_picked(window, cx);
+                }))
+                .child(
+                    div()
+                        .truncate()
+                        .when(mono, |el| el.font_family(theme.mono_font_family.clone()))
+                        .child(item.label.clone()),
+                )
+                .when(!item.detail.is_empty(), |el| {
+                    el.child(
                         div()
+                            .text_xs()
+                            .text_color(tokens::muted_text(cx))
                             .truncate()
-                            .when(mono, |el| el.font_family(theme.mono_font_family.clone()))
-                            .child(item.label.clone()),
+                            .child(item.detail.clone()),
                     )
-                    .when(!item.detail.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .text_xs()
-                                .text_color(tokens::muted_text(cx))
-                                .truncate()
-                                .child(item.detail.clone()),
-                        )
-                    })
-            });
+                })
+        });
         let count = format!("{} of {}", filtered.len().min(selected + 1), filtered.len());
         let keys = match panel.picker.kind {
             PickerKind::Session(_) => "↑↓ move  ·  Enter or click open  ·  Tab scope  ·  Esc close",
@@ -598,7 +600,15 @@ impl ChatView {
                         .child(panel.picker.title()),
                 )
                 .child(Input::new(&panel.filter))
-                .child(v_flex().gap_px().children(rows))
+                .child(
+                    div()
+                        .id("picker-items")
+                        .max_h(rpx(320.))
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&panel.scroll)
+                        .child(v_flex().gap_px().children(rows)),
+                )
                 .child(
                     h_flex()
                         .justify_between()
@@ -609,6 +619,57 @@ impl ChatView {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PickerState;
+    use crate::app::tests::{draw, open_chat};
+    use gpui_kit::{AppContext as _, TestAppContext, VisualTestContext, point, px};
+    use serde_json::json;
+
+    #[gpui_kit::test]
+    fn wheel_scroll_reveals_and_click_selects_an_initially_hidden_model(cx: &mut TestAppContext) {
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::test::{TestAppContextExt as _, TestQueryExt as _, TestWindowExt as _};
+
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, _| chat.links.clear());
+        let models: Vec<_> = (0..16)
+            .map(|ix| json!({"provider": "test", "id": format!("choice-{ix}"), "name": ""}))
+            .collect();
+        chat.update(cx, |chat, _| {
+            chat.open_model_picker(&json!({}), &json!({"models": models}));
+        });
+        draw(cx, window);
+
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let list = visual.debug_bounds("picker-items").expect("picker list");
+        visual.simulate_event(
+            window,
+            gpui_kit::ScrollEvent {
+                position: list.center(),
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-500.))),
+                ..Default::default()
+            },
+        );
+        let choice = visual
+            .debug_bounds("picker-row-15")
+            .expect("wheel reveals the initially hidden choice");
+        visual.simulate_click(window, choice.center(), Default::default());
+
+        visual.update(|_, cx| {
+            assert!(chat.read(cx).picker.is_none(), "click closes the picker");
+            chat.update(cx, |chat, _| {
+                let sent = chat.hosts.take_outbox(0);
+                assert!(
+                    sent.iter()
+                        .any(|message| message["command"]["modelId"] == "choice-15"),
+                    "click selects the scrolled-to model: {sent:?}"
+                );
+            });
+        });
     }
 }
 
