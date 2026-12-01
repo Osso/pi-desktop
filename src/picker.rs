@@ -5,9 +5,6 @@ use serde_json::Value;
 
 use crate::server::{Owner, SessionSummary, SessionTurn};
 
-/// Rows shown at once; the filter narrows longer lists.
-pub const VISIBLE_ROWS: usize = 8;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionScope {
     Cwd,

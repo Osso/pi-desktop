@@ -550,6 +550,7 @@ impl ChatView {
         let rows = filtered.iter().enumerate().map(|(ix, item)| {
             div()
                 .id(("picker-row", ix))
+                .debug_selector(|| format!("picker-row-{ix}"))
                 .px_2()
                 .py_1p5()
                 .rounded_md()
@@ -603,6 +604,7 @@ impl ChatView {
                 .child(
                     div()
                         .id("picker-items")
+                        .debug_selector(|| "picker-items".into())
                         .max_h(rpx(320.))
                         .min_h_0()
                         .overflow_y_scroll()
