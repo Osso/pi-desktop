@@ -77,7 +77,7 @@ impl ChatView {
             .items_start()
             .gap_2()
             .px_3()
-            .py_1p5()
+            .py_1()
             .rounded_md()
             .border_1()
             .border_color(theme.border)

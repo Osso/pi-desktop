@@ -168,8 +168,8 @@ impl ChatView {
             .child(
                 v_flex()
                     .px_4()
-                    .pt_4()
-                    .pb_2()
+                    .pt_3()
+                    .pb_1()
                     .children(attachments)
                     .child(Textarea::new(&self.input).appearance(false)),
             )
@@ -378,7 +378,7 @@ impl ChatView {
         let primary = self.render_primary(stop, enabled, running, cx);
         h_flex()
             .px_3()
-            .pb_3()
+            .pb_2()
             .gap_2()
             .justify_between()
             .child(

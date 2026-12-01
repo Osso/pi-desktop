@@ -1585,7 +1585,7 @@ impl Render for ChatView {
                             // only an inbox question's form shows under them.
                             .when(!body_view || self.questions.is_some(), |el| {
                                 el.child(
-                                    div().px_5().pt_2().pb_4().child(rows::column_of(
+                                    div().px_5().pt_2().pb_2().child(rows::column_of(
                                         composer_card::COMPOSER_WIDTH,
                                         bottom,
                                     )),
@@ -1596,7 +1596,7 @@ impl Render for ChatView {
                             .children(goal.filter(|_| !body_view).map(|goal| {
                                 div()
                                     .px_5()
-                                    .pb_3()
+                                    .pb_2()
                                     .child(rows::column_of(composer_card::COMPOSER_WIDTH, goal))
                             }))
                             .children(self.render_footer(cx).filter(|_| !body_view)),

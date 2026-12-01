@@ -26,7 +26,7 @@ use gpui_kit::component::tooltip::Tooltip;
 /// Max width of the transcript column (T3 Code's `max-w-3xl`).
 pub(super) const COLUMN_WIDTH: f32 = 768.;
 /// Space below each timeline row (`pb-4`).
-const ROW_GAP: f32 = 16.;
+const ROW_GAP: f32 = 12.;
 /// Radius of a work group card (`rounded-xl`).
 const GROUP_RADIUS: f32 = 14.;
 
@@ -280,7 +280,7 @@ fn render_user(content: AnyElement, cx: &App) -> AnyElement {
             div()
                 .max_w(relative(0.8))
                 .px_4()
-                .py_3()
+                .py_2()
                 .rounded_tl(px(18.))
                 .rounded_tr(px(18.))
                 .rounded_bl(px(18.))
@@ -455,11 +455,7 @@ fn render_work_row(ix: usize, row: &Row, slot: &Slot, rcx: &RowContext, cx: &App
             ))
         })
         .when(!hidden, |el| {
-            el.child(
-                div()
-                    .when(!slot.is_last(), |el| el.pb(rpx(2.)))
-                    .child(render_entry(ix, row, rcx, cx)),
-            )
+            el.child(div().child(render_entry(ix, row, rcx, cx)))
         });
     column(card)
         .when(slot.is_last(), |el| el.pb(rpx(ROW_GAP)))
@@ -571,7 +567,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
         .id(("work-entry", ix))
         .gap_2()
         .px_1()
-        .py_1()
+        .py(rpx(2.))
         .rounded_lg()
         .cursor_pointer()
         .hover(|el| el.bg(theme.accent))
