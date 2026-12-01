@@ -186,7 +186,7 @@ impl ChatView {
         .detach();
     }
 
-    fn on_hub_event(&mut self, account: usize, event: Event, cx: &mut Context<Self>) {
+    pub(super) fn on_hub_event(&mut self, account: usize, event: Event, cx: &mut Context<Self>) {
         match event {
             Event::HubOnline => self.links[account].retries = 0,
             Event::Rejected(reason) => self.connection_lost(account, reason, cx),
@@ -227,6 +227,7 @@ impl ChatView {
                 }
             }
             HostEvent::Changed => {
+                self.reopen_running_again(ix, cx);
                 self.continue_after_stop(ix, cx);
                 self.close_vanished_session(ix, cx);
                 self.open_requested_session(cx);
@@ -277,6 +278,22 @@ impl ChatView {
                 }
             }
             HostEvent::Failed(text) => self.notice(text, true, cx),
+        }
+    }
+
+    /// The open session was shown stopped, but its machine lists it running
+    /// again (a hub restart briefly reports it not live): reattach.
+    fn reopen_running_again(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(selected) = self.selected.clone().filter(|s| s.host == ix) else {
+            return;
+        };
+        let live = self.hosts.list[ix]
+            .session(&selected.session_id)
+            .is_some_and(|s| s.is_live());
+        if self.worker_stopped && live {
+            self.worker_stopped = false;
+            self.attach(&selected, cx);
+            cx.notify();
         }
     }
 

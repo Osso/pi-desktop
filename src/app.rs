@@ -1671,6 +1671,47 @@ mod tests {
         assert!(picked(cx));
     }
 
+    /// The report: after a hub restart the open session showed "This
+    /// session's worker stopped." while it ran. When its machine lists it
+    /// running again, the view reattaches and the banner goes.
+    #[gpui_kit::test]
+    fn a_session_listed_running_again_after_a_hub_restart_is_not_shown_stopped(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, chat) = open_chat(cx);
+        let update = |revision: u64, runtime: Value| {
+            json!({"type": "session_updated", "revision": revision, "session": {"sessionId": "s1",
+                "name": null, "cwd": "/p", "status": "running", "owner": "server",
+                "attachment": "rpc", "runtimeInstanceId": runtime,
+                "lastActiveAt": "2026-11-28T10:00:00.000Z"}})
+        };
+        let receive = |message: Value, cx: &mut TestAppContext| {
+            cx.update_window(window, |_, _, cx| {
+                chat.update(cx, |chat, cx| {
+                    for event in chat.hosts.receive(0, message) {
+                        chat.on_hub_event(0, event, cx);
+                    }
+                })
+            })
+            .unwrap();
+            draw(cx, window);
+        };
+        // No hub link: requests stay in the outbox, where the test reads them.
+        chat.update(cx, |chat, _| chat.links.clear());
+        receive(update(2, Value::Null), cx);
+        assert!(chat.read_with(cx, |chat, _| chat.worker_stopped));
+        receive(update(3, json!("r2")), cx);
+        chat.update(cx, |chat, _| {
+            assert!(!chat.worker_stopped, "the banner went");
+            let sent = chat.hosts.take_outbox(0);
+            assert!(
+                sent.iter()
+                    .any(|m| m["type"] == "attach_session" && m["sessionId"] == "s1"),
+                "reattached: {sent:?}"
+            );
+        });
+    }
+
     /// The report: a question's text could not be copied. A drag over it
     /// selects it, and Ctrl+C copies it.
     #[gpui_kit::test]
