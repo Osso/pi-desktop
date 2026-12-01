@@ -145,7 +145,7 @@ impl ChatView {
     pub(super) fn render_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panel = self.dialog.as_ref()?;
         let theme = cx.theme();
-        let view = cx.entity().downgrade();
+        let view = cx.weak_entity();
         let dialog_text = |part, text| {
             selectable_text(
                 format!("dialog-{}-{part}", panel.dialog.id),
@@ -295,7 +295,6 @@ mod tests {
     use gpui_kit::{
         AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
         Styled as _, TestAppContext, VisualTestContext, Window, WindowOptions, div, point, px,
-        size,
     };
     use serde_json::json;
 
@@ -349,10 +348,6 @@ mod tests {
     #[gpui_kit::test]
     fn secret_dialog_title_opens_the_bare_link_over_https(cx: &mut TestAppContext) {
         let (window, chat) = open_chat(cx);
-        cx.update_window(window, |_, window, _| {
-            window.resize(size(px(1280.), px(800.)))
-        })
-        .unwrap();
         chat.update(cx, |chat, cx| {
             chat.main.apply(&json!({"type": "extension_ui_request", "id": "amo",
                 "method": "input", "secret": true, "title":
@@ -362,7 +357,11 @@ mod tests {
         draw(cx, window);
         let mut visual = VisualTestContext::from_window(window, cx);
         let bounds = visual.debug_bounds("dialog-title").unwrap();
-        let on_link = point(bounds.left() + bounds.size.width * 0.65, bounds.center().y);
+        // The long title wraps. Click the start of the URL on the first line.
+        let on_link = point(
+            bounds.left() + bounds.size.width * 0.62,
+            bounds.top() + px(8.),
+        );
         visual.simulate_click(on_link, Default::default());
         assert_eq!(
             visual.opened_url().as_deref(),

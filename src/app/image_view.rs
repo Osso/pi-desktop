@@ -106,7 +106,9 @@ fn linkify_node(node: &Node, source: &str, output: &mut String, copied: &mut usi
         // GFM already handles HTTP(S), but gives bare www links an HTTP destination.
         Node::Link(link) if link.url.strip_prefix("http://") == Some(raw) => {
             output.push_str(&source[*copied..start]);
-            append_link(output, &escape_link_label(raw), &format!("https://{raw}"));
+            // Escape the first dot so GFM does not create a nested HTTP link in the label.
+            let label = escape_link_label(raw).replacen('.', "\\.", 1);
+            append_link(output, &label, &format!("https://{raw}"));
             *copied = end;
         }
         Node::Link(_) | Node::LinkReference(_) | Node::Image(_) | Node::ImageReference(_) => {}
