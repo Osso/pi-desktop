@@ -2235,6 +2235,111 @@ mod tests {
         });
     }
 
+    #[gpui_kit::test]
+    #[ignore = "requires a disposable running agent-server session and the local Pi server"]
+    async fn live_session_menu_grants_and_revokes_remote_execution(cx: &mut TestAppContext) {
+        use crate::remote_grants::{self, Change};
+        use gpui_kit::VisualTestContext;
+
+        let session_id = std::env::var("PI_DESKTOP_LIVE_GRANT_SESSION").expect(
+            "set PI_DESKTOP_LIVE_GRANT_SESSION to a disposable running agent-server session",
+        );
+        assert!(
+            !session_id.trim().is_empty(),
+            "the session ID must not be empty"
+        );
+        let executor = cx.executor();
+        executor.allow_parking(); // The stdio connection wakes GPUI from a real reader thread.
+        let read_grant = || async {
+            remote_grants::fetch_list(&executor)
+                .await
+                .expect("list grants on the real local Pi server")
+                .change_for("agent-server", &session_id)
+        };
+        assert_eq!(
+            read_grant().await,
+            Change::Grant,
+            "fixture starts without a grant"
+        );
+
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.hosts = live_grant_hosts(&session_id);
+            chat.selected = None;
+            cx.notify();
+        });
+        let mut cx = VisualTestContext::from_window(window, cx);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(800.)));
+
+        let row = format!("session:1:{session_id}");
+        for (label, next_action) in [
+            ("Allow tools and sub-agents on aso", Change::Revoke),
+            ("Revoke tools and sub-agents on aso", Change::Grant),
+        ] {
+            click_live_grant_item(&mut cx, window, &row, label).await;
+            assert_eq!(read_grant().await, next_action, "after clicking {label:?}");
+            println!(
+                "{label}: local grant {}",
+                if next_action == Change::Revoke {
+                    "present"
+                } else {
+                    "absent"
+                }
+            );
+        }
+    }
+
+    fn live_grant_hosts(session_id: &str) -> Hosts {
+        use crate::server::{Host, SessionSummary, Status};
+
+        let mut hosts = Hosts::new("agent-server", "aso");
+        let mut local = Host::new("aso".into(), true);
+        local.status = Status::Online;
+        let mut remote = Host::new("agent-server".into(), false);
+        remote.status = Status::Online;
+        let session = json!({"sessionId": session_id, "name": "grant-menu-e2e", "cwd": "/tmp",
+            "status": "running", "owner": "server", "runtimeInstanceId": "live-fixture"});
+        remote
+            .sessions
+            .push(SessionSummary::from_value(&session).unwrap());
+        hosts.list = vec![local, remote];
+        hosts
+    }
+
+    async fn click_live_grant_item(
+        cx: &mut gpui_kit::VisualTestContext,
+        window: AnyWindowHandle,
+        row: &str,
+        label: &str,
+    ) {
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::test::{TestAppContextExt as _, TestQueryExt as _, TestWindowExt as _};
+        use std::time::Duration;
+
+        const UI_TIMEOUT: Duration = Duration::from_secs(12);
+        cx.update(|window, cx| window.right_click(row.to_owned(), cx));
+        cx.wait_for(window, UI_TIMEOUT, |window, _| {
+            window.try_find_by_label(label).is_some()
+        })
+        .await;
+        let (center, before) = cx.update(|window, cx| {
+            (
+                window.find_by_label(label).bounds().center(),
+                window.notifications(cx),
+            )
+        });
+        cx.simulate_click(center, Default::default());
+        // The menu reports completion after the write RPC finishes. Read the
+        // server separately so a failure notice cannot make the test pass.
+        cx.wait_for(window, UI_TIMEOUT, |window, cx| {
+            window
+                .notifications(cx)
+                .iter()
+                .any(|notice| !before.contains(notice))
+        })
+        .await;
+    }
+
     #[test]
     fn a_digit_picks_in_the_highlighted_or_first_unanswered_question() {
         use super::numbered_option;

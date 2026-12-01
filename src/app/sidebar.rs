@@ -743,6 +743,7 @@ impl ChatView {
                         })),
                 )
             })
+            .test_support()
             .context_menu(menu)
             .into_any_element()
     }
