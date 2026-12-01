@@ -17,7 +17,7 @@ jobs:
         include:
           - os: ubuntu-22.04
             asset: pi-desktop-linux-x86_64
-          - os: macos-14
+          - os: macos-latest
             asset: pi-desktop-macos-aarch64
     runs-on: ${{ matrix.os }}
     steps:
