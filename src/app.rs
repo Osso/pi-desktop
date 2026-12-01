@@ -2235,6 +2235,40 @@ mod tests {
         });
     }
 
+    /// 2026-12-01: a long answer relayed from another session showed whole.
+    /// It now arrives collapsed to its sender and first line.
+    #[gpui_kit::test]
+    fn a_message_from_another_agent_arrives_collapsed_and_a_click_expands_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, chat) = open_chat(cx);
+        let envelope =
+            "From:\n- agent: main\n\nMessage:\nUser answered questions:\n\n- Cloudflare can do it.";
+        chat.update(cx, |chat, cx| {
+            chat.apply_rpc(
+                json!({"type": "message_end", "message": {"role": "user",
+                    "inputSource": "extension", "content": [{"type": "text", "text": envelope}]}}),
+                cx,
+            );
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+        let collapsed = cx.debug_bounds("incoming-0").expect("collapsed row");
+        assert!(cx.debug_bounds("incoming-collapse-0").is_none());
+        cx.simulate_click(collapsed.center(), Default::default());
+        cx.run_until_parked();
+        draw(&mut cx, window);
+        let chevron = cx
+            .debug_bounds("incoming-collapse-0")
+            .expect("expanded row");
+        assert!(cx.debug_bounds("incoming-0").is_none());
+        cx.simulate_click(chevron.center(), Default::default());
+        cx.run_until_parked();
+        draw(&mut cx, window);
+        assert!(cx.debug_bounds("incoming-0").is_some(), "collapsed again");
+    }
+
     #[gpui_kit::test]
     #[ignore = "requires a disposable running agent-server session and the local Pi server"]
     async fn live_session_menu_grants_and_revokes_remote_execution(cx: &mut TestAppContext) {

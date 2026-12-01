@@ -37,6 +37,7 @@ impl ChatView {
             !key.starts_with("thinking:")
                 && !key.starts_with("group:")
                 && !key.starts_with("custom:")
+                && !key.starts_with("incoming:")
         });
     }
 
@@ -139,9 +140,8 @@ pub(super) fn render_row(
         return render_work_row(ix, row, slot, rcx, cx);
     }
     let content = match row {
-        Row::User(text) | Row::Incoming(text) => {
-            render_user(markdown_or_plain(text, markdown, rcx), cx)
-        }
+        Row::User(text) => render_user(markdown_or_plain(text, markdown, rcx), cx),
+        Row::Incoming(text) => render_incoming(ix, text, markdown, rcx, cx),
         Row::UserImage(image) => h_flex()
             .justify_end()
             .child(
@@ -186,6 +186,87 @@ fn markdown_or_plain(
         )
         .into_any_element(),
         None => div().child(text.to_owned()).into_any_element(),
+    }
+}
+
+/// A message from another agent or session: a user bubble that arrives
+/// collapsed to its sender and first line; a click shows it whole.
+fn render_incoming(
+    ix: usize,
+    text: &str,
+    markdown: Option<&Entity<TextViewState>>,
+    rcx: &RowContext,
+    cx: &App,
+) -> AnyElement {
+    let key = format!("incoming:{ix}");
+    let expanded = rcx.expanded.contains(&key);
+    let toggle = rcx.toggle(ix..ix + 1, key);
+    let content = match expanded {
+        // Only the chevron collapses it: clicks in the text select or open links.
+        true => h_flex()
+            .items_start()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(markdown_or_plain(text, markdown, rcx)),
+            )
+            .child(
+                div()
+                    .id(("incoming-collapse", ix))
+                    .debug_selector(move || format!("incoming-collapse-{ix}"))
+                    .flex_none()
+                    .cursor_pointer()
+                    .on_click(toggle)
+                    .child(
+                        Icon::new(IconName::ChevronDown)
+                            .xsmall()
+                            .text_color(tokens::muted_text(cx)),
+                    ),
+            )
+            .into_any_element(),
+        false => {
+            let (sender, preview) = incoming_preview(text);
+            h_flex()
+                .gap_2()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex_none()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(sender.to_owned()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(preview.to_owned()),
+                )
+                .child(
+                    Icon::new(IconName::ChevronRight)
+                        .xsmall()
+                        .flex_none()
+                        .text_color(tokens::muted_text(cx)),
+                )
+                .id(("incoming", ix))
+                .debug_selector(move || format!("incoming-{ix}"))
+                .cursor_pointer()
+                .on_click(toggle)
+                .into_any_element()
+        }
+    };
+    render_user(content, cx)
+}
+
+/// The sender line ("From main:") and the first non-empty line after it.
+fn incoming_preview(text: &str) -> (&str, &str) {
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let first = lines.next().unwrap_or_default();
+    match first.starts_with("From ") {
+        true => (first, lines.next().unwrap_or_default()),
+        false => ("", first),
     }
 }
 
