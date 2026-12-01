@@ -624,16 +624,12 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests {
-    use super::PickerState;
     use crate::app::tests::{draw, open_chat};
-    use gpui_kit::{AppContext as _, TestAppContext, VisualTestContext, point, px};
+    use gpui_kit::{TestAppContext, VisualTestContext, point, px};
     use serde_json::json;
 
     #[gpui_kit::test]
     fn wheel_scroll_reveals_and_click_selects_an_initially_hidden_model(cx: &mut TestAppContext) {
-        use gpui_kit::component::WindowExt as _;
-        use gpui_kit::test::{TestAppContextExt as _, TestQueryExt as _, TestWindowExt as _};
-
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, _| chat.links.clear());
         let models: Vec<_> = (0..16)
@@ -646,18 +642,15 @@ mod tests {
 
         let mut visual = VisualTestContext::from_window(window, cx);
         let list = visual.debug_bounds("picker-items").expect("picker list");
-        visual.simulate_event(
-            window,
-            gpui_kit::ScrollEvent {
-                position: list.center(),
-                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-500.))),
-                ..Default::default()
-            },
-        );
+        visual.simulate_event(gpui_kit::ScrollEvent {
+            position: list.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-500.))),
+            ..Default::default()
+        });
         let choice = visual
             .debug_bounds("picker-row-15")
             .expect("wheel reveals the initially hidden choice");
-        visual.simulate_click(window, choice.center(), Default::default());
+        visual.simulate_click(choice.center(), Default::default());
 
         visual.update(|_, cx| {
             assert!(chat.read(cx).picker.is_none(), "click closes the picker");
