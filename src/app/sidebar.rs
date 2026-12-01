@@ -31,7 +31,7 @@ use super::ChatView;
 use super::row_menu::{RowTarget, StopThen, agent_actions, session_actions};
 use super::rpx;
 use crate::agents::{self, Agent};
-use crate::picker::age;
+use crate::picker::{age, turn_label, turn_tooltip};
 use crate::server::Host;
 use crate::server::{SessionSummary, Status as HostStatus};
 use crate::theme::tokens;
@@ -710,21 +710,22 @@ impl ChatView {
             (false, true) => Lead::Live,
             (false, false) => Lead::None,
         };
+        let local_busy = self.attached_turn().filter(|_| open).map(|(_, busy)| busy);
+        let (trailing, turn_busy) = session_trailing(
+            session,
+            local_busy,
+            open.then(|| self.footer.reply_speed()).flatten(),
+            unix_now(),
+        );
         let look = RowLook {
             selected: open && self.child.is_none() && !self.body_view(),
             active: open,
             lead,
             muted: false,
+            turn_busy,
             project: Some(project_image(self.project_icons.for_cwd(&session.cwd), cx)),
         };
         let session_id = session.session_id.clone();
-        // The open session's row shows its latest reply speed instead of its age.
-        let trailing = match open {
-            true => self.footer.reply_speed(),
-            false => None,
-        }
-        .unwrap_or_else(|| age(session.last_active_at, unix_now()));
-        let trailing = after_model(session.model.as_deref(), trailing);
         let stop_id = session.session_id.clone();
         thread_row(id, look, label, trailing, cx)
             .cursor_pointer()
@@ -925,6 +926,7 @@ struct RowLook {
     lead: Lead,
     /// Read-only (terminal sessions).
     muted: bool,
+    turn_busy: Option<bool>,
     /// A session's project image ([`project_image`]).
     project: Option<AnyElement>,
 }
@@ -940,6 +942,26 @@ fn after_model(model: Option<&str>, text: String) -> String {
         Some(model) => format!("{} · {text}", model_name(model)),
         None => text,
     }
+}
+
+fn session_trailing(
+    session: &SessionSummary,
+    local_busy: Option<bool>,
+    reply_speed: Option<String>,
+    now: i64,
+) -> (String, Option<bool>) {
+    let (text, busy) = match session.turn {
+        Some(turn) => {
+            let (label, busy) = turn_label(turn, local_busy, now);
+            (label, Some(busy))
+        }
+        // Older summaries still show the open session's reply speed or the activity age.
+        None => (
+            reply_speed.unwrap_or_else(|| age(session.last_active_at, now)),
+            None,
+        ),
+    };
+    (after_model(session.model.as_deref(), text), busy)
 }
 
 /// A session row (`resolveThreadRowClassName`): lead, title, and trailing text.
@@ -996,16 +1018,19 @@ fn thread_row(
         .child(div().flex_1().min_w_0().truncate().child(label))
         .child(
             div()
+                .id("thread-detail")
                 .flex_none()
                 .text_size(rems(0.75))
-                .text_color(if look.selected {
-                    theme.primary_foreground.opacity(0.8)
-                } else if look.active {
-                    theme.foreground.opacity(0.72)
-                } else {
-                    tokens::muted_text(cx).opacity(0.6)
+                .text_color(match (look.selected, look.active, look.turn_busy) {
+                    (true, _, Some(false)) => theme.primary_foreground.opacity(0.65),
+                    (true, _, _) => theme.primary_foreground.opacity(0.8),
+                    (false, true, None | Some(true)) => theme.foreground.opacity(0.72),
+                    _ => tokens::muted_text(cx).opacity(0.6),
                 })
-                .child(trailing),
+                .child(trailing)
+                .when_some(look.turn_busy, |el, busy| {
+                    el.tooltip(move |window, cx| Tooltip::new(turn_tooltip(busy)).build(window, cx))
+                }),
         )
 }
 
@@ -1039,8 +1064,8 @@ fn status_label(status: Status) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::{
-        OpenBlock, SidebarState, after_model, needs_reveal, reveal_scroll_top, running_sessions,
-        shortcut_numbers, summary_agent_rows,
+        OpenBlock, SidebarState, needs_reveal, reveal_scroll_top, running_sessions,
+        session_trailing, shortcut_numbers, summary_agent_rows,
     };
     use crate::server::{Host, SessionSummary};
     use gpui_kit::px;
@@ -1097,20 +1122,33 @@ mod tests {
     }
 
     #[test]
-    fn a_session_row_shows_its_main_thread_model_before_its_age() {
-        let summary = |model: serde_json::Value| {
-            SessionSummary::from_value(&json!({"sessionId": "s1", "cwd": "/p",
-                "status": "idle", "model": model}))
-            .unwrap()
-        };
-        let session = summary(json!("proxy/claude-opus-5-5"));
+    fn sidebar_session_turn_detail_keeps_the_model_and_replaces_heartbeat_age() {
+        let mut summary = json!({"sessionId": "s1", "cwd": "/p", "status": "running",
+            "owner": "server", "model": "proxy/claude-opus-5-5",
+            "lastActiveAt": "1970-01-01T00:10:00Z"});
+        let session = SessionSummary::from_value(&summary).unwrap();
         assert_eq!(
-            after_model(session.model.as_deref(), "3m".into()),
-            "claude-opus-5-5 · 3m"
+            session_trailing(&session, None, None, 600).0,
+            "claude-opus-5-5 · now"
         );
-        // An older pi, or a session before its first answer: the age alone.
-        let session = summary(serde_json::Value::Null);
-        assert_eq!(after_model(session.model.as_deref(), "3m".into()), "3m");
+        assert_eq!(
+            session_trailing(&session, Some(false), Some("42 t/s".into()), 600).0,
+            "claude-opus-5-5 · 42 t/s"
+        );
+
+        summary["turn"] = json!({"busy": false, "since": "1970-01-01T00:05:00Z"});
+        let session = SessionSummary::from_value(&summary).unwrap();
+        assert_eq!(
+            session_trailing(&session, None, None, 600).0,
+            "claude-opus-5-5 · idle 5m"
+        );
+        assert_eq!(
+            session_trailing(&session, Some(true), None, 600).0,
+            "claude-opus-5-5 · working"
+        );
+        summary["model"] = serde_json::Value::Null;
+        let session = SessionSummary::from_value(&summary).unwrap();
+        assert_eq!(session_trailing(&session, None, None, 600).0, "idle 5m");
     }
 
     #[test]

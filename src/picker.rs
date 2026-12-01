@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use crate::server::{Owner, SessionSummary};
+use crate::server::{Owner, SessionSummary, SessionTurn};
 
 /// Rows shown at once; the filter narrows longer lists.
 pub const VISIBLE_ROWS: usize = 8;
@@ -170,6 +170,29 @@ pub fn age(then: Option<i64>, now: i64) -> String {
     }
 }
 
+/// A session row's turn detail. The attached client can see an event before the summary.
+pub fn turn_label(turn: SessionTurn, local_busy: Option<bool>, now: i64) -> (String, bool) {
+    let busy = local_busy.unwrap_or(turn.busy);
+    if busy {
+        return ("working".into(), true);
+    }
+    // A busy summary's `since` is the turn start, not the time it became idle.
+    let since = (!turn.busy).then_some(turn.since);
+    let text = match age(since, now).as_str() {
+        "" | "now" => "idle".into(),
+        elapsed => format!("idle {elapsed}"),
+    };
+    (text, false)
+}
+
+pub fn turn_tooltip(busy: bool) -> &'static str {
+    if busy {
+        "The session is working on a turn"
+    } else {
+        "The session is idle and ready for another turn"
+    }
+}
+
 /// `YYYY-MM-DD` (UTC) of Unix seconds.
 fn date(unix: i64) -> String {
     chrono::DateTime::from_timestamp(unix, 0)
@@ -287,6 +310,24 @@ mod tests {
         assert_eq!(age(at("2026-10-01T08:00:00.000Z"), now), "2026-10-01");
         assert_eq!(age(at("2024-02-29T08:00:00.000Z"), now), "2024-02-29");
         assert_eq!(age(None, now), "");
+    }
+
+    #[test]
+    fn session_turn_label_uses_idle_since_and_respects_the_attached_state() {
+        let idle = SessionTurn {
+            busy: false,
+            since: 600,
+        };
+        let busy = SessionTurn {
+            busy: true,
+            since: 600,
+        };
+        assert_eq!(turn_label(busy, None, 900), ("working".into(), true));
+        assert_eq!(turn_label(idle, None, 900), ("idle 5m".into(), false));
+        assert_eq!(turn_label(idle, None, 659), ("idle".into(), false));
+        assert_eq!(turn_label(idle, None, 660), ("idle 1m".into(), false));
+        assert_eq!(turn_label(idle, Some(true), 900), ("working".into(), true));
+        assert_eq!(turn_label(busy, Some(false), 900), ("idle".into(), false));
     }
 
     #[test]

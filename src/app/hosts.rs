@@ -439,6 +439,15 @@ impl ChatView {
         .detach();
     }
 
+    /// The live turn state is local only while the open session is attached.
+    pub(super) fn attached_turn(&self) -> Option<(&Selected, bool)> {
+        let selected = self.selected.as_ref()?;
+        if self.loading || self.hosts.list.get(selected.host)?.attachment().is_none() {
+            return None;
+        }
+        Some((selected, self.main.is_running()))
+    }
+
     fn attach(&mut self, selected: &Selected, cx: &mut Context<Self>) {
         let attached = self.hosts.attach(selected.host, &selected.session_id);
         self.after_request(attached, cx);

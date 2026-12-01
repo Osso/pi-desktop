@@ -1,0 +1,33 @@
+# Session turn status
+
+The sidebar and Ctrl+L session list show whether a server worker is working or idle.
+
+## What it must do
+
+- [x] Read `turn.busy` and `turn.since` from a session summary. Use the prior row detail when `turn` is absent.
+- [x] Show `working` for a busy turn. Show `idle` for the first minute of inactivity, then the elapsed idle time (for example, `idle 5m`). Use the turn timestamp, not the heartbeat.
+- [x] Use the attached client's turn state for the open session. If the summary still reports the prior turn as busy, show `idle` without an age until the idle timestamp arrives.
+- [ ] Use muted text for idle and retain the existing working color. Hovering over the detail explains the state.
+
+## How it works
+
+- [Pi server protocol design](../pi-server-design.md#4-minimal-api-contract-and-desktop-slice)
+
+## Implementation inventory
+
+- `src/server.rs`: session summary parsing.
+- `src/picker.rs`: turn label and tooltip.
+- `src/app/sidebar.rs`, `src/app/sessions_view.rs`: session row details.
+- `src/app/hosts.rs`: the attached client's turn state.
+
+## Tests asserting this spec
+
+- Inline tests in `src/server.rs`, `src/picker.rs`, `src/app/sidebar.rs`, and `src/app/sessions_view.rs`.
+
+## Known gaps (current cycle)
+
+- [ ] Color and hover behavior do not have an automated render test.
+
+## Out of scope
+
+- Changing the server protocol implementation or other session pickers.

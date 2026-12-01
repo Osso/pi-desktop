@@ -19,9 +19,10 @@ use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::hosts::Selected;
 use super::{ChatView, rpx};
-use crate::picker::age;
-use crate::server::Host;
+use crate::picker::{age, turn_label, turn_tooltip};
+use crate::server::{Host, SessionSummary};
 use crate::theme::tokens;
 
 actions!(
@@ -68,8 +69,9 @@ pub(super) struct Entry {
     pub machine: String,
     /// The session's directory: the second grouping level, under the machine.
     pub cwd: String,
-    /// Age and state.
+    /// Turn status, or age and state for sessions without it.
     pub detail: String,
+    turn_busy: Option<bool>,
     /// The machine is not online: its group starts folded.
     pub offline: bool,
 }
@@ -151,7 +153,13 @@ pub(super) struct SessionsView {
 /// machine. The directory with the newest started session is first in its
 /// machine, and the newest started session is first in its directory.
 /// Start times never change, so activity does not reorder the list.
-pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64, archived: bool) -> Vec<Entry> {
+fn session_entries(
+    hosts: &[Host],
+    query: &str,
+    now: i64,
+    archived: bool,
+    attached_turn: Option<(&Selected, bool)>,
+) -> Vec<Entry> {
     let query = query.to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
     let listed: Vec<(&str, Entry)> = hosts
@@ -166,12 +174,10 @@ pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64, archived: b
             list.iter().map(move |s| (ix, host, s))
         })
         .map(|(ix, host, session)| {
-            let state = match (archived, session.running, session.in_terminal()) {
-                (true, _, _) => "archived",
-                (false, true, true) => "running in a terminal",
-                (false, true, false) => "running",
-                (false, false, _) => "ended",
-            };
+            let local_busy = attached_turn
+                .filter(|(open, _)| open.host == ix && open.session_id == session.session_id)
+                .map(|(_, busy)| busy);
+            let (detail, turn_busy) = session_detail(session, archived, local_busy, now);
             let entry = Entry {
                 host: ix,
                 session_id: session.session_id.clone(),
@@ -180,7 +186,8 @@ pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64, archived: b
                 machine: host.label.clone(),
                 cwd: session.cwd.clone(),
                 offline: !host.is_online(),
-                detail: format!("{}  ·  {state}", age(session.last_active_at, now)),
+                detail,
+                turn_busy,
             };
             (super::sidebar::started_at(session), entry)
         })
@@ -213,6 +220,33 @@ pub(super) fn session_entries(hosts: &[Host], query: &str, now: i64, archived: b
         .collect();
     keyed.sort_by(|a, b| a.0.cmp(&b.0));
     keyed.into_iter().map(|(_, entry)| entry.clone()).collect()
+}
+
+fn session_detail(
+    session: &SessionSummary,
+    archived: bool,
+    local_busy: Option<bool>,
+    now: i64,
+) -> (String, Option<bool>) {
+    let state = match (
+        archived,
+        session.running,
+        session.in_terminal(),
+        session.turn,
+    ) {
+        (false, true, false, Some(turn)) => {
+            let (label, busy) = turn_label(turn, local_busy, now);
+            return (label, Some(busy));
+        }
+        (true, _, _, _) => "archived",
+        (false, true, true, _) => "running in a terminal",
+        (false, true, false, _) => "running",
+        (false, false, _, _) => "ended",
+    };
+    (
+        format!("{}  ·  {state}", age(session.last_active_at, now)),
+        None,
+    )
 }
 
 /// The last component of `cwd`, or all of it when it has none (`/`).
@@ -342,6 +376,7 @@ impl ChatView {
             &query,
             super::sidebar::unix_now(),
             archived,
+            self.attached_turn(),
         )
     }
 
@@ -623,13 +658,21 @@ impl ChatView {
                     }))
                     .child(
                         div()
+                            .id("session-detail")
                             .flex_none()
                             .text_xs()
-                            .text_color(match is_selected {
-                                true => primary_foreground.opacity(0.8),
-                                false => muted,
+                            .text_color(match (is_selected, entry.turn_busy) {
+                                (true, Some(false)) => primary_foreground.opacity(0.65),
+                                (true, _) => primary_foreground.opacity(0.8),
+                                (false, Some(false)) => muted.opacity(0.8),
+                                (false, _) => muted,
                             })
-                            .child(entry.detail.clone()),
+                            .child(entry.detail.clone())
+                            .when_some(entry.turn_busy, |el, busy| {
+                                el.tooltip(move |window, cx| {
+                                    Tooltip::new(turn_tooltip(busy)).build(window, cx)
+                                })
+                            }),
                     )
                     .map(|el| match view.archived {
                         true => el.child(self.restore_button(ix, entry, cx)),
@@ -963,6 +1006,30 @@ mod tests {
     }
 
     #[test]
+    fn sessions_list_turn_detail_uses_worker_state_and_keeps_legacy_rows() {
+        let running = json!({"sessionId": "idle", "status": "running", "owner": "server",
+            "lastActiveAt": "1970-01-01T00:10:00Z",
+            "turn": {"busy": false, "since": "1970-01-01T00:05:00Z"}});
+        let legacy = json!({"sessionId": "legacy", "status": "running", "owner": "server",
+            "lastActiveAt": "1970-01-01T00:10:00Z"});
+        let terminal = json!({"sessionId": "terminal", "status": "running", "owner": "external",
+            "lastActiveAt": "1970-01-01T00:10:00Z"});
+        let hosts = [host("aso", &[running, legacy, terminal])];
+        let open = super::Selected {
+            host: 0,
+            session_id: "idle".into(),
+        };
+        let entries = session_entries(&hosts, "", 600, false, None);
+        assert_eq!(entries[0].detail, "idle 5m");
+        assert_eq!(entries[1].detail, "now  ·  running");
+        assert_eq!(entries[2].detail, "now  ·  running in a terminal");
+
+        let entries = session_entries(&hosts, "", 600, false, Some((&open, true)));
+        assert_eq!(entries[0].detail, "working");
+        assert_eq!(entries[1].detail, "now  ·  running");
+    }
+
+    #[test]
     fn groups_by_machine_then_project_newest_started_first_and_filters_by_every_word() {
         let hosts = [
             host(
@@ -988,7 +1055,7 @@ mod tests {
             ),
         ];
         let now = 1_795_000_000;
-        let all = session_entries(&hosts, "", now, false);
+        let all = session_entries(&hosts, "", now, false, None);
         let order: Vec<_> = all
             .iter()
             .map(|e| (e.machine.as_str(), e.cwd.as_str(), e.session_id.as_str()))
@@ -1010,7 +1077,7 @@ mod tests {
         assert_eq!(all[2].label, "deploy the hub");
         assert!(all[2].running);
         assert!(all[2].detail.ends_with("running"));
-        let desk: Vec<_> = session_entries(&hosts, "DESK laptop", now, false)
+        let desk: Vec<_> = session_entries(&hosts, "DESK laptop", now, false, None)
             .into_iter()
             .map(|e| e.session_id)
             .collect();
@@ -1042,7 +1109,7 @@ mod tests {
         )];
         let hosts = [aso, laptop];
         let now = 1_795_000_000;
-        let archived = session_entries(&hosts, "", now, true);
+        let archived = session_entries(&hosts, "", now, true, None);
         let order: Vec<_> = archived
             .iter()
             .map(|e| (e.machine.as_str(), e.cwd.as_str(), e.session_id.as_str()))
@@ -1061,13 +1128,13 @@ mod tests {
                 .all(|e| e.detail.ends_with("archived") && !e.running)
         );
         assert_eq!(archived[0].label, "relay notes");
-        let old: Vec<_> = session_entries(&hosts, "old desk", now, true)
+        let old: Vec<_> = session_entries(&hosts, "old desk", now, true, None)
             .into_iter()
             .map(|e| e.session_id)
             .collect();
         assert_eq!(old, ["x1", "y1"]);
         // Back to the active list: no archived session in it.
-        let active: Vec<_> = session_entries(&hosts, "", now, false)
+        let active: Vec<_> = session_entries(&hosts, "", now, false, None)
             .into_iter()
             .map(|e| e.session_id)
             .collect();
@@ -1087,7 +1154,7 @@ mod tests {
             host("aso", &[session("a1")]),
         ];
         hosts[2].local = true;
-        let machines: Vec<_> = session_entries(&hosts, "", 1_795_000_000, false)
+        let machines: Vec<_> = session_entries(&hosts, "", 1_795_000_000, false, None)
             .into_iter()
             .map(|e| e.machine)
             .collect();
@@ -1110,13 +1177,13 @@ mod tests {
             ],
         )];
         let ids = |hosts: &[_]| -> Vec<String> {
-            session_entries(hosts, "", now, false)
+            session_entries(hosts, "", now, false, None)
                 .into_iter()
                 .map(|e| e.session_id)
                 .collect()
         };
         assert_eq!(ids(&hosts), ["a", "b", "c"]);
-        let entries = session_entries(&hosts, "", now, false);
+        let entries = session_entries(&hosts, "", now, false, None);
         let mut selection = Selection::default();
         // Down to "b".
         selection.select(&entries, selection.index(&entries) + 1);
@@ -1137,12 +1204,12 @@ mod tests {
             ))
             .unwrap(),
         );
-        let entries = session_entries(&hosts, "", now, false);
+        let entries = session_entries(&hosts, "", now, false, None);
         assert_eq!(ids(&hosts), ["d", "a", "b", "c"]);
         assert_eq!(entries[selection.index(&entries)].session_id, "b");
         // "b" is deleted: the selection keeps its place, clamped, and Up moves at once.
         hosts[0].sessions.retain(|s| s.session_id != "b");
-        let entries = session_entries(&hosts, "", now, false);
+        let entries = session_entries(&hosts, "", now, false, None);
         // "b" was selected as the second row: "a" is the second row now.
         assert_eq!(entries[selection.index(&entries)].session_id, "a");
         selection.select(&entries, selection.index(&entries).saturating_sub(1));
@@ -1156,7 +1223,7 @@ mod tests {
             host("aso", &[session("a1", "/p/desk"), session("a2", "/p/pi")]),
             host("laptop", &[session("l1", "/p/desk")]),
         ];
-        let entries = session_entries(&hosts, "", 1_795_000_000, false);
+        let entries = session_entries(&hosts, "", 1_795_000_000, false, None);
         let shown = |folded: &HashSet<Group>| -> Vec<&str> {
             entries
                 .iter()
@@ -1183,7 +1250,7 @@ mod tests {
         let mut laptop = host("laptop", &[session("l1")]);
         laptop.status = Status::Offline("not linked".into());
         let hosts = [host("aso", &[session("a1")]), laptop];
-        let entries = session_entries(&hosts, "", 1_795_000_000, false);
+        let entries = session_entries(&hosts, "", 1_795_000_000, false, None);
         let shown = |toggled: &HashSet<Group>| -> Vec<&str> {
             entries
                 .iter()

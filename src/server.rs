@@ -40,6 +40,22 @@ pub enum Owner {
     External,
 }
 
+/// The worker's turn state and when it began, in Unix seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionTurn {
+    pub busy: bool,
+    pub since: i64,
+}
+
+impl SessionTurn {
+    fn from_value(value: &Value) -> Option<Self> {
+        Some(Self {
+            busy: value["busy"].as_bool()?,
+            since: unix_seconds_of(&value["since"])?,
+        })
+    }
+}
+
 /// `SessionSummary` (§4), the fields pi-desktop uses.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionSummary {
@@ -55,6 +71,8 @@ pub struct SessionSummary {
     pub runtime_instance_id: Option<String>,
     /// Unix seconds.
     pub last_active_at: Option<i64>,
+    /// Available on server workers that report turn state.
+    pub turn: Option<SessionTurn>,
     pub session_path: Option<String>,
     /// `"<provider>/<modelId>"` of the main thread; absent until the session records one.
     pub model: Option<String>,
@@ -82,6 +100,7 @@ impl SessionSummary {
             running: value["status"].as_str() == Some("running"),
             runtime_instance_id: value["runtimeInstanceId"].as_str().map(str::to_owned),
             last_active_at: unix_seconds_of(&value["lastActiveAt"]),
+            turn: SessionTurn::from_value(&value["turn"]),
             session_path: value["sessionPath"].as_str().map(str::to_owned),
             model: text("model"),
             agents: value["agents"]
@@ -1930,6 +1949,29 @@ fn short_id(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_turn_parses_busy_and_since_only_when_both_are_valid() {
+        let mut summary = json!({"sessionId": "s1", "status": "running", "owner": "server"});
+        assert_eq!(SessionSummary::from_value(&summary).unwrap().turn, None);
+        for (busy, iso, since) in [
+            (false, "1970-01-01T00:05:00.000Z", 300),
+            (true, "1970-01-01T00:05:01.000Z", 301),
+        ] {
+            summary["turn"] = json!({"busy": busy, "since": iso});
+            assert_eq!(
+                SessionSummary::from_value(&summary).unwrap().turn,
+                Some(SessionTurn { busy, since })
+            );
+        }
+        for turn in [
+            json!({"since": "1970-01-01T00:05:00Z"}),
+            json!({"busy": false, "since": "invalid"}),
+        ] {
+            summary["turn"] = turn;
+            assert_eq!(SessionSummary::from_value(&summary).unwrap().turn, None);
+        }
+    }
 
     #[test]
     fn a_summary_lists_its_active_agents_and_none_without_the_field() {
