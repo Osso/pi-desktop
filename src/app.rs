@@ -594,7 +594,6 @@ impl ChatView {
         }
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        self.workflows.clear_notifications();
         if self.attachments.is_empty()
             && (self.run_builtin(&typed, cx) || self.run_tui_builtin(&typed, cx))
         {
@@ -1255,7 +1254,6 @@ impl ChatView {
         if self.on_sessions_key(keystroke, window, cx)
             || (escape && self.close_body_view(window, cx))
             || self.on_questions_key(keystroke, window, cx)
-            || (escape && self.close_notifications(cx))
         {
             return true;
         }
@@ -1512,7 +1510,6 @@ impl Render for ChatView {
                 .children(dialog)
                 .children(picker)
                 .children(widgets_above)
-                .children(self.render_notifications(cx).map(rows::column))
                 .children(self.render_above_composer(cx))
                 .children(self.render_worker_stopped(cx));
             match show_composer && !self.worker_stopped {
@@ -2267,6 +2264,28 @@ mod tests {
         cx.run_until_parked();
         draw(&mut cx, window);
         assert!(cx.debug_bounds("incoming-0").is_some(), "collapsed again");
+    }
+
+    /// Like the TUI, an extension `notify` is a transcript line that scrolls
+    /// away with the chat, not a card pinned above the prompt box.
+    #[gpui_kit::test]
+    fn an_extension_notification_is_a_transcript_line(cx: &mut TestAppContext) {
+        let (_window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.apply_rpc(
+                json!({"type": "extension_ui_request", "id": "n1", "method": "notify",
+                    "message": "The Supervisor asked the user to answer: owner access",
+                    "notifyType": "info"}),
+                cx,
+            );
+            assert_eq!(
+                chat.main.rows().last(),
+                Some(&crate::transcript::Row::Notice {
+                    text: "The Supervisor asked the user to answer: owner access".into(),
+                    error: false
+                })
+            );
+        });
     }
 
     #[gpui_kit::test]
