@@ -27,4 +27,4 @@ This computer refuses remote tools and sub-agents (`server.allowRemoteExecution:
 
 ## Known gaps (current cycle)
 
-- [ ] The menu entry was not clicked in the live window.
+- [x] Menu clicks: `live_session_menu_grants_and_revokes_remote_execution` (ignored; run with `PI_DESKTOP_LIVE_GRANT_SESSION=<id> cargo test -- --ignored`) clicks Allow and Revoke in a headless window against the real local Pi server and a running agent-server session (passed 2026-12-01). Not clicked on the user's display.
