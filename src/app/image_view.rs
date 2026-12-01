@@ -700,8 +700,9 @@ mod tests {
 
     fn click_first_text(visual: &mut VisualTestContext, selector: &'static str) {
         let bounds = visual.debug_bounds(selector).unwrap();
-        let first_character = point(bounds.left() + px(6.), bounds.center().y);
-        visual.simulate_click(first_character, Default::default());
+        // Click past both the row padding and the inline-code chip's leading padding.
+        let on_text = point(bounds.left() + px(16.), bounds.center().y);
+        visual.simulate_click(on_text, Default::default());
         visual.run_until_parked();
     }
 
