@@ -517,15 +517,8 @@ impl ChatView {
         true
     }
 
-    /// Put suggestion `ix` (else the highlighted or first one) in the input;
-    /// `slash` adds `/`, so the next Tab completes inside it.
-    fn complete_path(
-        &mut self,
-        ix: Option<usize>,
-        slash: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Complete the highlighted or first directory with `/` so Tab can descend again.
+    fn complete_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.new_session_starting() {
             return;
         }
@@ -533,16 +526,30 @@ impl ChatView {
         let Some(page) = self.new_session_page() else {
             return;
         };
-        let ix = ix
-            .or_else(|| page.highlighted_index(found.len()))
-            .unwrap_or(0);
+        let ix = page.highlighted_index(found.len()).unwrap_or(0);
         let Some(path) = found.get(ix) else {
             return;
         };
         let mut shown = contract_home(path, home.as_deref());
-        if slash && !shown.ends_with('/') {
+        if !shown.ends_with('/') {
             shown.push('/');
         }
+        self.pick_directory(page.host, shown, window, cx);
+    }
+
+    fn pick_directory(
+        &mut self,
+        host: Option<usize>,
+        shown: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self
+            .new_session_page()
+            .filter(|p| p.host == host && !p.start.is_waiting())
+        else {
+            return;
+        };
         // A click on a suggestion takes the focus: give it back, so Enter creates.
         page.path.update(cx, |input, cx| {
             set_path(input, shown, window, cx);
@@ -558,7 +565,7 @@ impl ChatView {
             page.highlight.is_some() && is_path(page.path.read(cx).value().trim_start())
         });
         match completes && !self.new_session_suggestions(cx).0.is_empty() {
-            true => self.complete_path(None, true, window, cx),
+            true => self.complete_path(window, cx),
             false => self.create_new_session(cx),
         }
     }
@@ -636,10 +643,15 @@ impl ChatView {
                 .child(text)
         };
         let highlight = page.highlighted_index(found.len());
+        let host = page.host;
         let rows = found.iter().enumerate().map(|(ix, path)| {
             let shown = contract_home(path, home.as_deref());
+            let clicked = shown.clone();
             div()
-                .id(("new-session-dir", ix))
+                .id(SharedString::from(format!(
+                    "new-session-dir-{host:?}-{path}"
+                )))
+                .debug_selector(|| format!("new-session-dir-{path}"))
                 .px_3()
                 .py_1()
                 .rounded_md()
@@ -651,7 +663,7 @@ impl ChatView {
                     false => el.hover(|el| el.bg(accent.opacity(0.5))),
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.complete_path(Some(ix), false, window, cx);
+                    this.pick_directory(host, clicked.clone(), window, cx);
                 }))
                 .child(shown)
         });
@@ -744,9 +756,11 @@ impl ChatView {
                 .px_5()
                 .pt_4()
                 .key_context(NEW_SESSION_CONTEXT)
-                .on_action(cx.listener(|this, _: &CompletePath, window, cx| {
-                    this.complete_path(None, true, window, cx)
-                }))
+                .on_action(
+                    cx.listener(|this, _: &CompletePath, window, cx| {
+                        this.complete_path(window, cx)
+                    }),
+                )
                 .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     if this.on_new_session_key(&event.keystroke, cx) {
                         cx.stop_propagation();
@@ -795,6 +809,48 @@ mod tests {
         hosts.receive(0, ok(&lists[0]["id"], "list_machines", machines));
         hosts.take_outbox(0);
         hosts
+    }
+
+    #[gpui_kit::test]
+    fn directory_reordering_during_a_click_never_selects_the_replacement(cx: &mut TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        for repaint in [false, true] {
+            let (window, chat) = open_chat(cx);
+            cx.update_window(window, |_, window, cx| {
+                chat.update(cx, |chat, cx| {
+                    chat.links.clear();
+                    chat.hosts.list[0].sessions[0].cwd = "/work/original".into();
+                    chat.open_new_session_page(Some(0), window, cx);
+                })
+            })
+            .unwrap();
+            draw(cx, window);
+            cx.simulate_keystrokes(window, "w o r k");
+            draw(cx, window);
+            let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+            let at = visual
+                .debug_bounds("new-session-dir-/work/original")
+                .unwrap()
+                .center();
+            visual.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
+            chat.update(&mut visual, |chat, cx| {
+                let mut other = chat.hosts.list[0].sessions[0].clone();
+                other.session_id = "s2".into();
+                other.cwd = "/work/new".into();
+                chat.hosts.list[0].sessions.insert(0, other);
+                if repaint {
+                    cx.notify();
+                }
+            });
+            if repaint {
+                draw(&mut visual, window);
+            }
+            visual.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Default::default());
+            chat.read_with(&visual, |chat, cx| {
+                let path = chat.new_session_page().unwrap().path.read(cx).value();
+                assert_eq!(path, if repaint { "work" } else { "/work/original" });
+            });
+        }
     }
 
     #[gpui_kit::test]
