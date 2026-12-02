@@ -1,24 +1,34 @@
 //! Gitignore-aware fuzzy file completion for `@path` tokens.
 
+use std::collections::BinaryHeap;
 use std::path::Path;
 
-/// Return paths under `cwd` that contain `query` in order, best matches first.
-pub fn fuzzy_matches<'a>(
-    paths: impl IntoIterator<Item = &'a str>,
+/// Return at most `limit` matches, ordered by score and then by path.
+fn fuzzy_matches<P: AsRef<str> + Ord>(
+    paths: impl IntoIterator<Item = P>,
     query: &str,
     limit: usize,
-) -> Vec<String> {
+) -> Vec<P> {
+    if limit == 0 {
+        return Vec::new();
+    }
     let query = query.to_lowercase();
-    let mut matches: Vec<(usize, String)> = paths
+    let mut best = BinaryHeap::new();
+    for path in paths {
+        let Some(score) = fuzzy_score(path.as_ref(), &query) else {
+            continue;
+        };
+        let candidate = (score, path);
+        if best.len() < limit {
+            best.push(candidate);
+        } else if let Some(mut worst) = best.peek_mut()
+            && candidate < *worst
+        {
+            *worst = candidate;
+        }
+    }
+    best.into_sorted_vec()
         .into_iter()
-        .filter_map(|path| fuzzy_score(path, &query).map(|score| (score, path.to_owned())))
-        .collect();
-    matches.sort_by(|(score_a, path_a), (score_b, path_b)| {
-        score_a.cmp(score_b).then_with(|| path_a.cmp(path_b))
-    });
-    matches
-        .into_iter()
-        .take(limit)
         .map(|(_, path)| path)
         .collect()
 }
@@ -54,9 +64,8 @@ pub fn search(cwd: &Path, query: &str, limit: usize) -> Vec<String> {
                 .strip_prefix(cwd)
                 .ok()
                 .map(|path| path.to_string_lossy().into_owned())
-        })
-        .collect::<Vec<_>>();
-    fuzzy_matches(paths.iter().map(String::as_str), query, limit)
+        });
+    fuzzy_matches(paths, query, limit)
 }
 
 #[cfg(test)]
@@ -77,6 +86,18 @@ mod tests {
             ["src/cmd.rs", "src/commands.rs"]
         );
         assert_eq!(fuzzy_matches(paths, "xyz", 3), Vec::<String>::new());
+    }
+
+    #[test]
+    fn late_matches_displace_weaker_matches_and_break_score_ties_by_path() {
+        let paths = ["zab.rs", "aby.rs", "abz.rs", "abb.rs", "aba.rs", "ab.rs"];
+        for candidates in [paths.to_vec(), paths.into_iter().rev().collect()] {
+            assert_eq!(
+                fuzzy_matches(candidates.iter().copied(), "ab", 3),
+                ["ab.rs", "aba.rs", "abb.rs"]
+            );
+            assert!(fuzzy_matches(candidates, "ab", 0).is_empty());
+        }
     }
 
     #[test]
