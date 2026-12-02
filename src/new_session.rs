@@ -189,7 +189,10 @@ fn path_suggestions(
     };
     let mut found: Vec<String> = projects
         .iter()
-        .filter(|project| project.starts_with(&expanded))
+        .filter(|project| match typed {
+            "~" => std::path::Path::new(project).starts_with(&expanded),
+            _ => project.starts_with(&expanded),
+        })
         .cloned()
         .collect();
     let Some(dir) = listing_dir(typed, home) else {
@@ -335,6 +338,25 @@ mod tests {
         assert_eq!(
             suggestions("/home/osso/Pi", HOME, &none, fake_dirs),
             ["/home/osso/Pictures"]
+        );
+    }
+
+    #[test]
+    fn bare_tilde_matches_home_projects_not_sibling_prefixes() {
+        let projects = [
+            "/home/ossowork/secret",
+            "/home/osso",
+            "/home/osso/My Project",
+        ]
+        .map(str::to_owned);
+        assert_eq!(
+            suggestions("~", HOME, &projects, |_| None),
+            ["/home/osso", "/home/osso/My Project"]
+        );
+        // An explicitly typed partial directory name still matches both.
+        assert_eq!(
+            suggestions("/home/oss", HOME, &projects, |_| None),
+            projects
         );
     }
 
