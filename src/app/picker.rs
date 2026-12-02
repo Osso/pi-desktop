@@ -120,7 +120,7 @@ impl ChatView {
             return false;
         };
         match command {
-            "model" => self.request_model_picker(argument, cx),
+            "model" => self.request_composer_model_picker(argument, cx),
             "resume" => self.request_session_picker(argument),
             "new" if argument.is_empty() => {
                 self.new_session_here(cx);
@@ -148,6 +148,21 @@ impl ChatView {
         if !query.is_empty() {
             request["id"] = json!(format!("models-query:{query}"));
         }
+        self.send_or_start(request, cx);
+    }
+
+    pub(super) fn request_composer_model_picker(&mut self, query: &str, cx: &mut Context<Self>) {
+        let Some(agent) = &self.child else {
+            self.request_model_picker(query, cx);
+            return;
+        };
+        let id = format!("{}{}", super::row_menu::AGENT_MODELS_PREFIX, agent.id);
+        let request_id = if query.is_empty() {
+            id
+        } else {
+            format!("{id}:{query}")
+        };
+        let request = json!({"type": "get_available_models", "id": request_id});
         self.send_or_start(request, cx);
     }
 
@@ -211,9 +226,15 @@ impl ChatView {
         let m = &keystroke.modifiers;
         match keystroke.key.as_str() {
             // Ctrl+M (Ctrl+L lists sessions); with no session open it starts one for the model.
-            "m" if m.control && !m.shift && !m.alt => self.request_model_picker("", cx),
+            "m" if m.control && !m.shift && !m.alt => {
+                self.request_composer_model_picker("", cx);
+            }
             "p" if m.control && !m.shift && !m.alt => {
-                self.send(json!({"type": "cycle_model"}), cx);
+                if self.child.is_some() {
+                    self.request_composer_model_picker("", cx);
+                } else {
+                    self.send(json!({"type": "cycle_model"}), cx);
+                }
             }
             "o" if m.control && !m.shift && !m.alt => self.toggle_all_tools(cx),
             "t" if m.control && !m.shift && !m.alt => self.toggle_all_thinking(cx),
@@ -305,11 +326,12 @@ impl ChatView {
             .map(Vec::as_slice)
             .unwrap_or_default();
         // A sidebar agent row's Select model: the picked model goes to that agent.
-        let agent = event["id"]
+        let agent_request = event["id"]
             .as_str()
-            .and_then(|id| id.strip_prefix(super::row_menu::AGENT_MODELS_PREFIX));
-        let current = match agent {
-            Some(id) => self
+            .and_then(|id| id.strip_prefix(super::row_menu::AGENT_MODELS_PREFIX))
+            .map(|request| request.split_once(':').unwrap_or((request, "")));
+        let current = match agent_request {
+            Some((id, _)) => self
                 .agents
                 .get(id)
                 .and_then(|a| a.model.as_deref())
@@ -321,16 +343,21 @@ impl ChatView {
             None => self.footer.model_id(),
         };
         let (mut items, current) = model_items(models, current);
-        if let Some(id) = agent {
+        if let Some((id, _)) = agent_request {
             for item in &mut items {
                 item.command = super::agents::set_agent_model_command(id, &item.command);
             }
         }
         let mut picker = Picker::new(PickerKind::Model, items, current);
-        if let Some(query) = event["id"]
-            .as_str()
-            .and_then(|id| id.strip_prefix("models-query:"))
-        {
+        let query = agent_request
+            .map(|(_, query)| query)
+            .filter(|query| !query.is_empty())
+            .or_else(|| {
+                event["id"]
+                    .as_str()
+                    .and_then(|id| id.strip_prefix("models-query:"))
+            });
+        if let Some(query) = query {
             picker.set_query(query);
         }
         self.view = super::View::Transcript;
@@ -520,7 +547,9 @@ impl ChatView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.send(json!({"type": "cycle_thinking_level"}), cx);
+        if self.child.is_none() {
+            self.send(json!({"type": "cycle_thinking_level"}), cx);
+        }
     }
 
     fn toggle_session_scope(
@@ -646,6 +675,75 @@ mod tests {
         });
         draw(cx, window);
         (window, chat)
+    }
+
+    #[gpui_kit::test]
+    fn composer_model_picker_uses_child_id_and_filter_from_rpc_response(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        let request_id = chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.agents.load(&[json!({
+                "id": "agent_7",
+                "displayName": "helper",
+                "agentType": "implement",
+                "lifecycle": "running",
+                "model": {"providerId": "proxy", "modelId": "gpt-6-luna"}
+            })]);
+            chat.select_agent(Some("agent_7".into()), cx);
+            chat.hosts.take_outbox(0);
+            chat.request_composer_model_picker("astra", cx);
+            let sent = chat.hosts.take_outbox(0);
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0]["command"]["type"], "get_available_models");
+            sent[0]["command"]["id"].as_str().unwrap().to_owned()
+        });
+        assert_eq!(request_id, "agent-models:agent_7:astra");
+
+        chat.update(cx, |chat, cx| {
+            let response = json!({
+                "type": "response",
+                "id": request_id,
+                "command": "get_available_models",
+                "success": true,
+                "data": {"models": [
+                    {"provider": "proxy", "id": "gpt-6-luna", "name": "Luna"},
+                    {"provider": "proxy", "id": "gpt-6-astra", "name": "Astra"}
+                ]}
+            });
+            assert!(chat.on_picker_event(&response, cx));
+            assert_eq!(chat.picker_labels(), ["proxy/gpt-6-astra"]);
+            let Some(super::PickerState::Pending(picker)) = chat.picker.as_mut() else {
+                panic!("model picker should be pending");
+            };
+            assert_eq!(
+                picker.chosen().unwrap().command,
+                json!({"type": "call_tool", "toolName": "set_agent_model",
+                    "params": {"agentId": "agent_7", "provider": "proxy", "modelId": "gpt-6-astra"}})
+            );
+
+            chat.request_model_picker("", cx);
+            let main_request = chat.hosts.take_outbox(0).remove(0);
+            let main_request_id = main_request["command"]["id"].as_str().unwrap();
+            assert!(!main_request_id.starts_with("agent-models:"));
+            let main_response = json!({
+                "type": "response",
+                "id": main_request_id,
+                "command": "get_available_models",
+                "success": true,
+                "data": {"models": [
+                    {"provider": "proxy", "id": "gpt-6-astra", "name": "Astra"}
+                ]}
+            });
+            assert!(chat.on_picker_event(&main_response, cx));
+            let Some(super::PickerState::Pending(picker)) = chat.picker.as_ref() else {
+                panic!("main model picker should be pending");
+            };
+            assert_eq!(
+                picker.chosen().unwrap().command,
+                json!({"type": "set_model", "provider": "proxy", "modelId": "gpt-6-astra"})
+            );
+        });
+        draw(cx, window);
     }
 
     #[gpui_kit::test]

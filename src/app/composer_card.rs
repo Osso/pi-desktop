@@ -53,6 +53,18 @@ pub(super) fn level_title(level: &str) -> String {
     }
 }
 
+fn toolbar_model_label(
+    child_selected: bool,
+    child_model: Option<&str>,
+    main_model: Option<String>,
+) -> String {
+    if child_selected {
+        child_model.unwrap_or("No model").to_owned()
+    } else {
+        main_model.unwrap_or_else(|| "No model".to_owned())
+    }
+}
+
 impl ChatView {
     pub(super) fn set_thinking_level(&mut self, level: &str, cx: &mut Context<Self>) {
         self.send(json!({"type": "set_thinking_level", "level": level}), cx);
@@ -333,10 +345,11 @@ impl ChatView {
         let has_content =
             !self.input.read(cx).value().trim().is_empty() || !self.attachments.is_empty();
         let muted = tokens::muted_text(cx).opacity(0.85);
-        let model = self
-            .footer
-            .model_label()
-            .unwrap_or_else(|| "No model".to_owned());
+        let model = toolbar_model_label(
+            self.child.is_some(),
+            self.shown_agent().and_then(|agent| agent.model.as_deref()),
+            self.footer.model_label(),
+        );
         let model_button = Button::new("composer-model")
             .ghost()
             .small()
@@ -344,11 +357,11 @@ impl ChatView {
             .dropdown_caret(true)
             .text_color(muted)
             .tooltip("Pick a model (Ctrl+M)")
-            .on_click(cx.listener(|this, _, _, cx| this.request_model_picker("", cx)));
+            .on_click(cx.listener(|this, _, _, cx| this.request_composer_model_picker("", cx)));
         let levels = self.footer.thinking_levels().to_vec();
         let current = self.footer.thinking().unwrap_or("off").to_owned();
         let view = cx.entity().downgrade();
-        let thinking = (levels.len() > 1).then(|| {
+        let thinking = (self.child.is_none() && levels.len() > 1).then(|| {
             let current_level = current.clone();
             Button::new("composer-thinking")
                 .ghost()
@@ -511,7 +524,7 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests {
-    use super::{level_title, working_timer};
+    use super::{level_title, toolbar_model_label, working_timer};
 
     #[test]
     fn working_timer_matches_t3_code() {
@@ -520,6 +533,27 @@ mod tests {
         assert_eq!(working_timer(180), "3m");
         assert_eq!(working_timer(3720), "1h 2m");
         assert_eq!(working_timer(3600), "1h");
+    }
+
+    #[test]
+    fn child_model_label_does_not_fall_back_to_the_main_model() {
+        assert_eq!(
+            toolbar_model_label(
+                true,
+                Some("proxy/gpt-6-luna"),
+                Some("proxy/gpt-6.2-astra".into()),
+            ),
+            "proxy/gpt-6-luna"
+        );
+        assert_eq!(
+            toolbar_model_label(false, None, Some("proxy/gpt-6.2-astra".into()),),
+            "proxy/gpt-6.2-astra"
+        );
+        assert_eq!(
+            toolbar_model_label(true, None, Some("parent-model".into())),
+            "No model"
+        );
+        assert_eq!(toolbar_model_label(false, None, None), "No model");
     }
 
     #[test]
