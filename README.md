@@ -37,7 +37,7 @@ The working directory is the project a new session starts in when you type with 
 ## Keys
 
 - Enter sends; Shift+Enter adds a line.
-- When you switch sessions, unsent files stay with their session and return with its unsent text when you switch back. The composer gets keyboard focus once the selected session loads, unless a dialog or another panel owns the keyboard or a prompt is still pending.
+- Unsent files stay with their session. If you switch sessions while the file picker is open, the selected files return to the draft that opened it. The composer gets keyboard focus once the selected session loads, unless a dialog or another panel owns the keyboard or a prompt is still pending.
 - Ctrl+G opens `$VISUAL` or `$EDITOR` on an owner-only temporary copy of the composer text. If you switch sessions before you close the editor, the text returns to the original session’s draft.
 - After you send a message, its text stays dimmed beside a spinner, even at the brightest text setting. You cannot type or send another message until Pi confirms receipt. The prompt box then reopens without waiting for a reply. If Pi rejects the message, its text returns for editing.
 - While a turn runs, Enter steers it (sent as `prompt` with `streamingBehavior: "steer"`, so pi decides); Esc or Stop aborts it.

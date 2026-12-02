@@ -56,7 +56,7 @@ impl ChatView {
             Ok(path) => {
                 let attachment = path.to_path_buf();
                 self.pasted_images.0.push(path);
-                self.attach_file(attachment, cx);
+                self.attach_file_for(self.selected.clone().as_ref(), attachment, cx);
             }
             Err(error) => self.notice(
                 format!("Could not save the pasted image: {error}"),

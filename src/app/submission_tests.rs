@@ -264,6 +264,27 @@ fn switch_session_and_render(
 }
 
 #[gpui_kit::test]
+fn file_picker_returns_to_the_session_that_opened_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = fixture_file(dir.path(), "A-only.txt");
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.hosts.list[0].local = true;
+        chat.hosts.list[0].sessions.push(SessionSummary::from_value(&json!({
+            "sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"
+        })).unwrap());
+        chat.pick_attachments(cx);
+    });
+    switch_session_and_render(cx, window, &chat, "s2", "r2");
+    cx.simulate_path_prompt_response(|_| Some(vec![path.clone()]));
+    cx.run_until_parked();
+    chat.read_with(cx, |chat, _| assert!(chat.attachments.is_empty()));
+    switch_session_and_render(cx, window, &chat, "s1", "r1");
+    chat.read_with(cx, |chat, _| assert_eq!(chat.attachments, [path]));
+}
+
+#[gpui_kit::test]
 fn queued_text_returned_before_a_switch_stays_with_its_original_draft(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| {

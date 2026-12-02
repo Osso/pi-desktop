@@ -150,6 +150,9 @@ pub(super) fn message_paths(
 impl ChatView {
     /// The paperclip: pick files to attach.
     pub(super) fn pick_attachments(&mut self, cx: &mut Context<Self>) {
+        let Some(owner) = self.selected.clone() else {
+            return;
+        };
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -171,14 +174,25 @@ impl ChatView {
                     return;
                 }
             };
-            let _ = this.update(cx, |this, cx| this.attach_files(&paths, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.attach_files_for(Some(&owner), &paths, cx)
+            });
         })
         .detach();
     }
 
     /// Attach `paths` (dropped or picked); folders are refused.
     pub(super) fn attach_files(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        if self.composer_pending() {
+        self.attach_files_for(self.selected.clone().as_ref(), paths, cx);
+    }
+
+    fn attach_files_for(
+        &mut self,
+        owner: Option<&Selected>,
+        paths: &[PathBuf],
+        cx: &mut Context<Self>,
+    ) {
+        if owner == self.selected.as_ref() && self.composer_pending() {
             return;
         }
         for path in paths {
@@ -188,44 +202,67 @@ impl ChatView {
                     true,
                     cx,
                 );
-            } else if !self.attachments.contains(path) {
-                self.attach_file(path.clone(), cx);
+            } else {
+                self.attach_file_for(owner, path.clone(), cx);
             }
         }
     }
 
     /// Add one attachment; for a session on another machine, start its copy.
-    pub(super) fn attach_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.attachments.push(path.clone());
-        cx.notify();
-        let Some(host) = self
-            .selected_host()
-            .filter(|h| !h.local)
-            .map(|h| h.host_id.clone())
-        else {
-            return;
+    pub(super) fn attach_file_for(
+        &mut self,
+        owner: Option<&Selected>,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let (files, uploads) = match owner {
+            Some(owner) if Some(owner) != self.draft_owner.as_ref() => {
+                let draft = self.drafts.entry(owner.clone()).or_default();
+                (&mut draft.files, &mut draft.uploads)
+            }
+            _ => (&mut self.attachments, &mut self.uploads),
         };
+        if files.contains(&path) {
+            return;
+        }
+        files.push(path.clone());
+        cx.notify();
+        let Some(owner) = owner else { return };
+        let host = &self.hosts.list[owner.host];
+        if host.local {
+            return;
+        }
+        let host = host.host_id.clone();
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let remote = remote_path(&path, nanos);
-        self.uploads.insert(
+        uploads.insert(
             path.clone(),
             Upload {
                 host: host.clone(),
                 state: UploadState::Copying(remote.clone()),
             },
         );
-        let owner = self.selected.clone();
+        Self::start_upload(owner.clone(), host, path, remote, cx);
+    }
+
+    fn start_upload(
+        owner: Selected,
+        host: String,
+        path: PathBuf,
+        remote: String,
+        cx: &mut Context<Self>,
+    ) {
         let copying = {
-            let (host, path, remote) = (host.clone(), path.clone(), remote.clone());
+            let (path, remote) = (path.clone(), remote.clone());
             cx.background_executor()
                 .spawn(async move { copy_to_host(&host, &path, &remote) })
         };
         cx.spawn(async move |this, cx| {
             let result = copying.await;
             let _ = this.update(cx, |this, cx| {
-                this.finish_upload(owner.as_ref(), &path, remote, result, cx)
+                this.finish_upload(Some(&owner), &path, remote, result, cx)
             });
         })
         .detach();

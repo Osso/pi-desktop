@@ -19,7 +19,7 @@ use crate::theme::tokens;
 #[derive(Default)]
 pub(super) struct Draft {
     text: String,
-    files: Vec<std::path::PathBuf>,
+    pub(super) files: Vec<std::path::PathBuf>,
     pub(super) uploads: Uploads,
 }
 
