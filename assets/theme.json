@@ -7,9 +7,9 @@
       "name": "pi Dark",
       "mode": "dark",
       "font.family": "DM Sans",
-      "font.size": 23,
+      "font.size": 20,
       "mono_font.family": "Liberation Mono",
-      "mono_font.size": 21,
+      "mono_font.size": 18,
       "radius": 8,
       "radius.lg": 10,
       "colors": {
