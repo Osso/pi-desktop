@@ -2465,6 +2465,11 @@ mod tests {
             cx.simulate_click(bounds.center(), Default::default());
             cx.run_until_parked();
             assert_eq!(shown(&mut cx), after, "after a click on {header}");
+            assert_eq!(
+                cx.debug_bounds("session-entry-s1").is_some(),
+                after == 1,
+                "row visibility after clicking {header}"
+            );
             assert!(
                 cx.debug_bounds("session-match-count-1").is_some(),
                 "folding a group does not change the search count"

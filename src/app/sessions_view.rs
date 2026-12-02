@@ -622,10 +622,26 @@ impl ChatView {
             .iter()
             .enumerate()
             .map(|(ix, entry)| {
-                let clicked_key = entry.key();
-                let is_selected = selected.as_ref() == Some(&clicked_key);
                 let machine_folded = is_machine_folded(&self.toggled_groups, entry);
                 let folded = is_folded(&self.toggled_groups, entry);
+                // A machine's name above its first session, and a project's
+                // name above its first session in that machine.
+                let previous = ix.checked_sub(1).map(|ix| &entries[ix]);
+                let new_machine = previous.is_none_or(|p| p.host != entry.host);
+                let new_project = new_machine || previous.is_some_and(|p| p.cwd != entry.cwd);
+                let machine =
+                    new_machine.then(|| machine_header(entry, ix == 0, machine_folded, cx));
+                let project = (new_project && !machine_folded).then(|| {
+                    let image = self.project_icons.for_cwd(&entry.cwd);
+                    project_header(entry, image, new_machine, folded, cx)
+                });
+                // Keep one child per match for scroll indexing, even if only its headers show.
+                let group = v_flex().children(machine).children(project);
+                if folded {
+                    return group;
+                }
+                let clicked_key = entry.key();
+                let is_selected = selected.as_ref() == Some(&clicked_key);
                 let renaming = view
                     .rename
                     .as_ref()
@@ -643,17 +659,6 @@ impl ChatView {
                         .child(entry.label.clone())
                         .into_any_element(),
                 };
-                // A machine's name above its first session, and a project's
-                // name above its first session in that machine.
-                let previous = ix.checked_sub(1).map(|ix| &entries[ix]);
-                let new_machine = previous.is_none_or(|p| p.host != entry.host);
-                let new_project = new_machine || previous.is_some_and(|p| p.cwd != entry.cwd);
-                let machine =
-                    new_machine.then(|| machine_header(entry, ix == 0, machine_folded, cx));
-                let project = (new_project && !machine_folded).then(|| {
-                    let image = self.project_icons.for_cwd(&entry.cwd);
-                    project_header(entry, image, new_machine, folded, cx)
-                });
                 let note = armed.map(|removal| match removal {
                     Removal::Delete => "Ctrl+D again deletes this session",
                     Removal::Archive => "Ctrl+A again archives this session",
@@ -730,12 +735,7 @@ impl ChatView {
                         true => el.child(self.restore_button(ix, entry, cx)),
                         false => el.when(is_selected, |el| el.child(self.entry_actions(entry, cx))),
                     });
-                // One child per matching entry, so the scroll handle's item
-                // index is the entry's; a folded entry has only its headers.
-                v_flex()
-                    .children(machine)
-                    .children(project)
-                    .when(!folded, |el| el.child(row))
+                group.child(row)
             })
             .collect::<Vec<_>>();
         let keys = match view.archived {
@@ -1068,7 +1068,11 @@ mod tests {
         cx.update(crate::app::picker::bind_keys);
         cx.update(super::bind_keys);
         chat.update(cx, |chat, _| {
-            let sessions = (0..150).map(|n| json!({"sessionId":format!("id-{n:03}"),"name":format!("Match {n:03}"),"cwd":"/project"})).collect::<Vec<_>>();
+            let mut sessions = (0..150).map(|n| json!({"sessionId":format!("id-{n:03}"),"name":format!("Match {n:03}"),"cwd":"/project"})).collect::<Vec<_>>();
+            // These sort before the visible project and still occupy scroll indices.
+            sessions.extend((0..70).map(|n| json!({"sessionId":format!("hidden-{n}"),"name":"Match", "cwd":"/folded"})));
+            let machine = chat.hosts.list[0].label.clone();
+            chat.toggled_groups.insert((machine, Some("/folded".into())));
             chat.hosts.list[0].sessions = host("hub", &sessions).sessions;
         });
         draw(cx, window);
@@ -1093,6 +1097,14 @@ mod tests {
         draw(cx, window);
         let (next, scrolled, _) = position(cx);
         assert!(next > 1 && next < 149, "expected a page, got row {next}");
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        let selected = visual
+            .debug_bounds(&format!("session-entry-id-{next:03}"))
+            .expect("paged row was drawn");
+        let viewport = chat.read_with(&visual, |chat, _| {
+            chat.sessions_view().unwrap().scroll.bounds()
+        });
+        assert!(selected.top() >= viewport.top() && selected.bottom() <= viewport.bottom());
         assert!(
             top - scrolled >= height * 0.8,
             "expected a viewport of scroll"
