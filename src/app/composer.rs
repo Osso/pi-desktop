@@ -140,8 +140,8 @@ impl ChatView {
         if event["success"] != true {
             let pending = self.sending.remove(ix);
             self.restore_submission(pending.message);
-        } else if self.sending[ix].agent.is_some() || self.sending[ix].text.starts_with('/') {
-            // A command or child steer need not produce a user row in this transcript.
+        } else {
+            // Pi confirms acceptance before it streams the transcript.
             self.confirm_submission(ix);
         }
     }

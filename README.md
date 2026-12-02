@@ -33,7 +33,7 @@ The working directory is the project a new session starts in when you type with 
 ## Keys
 
 - Enter sends; Shift+Enter adds a line.
-- While a message is being submitted, its text stays grey in the prompt box beside a spinner. You can type the next draft. If Pi rejects the message, its text returns ahead of that draft for editing.
+- While a message is being submitted, its text stays grey in the prompt box beside a spinner. You can type the next draft. Once Pi confirms receipt, the spinner clears without waiting for the transcript. If Pi rejects the message, its text returns ahead of that draft for editing.
 - While a turn runs, Enter steers it (sent as `prompt` with `streamingBehavior: "steer"`, so pi decides); Esc or Stop aborts it.
 - Alt+Enter queues a follow-up, delivered when the agent finishes; pending steering and follow-ups show above the composer. Alt+Up moves them back into the composer.
 - Look: T3 Code's dark theme (`assets/theme.json`, `src/theme.rs` tokens), DM Sans (bundled, `assets/fonts`, OFL) and Liberation Mono, Lucide icons (`src/assets.rs` embeds the ones beyond gpui-kit's defaults), syntax-highlighted code blocks.

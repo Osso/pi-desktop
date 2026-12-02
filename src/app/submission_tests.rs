@@ -79,6 +79,44 @@ fn a_main_prompt_stays_pending_until_echo_without_replacing_the_next_draft(
 }
 
 #[gpui_kit::test]
+fn an_accepted_screenshot_leaves_the_composer_without_waiting_for_transcript_delivery(
+    cx: &mut TestAppContext,
+) {
+    use std::path::PathBuf;
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].local = true;
+        chat.attachments
+            .push(PathBuf::from("/tmp/fixture-shot.png"));
+    });
+    submit_text(cx, window, &chat, "screenshot");
+    draw(cx, window);
+    assert!(pending_is_visible(cx, window));
+    let frame = chat
+        .update(cx, |chat, _| chat.hosts.take_outbox(0))
+        .into_iter()
+        .find(|frame| frame["command"]["type"] == "prompt")
+        .expect("screenshot submitted");
+    assert_eq!(
+        frame["command"]["message"],
+        "screenshot\n/tmp/fixture-shot.png"
+    );
+    set_draft(cx, window, &chat, "next draft");
+    chat.update(cx, |chat, cx| {
+        let response = json!({"type":"response", "id":frame["id"], "command":"session_rpc", "success":true,
+            "data":{"response":{"type":"response", "command":"prompt", "id":frame["command"]["id"], "success":true}}});
+        for event in chat.hosts.receive(0,response) { chat.on_hub_event(0,event,cx); }
+        cx.notify();
+    });
+    draw(cx, window);
+    assert!(!pending_is_visible(cx, window));
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "next draft")
+    });
+}
+
+#[gpui_kit::test]
 fn a_steer_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| {
