@@ -2606,34 +2606,42 @@ mod tests {
 
     #[gpui_kit::test]
     fn clicking_a_drawn_session_does_not_open_a_new_arrival_in_its_place(cx: &mut TestAppContext) {
-        let (window, chat) = open_chat(cx);
-        cx.update_window(window, |_, window, cx| {
-            chat.update(cx, |chat, cx| {
-                chat.selected = None;
-                chat.toggle_sessions_view(window, cx);
+        for repaint in [false, true] {
+            let (window, chat) = open_chat(cx);
+            cx.update_window(window, |_, window, cx| {
+                chat.update(cx, |chat, cx| {
+                    chat.selected = None;
+                    chat.toggle_sessions_view(window, cx);
+                });
+            })
+            .unwrap();
+            draw(cx, window);
+            let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+            let target = visual
+                .debug_bounds("session-entry-s1")
+                .expect("drawn session")
+                .center();
+            visual.simulate_mouse_down(target, gpui_kit::MouseButton::Left, Default::default());
+            // The inventory has changed but the user is still looking at the previous frame.
+            chat.update(&mut visual, |chat, _| {
+                let sessions = &mut chat.hosts.list[0].sessions;
+                let mut arriving = sessions[0].clone();
+                arriving.session_id = "new-arrival".into();
+                sessions.insert(0, arriving);
             });
-        })
-        .unwrap();
-        draw(cx, window);
-        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
-        let target = visual
-            .debug_bounds("session-entry-s1")
-            .expect("drawn session")
-            .center();
-        // The inventory has changed but the user is still looking at the previous frame.
-        chat.update(&mut visual, |chat, _| {
-            let sessions = &mut chat.hosts.list[0].sessions;
-            let mut arriving = sessions[0].clone();
-            arriving.session_id = "new-arrival".into();
-            sessions.insert(0, arriving);
-        });
-        visual.simulate_click(target, Default::default());
-        chat.read_with(&visual, |chat, _| {
-            assert_eq!(
-                chat.selected.as_ref().map(|s| s.session_id.as_str()),
-                Some("s1")
-            )
-        });
+            if repaint {
+                chat.update(&mut visual, |_, cx| cx.notify());
+                draw(&mut visual, window);
+            }
+            visual.simulate_mouse_up(target, gpui_kit::MouseButton::Left, Default::default());
+            chat.read_with(&visual, |chat, _| {
+                // If a different row is now under the pointer, cancel the click.
+                assert_eq!(
+                    chat.selected.as_ref().map(|s| s.session_id.as_str()),
+                    (!repaint).then_some("s1")
+                );
+            });
+        }
     }
 
     /// 2026-12-01: a long answer relayed from another session showed whole.

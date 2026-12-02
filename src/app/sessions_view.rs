@@ -651,7 +651,7 @@ impl ChatView {
                     Removal::Archive => "Ctrl+A again archives this session",
                 });
                 let row = h_flex()
-                    .id(("session-entry", ix))
+                    .id((SharedString::from(entry.session_id.clone()), entry.host))
                     .debug_selector(|| format!("session-entry-{}", entry.session_id))
                     .ml(rpx(SESSION_INDENT))
                     .px_3()
