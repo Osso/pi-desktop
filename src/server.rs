@@ -180,7 +180,7 @@ impl QuestionSummary {
 /// Unix seconds of an ISO 8601 UTC time or of epoch milliseconds.
 fn unix_seconds_of(value: &Value) -> Option<i64> {
     match value {
-        Value::Number(ms) => ms.as_i64().map(|ms| ms / 1000),
+        Value::Number(ms) => ms.as_i64().map(|ms| ms.div_euclid(1000)),
         Value::String(iso) => crate::picker::unix_seconds(iso),
         _ => None,
     }
@@ -1955,6 +1955,19 @@ fn short_id(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_activity_before_the_epoch_has_the_same_date_in_both_wire_formats() {
+        for at in [json!("1969-12-31T23:59:59.999Z"), json!(-1)] {
+            let summary =
+                SessionSummary::from_value(&json!({"sessionId": "s1", "lastActiveAt": at}))
+                    .unwrap();
+            assert_eq!(
+                crate::picker::age(summary.last_active_at, 700_000),
+                "1969-12-31"
+            );
+        }
+    }
 
     #[test]
     fn session_turn_parses_busy_and_since_only_when_both_are_valid() {
