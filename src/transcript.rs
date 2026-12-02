@@ -1055,23 +1055,33 @@ pub(crate) fn tool_summary(name: &str, args: &Value) -> String {
     let main = key
         .and_then(|key| args[key].as_str())
         .or_else(|| args.as_object()?.values().find_map(Value::as_str));
-    let questions = args["questions"].as_array().map(|questions| {
-        questions
-            .iter()
-            .filter_map(|question| question["question"].as_str())
-            .collect::<Vec<_>>()
-            .join(" · ")
-    });
-    let summary = match (main, questions) {
-        (Some(value), _) => value.split_whitespace().collect::<Vec<_>>().join(" "),
-        // ask_questions: the questions themselves.
-        (None, Some(questions)) => questions,
-        (None, None) => args.to_string(),
-    };
-    match summary.char_indices().nth(SUMMARY_MAX_CHARS) {
-        Some((cut, _)) => format!("{}…", &summary[..cut]),
-        None => summary,
+    if let Some(value) = main {
+        return joined_summary(value.split_whitespace(), " ");
     }
+    if let Some(questions) = args["questions"].as_array() {
+        let prompts = questions
+            .iter()
+            .filter_map(|question| question["question"].as_str());
+        return joined_summary(prompts, " · ");
+    }
+    clipped_summary(args.to_string().chars())
+}
+
+/// Join only as much text as the header can display.
+fn joined_summary<'a>(parts: impl Iterator<Item = &'a str>, separator: &'a str) -> String {
+    let chars = parts.enumerate().flat_map(|(index, part)| {
+        let prefix = if index == 0 { "" } else { separator };
+        prefix.chars().chain(part.chars())
+    });
+    clipped_summary(chars)
+}
+
+fn clipped_summary(mut chars: impl Iterator<Item = char>) -> String {
+    let mut summary: String = chars.by_ref().take(SUMMARY_MAX_CHARS).collect();
+    if chars.next().is_some() {
+        summary.push('…');
+    }
+    summary
 }
 
 /// The full input of a call, as the TUI shows it: the command or code, the
@@ -1757,6 +1767,12 @@ mod tests {
         let summary = tool_summary("bash", &json!({"command": "é".repeat(250)}));
         assert_eq!(summary.chars().count(), SUMMARY_MAX_CHARS + 1);
         assert!(summary.ends_with('…'));
+        let word = "猫".repeat(SUMMARY_MAX_CHARS - 2);
+        let exact = format!("{word} é");
+        for (suffix, expected) in [("\u{2003}", exact.clone()), ("\nnext", format!("{exact}…"))] {
+            let command = format!("\t{word}\r\n  é{suffix}");
+            assert_eq!(tool_summary("bash", &json!({"command": command})), expected);
+        }
         assert_eq!(tool_summary("custom", &json!({"a": 1})), "{\"a\":1}");
     }
 
