@@ -204,7 +204,7 @@ impl ChatView {
             .flat_map(|(ix, host)| {
                 host.sessions.iter().map(move |session| Listed {
                     host: ix,
-                    machine: &host.host_id,
+                    machine: &host.label,
                     session,
                 })
             })
@@ -727,6 +727,26 @@ mod tests {
         assert_eq!(starts.len(), 1);
         assert_eq!(starts[0]["resumeSessionId"], "saved-id");
         assert_eq!(starts[0]["cwd"], "/p");
+    }
+
+    #[gpui_kit::test]
+    fn resume_all_filters_same_machine_sessions_by_account(cx: &mut TestAppContext) {
+        let (_, chat) = open_chat(cx);
+        chat.update(cx, |chat, _| {
+            let session = |id: &str| crate::server::SessionSummary::from_value(&json!({
+                "sessionId": id, "name": "Build", "cwd": "/p", "owner": "external", "status": "ended"
+            })).unwrap();
+            chat.hosts.list[0].sessions.push(session("own-build"));
+            let mut other = crate::server::Host::new("agent-server".into(), false);
+            other.account = chat.hosts.add_account("allison@agent-server");
+            other.label = "agent-server (allison)".into();
+            other.sessions.push(session("other-build"));
+            chat.hosts.list.push(other);
+            chat.request_session_picker("all allison Build");
+            let Some(super::PickerState::Pending(picker)) = &chat.picker else { panic!("expected resume picker") };
+            assert_eq!(picker.filtered().len(), 1);
+            assert_eq!(picker.chosen().unwrap().command, json!({"type":"open_session","host":1,"sessionId":"other-build"}));
+        });
     }
 
     #[gpui_kit::test]
