@@ -35,6 +35,29 @@ impl Queue {
         self.steering.is_empty() && self.follow_up.is_empty()
     }
 
+    /// New queue entries confirm submission; repeated snapshots do not.
+    fn additions<'a>(&'a self, previous: &Self) -> Vec<&'a str> {
+        let mut added = Vec::new();
+        for (old, new) in [
+            (&previous.steering, &self.steering),
+            (&previous.follow_up, &self.follow_up),
+        ] {
+            let mut counts = std::collections::HashMap::new();
+            for text in old {
+                *counts.entry(text.as_str()).or_insert(0usize) += 1;
+            }
+            for text in new {
+                let count = counts.entry(text.as_str()).or_default();
+                if *count == 0 {
+                    added.push(text.as_str());
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+        added
+    }
+
     /// What Stop sends. pi's `abort` drops the queued messages, so as in the
     /// TUI they come back first: `clear_queue`, whose response puts them in
     /// the composer.
@@ -128,27 +151,8 @@ impl ChatView {
         match (event["type"].as_str(), event["command"].as_str()) {
             (Some("queue_update"), _) => {
                 let next = Queue::from_update(event);
-                let previous = std::mem::take(&mut self.queue);
-                for (old, new) in [
-                    (&previous.steering, &next.steering),
-                    (&previous.follow_up, &next.follow_up),
-                ] {
-                    // An unchanged queue entry is not a receipt for a second identical message.
-                    let mut existing: Vec<_> = old.iter().collect();
-                    let added: Vec<_> = new
-                        .iter()
-                        .filter(|text| {
-                            if let Some(ix) = existing.iter().position(|item| item == text) {
-                                existing.swap_remove(ix);
-                                false
-                            } else {
-                                true
-                            }
-                        })
-                        .collect();
-                    for text in added {
-                        self.confirm_echo(text);
-                    }
+                for text in next.additions(&self.queue) {
+                    self.confirm_echo(text);
                 }
                 self.queue = next;
                 true

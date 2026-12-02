@@ -129,8 +129,9 @@ impl ChatView {
                 .w_full()
                 .max_h(rpx(160.))
                 .overflow_y_scroll()
-                .children(messages.map(|message| {
+                .children(messages.enumerate().map(|(ix, message)| {
                     h_flex()
+                        .id(("submitting", ix))
                         .w_full()
                         .items_start()
                         .gap_2()
