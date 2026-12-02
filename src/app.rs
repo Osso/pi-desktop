@@ -1245,6 +1245,7 @@ impl ChatView {
             return false;
         }
         let composer_shown = self.selected.is_some()
+            && !self.worker_stopped
             && !self.composer_pending()
             && !self.body_view()
             && !self.loading
@@ -1941,9 +1942,17 @@ mod tests {
         };
         // No hub link: requests stay in the outbox, where the test reads them.
         chat.update(cx, |chat, _| chat.links.clear());
+        cx.simulate_keystrokes(window, "a");
         receive(update(2, Value::Null), cx);
         assert!(chat.read_with(cx, |chat, _| chat.worker_stopped));
+        cx.update_window(window, |_, window, cx| {
+            chat.read(cx).root_focus.clone().focus(window, cx)
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "b");
         receive(update(3, json!("r2")), cx);
+        chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), "a"));
         chat.update(cx, |chat, _| {
             assert!(!chat.worker_stopped, "the banner went");
             let sent = chat.hosts.take_outbox(0);
