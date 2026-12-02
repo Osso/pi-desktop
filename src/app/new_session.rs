@@ -163,7 +163,14 @@ fn read_subdirs(dir: &str) -> Vec<String> {
     };
     entries
         .filter_map(Result::ok)
-        .filter(|entry| entry.path().is_dir())
+        .filter(|entry| {
+            // Skip ordinary files without a path lookup. Check directories and link targets
+            // by path so entries that cannot be reached are still omitted.
+            let Ok(kind) = entry.file_type() else {
+                return false;
+            };
+            (kind.is_dir() || kind.is_symlink()) && entry.path().is_dir()
+        })
         .filter_map(|entry| entry.file_name().into_string().ok())
         .collect()
 }
@@ -792,6 +799,24 @@ mod tests {
     use crate::server::Hosts;
     use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
     use serde_json::{Value, json};
+
+    #[cfg(unix)]
+    #[test]
+    fn local_directory_listing_includes_only_folders_and_links_to_folders() {
+        use std::{fs, os::unix::fs::symlink};
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        fs::create_dir(path.join("folder")).unwrap();
+        fs::write(path.join("file"), "").unwrap();
+        symlink("folder", path.join("linked folder")).unwrap();
+        symlink("file", path.join("linked file")).unwrap();
+        symlink("missing", path.join("broken link")).unwrap();
+
+        let mut names = super::read_subdirs(path.to_str().unwrap());
+        names.sort();
+        assert_eq!(names, ["folder", "linked folder"]);
+    }
 
     fn ok(id: &Value, command: &str, data: Value) -> Value {
         json!({"type": "response", "id": id, "command": command, "success": true, "data": data})
