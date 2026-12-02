@@ -2097,6 +2097,50 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_read_result_image_is_visible_only_while_the_tool_is_expanded(cx: &mut TestAppContext) {
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=";
+        let directory = tempfile::tempdir().unwrap();
+        let remote_path = directory.path().join("remote.png");
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            assert!(!chat.hosts.list[0].local);
+            assert!(!remote_path.exists());
+            chat.apply_rpc(
+                json!({"type": "message_end", "message": {"role": "assistant", "content": [
+                    {"type": "toolCall", "id": "read-1", "name": "read", "arguments": {"path": remote_path}}
+                ]}}),
+                cx,
+            );
+            chat.apply_rpc(
+                json!({"type": "tool_execution_end", "toolCallId": "read-1", "toolName": "read",
+                    "isError": false, "result": {"content": [
+                        {"type": "text", "text": "Read image file [image/png]"},
+                        {"type": "image", "mimeType": "image/png", "data": PNG}
+                    ]}}),
+                cx,
+            );
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        assert!(visual.debug_bounds("read-result-image-0").is_none());
+
+        visual.simulate_keystrokes("ctrl-o");
+        visual.run_until_parked();
+        draw(&mut visual, window);
+        let image = visual
+            .debug_bounds("read-result-image-0")
+            .expect("expanded Read card shows the returned image");
+        assert!(image.size.width > gpui_kit::px(0.));
+        assert!(image.size.height > gpui_kit::px(0.));
+
+        visual.simulate_keystrokes("ctrl-o");
+        visual.run_until_parked();
+        draw(&mut visual, window);
+        assert!(visual.debug_bounds("read-result-image-0").is_none());
+    }
+
+    #[gpui_kit::test]
     fn closing_sessions_shows_a_reply_received_while_the_transcript_was_hidden(
         cx: &mut TestAppContext,
     ) {
