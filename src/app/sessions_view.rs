@@ -193,64 +193,65 @@ fn session_entries(
 ) -> Vec<Entry> {
     let query = query.to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
-    let listed: Vec<(&str, Entry)> = hosts
-        .iter()
-        .enumerate()
-        .flat_map(|(ix, host)| {
-            let list = if archived {
-                &host.archived
-            } else {
-                &host.sessions
-            };
-            list.iter().map(move |s| (ix, host, s))
-        })
-        .map(|(ix, host, session)| {
+    let mut entries = Vec::new();
+    for ix in crate::server::shown_order(hosts) {
+        let host = &hosts[ix];
+        let sessions = if archived {
+            &host.archived
+        } else {
+            &host.sessions
+        };
+        for (session, label) in sorted_matches(sessions, &host.label, &words) {
             let local_busy = attached_turn
                 .filter(|(open, _)| open.host == ix && open.session_id == session.session_id)
                 .map(|(_, busy)| busy);
             let (detail, turn_busy) = session_detail(session, archived, local_busy, now);
-            let entry = Entry {
+            entries.push(Entry {
                 host: ix,
                 session_id: session.session_id.clone(),
-                label: session.label(),
+                label,
                 running: session.running,
                 machine: host.label.clone(),
                 cwd: session.cwd.clone(),
                 offline: !host.is_online(),
                 detail,
                 turn_busy,
-            };
-            (super::sidebar::started_at(session), entry)
-        })
-        .filter(|(_, entry)| {
-            let text = format!("{} {} {}", entry.label, entry.machine, entry.cwd);
-            let text = text.to_lowercase();
-            words.iter().all(|word| text.contains(word))
-        })
-        .collect();
-    let mut project_newest: HashMap<(usize, &str), &str> = HashMap::new();
-    for (at, entry) in &listed {
-        let project = project_newest
-            .entry((entry.host, entry.cwd.as_str()))
-            .or_default();
-        *project = (*project).max(*at);
+            });
+        }
     }
-    let order = crate::server::shown_order(hosts);
-    let rank = |host: usize| order.iter().position(|&ix| ix == host);
-    let mut keyed: Vec<_> = listed
-        .iter()
-        .map(|(at, entry)| {
-            let key = (
-                rank(entry.host),
-                Reverse(project_newest[&(entry.host, entry.cwd.as_str())]),
-                entry.cwd.as_str(),
-                Reverse(*at),
-            );
-            (key, entry)
-        })
-        .collect();
-    keyed.sort_by(|a, b| a.0.cmp(&b.0));
-    keyed.into_iter().map(|(_, entry)| entry.clone()).collect()
+    entries
+}
+
+/// Order matching sessions within one machine before building their display rows.
+fn sorted_matches<'a>(
+    sessions: &'a [SessionSummary],
+    machine: &str,
+    words: &[&str],
+) -> Vec<(&'a SessionSummary, String)> {
+    let mut matches = Vec::new();
+    let mut project_newest: HashMap<&str, &str> = HashMap::new();
+    for session in sessions {
+        let label = session.label();
+        if !words.is_empty() {
+            let text = format!("{label} {machine} {}", session.cwd).to_lowercase();
+            if !words.iter().all(|word| text.contains(word)) {
+                continue;
+            }
+        }
+        let at = super::sidebar::started_at(session);
+        let newest = project_newest.entry(&session.cwd).or_default();
+        *newest = (*newest).max(at);
+        matches.push((session, label));
+    }
+    matches.sort_by_cached_key(|&(session, _)| {
+        let cwd = session.cwd.as_str();
+        (
+            Reverse(project_newest[cwd]),
+            cwd,
+            Reverse(super::sidebar::started_at(session)),
+        )
+    });
+    matches
 }
 
 fn session_detail(
@@ -1221,6 +1222,32 @@ mod tests {
             .map(|e| e.session_id)
             .collect();
         assert_eq!(active, ["a1"]);
+    }
+
+    #[test]
+    fn filtered_project_order_uses_matching_sessions_and_preserves_ties() {
+        let session = |id: &str, year: u16, name: &str, cwd: &str| {
+            json!({
+                "sessionId": id, "sessionPath": format!("/s/{year}-01-01T00-00-00Z_{id}.jsonl"), "name": name, "cwd": cwd
+            })
+        };
+        let machines = [host(
+            "laptop",
+            &[
+                session("a-new", 2026, "Other", "/a"),
+                session("z-first", 2025, "Review", "/z"),
+                session("a-old", 2024, "Review", "/a"),
+                session("z-second", 2025, "Review", "/z"),
+            ],
+        )];
+        let ids = |query| {
+            session_entries(&machines, query, 0, false, None)
+                .into_iter()
+                .map(|row| row.session_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids("  "), ["a-new", "a-old", "z-first", "z-second"]);
+        assert_eq!(ids("REVIEW lap"), ["z-first", "z-second", "a-old"]);
     }
 
     #[test]
