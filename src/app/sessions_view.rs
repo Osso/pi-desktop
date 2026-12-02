@@ -151,11 +151,11 @@ struct Selection {
 
 impl Selection {
     /// The selected entry's index in `entries`.
-    fn index(&self, entries: &[Entry]) -> usize {
+    fn index(&self, entries: &[impl std::borrow::Borrow<Entry>]) -> usize {
         let listed = self
             .key
             .as_ref()
-            .and_then(|key| entries.iter().position(|e| e.matches_key(key)));
+            .and_then(|key| entries.iter().position(|e| e.borrow().matches_key(key)));
         listed
             .unwrap_or(self.index)
             .min(entries.len().saturating_sub(1))
@@ -596,8 +596,11 @@ impl ChatView {
         cx.notify();
     }
 
-    /// The list in place of the transcript.
-    pub(super) fn render_sessions_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The search header and list body share the same matching sessions.
+    pub(super) fn render_sessions_view(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyElement, AnyElement)> {
         let view = self.sessions_view()?;
         let theme = cx.theme();
         let (accent, primary, primary_hover, primary_foreground) = (
@@ -607,9 +610,14 @@ impl ChatView {
             theme.primary_foreground,
         );
         let muted = tokens::muted_text(cx);
-        let shown = self.filtered_entries(cx);
-        let selected = shown.get(view.selected.index(&shown)).map(Entry::key);
         let entries = self.matching_entries(cx);
+        let shown: Vec<_> = entries
+            .iter()
+            .filter(|entry| !is_folded(&self.toggled_groups, entry))
+            .collect();
+        let selected = shown
+            .get(view.selected.index(&shown))
+            .map(|entry| entry.key());
         let rows = entries
             .iter()
             .enumerate()
@@ -736,7 +744,8 @@ impl ChatView {
                 "Enter open · Ctrl+R rename · Ctrl+D delete · Ctrl+A archive · Ctrl+H archived · Esc close"
             }
         };
-        Some(
+        Some((
+            Self::render_sessions_search(view, entries.len(), cx),
             v_flex()
                 .flex_1()
                 .min_h_0()
@@ -779,35 +788,36 @@ impl ChatView {
                         .child(keys),
                 )
                 .into_any_element(),
-        )
+        ))
     }
 
-    /// The window header's row while the list is shown, in place of a
-    /// title: the search field, the Archived button and the count.
-    pub(super) fn render_sessions_search(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let view = self.sessions_view()?;
-        let count = format!("{} sessions", self.matching_entries(cx).len());
-        Some(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .key_context(FILTER_CONTEXT)
-                        .child(Input::new(&view.filter).small()),
-                )
-                .child(archived_toggle(view.archived, cx))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(tokens::muted_text(cx))
-                        .child(count),
-                )
-                .into_any_element(),
-        )
+    /// Count all matches, including sessions inside folded groups.
+    fn render_sessions_search(
+        view: &SessionsView,
+        matches: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let count = crate::worklog::plural(matches, "session");
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .key_context(FILTER_CONTEXT)
+                    .child(Input::new(&view.filter).small()),
+            )
+            .child(archived_toggle(view.archived, cx))
+            .child(
+                div()
+                    .debug_selector(move || format!("session-match-count-{matches}"))
+                    .flex_none()
+                    .text_xs()
+                    .text_color(tokens::muted_text(cx))
+                    .child(count),
+            )
+            .into_any_element()
     }
 
     /// Rename, archive and delete buttons for the selected entry; an entry

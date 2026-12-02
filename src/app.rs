@@ -1524,7 +1524,8 @@ impl Render for ChatView {
         {
             self.root_focus.focus(window, cx);
         }
-        let transcript = if let Some(sessions) = self.render_sessions_view(cx) {
+        let (sessions_search, sessions_body) = self.render_sessions_view(cx).unzip();
+        let transcript = if let Some(sessions) = sessions_body {
             sessions
         } else if let Some(page) = self.render_new_session_page(cx) {
             page
@@ -1636,7 +1637,7 @@ impl Render for ChatView {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .child(self.render_header(cx))
+                            .child(self.render_header(sessions_search, cx))
                             .children(agent_details.filter(|_| !body_view))
                             .child(transcript)
                             // The inbox and the sessions list take the whole body;
@@ -2464,10 +2465,21 @@ mod tests {
             cx.simulate_click(bounds.center(), Default::default());
             cx.run_until_parked();
             assert_eq!(shown(&mut cx), after, "after a click on {header}");
+            assert!(
+                cx.debug_bounds("session-match-count-1").is_some(),
+                "folding a group does not change the search count"
+            );
         }
         // The folded machine keeps its header; its project's is hidden.
         assert!(cx.debug_bounds("machine-header-agent-server").is_some());
         assert!(cx.debug_bounds("project-header-agent-server-/p").is_none());
+        cx.update(|window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.focus_sessions_filter(window, cx);
+            })
+        });
+        cx.simulate_keystrokes("z z");
+        assert!(cx.debug_bounds("session-match-count-0").is_some());
     }
 
     /// Open a second running session through the actual sidebar and complete its attachment.

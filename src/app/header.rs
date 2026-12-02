@@ -30,8 +30,11 @@ impl ChatView {
         }
     }
 
-    pub(super) fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let search = self.render_sessions_search(cx);
+    pub(super) fn render_header(
+        &self,
+        search: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = cx.theme();
         let agent = self.shown_agent();
         // The inbox, the sessions list and the New session page replace the
