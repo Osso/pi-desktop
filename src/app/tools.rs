@@ -131,18 +131,14 @@ fn render_bash(tool: &ToolRow, expanded: bool, rcx: &RowContext, cx: &App) -> An
     let theme = cx.theme();
     let muted = tokens::muted_text(cx);
     let command = tool.args["command"].as_str().unwrap_or_default();
-    let mut output = tool.output.trim_end().to_owned();
-    // The exit status reads better in the footer than at the end of the output.
-    if let Some(at) = output.rfind("\n\nCommand exited with code ") {
-        output.truncate(at);
-    }
+    let (output, exit_code) = worklog::bash_result(tool);
     let keep = if expanded {
         EXPANDED_LINES
     } else {
         RUNNING_LINES
     };
     let mut facts = Vec::new();
-    if let Some(code) = worklog::exit_code(tool) {
+    if let Some(code) = exit_code {
         let color = if code == 0 { muted } else { tokens::error() };
         facts.push((format!("exit {code}"), color));
     }
@@ -171,7 +167,7 @@ fn render_bash(tool: &ToolRow, expanded: bool, rcx: &RowContext, cx: &App) -> An
         .child(block(format!("$ {command}"), theme.foreground.opacity(0.9)))
         .when(!output.is_empty(), |el| {
             el.child(
-                block(tail(&output, keep), output_color(tool, cx))
+                block(tail(output, keep), output_color(tool, cx))
                     .border_t_1()
                     .border_color(theme.border.opacity(0.55)),
             )

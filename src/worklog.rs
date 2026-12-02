@@ -260,25 +260,26 @@ pub fn format_elapsed(ms: u64) -> String {
     }
 }
 
-/// A bash call's exit code: a `!command`'s reported `exitCode`, else 0 when
-/// it succeeded or the code pi reported ("Command exited with code N");
-/// `None` while running or when unknown.
-pub fn exit_code(tool: &ToolRow) -> Option<i64> {
-    if let Some(code) = tool.details["exitCode"].as_i64() {
-        return Some(code);
+/// A shell command reports its exit code separately. The bash tool appends
+/// a status paragraph to failures; all other paragraphs belong to the output.
+pub fn bash_result(tool: &ToolRow) -> (&str, Option<i64>) {
+    let output = tool.output.trim_end();
+    if let Some(code) = tool.details.get("exitCode") {
+        return (output, code.as_i64());
     }
     match tool.status {
-        ToolStatus::Done => Some(0),
+        ToolStatus::Done => (output, Some(0)),
         ToolStatus::Error => {
-            const MARK: &str = "Command exited with code ";
-            let at = tool.output.rfind(MARK)? + MARK.len();
-            let digits: String = tool.output[at..]
-                .chars()
-                .take_while(|c| c.is_ascii_digit() || *c == '-')
-                .collect();
-            digits.parse().ok()
+            let (body, status) = output.rsplit_once("\n\n").unwrap_or(("", output));
+            match status
+                .strip_prefix("Command exited with code ")
+                .and_then(|code| code.parse().ok())
+            {
+                Some(code) => (body, Some(code)),
+                None => (output, None),
+            }
         }
-        _ => None,
+        _ => (output, None),
     }
 }
 
@@ -308,7 +309,7 @@ pub fn meta(tool: &ToolRow, now_ms: u64) -> Vec<(String, Tone)> {
     };
     match tool.name.as_str() {
         "bash" => {
-            let exit = exit_code(tool).map(|code| {
+            let exit = bash_result(tool).1.map(|code| {
                 let tone = if code == 0 { Tone::Muted } else { Tone::Error };
                 (format!("exit {code}"), tone)
             });
@@ -551,6 +552,21 @@ mod tests {
             preview(&read, Path::new("/project")),
             "notes.txt:18446744073709551615-18446744073709551616"
         );
+    }
+
+    #[test]
+    fn bash_separates_only_the_exit_status_appended_by_pi() {
+        let log = "step 1\n\nCommand exited with code 7\nstep 2";
+        let mut bash = tool("bash", json!({}), ToolStatus::Done);
+        bash.output = log.into();
+        assert_eq!(bash_result(&bash), (log, Some(0)));
+        bash.status = ToolStatus::Error;
+        bash.output = format!("{log}\n\nCommand aborted");
+        assert_eq!(bash_result(&bash), (bash.output.as_str(), None));
+        bash.output = format!("{log}\n\nCommand exited with code 3");
+        assert_eq!(bash_result(&bash), (log, Some(3)));
+        bash.details = json!({"exitCode": 2});
+        assert_eq!(bash_result(&bash), (bash.output.as_str(), Some(2)));
     }
 
     #[test]
