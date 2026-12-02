@@ -800,14 +800,17 @@ mod tests {
                 chat.links.clear();
                 chat.hosts = hub_with_this_computer();
                 chat.open_new_session_page(None, window, cx);
-                let path = chat.new_session_page().unwrap().path.clone();
-                path.update(cx, |input, cx| {
-                    input.set_value(format!("  {}/", dir.path().display()), window, cx)
-                });
             });
         })
         .unwrap();
-        cx.run_until_parked();
+        crate::app::tests::draw(cx, window);
+        cx.update(|cx| {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(format!(
+                "  {}/",
+                dir.path().display()
+            )))
+        });
+        cx.simulate_keystrokes(window, "secondary-v");
         chat.read_with(cx, |chat, cx| {
             let (found, _) = chat.new_session_suggestions(cx);
             assert_eq!(found, [child.to_str().unwrap()]);
