@@ -285,6 +285,48 @@ fn file_picker_returns_to_the_session_that_opened_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_recalled_prompt_in_another_session_cannot_clear_a_matching_draft(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let prompt = "repeat";
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        let mut second = chat.hosts.list[0].sessions[0].clone();
+        second.session_id = "s2".into();
+        second.runtime_instance_id = Some("r2".into());
+        chat.hosts.list[0].sessions.push(second);
+    });
+    let add_prompt = |cx: &mut TestAppContext| {
+        chat.update(cx, |chat, cx| {
+            chat.apply_rpc(
+                json!({"type":"message_start", "message":{
+            "role":"user", "content":[{"type":"text", "text":prompt}]}}),
+                cx,
+            )
+        });
+        draw(cx, window);
+    };
+    let text = |cx: &mut TestAppContext| {
+        chat.read_with(cx, |chat, cx| chat.input.read(cx).value().to_string())
+    };
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "r e p e a t");
+    assert_eq!(text(cx), prompt);
+    switch_session_and_render(cx, window, &chat, "s2", "r2");
+    add_prompt(cx);
+    cx.simulate_keystrokes(window, "up");
+    assert_eq!(text(cx), prompt);
+    switch_session_and_render(cx, window, &chat, "s1", "r1");
+    add_prompt(cx);
+    assert_eq!(text(cx), prompt);
+    cx.simulate_keystrokes(window, "down");
+    assert_eq!(
+        text(cx),
+        prompt,
+        "Down must leave the restored draft intact"
+    );
+}
+
+#[gpui_kit::test]
 fn queued_text_returned_before_a_switch_stays_with_its_original_draft(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| {
