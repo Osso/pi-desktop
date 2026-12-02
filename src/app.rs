@@ -632,8 +632,7 @@ impl ChatView {
             self.submit_follow_up(window, cx);
             return;
         }
-        self.input
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.clear_submitted_draft(window, cx);
         if self.attachments.is_empty()
             && (self.run_builtin(&typed, cx) || self.run_tui_builtin(&typed, cx))
         {

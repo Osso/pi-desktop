@@ -285,6 +285,48 @@ fn file_picker_returns_to_the_session_that_opened_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn sending_a_recalled_prompt_ends_history_browsing(cx: &mut TestAppContext) {
+    for (submit, behavior) in [("enter", "steer"), ("alt-enter", "followUp")] {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.apply_rpc(
+                json!({"type":"message_start","message":{"role":"user",
+                "content":[{"type":"text","text":"repeat"}]}}),
+                cx,
+            );
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "up");
+        cx.simulate_keystrokes(window, submit);
+        chat.update(cx, |chat, cx| {
+            let command = chat
+                .hosts
+                .take_outbox(0)
+                .into_iter()
+                .find(|frame| frame["command"]["type"] == "prompt")
+                .expect("submitted prompt");
+            assert_eq!(command["command"]["message"], "repeat");
+            assert_eq!(command["command"]["streamingBehavior"], behavior);
+            chat.apply_rpc(
+                json!({"type":"response", "command":"prompt",
+                "id":command["command"]["id"], "success":true}),
+                cx,
+            );
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "r e p e a t down");
+        chat.read_with(cx, |chat, cx| {
+            assert_eq!(
+                chat.input.read(cx).value(),
+                "repeat",
+                "fresh draft after {submit}"
+            )
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn a_recalled_prompt_in_another_session_cannot_clear_a_matching_draft(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     let prompt = "repeat";

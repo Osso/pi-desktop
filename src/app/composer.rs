@@ -284,6 +284,12 @@ impl ChatView {
         self.queue_rpc(json!({"type": "prompt", "message": "/archive"}), cx)
     }
 
+    pub(super) fn clear_submitted_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history = None;
+        self.input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
     /// Alt+Enter: queue the composer text until the agent finishes.
     pub(super) fn submit_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.input.read(cx).value().trim().to_owned();
@@ -293,8 +299,7 @@ impl ChatView {
         {
             return;
         }
-        self.input
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.clear_submitted_draft(window, cx);
         let files = std::mem::take(&mut self.attachments);
         self.submit_message(
             super::attach::WaitingSend {
