@@ -124,7 +124,13 @@ impl SessionSummary {
     /// The session name, else its first message, else a short form of its id.
     pub fn label(&self) -> String {
         match self.name.as_ref().or(self.first_message.as_ref()) {
-            Some(name) => name.lines().next().unwrap_or(name).trim().to_owned(),
+            Some(name) => name
+                .trim_start()
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim_end()
+                .to_owned(),
             None => short_id(&self.session_id),
         }
     }
@@ -2044,6 +2050,10 @@ mod tests {
         assert_eq!(
             summary(json!(null), json!("fix the sidebar\nplease")),
             "fix the sidebar"
+        );
+        assert_eq!(
+            summary(json!(null), json!(" \r\n\t\n  Review chapter 2  \nNotes")),
+            "Review chapter 2"
         );
         assert_eq!(summary(json!(null), json!(null)), "Session 01234567");
     }
