@@ -72,16 +72,10 @@ impl ChatView {
 fn image_contents(attachments: &[PathBuf]) -> Result<Vec<Value>, String> {
     attachments
         .iter()
-        .map(|path| {
+        .filter_map(|path| attach::image_mime_type(path).map(|mime| (path, mime)))
+        .map(|(path, mime)| {
             let bytes = std::fs::read(path)
                 .map_err(|err| format!("Could not read {}: {err}", path.display()))?;
-            let mime = match path.extension().and_then(|e| e.to_str()) {
-                Some("jpg" | "jpeg") => "image/jpeg",
-                Some("gif") => "image/gif",
-                Some("webp") => "image/webp",
-                Some("bmp") => "image/bmp",
-                _ => "image/png",
-            };
             let data = base64::engine::general_purpose::STANDARD.encode(bytes);
             Ok(json!({"type": "image", "data": data, "mimeType": mime}))
         })
@@ -109,16 +103,13 @@ impl ChatView {
     /// machine), and for another machine the images as content.
     fn message_with(&self, typed: &str, files: &[PathBuf]) -> Result<(String, Vec<Value>), String> {
         let host = self.other_machine();
-        let images: Vec<PathBuf> = match host {
-            Some(_) => files
-                .iter()
-                .filter(|p| attach::is_image(p))
-                .cloned()
-                .collect(),
-            None => Vec::new(),
-        };
         let paths = attach::message_paths(files, host.as_deref(), &self.uploads)?;
-        Ok((with_attachments(typed, &paths), image_contents(&images)?))
+        let images = if host.is_some() {
+            image_contents(files)?
+        } else {
+            Vec::new()
+        };
+        Ok((with_attachments(typed, &paths), images))
     }
 
     /// Send `message`, whose copies have ended. When it cannot be sent (a
@@ -163,9 +154,9 @@ mod tests {
 
     #[test]
     fn images_for_another_machine_travel_as_base64_content() {
-        let path = save_pasted_image(&std::env::temp_dir(), "jpg", b"jpeg!").unwrap();
+        let path = save_pasted_image(&std::env::temp_dir(), "JpG", b"jpeg!").unwrap();
         let saved = path.to_path_buf();
-        let images = image_contents(std::slice::from_ref(&saved)).unwrap();
+        let images = image_contents(&[saved.with_extension("pdf"), saved.clone()]).unwrap();
         path.close().unwrap();
         assert_eq!(
             images,

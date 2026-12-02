@@ -238,7 +238,7 @@ impl ChatView {
             .map(|(ix, path)| {
                 let state = self.upload_state(path);
                 let copying = matches!(state, Some(UploadState::Copying(_)));
-                let content = if attach::is_image(path) {
+                let content = if attach::image_mime_type(path).is_some() {
                     img(path.clone())
                         .size_full()
                         .object_fit(ObjectFit::Cover)

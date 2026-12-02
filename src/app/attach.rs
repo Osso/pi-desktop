@@ -34,14 +34,15 @@ pub(super) enum UploadState {
 /// Copies by local path.
 pub(super) type Uploads = HashMap<PathBuf, Upload>;
 
-pub(super) fn is_image(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref(),
-        Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp")
-    )
+pub(super) fn image_mime_type(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        _ => None,
+    }
 }
 
 /// The path of the copy of `local` on the other machine: a unique prefix and
@@ -337,7 +338,7 @@ impl ChatView {
 #[cfg(test)]
 mod tests {
     use super::{
-        Upload, UploadState, Uploads, WaitingSend, is_image, message_paths, remote_path,
+        Upload, UploadState, Uploads, WaitingSend, image_mime_type, message_paths, remote_path,
         take_copied,
     };
     use std::collections::VecDeque;
@@ -419,7 +420,10 @@ mod tests {
             remote_path(Path::new("/home/me/My clip (1).mp4"), 42),
             "/tmp/pi-desktop-uploads/42-My_clip__1_.mp4"
         );
-        assert!(is_image(Path::new("/a/B.PNG")) && !is_image(Path::new("/a/b.mp4")));
+        assert!(
+            image_mime_type(Path::new("/a/B.PNG")) == Some("image/png")
+                && image_mime_type(Path::new("/a/b.mp4")).is_none()
+        );
     }
 
     #[test]
