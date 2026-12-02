@@ -7,7 +7,7 @@ The sidebar and Ctrl+L session list show whether a server worker is working or i
 - [x] Read `turn.busy` and `turn.since` from a session summary. Use the prior row detail when `turn` is absent.
 - [x] Show `working` for a busy turn. Show `idle` for the first minute of inactivity, then the elapsed idle time (for example, `idle 5m`). Use the turn timestamp, not the heartbeat.
 - [x] Use the attached client's turn state for the open session. If the summary still reports the prior turn as busy, show `idle` without an age until the idle timestamp arrives.
-- [ ] Use muted text for idle and retain the existing working color. Hovering over the detail explains the state.
+- [x] Use muted text for idle and retain the existing working color. Hovering over the detail explains the state.
 
 ## How it works
 
@@ -23,6 +23,7 @@ The sidebar and Ctrl+L session list show whether a server worker is working or i
 ## Tests asserting this spec
 
 - Inline tests in `src/server.rs`, `src/picker.rs`, `src/app/sidebar.rs`, and `src/app/sessions_view.rs`.
+- Installed aso build `4be39b6`, private display: both views showed the idle and working tooltips. The Ctrl+L list rendered an unselected idle label dimmer than an unselected working label; the sidebar used its existing muted detail color for both unselected rows.
 
 ## Known gaps (current cycle)
 
