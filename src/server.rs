@@ -69,8 +69,8 @@ pub struct SessionSummary {
     pub running: bool,
     /// Set while a server worker runs the session.
     pub runtime_instance_id: Option<String>,
-    /// Unix seconds.
-    pub last_active_at: Option<i64>,
+    /// Unix milliseconds, retained for newest-first session ordering.
+    pub last_active_ms: Option<i64>,
     /// Available on server workers that report turn state.
     pub turn: Option<SessionTurn>,
     pub session_path: Option<String>,
@@ -99,7 +99,7 @@ impl SessionSummary {
             },
             running: value["status"].as_str() == Some("running"),
             runtime_instance_id: value["runtimeInstanceId"].as_str().map(str::to_owned),
-            last_active_at: unix_seconds_of(&value["lastActiveAt"]),
+            last_active_ms: unix_millis_of(&value["lastActiveAt"]),
             turn: SessionTurn::from_value(&value["turn"]),
             session_path: value["sessionPath"].as_str().map(str::to_owned),
             model: text("model"),
@@ -109,6 +109,10 @@ impl SessionSummary {
                 .unwrap_or_default(),
             supervisor: value["supervisor"].as_bool() == Some(true),
         })
+    }
+
+    pub fn last_active_seconds(&self) -> Option<i64> {
+        self.last_active_ms.map(|ms| ms.div_euclid(1000))
     }
 
     /// A server worker runs it: it can be attached and stopped.
@@ -177,13 +181,19 @@ impl QuestionSummary {
     }
 }
 
-/// Unix seconds of an ISO 8601 UTC time or of epoch milliseconds.
-fn unix_seconds_of(value: &Value) -> Option<i64> {
+/// Milliseconds since the Unix epoch, from either Pi timestamp format.
+fn unix_millis_of(value: &Value) -> Option<i64> {
     match value {
-        Value::Number(ms) => ms.as_i64().map(|ms| ms.div_euclid(1000)),
-        Value::String(iso) => crate::picker::unix_seconds(iso),
+        Value::Number(ms) => ms.as_i64(),
+        Value::String(iso) => chrono::DateTime::parse_from_rfc3339(iso)
+            .ok()
+            .map(|at| at.timestamp_millis()),
         _ => None,
     }
+}
+
+fn unix_seconds_of(value: &Value) -> Option<i64> {
+    unix_millis_of(value).map(|ms| ms.div_euclid(1000))
 }
 
 /// What a line from the hub means for the view.
@@ -1965,7 +1975,7 @@ mod tests {
                 SessionSummary::from_value(&json!({"sessionId": "s1", "lastActiveAt": at}))
                     .unwrap();
             assert_eq!(
-                crate::picker::age(summary.last_active_at, 700_000),
+                crate::picker::age(summary.last_active_seconds(), 700_000),
                 "1969-12-31"
             );
         }

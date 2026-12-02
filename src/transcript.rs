@@ -1625,7 +1625,9 @@ mod tests {
 
     /// Unix milliseconds of an RFC 3339 time.
     fn chrono_ms(at: &str) -> i64 {
-        crate::picker::unix_seconds(at).unwrap() * 1000 + at[20..23].parse::<i64>().unwrap()
+        chrono::DateTime::parse_from_rfc3339(at)
+            .unwrap()
+            .timestamp_millis()
     }
 
     #[test]

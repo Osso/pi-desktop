@@ -209,12 +209,6 @@ fn date(unix: i64) -> String {
         .unwrap_or_default()
 }
 
-/// Unix seconds of a `YYYY-MM-DDTHH:MM:SS…` UTC time.
-pub fn unix_seconds(iso: &str) -> Option<i64> {
-    let at = chrono::NaiveDateTime::parse_from_str(iso.get(..19)?, "%Y-%m-%dT%H:%M:%S").ok()?;
-    Some(at.and_utc().timestamp())
-}
-
 /// A session a picker can open: its machine index and name.
 pub struct Listed<'a> {
     pub host: usize,
@@ -238,7 +232,7 @@ pub fn session_items(
     listed.sort_by_key(|l| {
         (
             l.session.name.is_none(),
-            std::cmp::Reverse(l.session.last_active_at),
+            std::cmp::Reverse(l.session.last_active_ms),
         )
     });
     listed
@@ -249,7 +243,7 @@ pub fn session_items(
                 label: l.session.label(),
                 detail: format!(
                     "{}  {state}  {}:{}",
-                    age(l.session.last_active_at, now),
+                    age(l.session.last_active_seconds(), now),
                     l.machine,
                     l.session.cwd
                 ),
@@ -316,8 +310,13 @@ mod tests {
     fn age_is_relative_then_a_date() {
         // 2026-11-26T20:00:00Z
         let now = 1_795_723_200;
-        let at = |iso: &str| unix_seconds(iso);
-        assert_eq!(unix_seconds("1970-01-01T00:00:00.000Z"), Some(0));
+        let at = |iso: &str| {
+            Some(
+                chrono::DateTime::parse_from_rfc3339(iso)
+                    .unwrap()
+                    .timestamp(),
+            )
+        };
         assert_eq!(at("2026-11-26T20:00:00.000Z"), Some(now));
         assert_eq!(age(at("2026-11-26T19:59:30.000Z"), now), "now");
         assert_eq!(age(at("2026-11-26T19:15:00.000Z"), now), "45m");
@@ -344,6 +343,31 @@ mod tests {
         assert_eq!(turn_label(idle, None, 660), ("idle 1m".into(), false));
         assert_eq!(turn_label(idle, Some(true), 900), ("working".into(), true));
         assert_eq!(turn_label(busy, Some(false), 900), ("idle".into(), false));
+    }
+
+    #[test]
+    fn resume_orders_activity_within_one_second_across_machines() {
+        let summary = |id, at| {
+            SessionSummary::from_value(&json!({"sessionId": id, "lastActiveAt": at})).unwrap()
+        };
+        let earlier = summary("earlier", json!(1_100));
+        let later = summary("later", json!("1970-01-01T00:00:01.900Z"));
+        let sessions = [
+            Listed {
+                host: 0,
+                machine: "hub",
+                session: &earlier,
+            },
+            Listed {
+                host: 1,
+                machine: "laptop",
+                session: &later,
+            },
+        ];
+        let items = session_items(&sessions, None, 65);
+        assert_eq!(items[0].command["sessionId"], "later");
+        assert_eq!(items[1].command["sessionId"], "earlier");
+        assert!(items.iter().all(|item| item.detail.starts_with("1m  ")));
     }
 
     #[test]

@@ -275,7 +275,7 @@ fn session_detail(
         (false, false, _, _) => "ended",
     };
     (
-        format!("{}  ·  {state}", age(session.last_active_at, now)),
+        format!("{}  ·  {state}", age(session.last_active_seconds(), now)),
         None,
     )
 }

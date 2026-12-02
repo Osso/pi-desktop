@@ -165,7 +165,7 @@ impl Status {
 
 /// The running sessions of every machine (one session list per machine,
 /// in machine order), by machine, then newest started first. Start order
-/// never changes while they run, unlike `last_active_at`, so rows keep their place.
+/// never changes while they run, unlike the last activity time, so rows keep their place.
 fn running_sessions(hosts: &[Host]) -> Vec<(usize, &SessionSummary)> {
     let order = crate::server::shown_order(hosts);
     order
@@ -959,7 +959,7 @@ fn session_trailing(
         }
         // Older summaries still show the open session's reply speed or the activity age.
         None => (
-            reply_speed.unwrap_or_else(|| age(session.last_active_at, now)),
+            reply_speed.unwrap_or_else(|| age(session.last_active_seconds(), now)),
             None,
         ),
     };
