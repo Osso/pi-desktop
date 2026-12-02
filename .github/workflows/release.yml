@@ -35,6 +35,12 @@ jobs:
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
           test "v$version" = "$GITHUB_REF_NAME"
+      - name: Test per-user service setup
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sh tests/local-server-linux.sh ;;
+            macOS) sh tests/local-server-macos.sh ;;
+          esac
       - run: cargo test --locked
       - run: cargo build --release --locked
       - run: cp target/release/pi-desktop ${{ matrix.asset }}

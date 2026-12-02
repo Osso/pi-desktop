@@ -10,6 +10,7 @@ mod files;
 mod footer;
 mod host;
 mod hub;
+mod local_server;
 mod narration;
 mod new_session;
 mod picker;
@@ -93,7 +94,10 @@ fn main() {
         };
         if let Err(err) = gpui_kit::open_window(options, cx, |window, cx| {
             let view = cx.new(|cx| app::ChatView::new(open, window, cx));
-            view.update(cx, |view, cx| view.start_update_checks(cx));
+            view.update(cx, |view, cx| {
+                view.check_local_server(crate::local_server::ensure_running, cx);
+                view.start_update_checks(cx);
+            });
             if let Some(mode) = bench {
                 bench::start(mode, view.clone(), window, cx);
             }

@@ -14,11 +14,11 @@ cargo run --release -- --session aso:<session-id>     # open that session once t
 cargo run --release --no-default-features             # upstream GPUI instead of GPUI Fast
 ```
 
-## Local server startup (v0.3.0 contract)
+## Local server startup
 
-The approved v0.3.0 behavior is specified in [local server startup](docs/specs/local-server-startup.md); it is not a claim about the current build. On launch, Desktop checks asynchronously for a local Pi server. It leaves an answering server and its workers unchanged. If none answers, Desktop starts or creates a per-user service: `pi-server.service` on Linux or `works.earendil.pi-server` on macOS. Automatic creation requires Pi to be installed at `~/.local/bin/pi`.
+On launch, Desktop checks the local Pi server without delaying the window. It leaves an answering server and its workers alone. If the socket is absent or refuses the connection, Desktop starts the per-user service: `pi-server.service` on Linux or `works.earendil.pi-server` on macOS. If no service exists, Desktop creates one for the Pi installed at `~/.local/bin/pi`. It does not download Pi or require administrator access.
 
-Desktop does not download Pi, require elevated privileges, change remote configuration, or change SSH settings for this feature. Local startup errors are shown without blocking use of a reachable remote hub. Closing Desktop does not stop the local server or its workers. A running local server does not prove it is linked to the hub. This contract does not promise Linux login persistence or laptop readiness.
+If the header says **Local server unavailable**, hover for the reason. You can still use sessions on a reachable remote hub. Closing Desktop does not stop the local server. A laptop can still show **Offline** if its server cannot connect to the hub; Desktop does not change the hub or SSH settings. See the [startup contract](docs/specs/local-server-startup.md).
 
 ## Hub
 

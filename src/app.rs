@@ -70,6 +70,7 @@ pub struct ChatView {
     hosts: Hosts,
     /// A newer release and its install progress (`app/update.rs`).
     update_state: update::UpdateState,
+    local_server_error: Option<String>,
     /// The sidebar's project images (see [`crate::project_icons`]).
     project_icons: crate::project_icons::ProjectIcons,
     /// The machines and projects whose fold the user flipped in the
@@ -209,6 +210,26 @@ impl ChatView {
         view
     }
 
+    /// The local server is independent of the account hubs. In particular, a
+    /// missing local install must not prevent a remote-only user from working.
+    pub fn check_local_server(
+        &self,
+        ensure: impl FnOnce() -> anyhow::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let check = cx.background_executor().spawn(async move { ensure() });
+        cx.spawn(async move |view, cx| {
+            if let Err(error) = check.await {
+                log::warn!("local server unavailable: {error:#}");
+                let _ = view.update(cx, |view, cx| {
+                    view.local_server_error = Some(format!("{error:#}"));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     /// The window before the hub connection starts.
     fn without_hub(
         open: Option<(String, String)>,
@@ -243,6 +264,7 @@ impl ChatView {
         let mut view = Self {
             hosts: Hosts::new("", ""),
             update_state: Default::default(),
+            local_server_error: None,
             project_icons: crate::project_icons::ProjectIcons::load(),
             toggled_groups: Default::default(),
             links: vec![hosts::Link::default()],
@@ -1695,6 +1717,29 @@ mod tests {
     pub(super) fn draw(cx: &mut TestAppContext, window: AnyWindowHandle) {
         cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn local_server_setup_failure_leaves_remote_chat_usable(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.check_local_server(|| anyhow::bail!("Pi is not installed"), cx);
+        });
+        cx.run_until_parked();
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        assert!(visual.debug_bounds("local-server-error").is_some());
+        visual.simulate_keystrokes("a enter");
+        chat.update(&mut visual, |chat, _| {
+            let frames = chat.hosts.take_outbox(0);
+            assert!(
+                frames
+                    .iter()
+                    .any(|frame| frame["command"]["type"] == "prompt"
+                        && frame["command"]["message"] == "a")
+            );
+        });
     }
 
     #[gpui_kit::test]

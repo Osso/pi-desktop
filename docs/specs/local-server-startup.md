@@ -1,36 +1,31 @@
 # Local server startup
 
-Pi Desktop v0.3.0 must ensure that a local Pi server is running when the app launches. This is an approved behavior, not a claim that the current build implements it. The local server is independent of Desktop's connection to the hub.
+Pi Desktop checks the local Pi server once on launch. The local daemon and the connection to a remote hub are independent.
 
 ## What it must do
 
-- [ ] Once per app launch, start the local-server check asynchronously. It must not delay the window or the hub connection.
-- [ ] If an existing local Pi server answers, leave that server and its workers unchanged. Do not restart it.
-- [ ] If no local server answers, start the per-user service. If the service does not exist, create it and start it: `pi-server.service` under systemd on Linux, or `works.earendil.pi-server` under launchd on macOS.
-- [ ] Automatic service creation requires an installed Pi executable at `~/.local/bin/pi`. Show a local error if the prerequisite is missing; do not download or install Pi.
-- [ ] Do not require elevated privileges. Do not change remote configuration or SSH settings; this feature is not approval to change them.
-- [ ] Show local startup errors without preventing use of a reachable remote hub.
-- [ ] Do not stop the local server or its workers when Desktop closes.
-- [ ] Do not treat a running local server as proof that it is linked to the hub. Hub linkage remains a separate condition.
+- [x] Check the local server without blocking the window or remote sessions. An answering server receives only a handshake; Desktop does not restart it or its workers.
+- [x] If the socket is missing or refuses the connection, start the installed per-user service. If the service is missing and `~/.local/bin/pi` is executable, create it and start it without overwriting existing configuration. Respect a masked Linux unit or an explicitly disabled macOS agent.
+- [x] Verify that the socket answers after startup. If setup fails, show a local error separately from the hub status. Leave a listening but incompatible server alone.
+- [x] Do not download Pi, change hub or SSH settings, require root, or stop workers when Desktop exits.
 
 ## How it works
 
-- [Pi server protocol and lifecycle](../pi-server-design.md)
+- [Local setup and what offline means](../../README.md#local-server-startup)
+- [Server and worker lifecycle](../pi-server-design.md)
 
 ## Implementation inventory
 
-- No implementation is identified in the tracked Desktop source as of this audit.
+- `src/local_server.rs`: Resolve the local runtime directory, send protocol v1 `hello`, and wait for readiness.
+- `scripts/ensure-pi-server-{linux,macos}.sh`: Embedded per-user systemd and launchd setup.
+- `src/main.rs`, `src/app.rs`, `src/app/header.rs`: Start the check in the background and show the error reason.
 
 ## Tests asserting this spec
 
-- No tests have been identified for this contract.
-
-## Known gaps (current cycle)
-
-- [ ] Implement and test the approved startup behavior on Linux and macOS.
-- [ ] Verify local error presentation and continued remote hub use.
+- `src/local_server.rs`: Unix-socket tests for existing, incompatible and newly started servers.
+- `src/app.rs`: A local setup failure leaves the remote composer usable.
+- `tests/local-server-linux.sh`, `tests/local-server-macos.sh`: Disposable manager and filesystem fixtures. A missing installation, disabled service, malformed manager reply or failed start is not reported as successful.
 
 ## Out of scope
 
-- Installing or downloading Pi, privileged service setup, remote configuration, and SSH changes.
-- Promising Linux service persistence across logouts or local-server readiness on a laptop.
+Local readiness does not prove that a laptop can reach its hub. This feature does not repair SSH, wake a sleeping computer, install the Pi runtime, or supervise the service continuously. New Linux units are not enabled at login by Desktop.
