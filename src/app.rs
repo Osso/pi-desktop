@@ -591,6 +591,9 @@ impl ChatView {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.composer_pending() {
+            return;
+        }
         let typed = self.input.read(cx).value().trim().to_owned();
         if (typed.is_empty() && self.attachments.is_empty()) || self.complete_command(window, cx) {
             return;
@@ -1214,6 +1217,7 @@ impl ChatView {
             return false;
         }
         let composer_shown = self.selected.is_some()
+            && !self.composer_pending()
             && !self.body_view()
             && !self.loading
             && self.questions.is_none()

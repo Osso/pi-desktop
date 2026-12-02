@@ -109,6 +109,19 @@ pub(super) fn waiting_label(waiting: &super::attach::WaitingSend) -> &str {
 }
 
 impl ChatView {
+    pub(super) fn pending_prompts(&self) -> impl Iterator<Item = &super::attach::WaitingSend> {
+        let agent = self.child.as_ref().map(|child| &child.id);
+        self.sending
+            .iter()
+            .filter(move |s| s.agent.as_ref() == agent)
+            .map(|s| &s.message)
+            .chain(&self.waiting)
+    }
+
+    pub(super) fn composer_pending(&self) -> bool {
+        self.pending_prompts().next().is_some()
+    }
+
     pub(super) fn restore_submission(&mut self, message: super::attach::WaitingSend) {
         self.restore_to_composer(message.typed);
         self.attachments.splice(0..0, message.files);
@@ -252,7 +265,10 @@ impl ChatView {
     /// Alt+Enter: queue the composer text until the agent finishes.
     pub(super) fn submit_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.input.read(cx).value().trim().to_owned();
-        if (typed.is_empty() && self.attachments.is_empty()) || self.child.is_some() {
+        if self.composer_pending()
+            || (typed.is_empty() && self.attachments.is_empty())
+            || self.child.is_some()
+        {
             return;
         }
         self.input

@@ -10,7 +10,7 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::json;
@@ -112,19 +112,13 @@ impl ChatView {
     }
 
     fn render_submitting(&self, cx: &App) -> Option<AnyElement> {
-        let agent = self.child.as_ref().map(|child| &child.id);
-        let mut messages = self
-            .sending
-            .iter()
-            .filter(|s| s.agent.as_ref() == agent)
-            .map(|s| &s.message)
-            .chain(&self.waiting)
-            .peekable();
+        let mut messages = self.pending_prompts().peekable();
         messages.peek()?;
         let muted = tokens::muted_text(cx);
         Some(
             v_flex()
                 .id("pending-submission")
+                .track_focus(&self.input.read(cx).focus_handle(cx))
                 .debug_selector(|| "pending-submission".into())
                 .w_full()
                 .max_h(rpx(160.))
@@ -168,6 +162,17 @@ impl ChatView {
                 theme.border
             })
             .bg(theme.group_box)
+            .child(
+                v_flex().px_4().pt_3().pb_1().children(attachments).child(
+                    self.render_submitting(cx)
+                        .unwrap_or_else(|| self.editable_prompt(cx)),
+                ),
+            )
+            .child(toolbar)
+    }
+
+    fn editable_prompt(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
             // Ctrl+V reaches the composer as the input's Paste action; a clipboard image becomes an attachment.
             .on_action(cx.listener(|this, _: &ExternalEditor, window, cx| {
                 this.open_external_editor(window, cx);
@@ -202,16 +207,8 @@ impl ChatView {
                 this.complete_command(window, cx);
                 cx.stop_propagation();
             }))
-            .child(
-                v_flex()
-                    .px_4()
-                    .pt_3()
-                    .pb_1()
-                    .children(attachments)
-                    .children(self.render_submitting(cx))
-                    .child(Textarea::new(&self.input).appearance(false)),
-            )
-            .child(toolbar)
+            .child(Textarea::new(&self.input).appearance(false))
+            .into_any_element()
     }
 
     /// Attachments as 64 px chips with a remove button: images as
@@ -385,6 +382,7 @@ impl ChatView {
             .small()
             .icon(Icon::new(Lucide::Paperclip))
             .text_color(muted)
+            .disabled(self.composer_pending())
             .tooltip("Attach files (or drop them on the window)")
             .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)));
         let queue = self.enter_queues;

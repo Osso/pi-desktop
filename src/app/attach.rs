@@ -177,6 +177,9 @@ impl ChatView {
 
     /// Attach `paths` (dropped or picked); folders are refused.
     pub(super) fn attach_files(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        if self.composer_pending() {
+            return;
+        }
         for path in paths {
             if path.is_dir() {
                 self.notice(

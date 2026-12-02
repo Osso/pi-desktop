@@ -18,37 +18,21 @@ fn submit_text(
     .unwrap();
 }
 
-fn set_draft(
-    cx: &mut TestAppContext,
-    window: gpui_kit::AnyWindowHandle,
-    chat: &gpui_kit::Entity<super::ChatView>,
-    text: &str,
-) {
-    cx.update_window(window, |_, window, cx| {
-        chat.update(cx, |chat, cx| {
-            chat.input
-                .update(cx, |input, cx| input.set_value(text, window, cx));
-        });
-    })
-    .unwrap();
-}
-
 fn pending_is_visible(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle) -> bool {
     let mut visual = VisualTestContext::from_window(window, cx);
     visual.debug_bounds("pending-submission").is_some()
 }
 
 #[gpui_kit::test]
-fn a_main_prompt_stays_pending_until_echo_without_replacing_the_next_draft(
-    cx: &mut TestAppContext,
-) {
+fn typing_and_enter_are_ignored_until_the_prompt_echo(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| chat.links.clear());
     submit_text(cx, window, &chat, "first prompt");
     draw(cx, window);
 
     assert!(pending_is_visible(cx, window));
-    set_draft(cx, window, &chat, "next draft");
+    cx.simulate_keystrokes(window, "x enter alt-enter");
+    chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), ""));
     let prompt = chat
         .update(cx, |chat, _| chat.hosts.take_outbox(0))
         .into_iter()
@@ -69,9 +53,8 @@ fn a_main_prompt_stays_pending_until_echo_without_replacing_the_next_draft(
     draw(cx, window);
 
     assert!(!pending_is_visible(cx, window));
-    chat.read_with(cx, |chat, cx| {
-        assert_eq!(chat.input.read(cx).value(), "next draft");
-    });
+    cx.simulate_keystrokes(window, "y");
+    chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), "y"));
     assert!(
         chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
             .is_empty()
@@ -102,7 +85,7 @@ fn an_accepted_screenshot_leaves_the_composer_without_waiting_for_transcript_del
         frame["command"]["message"],
         "screenshot\n/tmp/fixture-shot.png"
     );
-    set_draft(cx, window, &chat, "next draft");
+    cx.simulate_keystrokes(window, "x");
     chat.update(cx, |chat, cx| {
         let response = json!({"type":"response", "id":frame["id"], "command":"session_rpc", "success":true,
             "data":{"response":{"type":"response", "command":"prompt", "id":frame["command"]["id"], "success":true}}});
@@ -111,9 +94,7 @@ fn an_accepted_screenshot_leaves_the_composer_without_waiting_for_transcript_del
     });
     draw(cx, window);
     assert!(!pending_is_visible(cx, window));
-    chat.read_with(cx, |chat, cx| {
-        assert_eq!(chat.input.read(cx).value(), "next draft")
-    });
+    chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), ""));
 }
 
 #[gpui_kit::test]
@@ -135,7 +116,7 @@ fn a_steer_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppContext
     assert_eq!(prompt["command"]["streamingBehavior"], "steer");
     assert_eq!(prompt["command"]["message"], "steer this turn");
 
-    set_draft(cx, window, &chat, "next draft");
+    cx.simulate_keystrokes(window, "x");
     chat.update(cx, |chat, cx| {
         chat.apply_rpc(
             json!({"type": "queue_update", "steering": ["steer this turn"], "followUp": []}),
@@ -147,7 +128,7 @@ fn a_steer_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppContext
 
     assert!(!pending_is_visible(cx, window));
     chat.read_with(cx, |chat, cx| {
-        assert_eq!(chat.input.read(cx).value(), "next draft");
+        assert_eq!(chat.input.read(cx).value(), "");
     });
     assert!(
         chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
@@ -175,7 +156,7 @@ fn a_follow_up_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppCon
     assert_eq!(prompt["command"]["streamingBehavior"], "followUp");
     assert_eq!(prompt["command"]["message"], "follow up after this");
 
-    set_draft(cx, window, &chat, "next draft");
+    cx.simulate_keystrokes(window, "x");
     chat.update(cx, |chat, cx| {
         chat.apply_rpc(
             json!({"type": "queue_update", "steering": [],
@@ -188,7 +169,7 @@ fn a_follow_up_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppCon
 
     assert!(!pending_is_visible(cx, window));
     chat.read_with(cx, |chat, cx| {
-        assert_eq!(chat.input.read(cx).value(), "next draft");
+        assert_eq!(chat.input.read(cx).value(), "");
     });
     assert!(
         chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
@@ -197,7 +178,7 @@ fn a_follow_up_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn a_rejected_async_prompt_is_restored_ahead_of_the_next_draft(cx: &mut TestAppContext) {
+fn a_rejected_async_prompt_is_editable_again(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| chat.links.clear());
     submit_text(cx, window, &chat, "retry this prompt");
@@ -209,7 +190,7 @@ fn a_rejected_async_prompt_is_restored_ahead_of_the_next_draft(cx: &mut TestAppC
         .find(|frame| frame["command"]["type"] == "prompt")
         .expect("main prompt sent")["command"]["id"]
         .clone();
-    set_draft(cx, window, &chat, "next draft");
+    cx.simulate_keystrokes(window, "x");
     chat.update(cx, |chat, cx| {
         chat.apply_rpc(
             json!({"type": "response", "id": prompt_id, "command": "prompt",
@@ -221,11 +202,9 @@ fn a_rejected_async_prompt_is_restored_ahead_of_the_next_draft(cx: &mut TestAppC
     draw(cx, window);
 
     assert!(!pending_is_visible(cx, window));
+    cx.simulate_keystrokes(window, "y");
     chat.read_with(cx, |chat, cx| {
-        assert_eq!(
-            chat.input.read(cx).value(),
-            "retry this prompt\n\nnext draft"
-        );
+        assert_eq!(chat.input.read(cx).value(), "retry this prompty")
     });
     assert!(
         chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
