@@ -48,6 +48,8 @@ pub struct Picker {
     pub kind: PickerKind,
     items: Vec<PickerItem>,
     query: String,
+    /// Matching item indices, in display order.
+    matches: Vec<usize>,
     /// Index into the filtered entries.
     selected: usize,
 }
@@ -57,6 +59,7 @@ impl Picker {
     pub fn new(kind: PickerKind, items: Vec<PickerItem>, current: Option<usize>) -> Self {
         Self {
             kind,
+            matches: (0..items.len()).collect(),
             items,
             query: String::new(),
             selected: current.unwrap_or(0),
@@ -79,19 +82,8 @@ impl Picker {
     }
 
     /// Entries whose label or detail contain every word of the query, ignoring case.
-    pub fn filtered(&self) -> Vec<&PickerItem> {
-        if self.kind == PickerKind::TreeInstructions {
-            return self.items.iter().collect();
-        }
-        let query = self.query.to_lowercase();
-        let words: Vec<&str> = query.split_whitespace().collect();
-        self.items
-            .iter()
-            .filter(|item| {
-                let text = format!("{} {}", item.label, item.detail).to_lowercase();
-                words.iter().all(|word| text.contains(word))
-            })
-            .collect()
+    pub fn filtered(&self) -> impl ExactSizeIterator<Item = &PickerItem> {
+        self.matches.iter().map(|&ix| &self.items[ix])
     }
 
     pub fn query(&self) -> &str {
@@ -99,9 +91,26 @@ impl Picker {
     }
 
     pub fn set_query(&mut self, query: &str) {
-        if query != self.query {
-            self.query = query.to_owned();
-            self.selected = 0;
+        if query == self.query {
+            return;
+        }
+        self.query = query.to_owned();
+        self.selected = 0;
+        if self.kind == PickerKind::TreeInstructions {
+            return;
+        }
+        self.matches.clear();
+        let lowercase = query.to_lowercase();
+        let words: Vec<_> = lowercase.split_whitespace().collect();
+        if words.is_empty() {
+            self.matches.extend(0..self.items.len());
+            return;
+        }
+        for (ix, item) in self.items.iter().enumerate() {
+            let text = format!("{} {}", item.label, item.detail).to_lowercase();
+            if words.iter().all(|word| text.contains(word)) {
+                self.matches.push(ix);
+            }
         }
     }
 
@@ -110,7 +119,7 @@ impl Picker {
     }
 
     pub fn move_selection(&mut self, down: bool) {
-        let last = self.filtered().len().saturating_sub(1);
+        let last = self.matches.len().saturating_sub(1);
         self.selected = if down {
             (self.selected + 1).min(last)
         } else {
@@ -120,13 +129,13 @@ impl Picker {
 
     /// Select the `ix`th filtered entry (a click), if it exists.
     pub fn select(&mut self, ix: usize) {
-        if ix < self.filtered().len() {
+        if ix < self.matches.len() {
             self.selected = ix;
         }
     }
 
     pub fn chosen(&self) -> Option<&PickerItem> {
-        self.filtered().get(self.selected).copied()
+        self.matches.get(self.selected).map(|&ix| &self.items[ix])
     }
 }
 
@@ -267,7 +276,7 @@ mod tests {
         assert_eq!(picker.chosen().unwrap().label, "openai-codex/gpt-6");
 
         picker.set_query("PROXY gpt");
-        let labels: Vec<_> = picker.filtered().iter().map(|i| i.label.as_str()).collect();
+        let labels: Vec<_> = picker.filtered().map(|i| i.label.as_str()).collect();
         assert_eq!(labels, ["proxy/gpt-6-astra"]);
         assert_eq!(
             picker.chosen().unwrap().command,
@@ -281,6 +290,13 @@ mod tests {
         );
         picker.set_query("nothing matches");
         assert_eq!(picker.chosen(), None);
+        picker.set_query("proxy");
+        picker.select(1);
+        assert_eq!(picker.chosen().unwrap().label, "proxy/gpt-6-astra");
+        picker.set_query("");
+        assert_eq!(picker.chosen().unwrap().label, "proxy/claude-opus-5");
+        picker.move_selection(true);
+        assert_eq!(picker.chosen().unwrap().label, "openai-codex/gpt-6");
     }
 
     #[test]

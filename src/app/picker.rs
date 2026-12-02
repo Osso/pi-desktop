@@ -111,7 +111,7 @@ impl ChatView {
             Some(PickerState::Open(panel)) => &panel.picker,
             None => return Vec::new(),
         };
-        picker.filtered().iter().map(|i| i.label.clone()).collect()
+        picker.filtered().map(|i| i.label.clone()).collect()
     }
 
     /// Run session/model commands handled by this picker.
@@ -596,7 +596,8 @@ impl ChatView {
         let selected = panel.picker.selected();
         // Tree gutters line up only in a monospace font.
         let mono = matches!(panel.picker.kind, PickerKind::Tree { .. });
-        let rows = filtered.iter().enumerate().map(|(ix, item)| {
+        let count = format!("{} of {}", filtered.len().min(selected + 1), filtered.len());
+        let rows = filtered.enumerate().map(|(ix, item)| {
             div()
                 .id(("picker-row", ix))
                 .debug_selector(|| format!("picker-row-{ix}"))
@@ -633,7 +634,6 @@ impl ChatView {
                     )
                 })
         });
-        let count = format!("{} of {}", filtered.len().min(selected + 1), filtered.len());
         let keys = match panel.picker.kind {
             PickerKind::Session(_) => "↑↓ move  ·  Enter or click open  ·  Tab scope  ·  Esc close",
             _ => "↑↓ move  ·  Enter or click pick  ·  Esc close",
