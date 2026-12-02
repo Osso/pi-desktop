@@ -416,19 +416,18 @@ mod tests {
 
     #[test]
     fn git_branch_reads_head_and_worktree_links() {
-        let root = std::env::temp_dir().join(format!("pidesk-git-{}", std::process::id()));
-        let main = root.join("main");
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("main");
         std::fs::create_dir_all(main.join(".git/worktrees/wt")).unwrap();
         std::fs::create_dir_all(main.join("src")).unwrap();
         std::fs::write(main.join(".git/HEAD"), "ref: refs/heads/master\n").unwrap();
         std::fs::write(main.join(".git/worktrees/wt/HEAD"), "0123abcd\n").unwrap();
-        let wt = root.join("wt");
+        let wt = root.path().join("wt");
         std::fs::create_dir_all(&wt).unwrap();
         std::fs::write(wt.join(".git"), "gitdir: ../main/.git/worktrees/wt\n").unwrap();
 
         assert_eq!(git_branch(&main.join("src")).as_deref(), Some("master"));
         assert_eq!(git_branch(&wt).as_deref(), Some("detached"));
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

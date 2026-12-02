@@ -107,20 +107,19 @@ mod tests {
 
     #[test]
     fn filesystem_search_respects_gitignore() {
-        let root = std::env::temp_dir().join(format!("pi-desktop-files-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
         fs::create_dir_all(root.join("visible")).unwrap();
         fs::create_dir_all(root.join("ignored")).unwrap();
         let status = std::process::Command::new("git")
             .args(["init", "--quiet"])
-            .current_dir(&root)
+            .current_dir(root)
             .status()
             .unwrap();
         assert!(status.success(), "test fixture git init failed");
         fs::write(root.join(".gitignore"), "ignored/\n").unwrap();
         fs::write(root.join("visible/example.txt"), "x").unwrap();
         fs::write(root.join("ignored/example.txt"), "x").unwrap();
-        assert_eq!(search(&root, "example", 10), ["visible/example.txt"]);
-        fs::remove_dir_all(root).unwrap();
+        assert_eq!(search(root, "example", 10), ["visible/example.txt"]);
     }
 }

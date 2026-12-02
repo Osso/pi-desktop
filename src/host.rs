@@ -214,33 +214,20 @@ mod tests {
         hosts: Hosts,
         conn: HostConnection,
         lines: UnboundedReceiver<Incoming>,
-        _state: tempfile_path::TempFile,
-    }
-
-    mod tempfile_path {
-        /// A file removed on drop.
-        pub struct TempFile(pub std::path::PathBuf);
-        impl Drop for TempFile {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_file(&self.0);
-            }
-        }
+        _state: tempfile::NamedTempFile,
     }
 
     impl Fake {
-        fn start(name: &str, state: serde_json::Value) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "pi-desktop-fake-{}-{name}.json",
-                std::process::id()
-            ));
-            std::fs::write(&path, state.to_string()).unwrap();
+        fn start(state: serde_json::Value) -> Self {
+            let state_file = tempfile::NamedTempFile::new().unwrap();
+            serde_json::to_writer(state_file.as_file(), &state).unwrap();
             let script = concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/fixtures/fake_pi_server.py"
             );
             let argv: Vec<String> = [
                 "env".to_owned(),
-                format!("FAKE_PI_STATE={}", path.display()),
+                format!("FAKE_PI_STATE={}", state_file.path().display()),
                 "python3".to_owned(),
                 script.to_owned(),
                 "server".to_owned(),
@@ -254,7 +241,7 @@ mod tests {
                 hosts,
                 conn,
                 lines,
-                _state: tempfile_path::TempFile(path),
+                _state: state_file,
             };
             // All three snapshots are in: every machine has sessions and
             // the fixture's questions are listed.
@@ -369,7 +356,7 @@ mod tests {
 
     #[test]
     fn a_session_round_trip_through_the_fake_hub_is_routed_by_host_id() {
-        let mut fake = Fake::start("round-trip", state());
+        let mut fake = Fake::start(state());
         assert_eq!(
             fake.hosts.accounts[0].hub_host_id.as_deref(),
             Some("agent-server")
@@ -511,7 +498,7 @@ mod tests {
 
     #[test]
     fn a_prompt_sent_after_a_spoke_restart_dropped_the_attachment_still_runs() {
-        let mut fake = Fake::start("restart", state());
+        let mut fake = Fake::start(state());
         let aso = fake.ix("aso");
         fake.hosts.attach(aso, "live").unwrap();
         fake.until(|_, events| has(events, |e| matches!(e, HostEvent::Attached { .. })));
@@ -538,7 +525,7 @@ mod tests {
 
     #[test]
     fn a_spoke_going_offline_keeps_its_stale_lists_and_comes_back() {
-        let mut fake = Fake::start("spoke-offline", state());
+        let mut fake = Fake::start(state());
         let aso = fake.ix("aso");
         fake.hosts.attach(aso, "live").unwrap();
         fake.until(|_, events| has(events, |e| matches!(e, HostEvent::Attached { .. })));
@@ -589,7 +576,7 @@ mod tests {
 
     #[test]
     fn a_dropped_hub_connection_reports_closed_and_keeps_every_machines_lists() {
-        let mut fake = Fake::start("gone", state());
+        let mut fake = Fake::start(state());
         drop(fake.conn);
         let reason = loop {
             match futures::executor::block_on(fake.lines.next()) {

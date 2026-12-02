@@ -343,15 +343,14 @@ mod tests {
 
     #[test]
     fn a_saved_setting_reads_back_and_a_missing_one_is_none() {
-        let dir = std::env::temp_dir().join(format!("pi-desktop-setting-{}", std::process::id()));
-        let path = dir.join("pi-desktop").join("theme");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pi-desktop/theme");
         assert_eq!(read_setting(Some(path.clone())).unwrap(), None);
         write_setting(Some(path.clone()), "pi Light").unwrap();
         assert_eq!(
             read_setting(Some(path)).unwrap().as_deref(),
             Some("pi Light")
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
