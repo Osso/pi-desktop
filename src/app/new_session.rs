@@ -479,7 +479,7 @@ impl ChatView {
         let Some(ix) = page.host else {
             return (Vec::new(), None);
         };
-        let typed = page.path.read(cx).value().to_string();
+        let typed = page.path.read(cx).value();
         let home = self.machine_home(ix);
         let listed = |dir: &str| {
             page.listing
@@ -494,6 +494,11 @@ impl ChatView {
 
     /// ↑/↓ move the highlight over the suggestions. True when handled.
     fn on_new_session_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let down = match keystroke.key.as_str() {
+            "down" => true,
+            "up" => false,
+            _ => return false,
+        };
         let m = &keystroke.modifiers;
         if m.control || m.alt || m.platform || m.shift || self.new_session_starting() {
             return false;
@@ -502,13 +507,13 @@ impl ChatView {
         let Some(page) = self.new_session_page_mut() else {
             return false;
         };
-        let last = count.checked_sub(1);
-        page.highlight = match (keystroke.key.as_str(), page.highlighted_index(count)) {
-            ("down", None) => last.map(|_| 0),
-            ("down", Some(ix)) => last.map(|last| (ix + 1).min(last)),
-            ("up", None) => None,
-            ("up", Some(ix)) => Some(ix.saturating_sub(1)),
-            _ => return false,
+        let current = page.highlighted_index(count);
+        page.highlight = if down {
+            count
+                .checked_sub(1)
+                .map(|last| current.map_or(0, |ix| (ix + 1).min(last)))
+        } else {
+            current.map(|ix| ix.saturating_sub(1))
         };
         if let Some(ix) = page.highlight {
             page.scroll.scroll_to_item(ix);
@@ -889,6 +894,43 @@ mod tests {
             .find(|frame| frame["type"] == "start_session")
             .expect("start requested");
         assert_eq!(start["cwd"], "/work/two");
+    }
+
+    #[gpui_kit::test]
+    fn typing_then_down_and_tab_completes_a_directory_without_starting_a_session(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update(super::bind_keys);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                let sessions = &mut chat.hosts.list[0].sessions;
+                sessions[0].cwd = "/work/first".into();
+                let mut second = sessions[0].clone();
+                second.session_id = "s2".into();
+                second.cwd = "/work/second folder".into();
+                sessions.push(second);
+                chat.open_new_session_page(Some(0), window, cx);
+            })
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "w o r k down tab");
+        chat.update(cx, |chat, cx| {
+            assert_eq!(
+                chat.new_session_page().unwrap().path.read(cx).value(),
+                "/work/second folder/"
+            );
+            assert!(
+                !chat
+                    .hosts
+                    .take_outbox(0)
+                    .iter()
+                    .any(|frame| frame["type"] == "start_session")
+            );
+        });
     }
 
     #[gpui_kit::test]
