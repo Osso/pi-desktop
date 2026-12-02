@@ -182,6 +182,15 @@ pub(super) struct SessionsView {
     _subscriptions: Vec<Subscription>,
 }
 
+impl SessionsView {
+    /// A new search or inventory starts at its first result, not the previous page.
+    fn reset_results(&mut self) {
+        self.selected = Selection::default();
+        self.armed = None;
+        self.scroll.scroll_to_top_of_item(0);
+    }
+}
+
 /// Every machine's sessions (its archived ones when `archived`) whose
 /// label, machine or directory contain every word of `query` (ignoring
 /// case), grouped by machine (this computer first, then hub order), then by directory in each
@@ -307,8 +316,7 @@ impl ChatView {
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     if let Some(view) = this.sessions_view_mut() {
-                        view.selected = Selection::default();
-                        view.armed = None;
+                        view.reset_results();
                     }
                     cx.notify();
                 }
@@ -427,8 +435,7 @@ impl ChatView {
             return;
         };
         view.archived = !view.archived;
-        view.selected = Selection::default();
-        view.armed = None;
+        view.reset_results();
         view.rename = None;
         let archived = view.archived;
         self.focus_sessions_filter(window, cx);
@@ -1118,6 +1125,45 @@ mod tests {
         cx.simulate_keystrokes(window, "pageup");
         draw(cx, window);
         assert_eq!(position(cx), (first, top, height));
+    }
+
+    #[gpui_kit::test]
+    fn changing_session_results_after_paging_returns_to_the_top(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update(crate::app::picker::bind_keys);
+        cx.update(super::bind_keys);
+        chat.update(cx, |chat, _| {
+            let machine = &mut chat.hosts.list[0];
+            machine.sessions = (0..200).map(|n| SessionSummary::from_value(&json!({
+                "sessionId": format!("s-{n}"), "name": if n % 2 == 0 {"Alpha"} else {"Beta"}, "cwd":"/work"
+            })).unwrap()).collect();
+            machine.archived = machine.sessions.clone();
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-l");
+        let offset = |cx: &mut gpui_kit::TestAppContext| {
+            chat.read_with(cx, |chat, _| {
+                chat.sessions_view().unwrap().scroll.offset().y
+            })
+        };
+        for key in ["b", "ctrl-h"] {
+            cx.simulate_keystrokes(window, "pagedown pagedown");
+            draw(cx, window);
+            assert!(offset(cx) < gpui_kit::px(0.));
+            cx.simulate_keystrokes(window, key);
+            draw(cx, window);
+            chat.read_with(cx, |chat, cx| {
+                assert_eq!(chat.filtered_entries(cx).len(), 100);
+                assert_eq!(chat.selected_entry(cx).unwrap().session_id, "s-1");
+                assert_eq!(chat.archived_shown(), key == "ctrl-h");
+            });
+            assert_eq!(
+                offset(cx),
+                gpui_kit::px(0.),
+                "old scroll position after {key}"
+            );
+        }
     }
 
     #[test]
