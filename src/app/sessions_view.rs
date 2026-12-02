@@ -168,18 +168,23 @@ impl Selection {
     }
 }
 
+struct RenameEditor {
+    key: (usize, String),
+    input: Entity<InputState>,
+    _subscription: Subscription,
+}
+
 pub(super) struct SessionsView {
     pub(super) filter: Entity<InputState>,
     selected: Selection,
-    /// The new name being typed for a session: (machine, session id).
-    rename: Option<((usize, String), Entity<InputState>)>,
+    rename: Option<RenameEditor>,
     /// A delete or archive asked for once on a session.
     armed: Option<((usize, String), Removal)>,
     /// The archived sessions are listed instead of the active ones.
     archived: bool,
     /// Keeps the selected entry in view.
     scroll: ScrollHandle,
-    _subscriptions: Vec<Subscription>,
+    _filter_subscription: Subscription,
 }
 
 impl SessionsView {
@@ -332,7 +337,7 @@ impl ChatView {
             armed: None,
             archived: false,
             scroll: ScrollHandle::new(),
-            _subscriptions: vec![subscription],
+            _filter_subscription: subscription,
         });
         cx.notify();
     }
@@ -538,10 +543,10 @@ impl ChatView {
         let Some(entry) = self.selected_entry(cx).filter(|_| !self.archived_shown()) else {
             return;
         };
-        if let Some((key, input)) = self.sessions_view().and_then(|view| view.rename.as_ref())
-            && entry.matches_key(key)
+        if let Some(editor) = self.sessions_view().and_then(|view| view.rename.as_ref())
+            && entry.matches_key(&editor.key)
         {
-            input.update(cx, |input, cx| input.focus(window, cx));
+            editor.input.update(cx, |input, cx| input.focus(window, cx));
             return;
         }
         let current = self.hosts.list[entry.host]
@@ -566,8 +571,11 @@ impl ChatView {
         input.update(cx, |input, cx| input.focus(window, cx));
         if let Some(view) = self.sessions_view_mut() {
             view.armed = None;
-            view.rename = Some((entry.key(), input));
-            view._subscriptions.push(subscription);
+            view.rename = Some(RenameEditor {
+                key: entry.key(),
+                input,
+                _subscription: subscription,
+            });
         }
         cx.notify();
     }
@@ -576,7 +584,11 @@ impl ChatView {
         let Some(view) = self.sessions_view_mut() else {
             return;
         };
-        let Some(((host, session_id), _)) = view.rename.take() else {
+        let Some(RenameEditor {
+            key: (host, session_id),
+            ..
+        }) = view.rename.take()
+        else {
             return;
         };
         view.filter.update(cx, |input, cx| input.focus(window, cx));
@@ -677,8 +689,8 @@ impl ChatView {
                 let renaming = view
                     .rename
                     .as_ref()
-                    .filter(|(key, _)| is_selected && *key == clicked_key)
-                    .map(|(_, input)| input.clone());
+                    .filter(|editor| is_selected && editor.key == clicked_key)
+                    .map(|editor| editor.input.clone());
                 let armed = view
                     .armed
                     .as_ref()
@@ -1074,6 +1086,43 @@ mod tests {
             .map(|s| SessionSummary::from_value(s).unwrap())
             .collect();
         host
+    }
+
+    #[gpui_kit::test]
+    fn an_enter_event_from_a_cancelled_editor_cannot_submit_a_later_rename(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update(crate::app::picker::bind_keys);
+        cx.update(super::bind_keys);
+        chat.update(cx, |chat, _| chat.links.clear());
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-l ctrl-r o l d");
+        let cancelled = chat.read_with(cx, |chat, _| {
+            chat.sessions_view()
+                .unwrap()
+                .rename
+                .as_ref()
+                .unwrap()
+                .input
+                .clone()
+        });
+        cx.simulate_keystrokes(window, "escape ctrl-r n e w");
+        cancelled.update(cx, |_, cx| {
+            cx.emit(super::InputEvent::PressEnter {
+                secondary: false,
+                shift: false,
+            })
+        });
+        cx.simulate_keystrokes(window, "enter");
+        let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let names: Vec<_> = sent
+            .iter()
+            .filter(|f| f["type"] == "rename_session")
+            .map(|f| f["name"].as_str())
+            .collect();
+        assert_eq!(names, [Some("new")]);
     }
 
     #[gpui_kit::test]
