@@ -69,19 +69,22 @@ fn footer(items: Vec<(String, Hsla)>, cx: &App) -> Option<Div> {
 
 /// The first `keep` lines, then a count of the rest.
 fn head(text: &str, keep: usize) -> String {
-    let lines: Vec<&str> = text.trim_end().lines().collect();
-    let mut shown = lines[..lines.len().min(keep)].join("\n");
-    if lines.len() > keep {
-        shown.push_str(&format!("\n… {} more lines", lines.len() - keep));
+    let mut lines = text.trim_end().lines();
+    let mut shown = lines.by_ref().take(keep).collect::<Vec<_>>().join("\n");
+    let hidden = lines.count();
+    if hidden > 0 {
+        shown.push_str(&format!("\n… {hidden} more lines"));
     }
     shown.replace('\t', "    ")
 }
 
 /// The last `keep` lines, after a count of the earlier ones.
 fn tail(text: &str, keep: usize) -> String {
-    let lines: Vec<&str> = text.trim_end().lines().collect();
-    let hidden = lines.len().saturating_sub(keep);
-    let shown = lines[hidden..].join("\n").replace('\t', "    ");
+    let mut lines = text.trim_end().lines();
+    let mut last: Vec<_> = lines.by_ref().rev().take(keep).collect();
+    last.reverse();
+    let hidden = lines.count();
+    let shown = last.join("\n").replace('\t', "    ");
     if hidden == 0 {
         shown
     } else {
@@ -410,6 +413,16 @@ fn render_generic(tool: &ToolRow, cx: &App) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::{head, tail};
+
+    #[test]
+    fn tool_previews_preserve_empty_lines_and_normalize_crlf() {
+        let output = "one\r\n\r\n\r\n三\tiv\r\n \r\n";
+        assert_eq!(head(output, 2), "one\n\n… 2 more lines");
+        assert_eq!(tail(output, 2), "… 2 earlier lines\n\n三    iv");
+        assert_eq!(head(output, 4), "one\n\n\n三    iv");
+        assert_eq!(tail(output, 4), head(output, 4));
+        assert_eq!(tail("", 5), "");
+    }
 
     #[test]
     fn head_and_tail_count_the_lines_left_out() {
