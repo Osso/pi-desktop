@@ -301,6 +301,11 @@ pub mod tokens {
         super::bright_muted(cx.theme().muted_foreground, super::brightness_lightness(cx))
     }
 
+    /// Pending input stays dim even when the user brightens other labels.
+    pub fn pending_prompt(cx: &App) -> Hsla {
+        cx.theme().muted_foreground
+    }
+
     /// Thread status "Working" (`sky-300/80`).
     pub fn working() -> Hsla {
         rgba(0x74d4ffcc).into()
@@ -382,6 +387,19 @@ mod tests {
                 "placeholder {placeholder} vs typed {typed}"
             );
             assert_eq!(super::tokens::muted_text(cx).l, 1.0);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn pending_prompt_stays_dim_at_maximum_label_brightness(cx: &mut gpui_kit::TestAppContext) {
+        theme_at_brightness(cx, "Brightest");
+        cx.update(|cx| {
+            let pending = super::tokens::pending_prompt(cx).l;
+            let editable = cx.theme().foreground.l;
+            assert!(
+                pending < editable - 0.25,
+                "pending {pending} vs editable {editable}"
+            );
         });
     }
 

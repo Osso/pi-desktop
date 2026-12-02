@@ -141,7 +141,7 @@ impl ChatView {
                         .w_full()
                         .items_start()
                         .gap_2()
-                        .text_color(muted)
+                        .text_color(tokens::pending_prompt(cx))
                         .child(
                             div()
                                 .flex_1()
