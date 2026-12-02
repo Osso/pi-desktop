@@ -81,6 +81,10 @@ impl Entry {
     fn key(&self) -> (usize, String) {
         (self.host, self.session_id.clone())
     }
+
+    fn matches_key(&self, key: &(usize, String)) -> bool {
+        self.host == key.0 && self.session_id == key.1
+    }
 }
 
 /// A machine (by host id, `None`) or one of its projects (`Some(cwd)`),
@@ -151,7 +155,7 @@ impl Selection {
         let listed = self
             .key
             .as_ref()
-            .and_then(|key| entries.iter().position(|e| e.key() == *key));
+            .and_then(|key| entries.iter().position(|e| e.matches_key(key)));
         listed
             .unwrap_or(self.index)
             .min(entries.len().saturating_sub(1))
@@ -610,18 +614,19 @@ impl ChatView {
             .iter()
             .enumerate()
             .map(|(ix, entry)| {
-                let is_selected = selected.as_ref() == Some(&entry.key());
+                let clicked_key = entry.key();
+                let is_selected = selected.as_ref() == Some(&clicked_key);
                 let machine_folded = is_machine_folded(&self.toggled_groups, entry);
                 let folded = is_folded(&self.toggled_groups, entry);
                 let renaming = view
                     .rename
                     .as_ref()
-                    .filter(|(key, _)| is_selected && *key == entry.key())
+                    .filter(|(key, _)| is_selected && *key == clicked_key)
                     .map(|(_, input)| input.clone());
                 let armed = view
                     .armed
                     .as_ref()
-                    .filter(|(key, _)| is_selected && *key == entry.key())
+                    .filter(|(key, _)| is_selected && *key == clicked_key)
                     .map(|(_, removal)| *removal);
                 let title = match renaming {
                     Some(input) => Input::new(&input).small().into_any_element(),
@@ -668,8 +673,7 @@ impl ChatView {
                     // from the search field: give it back, so typing filters.
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let entries = this.filtered_entries(cx);
-                        let key = this.matching_entries(cx).get(ix).map(Entry::key);
-                        let index = entries.iter().position(|e| Some(e.key()) == key);
+                        let index = entries.iter().position(|e| e.matches_key(&clicked_key));
                         if let (Some(view), Some(index)) = (this.sessions_view_mut(), index) {
                             view.selected.select(&entries, index);
                             view.armed = None;
