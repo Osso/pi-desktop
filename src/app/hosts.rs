@@ -606,6 +606,7 @@ impl ChatView {
         self.main = Default::default();
         super::agents::clear_session_agents(&mut self.agents, &mut self.agent_updates);
         self.footer = Default::default();
+        self.branch = None;
         self.queue = Default::default();
         self.workflows = Default::default();
         self.run_started = None;

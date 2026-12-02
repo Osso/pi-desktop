@@ -1916,6 +1916,55 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn switching_projects_does_not_show_the_previous_git_branch_while_loading(
+        cx: &mut TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let project = |branch: &str| {
+            let path = root.path().join(branch);
+            std::fs::create_dir_all(path.join(".git")).unwrap();
+            std::fs::write(
+                path.join(".git/HEAD"),
+                format!("ref: refs/heads/{branch}\n"),
+            )
+            .unwrap();
+            path.display().to_string()
+        };
+        let (_, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let host = &mut chat.hosts.list[0];
+            host.local = true;
+            host.sessions[0].cwd = project("first-branch");
+            let mut second = host.sessions[0].clone();
+            second.session_id = "s2".into();
+            second.cwd = project("second-branch");
+            host.sessions.push(second);
+            chat.refresh_footer(cx);
+            assert_eq!(chat.branch.as_deref(), Some("first-branch"));
+            chat.open_session(0, "s2", cx);
+            assert!(chat.loading);
+            assert!(chat.branch.is_none());
+            let request = chat
+                .hosts
+                .take_outbox(0)
+                .into_iter()
+                .find(|frame| frame["type"] == "attach_session")
+                .unwrap();
+            let response = ok(
+                &request["id"],
+                "attach_session",
+                json!({"mode":"control", "runtimeInstanceId":"r2", "firstSequence":0,
+                "snapshot":{"get_messages":{"messages":[]}}}),
+            );
+            for event in chat.hosts.receive(0, response) {
+                chat.on_hub_event(0, event, cx);
+            }
+            assert_eq!(chat.branch.as_deref(), Some("second-branch"));
+        });
+    }
+
+    #[gpui_kit::test]
     fn reconnect_closes_a_session_missing_from_the_new_inventory(cx: &mut TestAppContext) {
         let (_, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
