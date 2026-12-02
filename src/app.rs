@@ -2380,6 +2380,30 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn editor_return_after_switch_preserves_both_session_drafts(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        draw(cx, window);
+        let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+        let (editor, result) = futures::channel::oneshot::channel();
+        cx.update(|window, cx| {
+            chat.update(cx, |chat, cx| {
+                let owner = chat.draft_owner.clone().unwrap();
+                chat.receive_editor_result(owner, result, window, cx);
+            });
+        });
+        switch_to_browser(&mut cx, window, &chat, json!([]));
+        cx.simulate_keystrokes("b");
+        editor.send(Ok("Edited in A".into())).unwrap();
+        cx.run_until_parked();
+        chat.read_with(&cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), "b"));
+        chat.update(&mut cx, |chat, cx| chat.open_session(0, "s1", cx));
+        draw(&mut cx, window);
+        chat.read_with(&cx, |chat, cx| {
+            assert_eq!(chat.input.read(cx).value(), "Edited in A")
+        });
+    }
+
+    #[gpui_kit::test]
     fn sidebar_switch_restores_the_composer_keyboard(cx: &mut TestAppContext) {
         use gpui_kit::Focusable as _;
         let (window, chat) = open_chat(cx);

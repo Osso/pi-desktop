@@ -302,6 +302,9 @@ impl ChatView {
 
     /// Run the configured external editor and restore its text to the composer.
     pub(super) fn open_external_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(owner) = self.draft_owner.clone() else {
+            return;
+        };
         let (program, arguments) = match configured_editor() {
             Ok(command) => command,
             Err(error) => {
@@ -346,6 +349,16 @@ impl ChatView {
             return;
         }
 
+        self.receive_editor_result(owner, receiver, window, cx);
+    }
+
+    pub(super) fn receive_editor_result(
+        &self,
+        owner: Selected,
+        receiver: oneshot::Receiver<Result<String, String>>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let view = cx.entity();
         let handle = window.window_handle();
         cx.spawn(async move |_, cx| {
@@ -354,10 +367,16 @@ impl ChatView {
             };
             if let Err(error) = handle.update(cx, |_, window, cx| {
                 view.update(cx, |this, cx| match result {
-                    Ok(text) => this.input.update(cx, |input, cx| {
-                        set_value_at_end(input, text, window, cx);
-                        input.focus(window, cx);
-                    }),
+                    Ok(text) if this.draft_owner.as_ref() == Some(&owner) => {
+                        let selected = this.selected.as_ref() == Some(&owner);
+                        this.input.update(cx, |input, cx| {
+                            set_value_at_end(input, text, window, cx);
+                            if selected {
+                                input.focus(window, cx);
+                            }
+                        });
+                    }
+                    Ok(text) => this.drafts.entry(owner).or_default().text = text,
                     Err(error) => this.notice(error, true, cx),
                 });
             }) {
