@@ -73,7 +73,8 @@ fn head(text: &str, keep: usize) -> String {
     let mut shown = lines.by_ref().take(keep).collect::<Vec<_>>().join("\n");
     let hidden = lines.count();
     if hidden > 0 {
-        shown.push_str(&format!("\n… {hidden} more lines"));
+        shown.push_str("\n… ");
+        shown.push_str(&worklog::plural(hidden, "more line"));
     }
     shown.replace('\t', "    ")
 }
@@ -88,7 +89,7 @@ fn tail(text: &str, keep: usize) -> String {
     if hidden == 0 {
         shown
     } else {
-        format!("… {hidden} earlier lines\n{shown}")
+        format!("… {}\n{shown}", worklog::plural(hidden, "earlier line"))
     }
 }
 
@@ -432,6 +433,8 @@ mod tests {
             .join("\n");
         assert_eq!(head(&text, 3), "1\n2\n3\n… 5 more lines");
         assert_eq!(tail(&text, 3), "… 5 earlier lines\n6\n7\n8");
+        assert_eq!(head("first\nsecond", 1), "first\n… 1 more line");
+        assert_eq!(tail("first\nsecond", 1), "… 1 earlier line\nsecond");
         assert_eq!(tail("a\n\tb\n", 5), "a\n    b");
     }
 }
