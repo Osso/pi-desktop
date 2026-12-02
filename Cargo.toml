@@ -45,7 +45,10 @@ markdown = "1"
 reqwest = { package = "gpui-pre-reqwest", version = "0.12.15", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
 # Typed JSON for Pi's remote-execution grants.
 serde = { version = "1", features = ["derive"] }
-serde_json = "1.0.154"
+# Keep session trees as raw JSON in transit; only their decoder accepts deep nesting.
+serde_json = { version = "1.0.154", features = ["raw_value", "unbounded_depth"] }
+# Grow the parser stack for Pi's nested session trees.
+serde_stacker = "0.1.14"
 # Verifies self-update downloads against the release's SHA256SUMS.
 sha2 = "0.10"
 

@@ -365,12 +365,17 @@ impl ChatView {
     }
 
     fn open_tree_picker(&mut self, event: &Value, data: &Value, cx: &mut Context<Self>) {
-        let tree = data["tree"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
         let user_only = event["id"] == USER_ONLY_TREE;
-        let (items, current) = tree_items(tree, data["leafId"].as_str(), user_only);
+        let rows = crate::tree_wire::with_tree(&data["tree"], |tree| {
+            tree_items(tree, data["leafId"].as_str(), user_only)
+        });
+        let (items, current) = match rows {
+            Ok(rows) => rows,
+            Err(error) => {
+                self.notice(format!("Cannot open session tree: {error}"), true, cx);
+                return;
+            }
+        };
         if items.is_empty() {
             self.notice("No entries in session".into(), false, cx);
             return;

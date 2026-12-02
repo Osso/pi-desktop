@@ -1971,6 +1971,11 @@ mod tests {
         let response = json!({"type": "session_event", "sessionId": "s1", "runtimeInstanceId": "r1",
             "sequence": 1, "event": {"type": "response", "id": request["command"]["id"], "command": "get_tree",
             "success": true, "data": {"tree": tree, "leafId": "u2"}}});
+        let Some(crate::host::Incoming::Event(response)) =
+            crate::host::decode_line(&serde_json::to_vec(&response).unwrap())
+        else {
+            panic!("expected a decoded tree response");
+        };
         cx.update_window(window, |_, _, cx| {
             chat.update(cx, |chat, cx| {
                 for event in chat.hosts.receive(0, response) {

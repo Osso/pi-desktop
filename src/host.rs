@@ -126,13 +126,13 @@ fn read_lines(mut reader: impl BufRead, tx: &UnboundedSender<Incoming>) -> Strin
     }
 }
 
-fn decode_line(raw: &[u8]) -> Option<Incoming> {
+pub(crate) fn decode_line(raw: &[u8]) -> Option<Incoming> {
     let line = raw.strip_suffix(b"\n").unwrap_or(raw);
     let line = line.strip_suffix(b"\r").unwrap_or(line);
     if line.is_empty() {
         return None;
     }
-    Some(match serde_json::from_slice(line) {
+    Some(match crate::tree_wire::decode_frame(line) {
         Ok(value) => Incoming::Event(value),
         Err(err) => Incoming::Malformed {
             line: String::from_utf8_lossy(line).into_owned(),

@@ -21,6 +21,7 @@ mod terminal_attach;
 mod theme;
 mod transcript;
 mod tree;
+mod tree_wire;
 mod update;
 mod workflows;
 mod worklog;
