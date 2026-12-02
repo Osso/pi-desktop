@@ -91,7 +91,10 @@ impl Commands {
         if partial.contains(char::is_whitespace) {
             return Vec::new();
         }
-        let prefix = self.list.iter().filter(|c| c.name.starts_with(partial));
+        let start = self.list.partition_point(|c| c.name.as_str() < partial);
+        let prefix = self.list[start..]
+            .iter()
+            .take_while(|c| c.name.starts_with(partial));
         let inner = self
             .list
             .iter()
@@ -104,7 +107,12 @@ impl Commands {
     /// full command name while the first suggestion is selected).
     pub fn complete(&self, text: &str, selected: usize) -> Option<String> {
         let partial = text.strip_prefix('/')?;
-        if selected == 0 && self.list.iter().any(|c| c.name == partial) {
+        if selected == 0
+            && self
+                .list
+                .binary_search_by(|c| c.name.as_str().cmp(partial))
+                .is_ok()
+        {
             return None;
         }
         let suggestions = self.suggestions(text);
@@ -137,11 +145,8 @@ mod tests {
 
     #[test]
     fn complete_uses_the_selected_suggestion_even_past_an_exact_name() {
-        let mut commands = commands();
-        commands.list.push(Command {
-            name: "model-info".into(),
-            description: String::new(),
-        });
+        let mut commands = Commands::default();
+        commands.load(&[serde_json::json!({"name": "model-info"})]);
         // `/model` is a full name: Enter on the first suggestion runs it.
         assert_eq!(commands.complete("/model", 0), None);
         // Down selected the second one: it completes instead.
@@ -171,6 +176,36 @@ mod tests {
         assert_eq!(names("/se"), ["skill:brave-search"]);
         assert!(names("/goal set x").is_empty(), "arguments end completion");
         assert!(names("hello").is_empty());
+    }
+
+    #[test]
+    fn late_prefix_matches_fill_the_limit_before_substrings() {
+        let mut commands = Commands::default();
+        let mut extensions: Vec<_> = (0..8)
+            .rev()
+            .map(|i| serde_json::json!({"name": format!("zebra-{i}")}))
+            .collect();
+        extensions.push(serde_json::json!({"name": "a-zebra-7"}));
+        commands.load(&extensions);
+        let names = |query: &str| {
+            commands
+                .suggestions(query)
+                .into_iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names("/zebra"),
+            [
+                "zebra-0", "zebra-1", "zebra-2", "zebra-3", "zebra-4", "zebra-5"
+            ]
+        );
+        assert_eq!(names("/zebra-7"), ["zebra-7", "a-zebra-7"]);
+        assert_eq!(commands.complete("/zebra-7", 0), None);
+        assert_eq!(
+            commands.complete("/zebra-7", 1).as_deref(),
+            Some("/a-zebra-7 ")
+        );
     }
 
     #[test]
