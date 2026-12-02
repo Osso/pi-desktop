@@ -1,6 +1,6 @@
 use crate::app::tests::{draw, open_chat};
 use gpui_kit::{AppContext as _, TestAppContext, VisualTestContext};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn submit_text(
     cx: &mut TestAppContext,
@@ -72,9 +72,10 @@ fn a_main_prompt_stays_pending_until_echo_without_replacing_the_next_draft(
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "next draft");
     });
-    assert!(chat
-        .update(cx, |chat, _| chat.hosts.take_outbox(0))
-        .is_empty());
+    assert!(
+        chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+            .is_empty()
+    );
 }
 
 #[gpui_kit::test]
@@ -110,9 +111,10 @@ fn a_steer_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppContext
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "next draft");
     });
-    assert!(chat
-        .update(cx, |chat, _| chat.hosts.take_outbox(0))
-        .is_empty());
+    assert!(
+        chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+            .is_empty()
+    );
 }
 
 #[gpui_kit::test]
@@ -150,9 +152,10 @@ fn a_follow_up_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppCon
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "next draft");
     });
-    assert!(chat
-        .update(cx, |chat, _| chat.hosts.take_outbox(0))
-        .is_empty());
+    assert!(
+        chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+            .is_empty()
+    );
 }
 
 #[gpui_kit::test]
@@ -186,7 +189,8 @@ fn a_rejected_async_prompt_is_restored_ahead_of_the_next_draft(cx: &mut TestAppC
             "retry this prompt\n\nnext draft"
         );
     });
-    assert!(chat
-        .update(cx, |chat, _| chat.hosts.take_outbox(0))
-        .is_empty());
+    assert!(
+        chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+            .is_empty()
+    );
 }
