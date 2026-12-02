@@ -111,6 +111,42 @@ impl ChatView {
         }
     }
 
+    fn render_submitting(&self, cx: &App) -> Option<AnyElement> {
+        let agent = self.child.as_ref().map(|child| &child.id);
+        let mut messages = self
+            .sending
+            .iter()
+            .filter(|s| s.agent.as_ref() == agent)
+            .map(|s| &s.message)
+            .chain(&self.waiting)
+            .peekable();
+        messages.peek()?;
+        let muted = tokens::muted_text(cx);
+        Some(
+            v_flex()
+                .id("pending-submission")
+                .debug_selector(|| "pending-submission".into())
+                .w_full()
+                .max_h(rpx(160.))
+                .overflow_y_scroll()
+                .children(messages.map(|message| {
+                    h_flex()
+                        .w_full()
+                        .items_start()
+                        .gap_2()
+                        .text_color(muted)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(super::composer::waiting_label(message).to_owned()),
+                        )
+                        .child(Spinner::new().small().color(muted))
+                }))
+                .into_any_element(),
+        )
+    }
+
     /// The composer card.
     pub(super) fn render_composer(
         &self,
@@ -171,6 +207,7 @@ impl ChatView {
                     .pt_3()
                     .pb_1()
                     .children(attachments)
+                    .children(self.render_submitting(cx))
                     .child(Textarea::new(&self.input).appearance(false)),
             )
             .child(toolbar)

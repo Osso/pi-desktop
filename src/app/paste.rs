@@ -130,24 +130,24 @@ impl ChatView {
     /// copy failed, the hub is unreachable), a notice says why and the text
     /// and the files go back to the composer.
     pub(super) fn send_message(&mut self, message: WaitingSend, cx: &mut Context<Self>) {
-        let WaitingSend {
-            typed,
-            files,
-            follow_up,
-        } = message;
         let sent = self
-            .message_with(&typed, &files)
-            .and_then(|(text, images)| self.send_prompt(&typed, text, images, follow_up, cx));
+            .message_with(&message.typed, &message.files)
+            .and_then(|(text, images)| {
+                self.next_submission += 1;
+                let id = format!("composer-{}", self.next_submission);
+                self.send_prompt(&id, text.clone(), images, message.follow_up, cx)?;
+                Ok((id, text))
+            });
         match sent {
-            Ok(()) => {
-                for path in &files {
-                    self.uploads.remove(path);
-                }
-            }
+            Ok((id, text)) => self.sending.push(super::composer::Submission {
+                id,
+                text,
+                message,
+                agent: self.child.as_ref().map(|c| c.id.clone()),
+            }),
             Err(error) => {
                 self.notice(error, true, cx);
-                self.restore_to_composer(typed);
-                self.attachments.splice(0..0, files);
+                self.restore_submission(message);
             }
         }
     }

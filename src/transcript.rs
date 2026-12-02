@@ -936,7 +936,7 @@ fn format_coordination_message(text: &str) -> Option<String> {
 }
 
 /// The text blocks of a user message's `content`; its images are rows of their own.
-fn text_blocks(content: &Value) -> String {
+pub(crate) fn text_blocks(content: &Value) -> String {
     match content.as_array() {
         Some(blocks) => blocks
             .iter()

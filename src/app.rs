@@ -22,6 +22,8 @@ mod scroll;
 pub mod sessions_view;
 mod settings;
 mod sidebar;
+#[cfg(test)]
+mod submission_tests;
 mod tools;
 mod update;
 mod workflows;
@@ -135,9 +137,9 @@ pub struct ChatView {
     enter_queues: bool,
     /// When the running turn started (`agent_start`), for "Thinking... 12s".
     run_started: Option<std::time::Instant>,
-    /// A prompt sent but not yet echoed by pi as a user message: shown above
-    /// the composer with the working dots, so a slow start has feedback.
-    sending: Option<String>,
+    /// Submitted messages stay in the composer until pi displays or rejects them.
+    sending: Vec<composer::Submission>,
+    next_submission: u64,
     /// Server questions of the open session whose form the user closed
     /// (Esc): they stay in the Inbox but do not reopen in the session.
     closed_questions: std::collections::HashSet<String>,
@@ -271,7 +273,8 @@ impl ChatView {
             waiting: Default::default(),
             enter_queues: false,
             run_started: None,
-            sending: None,
+            sending: Vec::new(),
+            next_submission: 0,
             closed_questions: Default::default(),
             working_message: None,
             background_requested: false,
@@ -372,17 +375,9 @@ impl ChatView {
 
     /// Apply an RPC event or response of the open session.
     fn apply_rpc(&mut self, event: Value, cx: &mut Context<Self>) {
+        self.on_submission_response(&event);
         match event["type"].as_str() {
             Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
-            Some("message_start" | "message_end") if event["message"]["role"] == "user" => {
-                self.sending = None;
-            }
-            // A refused prompt starts no turn.
-            Some("response") if event["command"] == "prompt" && event["success"] != true => {
-                if self.sending.take().is_some() && !self.main.is_running() {
-                    self.run_started = None;
-                }
-            }
             Some("agent_settled") => self.run_started = None,
             Some("response") if event["command"] == "detach_running_tool" => {
                 let asked = std::mem::take(&mut self.background_requested);
@@ -423,6 +418,14 @@ impl ChatView {
             return;
         }
         let splices = self.main.apply(&event);
+        if !splices.is_empty()
+            && event["message"]["role"] == "user"
+            && event["message"]["inputSource"] != "extension"
+        {
+            self.confirm_echo(&crate::transcript::text_blocks(
+                &event["message"]["content"],
+            ));
+        }
         if event["command"] == "get_messages" {
             self.show_loaded_history(splices, cx);
         } else if self.child.is_none() {
@@ -626,33 +629,24 @@ impl ChatView {
     /// a steer of the shown child agent. Err: why it could not be sent.
     fn send_prompt(
         &mut self,
-        typed: &str,
+        id: &str,
         text: String,
         images: Vec<Value>,
         follow_up: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if follow_up {
-            return self.queue_rpc(paste::prompt_command(text, images, "followUp"), cx);
-        }
-        // pi decides between prompting and steering: the client's running
-        // flag lags behind a prompt that was just sent.
-        let command = match self.child.as_ref().map(|child| child.id.clone()) {
-            // steer_agent carries text only: the files go as paths.
-            Some(agent) => agents::steer_agent_command(&agent, text),
-            None => paste::prompt_command(text, images, "steer"),
+        let behavior = if follow_up { "followUp" } else { "steer" };
+        let mut command = match &self.child {
+            Some(agent) => agents::steer_agent_command(&agent.id, text),
+            None => paste::prompt_command(text, images, behavior),
         };
-        if self.selected.is_none() {
-            self.show_sending(typed);
+        command["id"] = json!(id);
+        if !follow_up && self.selected.is_none() {
             self.start_with_command(command, cx);
             return Ok(());
         }
-        let steers_main = self.child.is_none() && self.main.is_running();
         self.queue_rpc(command, cx)?;
-        if self.child.is_none() && !steers_main {
-            self.show_sending(typed);
-        }
-        if steers_main {
+        if !follow_up && self.child.is_none() && self.main.is_running() {
             // A steer waits for the running tool call; move that call to a
             // background job so the agent reads the steer now.
             self.send(json!({"type": "detach_running_tool"}), cx);
@@ -1284,12 +1278,6 @@ impl ChatView {
             || self.on_model_key(keystroke, cx)
             || self.on_page_key(keystroke, window, cx)
             || self.type_into_composer(keystroke, window, cx)
-    }
-
-    /// Feedback for a prompt pi has not echoed yet: its text and the working dots.
-    fn show_sending(&mut self, typed: &str) {
-        self.sending = Some(typed.to_owned());
-        self.run_started.get_or_insert_with(std::time::Instant::now);
     }
 
     /// Stop (Esc or the Stop button): the queued messages come back to the
@@ -2124,7 +2112,7 @@ mod tests {
         let (_, chat) = submit_with_hub_down(cx, "fix the bug");
         chat.read_with(cx, |chat, cx| {
             assert_eq!(chat.input.read(cx).value(), "fix the bug");
-            assert_eq!(chat.sending, None);
+            assert!(chat.sending.is_empty());
             assert!(chat.run_started.is_none());
         });
     }
@@ -2152,7 +2140,7 @@ mod tests {
                         assert_eq!(frame["sessionId"], "s1");
                         assert_eq!(frame["runtimeInstanceId"], "r1");
                     }
-                    assert!(chat.sending.is_none());
+                    assert!(chat.sending.is_empty());
                 });
             })
             .unwrap();

@@ -304,7 +304,9 @@ impl ChatView {
     fn end_turn_display(&mut self) {
         self.main.set_running(false);
         self.run_started = None;
-        self.sending = None;
+        for pending in std::mem::take(&mut self.sending) {
+            self.restore_submission(pending.message);
+        }
     }
 
     /// The open session left its machine's list (`/delete`, `/archive`, or
@@ -595,7 +597,7 @@ impl ChatView {
         self.queue = Default::default();
         self.workflows = Default::default();
         self.run_started = None;
-        self.sending = None;
+        self.sending.clear();
         self.working_message = None;
         self.worker_stopped = false;
         self.summarizing = false;

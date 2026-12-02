@@ -7,8 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures::channel::oneshot;
 use gpui_kit::component::input::TextareaState;
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -66,8 +65,15 @@ pub(super) fn queued_text(data: &Value) -> String {
     texts.join("\n\n")
 }
 
-/// A waiting message's line above the composer: its text, else its first file's name.
-fn waiting_label(waiting: &super::attach::WaitingSend) -> &str {
+pub(super) struct Submission {
+    pub id: String,
+    pub text: String,
+    pub message: super::attach::WaitingSend,
+    pub agent: Option<String>,
+}
+
+/// Text to show in the composer, including for a file-only message.
+pub(super) fn waiting_label(waiting: &super::attach::WaitingSend) -> &str {
     match waiting.typed.as_str() {
         "" => waiting
             .files
@@ -80,11 +86,71 @@ fn waiting_label(waiting: &super::attach::WaitingSend) -> &str {
 }
 
 impl ChatView {
+    pub(super) fn restore_submission(&mut self, message: super::attach::WaitingSend) {
+        self.restore_to_composer(message.typed);
+        self.attachments.splice(0..0, message.files);
+    }
+
+    fn confirm_submission(&mut self, ix: usize) {
+        for file in self.sending.remove(ix).message.files {
+            self.uploads.remove(&file);
+        }
+    }
+
+    pub(super) fn confirm_echo(&mut self, text: &str) {
+        if let Some(ix) = self
+            .sending
+            .iter()
+            .position(|s| s.agent.is_none() && s.text == text)
+        {
+            self.confirm_submission(ix);
+        }
+    }
+
+    pub(super) fn on_submission_response(&mut self, event: &Value) {
+        if event["type"] != "response" {
+            return;
+        }
+        let Some(ix) = self.sending.iter().position(|s| event["id"] == s.id) else {
+            return;
+        };
+        if event["success"] != true {
+            let pending = self.sending.remove(ix);
+            self.restore_submission(pending.message);
+        } else if self.sending[ix].agent.is_some() || self.sending[ix].text.starts_with('/') {
+            // A command or child steer need not produce a user row in this transcript.
+            self.confirm_submission(ix);
+        }
+    }
+
     /// `queue_update` and the `get_commands` response; false for other events.
     pub(super) fn on_composer_event(&mut self, event: &Value) -> bool {
         match (event["type"].as_str(), event["command"].as_str()) {
             (Some("queue_update"), _) => {
-                self.queue = Queue::from_update(event);
+                let next = Queue::from_update(event);
+                let previous = std::mem::take(&mut self.queue);
+                for (old, new) in [
+                    (&previous.steering, &next.steering),
+                    (&previous.follow_up, &next.follow_up),
+                ] {
+                    // An unchanged queue entry is not a receipt for a second identical message.
+                    let mut existing: Vec<_> = old.iter().collect();
+                    let added: Vec<_> = new
+                        .iter()
+                        .filter(|text| {
+                            if let Some(ix) = existing.iter().position(|item| item == text) {
+                                existing.swap_remove(ix);
+                                false
+                            } else {
+                                true
+                            }
+                        })
+                        .collect();
+                    for text in added {
+                        self.confirm_echo(text);
+                    }
+                }
+                self.queue = next;
                 true
             }
             (Some("response"), Some("get_commands")) if event["success"] == true => {
@@ -371,19 +437,12 @@ impl ChatView {
             .queue
             .steering
             .iter()
-            .map(|t| ("steer", t.as_str(), false))
+            .map(|t| ("steer", t.as_str()))
             .chain(
                 self.queue
                     .follow_up
                     .iter()
-                    .map(|t| ("follow-up", t.as_str(), false)),
-            )
-            .chain(self.sending.iter().map(|t| ("sending", t.as_str(), false)))
-            // With a spinner while its attachments copy.
-            .chain(
-                self.waiting
-                    .iter()
-                    .map(|w| ("sending", waiting_label(w), true)),
+                    .map(|t| ("follow-up", t.as_str())),
             );
         let highlighted = self.suggestion.min(suggestions.len().saturating_sub(1));
         let lines: Vec<AnyElement> =
@@ -426,13 +485,10 @@ impl ChatView {
                         )
                         .into_any_element()
                 })
-                .chain(queued.map(|(kind, text, copying)| {
+                .chain(queued.map(|(kind, text)| {
                     h_flex()
                         .gap_1()
                         .text_color(tokens::muted_text(cx))
-                        .when(copying, |el| {
-                            el.child(Spinner::new().xsmall().color(tokens::muted_text(cx)))
-                        })
                         .child(div().truncate().child(format!(
                             "{kind}: {}",
                             text.lines().next().unwrap_or_default()
