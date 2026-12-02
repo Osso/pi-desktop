@@ -1490,6 +1490,23 @@ mod tests {
     }
 
     #[test]
+    fn saved_read_results_keep_the_returned_image_and_caption() {
+        let mut t = Transcript::default();
+        t.load_messages(&[
+            assistant(json!([{"type":"toolCall", "id":"pic", "name":"read", "arguments":{"path":"/remote/absent.png"}}])),
+            json!({"role":"toolResult","toolName":"read","toolCallId":"pic","content":[
+                {"type":"text","text":"Read image file [image/png]"},
+                {"type":"image","mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jE1sAAAAASUVORK5CYII="}
+            ]}),
+        ]);
+        let rows = tool_rows(&t);
+        assert_eq!(rows[0].output, "Read image file [image/png]");
+        assert_eq!(rows[0].images.len(), 1);
+        assert_eq!(rows[0].images[0].format, gpui_kit::ImageFormat::Png);
+        assert!(rows[0].images[0].bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
     fn load_messages_pairs_tool_results_from_history() {
         let mut t = Transcript::default();
         t.push_notice("old", false);
@@ -1515,6 +1532,7 @@ mod tests {
                 summary: "/etc/hosts".into(),
                 input: ToolInput::None,
                 output: "no such file".into(),
+                images: vec![],
                 status: ToolStatus::Error,
                 args: json!({"path": "/etc/hosts"}),
                 details: json!({"truncation": null}),
