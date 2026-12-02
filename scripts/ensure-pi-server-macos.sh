@@ -18,8 +18,8 @@ service=$domain/$label
 # 113 for an absent service. Other failures must not trigger installation.
 service_state() {
     if output=$(LC_ALL=C launchctl print "$service" 2>&1); then
-        state=$(printf '%s\n' "$output" | awk '/^[[:space:]]*state = / { sub(/^[[:space:]]*state = /, ""); print; exit }')
-        case $state in
+        reported_state=$(printf '%s\n' "$output" | awk '/^[[:space:]]*state = / { sub(/^[[:space:]]*state = /, ""); print; exit }')
+        case $reported_state in
             running) return 0 ;;
             '') fail "Cannot determine state of $service: $output" ;;
             *) return 1 ;;

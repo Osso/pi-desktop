@@ -124,6 +124,7 @@ assert_error() {
 
 fixture running
 invoke 0 'print'
+[ ! -s "$trace.out" ]
 [ ! -e "$home/Library" ]
 
 fixture stopped
