@@ -274,7 +274,7 @@ fn render_write(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let content = tool.args["content"].as_str().unwrap_or_default();
     let path = worklog::relative_path(tool.args["path"].as_str().unwrap_or_default(), &rcx.cwd);
-    let lines = diff::added_lines(content);
+    let (shown, hidden) = diff::added_preview(content, EXPANDED_LINES);
     detail_box(cx)
         .child(
             h_flex()
@@ -294,15 +294,10 @@ fn render_write(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
                 .child(
                     div()
                         .text_color(tokens::muted_text(cx))
-                        .child(worklog::plural(lines.len(), "line")),
+                        .child(worklog::plural(shown.len() + hidden, "line")),
                 ),
         )
-        .child(diffview::render_lines(
-            &lines,
-            false,
-            Some(EXPANDED_LINES),
-            cx,
-        ))
+        .child(diffview::render_unified(&shown, hidden, cx))
         .when(tool.status == ToolStatus::Error, |el| {
             el.child(block(head(&tool.output, 8), tokens::error()))
         })

@@ -136,28 +136,38 @@ pub(super) fn render_lines(
 ) -> AnyElement {
     let theme = cx.theme();
     let limit = limit.unwrap_or(usize::MAX);
-    let body = if split {
+    if split {
         let rows = split_rows(lines);
         let hidden = rows.len().saturating_sub(limit);
-        v_flex()
-            .children(rows.iter().take(limit).map(|row| {
+        diff_body(
+            rows.iter().take(limit).map(|row| {
                 h_flex()
                     .w_full()
                     .items_start()
                     .child(split_half(row.left, |line| line.old, cx))
                     .child(div().w_px().self_stretch().bg(theme.border))
                     .child(split_half(row.right, |line| line.new, cx))
-            }))
-            .when(hidden > 0, |el| el.child(more_lines(hidden, cx)))
+            }),
+            hidden,
+            cx,
+        )
     } else {
-        let hidden = lines.len().saturating_sub(limit);
-        v_flex()
-            .children(lines.iter().take(limit).map(|line| unified_line(line, cx)))
-            .when(hidden > 0, |el| el.child(more_lines(hidden, cx)))
-    };
-    body.w_full()
+        let (shown, rest) = lines.split_at(lines.len().min(limit));
+        render_unified(shown, rest.len(), cx)
+    }
+}
+
+pub(super) fn render_unified(shown: &[DiffLine], hidden: usize, cx: &App) -> AnyElement {
+    diff_body(shown.iter().map(|line| unified_line(line, cx)), hidden, cx)
+}
+
+fn diff_body(rows: impl Iterator<Item = Div>, hidden: usize, cx: &App) -> AnyElement {
+    v_flex()
+        .children(rows)
+        .when(hidden > 0, |el| el.child(more_lines(hidden, cx)))
+        .w_full()
         .py_1()
-        .font_family(theme.mono_font_family.clone())
+        .font_family(cx.theme().mono_font_family.clone())
         .text_size(rems(0.8125))
         .line_height(rpx(18.))
         .into_any_element()
