@@ -31,17 +31,10 @@ fn fuzzy_score(path: &str, query: &str) -> Option<usize> {
     let path_lower = path.to_lowercase();
     let mut cursor = 0;
     let mut score = path.len();
-    let mut previous = None;
     for needle in query.chars() {
-        let relative = path_lower[cursor..].find(needle)?;
-        let index = cursor + relative;
-        if let Some(last) = previous {
-            score += index.saturating_sub(last + needle.len_utf8());
-        } else {
-            score += index;
-        }
-        cursor = index + needle.len_utf8();
-        previous = Some(index);
+        let gap = path_lower[cursor..].find(needle)?;
+        score += gap;
+        cursor += gap + needle.len_utf8();
     }
     Some(score)
 }
@@ -84,6 +77,11 @@ mod tests {
             ["src/cmd.rs", "src/commands.rs"]
         );
         assert_eq!(fuzzy_matches(paths, "xyz", 3), Vec::<String>::new());
+    }
+
+    #[test]
+    fn file_completion_prefers_an_adjacent_multibyte_character() {
+        assert_eq!(fuzzy_matches(["a-é.txt", "aéx.txt"], "aé", 1), ["aéx.txt"]);
     }
 
     #[test]
