@@ -496,10 +496,13 @@ impl ChatView {
         if m.control || m.alt || m.platform || m.shift {
             return false;
         }
+        let editing_name = view
+            .rename
+            .as_ref()
+            .is_some_and(|editor| editor.input.read(cx).focus_handle(cx).is_focused(window));
         match keystroke.key.as_str() {
-            // Wherever the focus is (a click on a row takes it from the search
-            // field), Enter opens the selected session, except while renaming.
-            "enter" if view.rename.is_none() => {
+            // Only a focused rename field owns Enter and the navigation keys.
+            "enter" if !editing_name => {
                 self.open_selected_entry(window, cx);
                 return true;
             }
@@ -508,7 +511,7 @@ impl ChatView {
                 view.rename = None;
                 view.filter.update(cx, |input, cx| input.focus(window, cx));
             }
-            "up" | "down" | "pageup" | "pagedown" if view.rename.is_none() => {
+            "up" | "down" | "pageup" | "pagedown" if !editing_name => {
                 self.move_session_selection(&keystroke.key, cx);
             }
             _ => return false,
@@ -1123,6 +1126,46 @@ mod tests {
             .map(|f| f["name"].as_str())
             .collect();
         assert_eq!(names, [Some("new")]);
+    }
+
+    #[gpui_kit::test]
+    fn searching_away_from_a_rename_keeps_the_results_navigable(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        use gpui_kit::AppContext as _;
+        let (window, chat) = open_chat(cx);
+        cx.update(crate::app::picker::bind_keys);
+        cx.update(super::bind_keys);
+        chat.update(cx, |chat, _| {
+            chat.links.clear();
+            chat.hosts.list[0].sessions = host(
+                "hub",
+                &[
+                    json!({"sessionId":"original", "name":"Alpha", "cwd":"/work"}),
+                    json!({"sessionId":"first", "name":"Zebra one", "cwd":"/work"}),
+                    json!({"sessionId":"second", "name":"Zebra two", "cwd":"/work"}),
+                ],
+            )
+            .sessions;
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-l ctrl-r x");
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                assert!(chat.sessions_view().unwrap().rename.is_some());
+                chat.focus_sessions_filter(window, cx);
+            });
+        })
+        .unwrap();
+        cx.simulate_keystrokes(window, "z");
+        chat.read_with(cx, |chat, cx| {
+            assert_eq!(chat.selected_entry(cx).unwrap().session_id, "first")
+        });
+        cx.simulate_keystrokes(window, "down");
+        chat.read_with(cx, |chat, cx| {
+            assert_eq!(chat.selected_entry(cx).unwrap().session_id, "second")
+        });
+        let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert!(!sent.iter().any(|frame| frame["type"] == "rename_session"));
     }
 
     #[gpui_kit::test]
