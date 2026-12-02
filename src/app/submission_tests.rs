@@ -27,6 +27,34 @@ fn pending_is_visible(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle
 }
 
 #[gpui_kit::test]
+fn enter_sends_a_prompt_after_completing_its_final_file_token(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    fixture_file(dir.path(), "report.txt");
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].local = true;
+        chat.hosts.list[0].sessions[0].cwd = dir.path().display().to_string();
+    });
+    draw(cx, window);
+    submit_text(cx, window, &chat, "Review:\n  @rep");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "Review:\n  @report.txt ")
+    });
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| chat.submit(window, cx))
+    })
+    .unwrap();
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    let prompts: Vec<_> = frames
+        .iter()
+        .filter(|f| f["command"]["type"] == "prompt")
+        .collect();
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(prompts[0]["command"]["message"], "Review:\n  @report.txt");
+}
+
+#[gpui_kit::test]
 fn typing_and_enter_are_ignored_until_the_prompt_echo(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| chat.links.clear());

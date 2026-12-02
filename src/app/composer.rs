@@ -401,19 +401,18 @@ impl ChatView {
         true
     }
 
-    /// Enter on a partial `/command` completes it instead of sending; true when it did.
+    /// Complete an active `/command` or `@file` token instead of submitting.
     pub(super) fn complete_command(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let text = self.input.read(cx).value().trim().to_owned();
-        let completed = self.commands.complete(&text, self.suggestion).or_else(|| {
-            let (start, token) = file_token(&text)?;
-            let query = token.strip_prefix('@')?;
-            if query.chars().count() < 2 {
-                return None;
-            }
-            let cwd = self.local_cwd()?;
-            let path = crate::files::search(&cwd, query, 1).into_iter().next()?;
-            Some(format!("{}@{} ", &text[..start], path))
-        });
+        let text = self.input.read(cx).value();
+        let completed = self
+            .commands
+            .complete(text.trim_start(), self.suggestion)
+            .or_else(|| {
+                let (start, query) = file_query(&text)?;
+                let cwd = self.local_cwd()?;
+                let path = crate::files::search(&cwd, query, 1).into_iter().next()?;
+                Some(format!("{}@{} ", &text[..start], path))
+            });
         let Some(completed) = completed else {
             return false;
         };
@@ -467,12 +466,8 @@ impl ChatView {
         let text = self.input.read(cx).value();
         // A trailing space ends completion: `/loop ` shows no suggestions.
         let suggestions = self.commands.suggestions(text.trim_start());
-        let file_suggestions = file_token(&text)
-            .and_then(|(_, token)| {
-                let query = token.strip_prefix('@')?;
-                if query.chars().count() < 2 {
-                    return None;
-                }
+        let file_suggestions = file_query(&text)
+            .and_then(|(_, query)| {
                 let cwd = self.local_cwd()?;
                 Some(crate::files::search(&cwd, query, 6))
             })
@@ -665,22 +660,22 @@ pub(super) fn set_value_at_end(
     input.set_selected_range(end..end, cx);
 }
 
-/// Return the final whitespace-delimited composer token and its byte offset.
-fn file_token(text: &str) -> Option<(usize, &str)> {
+/// A final `@` token with at least two query characters, and where it starts.
+fn file_query(text: &str) -> Option<(usize, &str)> {
     let start = text
         .char_indices()
         .rev()
         .find(|(_, ch)| ch.is_whitespace())
         .map_or(0, |(index, ch)| index + ch.len_utf8());
-    let token = &text[start..];
-    token.starts_with('@').then_some((start, token))
+    let query = text[start..].strip_prefix('@')?;
+    query.chars().nth(1).map(|_| (start, query))
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::{Queue, file_token, history_step, queued_text, switch_draft};
+    use super::{Queue, file_query, history_step, queued_text, switch_draft};
 
     #[test]
     fn stop_takes_queued_messages_back_before_aborting() {
@@ -770,9 +765,12 @@ mod tests {
     #[test]
     fn finds_an_at_file_token_after_existing_text() {
         assert_eq!(
-            file_token("please read @src/main.rs"),
-            Some((12, "@src/main.rs"))
+            file_query("please read @src/main.rs"),
+            Some((12, "src/main.rs"))
         );
-        assert_eq!(file_token("no file token"), None);
+        assert_eq!(file_query("no file token"), None);
+        assert_eq!(file_query("@é"), None);
+        assert_eq!(file_query("@éx"), Some((0, "éx")));
+        assert_eq!(file_query("@éx "), None);
     }
 }
