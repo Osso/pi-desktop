@@ -11,18 +11,9 @@ use gpui_kit::*;
 
 use super::ChatView;
 use crate::theme::tokens;
-use crate::update::{self, Update};
+use crate::update::{self, Update, UpdateState};
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
-
-#[derive(Debug, Default)]
-pub(super) enum UpdateState {
-    #[default]
-    Current,
-    Available(Update),
-    Installing(String),
-    Failed(Update, String),
-}
 
 impl ChatView {
     /// Check for a newer release now and every [`CHECK_INTERVAL`]; nothing on
@@ -36,20 +27,14 @@ impl ChatView {
                 let check = cx.background_executor().spawn(async move {
                     update::check(update::RELEASES_API, env!("CARGO_PKG_VERSION"), asset)
                 });
-                let found = match check.await {
-                    Ok(found) => found,
-                    Err(err) => {
-                        log::warn!("update check: {err:#}");
-                        None
+                let result = check.await;
+                let alive = this.update(cx, |this, cx| match result {
+                    Ok(found) => {
+                        if this.update_state.apply_release_check(found) {
+                            cx.notify();
+                        }
                     }
-                };
-                let alive = this.update(cx, |this, cx| {
-                    if let (Some(found), UpdateState::Current | UpdateState::Available(_)) =
-                        (found, &this.update_state)
-                    {
-                        this.update_state = UpdateState::Available(found);
-                        cx.notify();
-                    }
+                    Err(err) => log::warn!("update check: {err:#}"),
                 });
                 if alive.is_err() {
                     break;

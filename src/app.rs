@@ -69,7 +69,7 @@ pub struct ChatView {
     /// sessions and questions.
     hosts: Hosts,
     /// A newer release and its install progress (`app/update.rs`).
-    update_state: update::UpdateState,
+    update_state: crate::update::UpdateState,
     local_server_error: Option<String>,
     /// The sidebar's project images (see [`crate::project_icons`]).
     project_icons: crate::project_icons::ProjectIcons,

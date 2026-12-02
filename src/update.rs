@@ -40,6 +40,30 @@ pub struct Update {
     sums_url: String,
 }
 
+/// What the sidebar can offer while it checks for and installs releases.
+#[derive(Debug, Default, PartialEq)]
+pub enum UpdateState {
+    #[default]
+    Current,
+    Available(Update),
+    Installing(String),
+    Failed(Update, String),
+}
+
+impl UpdateState {
+    /// Reconcile a successful check without interrupting an install or hiding
+    /// a retry for the same download.
+    pub fn apply_release_check(&mut self, latest: Option<Update>) -> bool {
+        match (&*self, &latest) {
+            (Self::Installing(_), _) | (Self::Current, None) => return false,
+            (Self::Available(old) | Self::Failed(old, _), Some(new)) if old == new => return false,
+            _ => {}
+        }
+        *self = latest.map_or(Self::Current, Self::Available);
+        true
+    }
+}
+
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
@@ -249,6 +273,29 @@ mod tests {
             None,
             "numeric, not text, order"
         );
+    }
+
+    #[test]
+    fn periodic_check_removes_withdrawn_offers_and_refreshes_retries() {
+        let offer = |version: &str| Update {
+            version: version.into(),
+            binary_url: format!("https://example.test/{version}/{ASSET}"),
+            sums_url: format!("https://example.test/{version}/{SUMS_ASSET}"),
+        };
+        let mut state = UpdateState::Available(offer("0.3.1"));
+        assert!(state.apply_release_check(None));
+        assert_eq!(state, UpdateState::Current);
+
+        let retry = || UpdateState::Failed(offer("0.3.1"), "download failed".into());
+        state = retry();
+        assert!(!state.apply_release_check(Some(offer("0.3.1"))));
+        assert_eq!(state, retry());
+        assert!(state.apply_release_check(Some(offer("0.3.2"))));
+        assert_eq!(state, UpdateState::Available(offer("0.3.2")));
+
+        state = UpdateState::Installing("0.3.1".into());
+        assert!(!state.apply_release_check(None));
+        assert_eq!(state, UpdateState::Installing("0.3.1".into()));
     }
 
     #[test]
