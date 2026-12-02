@@ -23,7 +23,7 @@ use crate::theme::tokens;
 pub(super) const ATTACH_STATUS_PREFIX: &str = "attach-status:";
 
 /// The open session: a machine index and a session id.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(super) struct Selected {
     pub host: usize,
     pub session_id: String,

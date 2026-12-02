@@ -215,6 +215,7 @@ impl ChatView {
                 state: UploadState::Copying,
             },
         );
+        let owner = self.selected.clone();
         let copying = {
             let (host, path, remote) = (host.clone(), path.clone(), remote.clone());
             cx.background_executor()
@@ -223,24 +224,29 @@ impl ChatView {
         cx.spawn(async move |this, cx| {
             let result = copying.await;
             let _ = this.update(cx, |this, cx| {
-                // Removed or attached again for another machine meanwhile.
-                if !this.uploads.get(&path).is_some_and(|u| u.host == host) {
-                    return;
-                }
-                let state = match result {
-                    Ok(()) => UploadState::Copied(remote),
-                    Err(error) => {
-                        let error = format!("{error:#}");
-                        this.notice(
-                            format!("Could not copy {}: {error}", path.display()),
-                            true,
-                            cx,
-                        );
-                        UploadState::Failed(error)
-                    }
+                let active = owner == this.draft_owner;
+                let uploads = if active {
+                    Some(&mut this.uploads)
+                } else {
+                    owner
+                        .as_ref()
+                        .and_then(|s| this.drafts.get_mut(s))
+                        .map(|d| &mut d.uploads)
                 };
-                this.uploads.insert(path, Upload { host, state });
-                this.send_copied(cx);
+                let Some(upload) = uploads.and_then(|files| files.get_mut(&path)) else {
+                    return;
+                };
+                upload.state = match result {
+                    Ok(()) => UploadState::Copied(remote),
+                    Err(error) => UploadState::Failed(format!("{error:#}")),
+                };
+                if active {
+                    if let UploadState::Failed(error) = &upload.state {
+                        let notice = format!("Could not copy {}: {error}", path.display());
+                        this.notice(notice, true, cx);
+                    }
+                    this.send_copied(cx);
+                }
                 cx.notify();
             });
         })
@@ -260,7 +266,7 @@ impl ChatView {
     pub(super) fn send_copied(&mut self, cx: &mut Context<Self>) {
         // Another session opened since: the next render returns the waiting
         // messages to the draft of the session they were for (`swap_draft`).
-        if self.selected.as_ref().map(|s| &s.session_id) != self.draft_owner.as_ref() {
+        if self.selected != self.draft_owner {
             return;
         }
         let host = self.other_machine();

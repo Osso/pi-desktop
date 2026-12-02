@@ -114,11 +114,10 @@ pub struct ChatView {
     /// The first Esc of a double Esc (the rollback picker).
     last_escape: Option<std::time::Instant>,
     rollback: message_rollback::RollbackRequest,
-    /// Unsent composer text of the sessions not open, by session id; the
-    /// composer shows the open session's own draft.
-    drafts: std::collections::HashMap<String, String>,
+    /// Unsent text, files and their copy state for sessions not open.
+    drafts: std::collections::HashMap<hosts::Selected, composer::Draft>,
     /// The session whose draft the composer holds (`None`: no session open).
-    draft_owner: Option<String>,
+    draft_owner: Option<hosts::Selected>,
     /// Goal / mission cards shown in full (by command name); others show one line.
     expanded_workflows: std::collections::HashSet<&'static str>,
     /// A `/tree` branch summary is running; Esc stops it.

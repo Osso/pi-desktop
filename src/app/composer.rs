@@ -13,7 +13,16 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
+use super::attach::Uploads;
+use super::hosts::Selected;
 use crate::theme::tokens;
+
+#[derive(Default)]
+pub(super) struct Draft {
+    text: String,
+    files: Vec<std::path::PathBuf>,
+    pub(super) uploads: Uploads,
+}
 
 /// Messages pi holds until the agent can take them (`queue_update`).
 #[derive(Debug, Default)]
@@ -201,7 +210,7 @@ impl ChatView {
     /// When another session opened, keep the composer text with the session
     /// it was typed for and show the new session's draft.
     pub(super) fn swap_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.selected.as_ref().map(|s| s.session_id.clone());
+        let open = self.selected.clone();
         if open == self.draft_owner {
             return;
         }
@@ -216,11 +225,18 @@ impl ChatView {
         self.attachments.splice(0..0, files);
         texts.push(self.input.read(cx).value().to_string());
         texts.retain(|t| !t.is_empty());
-        let typed = texts.join("\n\n");
+        let current = Draft {
+            text: texts.join("\n\n"),
+            files: std::mem::take(&mut self.attachments),
+            uploads: std::mem::take(&mut self.uploads),
+        };
         let owner = std::mem::replace(&mut self.draft_owner, open.clone());
-        let draft = switch_draft(&mut self.drafts, owner, open, typed);
-        self.input
-            .update(cx, |input, cx| set_value_at_end(input, draft, window, cx));
+        let draft = switch_draft(&mut self.drafts, owner, open, current);
+        self.attachments = draft.files;
+        self.uploads = draft.uploads;
+        self.input.update(cx, |input, cx| {
+            set_value_at_end(input, draft.text, window, cx)
+        });
     }
 
     pub(super) fn apply_composer_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -608,30 +624,33 @@ fn history_step(len: usize, browsing: Option<usize>, older: bool) -> Option<Opti
     }
 }
 
-/// The composer text after switching from session `owner` to `open`, with
-/// `typed` in the composer: the typed text is kept as `owner`'s draft and
-/// `open`'s draft is shown. Text typed with no session open is for the next
-/// one, so it stays.
+/// Keep the old session's draft and take the new one's. Unowned input goes
+/// to the session that opens, after any draft it already has.
 fn switch_draft(
-    drafts: &mut std::collections::HashMap<String, String>,
-    owner: Option<String>,
-    open: Option<String>,
-    typed: String,
-) -> String {
-    let kept = match owner {
-        Some(owner) => {
-            if !typed.trim().is_empty() {
-                drafts.insert(owner, typed);
-            }
-            String::new()
+    drafts: &mut std::collections::HashMap<Selected, Draft>,
+    owner: Option<Selected>,
+    open: Option<Selected>,
+    current: Draft,
+) -> Draft {
+    let saved = open.and_then(|session| drafts.remove(&session));
+    if let Some(owner) = owner {
+        if !current.files.is_empty() || !current.text.trim().is_empty() {
+            drafts.insert(owner, current);
         }
-        None => typed,
-    };
-    match open.and_then(|open| drafts.remove(&open)) {
-        Some(draft) if !kept.trim().is_empty() => format!("{draft}\n\n{kept}"),
-        Some(draft) => draft,
-        None => kept,
+        return saved.unwrap_or_default();
     }
+    let Some(mut saved) = saved else {
+        return current;
+    };
+    if !current.text.trim().is_empty() {
+        if !saved.text.is_empty() {
+            saved.text.push_str("\n\n");
+        }
+        saved.text.push_str(&current.text);
+    }
+    saved.files.extend(current.files);
+    saved.uploads.extend(current.uploads);
+    saved
 }
 
 /// Replace the composer text with the caret after it: `set_value` leaves
@@ -689,27 +708,39 @@ mod tests {
     #[test]
     fn drafts_stay_with_their_session() {
         let mut drafts = std::collections::HashMap::new();
-        let id = |s: &str| Some(s.to_owned());
+        let id = |s: &str| {
+            Some(super::Selected {
+                host: 0,
+                session_id: s.into(),
+            })
+        };
+        let draft = |text: &str| super::Draft {
+            text: text.into(),
+            ..Default::default()
+        };
         // Typed in A, then B opens: B's composer is empty, A keeps its text.
         assert_eq!(
-            switch_draft(&mut drafts, id("a"), id("b"), "fix it".into()),
+            switch_draft(&mut drafts, id("a"), id("b"), draft("fix it")).text,
             ""
         );
         // Back to A: its draft returns; B's empty text is not stored.
         assert_eq!(
-            switch_draft(&mut drafts, id("b"), id("a"), " ".into()),
+            switch_draft(&mut drafts, id("b"), id("a"), draft(" ")).text,
             "fix it"
         );
         assert!(drafts.is_empty());
         // A resume passes through no session: the text is kept as A's draft.
-        assert_eq!(switch_draft(&mut drafts, id("a"), None, "later".into()), "");
         assert_eq!(
-            switch_draft(&mut drafts, None, id("a"), String::new()),
+            switch_draft(&mut drafts, id("a"), None, draft("later")).text,
+            ""
+        );
+        assert_eq!(
+            switch_draft(&mut drafts, None, id("a"), draft("")).text,
             "later"
         );
         // Text typed with no session open goes to the session that opens.
         assert_eq!(
-            switch_draft(&mut drafts, None, id("c"), "new".into()),
+            switch_draft(&mut drafts, None, id("c"), draft("new")).text,
             "new"
         );
     }
