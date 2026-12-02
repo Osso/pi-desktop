@@ -383,15 +383,16 @@ impl ChatView {
         let Some(page) = self.new_session_page() else {
             return;
         };
-        let typed = page.path.read(cx).value().to_string();
+        let value = page.path.read(cx).value();
+        let typed = value.trim_start();
         let wanted = page.host.and_then(|ix| {
             let home = self.machine_home(ix);
-            listing_dir(&typed, home.as_deref()).map(|dir| (ix, dir))
+            listing_dir(typed, home.as_deref()).map(|dir| (ix, dir))
         });
         let Some(page) = self.new_session_page_mut() else {
             return;
         };
-        page.highlight = (!is_path(&typed)).then_some(0);
+        page.highlight = (!is_path(typed)).then_some(0);
         page.error = None;
         let current = page.listing.as_ref().map(|l| (l.host, l.dir.clone()));
         if current != wanted {
@@ -784,6 +785,40 @@ mod tests {
         hosts.receive(0, ok(&lists[0]["id"], "list_machines", machines));
         hosts.take_outbox(0);
         hosts
+    }
+
+    #[gpui_kit::test]
+    fn a_padded_directory_lists_its_children_but_enter_starts_in_that_directory(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let child = dir.path().join("child project");
+        std::fs::create_dir(&child).unwrap();
+        let (window, chat) = crate::app::tests::open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.hosts = hub_with_this_computer();
+                chat.open_new_session_page(None, window, cx);
+                let path = chat.new_session_page().unwrap().path.clone();
+                path.update(cx, |input, cx| {
+                    input.set_value(format!("  {}/", dir.path().display()), window, cx)
+                });
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        chat.read_with(cx, |chat, cx| {
+            let (found, _) = chat.new_session_suggestions(cx);
+            assert_eq!(found, [child.to_str().unwrap()]);
+        });
+        cx.simulate_keystrokes(window, "enter");
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let start = frames
+            .iter()
+            .find(|f| f["type"] == "start_session")
+            .expect("start requested");
+        assert_eq!(start["cwd"], dir.path().to_str().unwrap());
     }
 
     #[gpui_kit::test]
