@@ -174,6 +174,8 @@ pub struct ChatView {
     workflows: crate::workflows::Workflows,
     /// Keeps the window's shortcuts working while no composer is shown.
     root_focus: FocusHandle,
+    /// Restore the composer keyboard after the requested session has loaded.
+    focus_after_attach: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -249,6 +251,7 @@ impl ChatView {
             open_on_start: open,
             moved_notice: None,
             root_focus: cx.focus_handle(),
+            focus_after_attach: false,
             main: Transcript::default(),
             agents: Agents::default(),
             agent_updates: Vec::new(),
@@ -1203,6 +1206,26 @@ impl ChatView {
         idle && double
     }
 
+    fn restore_focus_after_attach(
+        &mut self,
+        show_composer: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !std::mem::take(&mut self.focus_after_attach) || !show_composer {
+            return;
+        }
+        if self.composer_pending() || self.worker_stopped {
+            return;
+        }
+        if self.questions.is_some() || self.dialog.is_some() || self.picker.is_some() {
+            return;
+        }
+        if !self.image_viewer.is_open() {
+            self.input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
     /// Typing while the keyboard is elsewhere (the transcript, a click on
     /// the window) goes to the prompt box, which takes the focus. Panels
     /// with their own fields (questions, dialogs, pickers) keep it.
@@ -1415,6 +1438,7 @@ impl Render for ChatView {
         let inbox_shown = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
         let show_composer =
             self.selected.is_some() && !inbox_shown && !self.body_view() && !self.loading;
+        self.restore_focus_after_attach(show_composer, window, cx);
         // An open picker or page input owns the keyboard: it is not in the
         // focus tree until this frame is drawn, so it would look unfocused here.
         if !show_composer
@@ -2283,6 +2307,120 @@ mod tests {
         // The folded machine keeps its header; its project's is hidden.
         assert!(cx.debug_bounds("machine-header-agent-server").is_some());
         assert!(cx.debug_bounds("project-header-agent-server-/p").is_none());
+    }
+
+    /// Open a second running session through the actual sidebar and complete its attachment.
+    fn switch_to_browser(
+        cx: &mut gpui_kit::VisualTestContext,
+        window: AnyWindowHandle,
+        chat: &Entity<ChatView>,
+        dialogs: Value,
+    ) {
+        use gpui_kit::test::TestWindowExt as _;
+
+        let session = json!({"sessionId": "s2", "name": "Browser", "cwd": "/p",
+            "status": "running", "owner": "server", "attachment": "rpc",
+            "runtimeInstanceId": "r2"});
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.hosts.list[0]
+                .sessions
+                .push(crate::server::SessionSummary::from_value(&session).unwrap());
+            cx.notify();
+        });
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(800.)));
+        draw(cx, window);
+        cx.simulate_keystrokes("a");
+        chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), "a"));
+        let center = cx.update(|window, _| window.find("session:0:s2").bounds().center());
+        cx.simulate_click(center, Default::default());
+        cx.run_until_parked();
+        draw(cx, window);
+        cx.simulate_keystrokes("x");
+        let attach = chat.update(cx, |chat, cx| {
+            assert!(chat.loading);
+            assert_eq!(chat.selected.as_ref().unwrap().session_id, "s2");
+            assert_eq!(chat.input.read(cx).value(), "", "no input while loading");
+            chat.hosts
+                .take_outbox(0)
+                .into_iter()
+                .find(|frame| frame["type"] == "attach_session")
+                .unwrap()
+        });
+        chat.update(cx, |chat, cx| {
+            let reply = ok(
+                &attach["id"],
+                "attach_session",
+                json!({"mode": "control", "session": session,
+                "runtimeInstanceId": "r2", "firstSequence": 0, "snapshot": {
+                    "get_messages": {"messages": []}, "pending_dialogs": dialogs}}),
+            );
+            for event in chat.hosts.receive(0, reply) {
+                chat.on_hub_event(0, event, cx);
+            }
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.run_until_parked();
+        chat.read_with(cx, |chat, cx| {
+            assert!(!chat.loading);
+            assert!(!chat.composer_pending());
+            assert_eq!(chat.input.read(cx).value(), "");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn sidebar_switch_restores_the_composer_keyboard(cx: &mut TestAppContext) {
+        use gpui_kit::Focusable as _;
+        let (window, chat) = open_chat(cx);
+        let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+        switch_to_browser(&mut cx, window, &chat, json!([]));
+        cx.update(|window, cx| {
+            assert!(
+                chat.read(cx)
+                    .input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+            );
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("paste".into()));
+        });
+        cx.simulate_keystrokes("secondary-v b");
+        chat.read_with(&cx, |chat, cx| {
+            assert_eq!(chat.input.read(cx).value(), "pasteb")
+        });
+    }
+
+    #[gpui_kit::test]
+    fn sidebar_switch_gives_an_attached_dialog_the_keyboard(cx: &mut TestAppContext) {
+        use gpui_kit::Focusable as _;
+        let (window, chat) = open_chat(cx);
+        let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+        switch_to_browser(
+            &mut cx,
+            window,
+            &chat,
+            json!([{
+                "type": "extension_ui_request", "id": "d1", "method": "input", "title": "Answer"
+            }]),
+        );
+        cx.update(|window, cx| {
+            let chat = chat.read(cx);
+            assert!(chat.dialog.is_some());
+            assert!(!chat.input.read(cx).focus_handle(cx).is_focused(window));
+        });
+        cx.simulate_keystrokes("b enter");
+        chat.read_with(&cx, |chat, cx| {
+            assert!(chat.dialog.is_none());
+            assert_eq!(chat.input.read(cx).value(), "");
+        });
+        let commands = chat.update(&mut cx, |chat, _| chat.hosts.take_outbox(0));
+        assert!(
+            commands
+                .iter()
+                .any(|frame| frame["command"]["type"] == "extension_ui_response"
+                    && frame["command"]["value"] == "b")
+        );
     }
 
     /// The report: a click on a running session in the sessions list only

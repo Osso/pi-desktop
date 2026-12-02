@@ -33,6 +33,7 @@ The working directory is the project a new session starts in when you type with 
 ## Keys
 
 - Enter sends; Shift+Enter adds a line.
+- When you switch sessions, the composer gets keyboard focus once the selected session loads, unless a dialog or another panel owns the keyboard or a prompt is still pending.
 - After you send a message, its text stays dimmed beside a spinner, even at the brightest text setting. You cannot type or send another message until Pi confirms receipt. The prompt box then reopens without waiting for a reply. If Pi rejects the message, its text returns for editing.
 - While a turn runs, Enter steers it (sent as `prompt` with `streamingBehavior: "steer"`, so pi decides); Esc or Stop aborts it.
 - Alt+Enter queues a follow-up, delivered when the agent finishes; pending steering and follow-ups show above the composer. Alt+Up moves them back into the composer.
