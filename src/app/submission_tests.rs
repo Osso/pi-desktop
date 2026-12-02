@@ -64,6 +64,7 @@ fn a_main_prompt_stays_pending_until_echo_without_replacing_the_next_draft(
                 "content": [{"type": "text", "text": "first prompt"}]}}),
             cx,
         );
+        cx.notify();
     });
     draw(cx, window);
 
@@ -101,6 +102,7 @@ fn a_steer_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppContext
             json!({"type": "queue_update", "steering": ["steer this turn"], "followUp": []}),
             cx,
         );
+        cx.notify();
     });
     draw(cx, window);
 
@@ -140,6 +142,7 @@ fn a_follow_up_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppCon
                 "followUp": ["follow up after this"]}),
             cx,
         );
+        cx.notify();
     });
     draw(cx, window);
 
@@ -172,6 +175,7 @@ fn a_rejected_async_prompt_is_restored_ahead_of_the_next_draft(cx: &mut TestAppC
                 "success": false, "error": "session rejected prompt"}),
             cx,
         );
+        cx.notify();
     });
     draw(cx, window);
 
