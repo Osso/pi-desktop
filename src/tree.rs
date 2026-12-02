@@ -8,6 +8,60 @@ use serde_json::{Value, json};
 use crate::picker::PickerItem;
 use crate::transcript::tool_summary;
 
+/// Message RPCs omit the session entry ID. Keep a compact fingerprint of the
+/// original content (including images), not a second copy of the attachments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptKey {
+    timestamp: u64,
+    content: [u8; 32],
+}
+
+impl PromptKey {
+    pub fn from_message(message: &Value) -> Option<Self> {
+        use sha2::{Digest as _, Sha256};
+        let timestamp = message["timestamp"].as_u64()?;
+        let mut digest = Sha256::new();
+        serde_json::to_writer(&mut digest, &message["content"]).expect("write JSON to digest");
+        Some(Self {
+            timestamp,
+            content: digest.finalize().into(),
+        })
+    }
+
+    fn matches(&self, entry: &Value) -> bool {
+        let message = &entry["message"];
+        entry["type"] == "message"
+            && message["role"] == "user"
+            && message["inputSource"] != "extension"
+            && message["timestamp"].as_u64() == Some(self.timestamp)
+            && Self::from_message(message).as_ref() == Some(self)
+    }
+}
+
+/// Never guess between identical records, or select an entry on an old branch.
+pub fn prompt_entry(tree: &[Value], leaf: Option<&str>, key: &PromptKey) -> Option<String> {
+    let path = leaf_path(tree, leaf);
+    let mut pending: Vec<_> = tree.iter().collect();
+    let mut found = None;
+    while let Some(node) = pending.pop() {
+        let entry = &node["entry"];
+        let id = entry["id"].as_str()?;
+        if !path.contains(id) {
+            continue;
+        }
+        if key.matches(entry) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(id.to_owned());
+        }
+        if let Some(children) = node["children"].as_array() {
+            pending.extend(children);
+        }
+    }
+    found
+}
+
 /// Tool calls by id, for labelling their results.
 type ToolCalls<'a> = HashMap<&'a str, &'a Value>;
 
@@ -239,6 +293,29 @@ mod tests {
 
     fn message(id: &str, role: &str, content: Value) -> Value {
         json!({"type": "message", "id": id, "message": {"role": role, "content": content, "stopReason": "toolUse"}})
+    }
+
+    #[test]
+    fn clicked_prompt_uses_active_branch_timestamp_and_content_and_rejects_ambiguity() {
+        let prompt = |id: &str, at: u64, text: &str| json!({"type":"message","id":id,"message":{"role":"user","timestamp":at,"content":text}});
+        let first = prompt("first", 100, "again");
+        let key = PromptKey::from_message(&first["message"]).unwrap();
+        let tree = [node(
+            first,
+            vec![
+                node(prompt("abandoned", 100, "again"), vec![]),
+                node(
+                    prompt("later", 101, "again"),
+                    vec![node(prompt("leaf", 100, "other"), vec![])],
+                ),
+            ],
+        )];
+        assert_eq!(
+            prompt_entry(&tree, Some("leaf"), &key).as_deref(),
+            Some("first")
+        );
+        assert_eq!(prompt_entry(&tree, Some("abandoned"), &key), None);
+        assert_eq!(prompt_entry(&tree, Some("unknown"), &key), None);
     }
 
     #[test]

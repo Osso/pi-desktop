@@ -9,6 +9,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -75,6 +76,7 @@ impl ChatView {
 /// Everything a transcript row needs to render, cloned into the scroller's row builder.
 pub(super) struct RowContext {
     pub view: WeakEntity<ChatView>,
+    pub rollback_session: Option<super::hosts::Selected>,
     pub expanded: HashSet<String>,
     pub slots: Vec<Option<Slot>>,
     pub cwd: PathBuf,
@@ -84,6 +86,33 @@ pub(super) struct RowContext {
 }
 
 impl RowContext {
+    fn prompt_menu(
+        &self,
+        bubble: Div,
+        ix: usize,
+        key: Option<&crate::tree::PromptKey>,
+    ) -> AnyElement {
+        let (Some(key), Some(session)) = (key.cloned(), self.rollback_session.clone()) else {
+            return bubble.into_any_element();
+        };
+        let view = self.view.clone();
+        bubble
+            .id(("user-prompt", ix))
+            .context_menu(move |menu, _, _| {
+                let (view, session, key) = (view.clone(), session.clone(), key.clone());
+                menu.item(PopupMenuItem::new("Roll back to this message").on_click(
+                    move |_, _, cx| {
+                        if let Err(error) = view.update(cx, |chat, cx| {
+                            chat.request_message_rollback(&session, &key, cx);
+                        }) {
+                            log::warn!("open message rollback: {error}");
+                        }
+                    },
+                ))
+            })
+            .into_any_element()
+    }
+
     /// Click handler toggling `key` and re-measuring `rows`.
     fn toggle(
         &self,
@@ -140,19 +169,26 @@ pub(super) fn render_row(
         return render_work_row(ix, row, slot, rcx, cx);
     }
     let content = match row {
-        Row::User(text) => render_user(markdown_or_plain(text, markdown, rcx), cx),
+        Row::User(text, key) => user_row(rcx.prompt_menu(
+            user_bubble(markdown_or_plain(text, markdown, rcx), cx),
+            ix,
+            key.as_ref(),
+        )),
         Row::Incoming(text) => render_incoming(ix, text, markdown, rcx, cx),
-        Row::UserImage(image) => h_flex()
-            .justify_end()
-            .child(
-                img(image.clone())
-                    .max_w(rpx(360.))
-                    .max_h(rpx(280.))
-                    .rounded(px(12.))
-                    .border_1()
-                    .border_color(cx.theme().border),
-            )
-            .into_any_element(),
+        Row::UserImage(image, key) => user_row(
+            rcx.prompt_menu(
+                div().child(
+                    img(image.clone())
+                        .max_w(rpx(360.))
+                        .max_h(rpx(280.))
+                        .rounded(px(12.))
+                        .border_1()
+                        .border_color(cx.theme().border),
+                ),
+                ix,
+                key.as_ref(),
+            ),
+        ),
         // Answers use the user bubble's size, not the base text size.
         Row::Text(text) => div()
             .px_1()
@@ -257,7 +293,7 @@ fn render_incoming(
                 .into_any_element()
         }
     };
-    render_user(content, cx)
+    user_row(user_bubble(content, cx))
 }
 
 /// The sender line ("From main:") and the first non-empty line after it.
@@ -272,27 +308,26 @@ fn incoming_preview(text: &str) -> (&str, &str) {
 
 /// A user message (markdown, as in the TUI): a right-aligned bubble, its
 /// bottom-right corner tucked in.
-fn render_user(content: AnyElement, cx: &App) -> AnyElement {
+fn user_row(content: impl IntoElement) -> AnyElement {
+    h_flex().justify_end().child(content).into_any_element()
+}
+
+fn user_bubble(content: AnyElement, cx: &App) -> Div {
     let theme = cx.theme();
-    h_flex()
-        .justify_end()
-        .child(
-            div()
-                .max_w(relative(0.8))
-                .px_4()
-                .py_2()
-                .rounded_tl(px(18.))
-                .rounded_tr(px(18.))
-                .rounded_bl(px(18.))
-                .rounded_br(px(6.))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.secondary)
-                .text_sm()
-                .line_height(rpx(22.75))
-                .child(content),
-        )
-        .into_any_element()
+    div()
+        .max_w(relative(0.8))
+        .px_4()
+        .py_2()
+        .rounded_tl(px(18.))
+        .rounded_tr(px(18.))
+        .rounded_bl(px(18.))
+        .rounded_br(px(6.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.secondary)
+        .text_sm()
+        .line_height(rpx(22.75))
+        .child(content)
 }
 
 /// A `[Supervisor]` line as the TUI draws it: the bold label, the message,

@@ -428,7 +428,7 @@ mod tests {
     #[test]
     fn consecutive_tools_and_thinking_form_groups() {
         let rows = vec![
-            Row::User("go".into()),
+            Row::User("go".into(), None),
             tool_row("read"),
             tool_row("bash"),
             Row::Text("ok".into()),
@@ -473,7 +473,7 @@ mod tests {
     #[test]
     fn affected_range_covers_whole_groups_and_the_row_before() {
         let rows = vec![
-            Row::User("go".into()),
+            Row::User("go".into(), None),
             tool_row("read"),
             tool_row("read"),
             tool_row("read"),

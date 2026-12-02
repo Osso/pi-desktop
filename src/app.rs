@@ -12,6 +12,7 @@ mod header;
 mod hosts;
 mod image_view;
 mod inbox;
+mod message_rollback;
 mod move_session;
 pub mod new_session;
 mod paste;
@@ -111,6 +112,7 @@ pub struct ChatView {
     composer_restore: Option<String>,
     /// The first Esc of a double Esc (the rollback picker).
     last_escape: Option<std::time::Instant>,
+    rollback: message_rollback::RollbackRequest,
     /// Unsent composer text of the sessions not open, by session id; the
     /// composer shows the open session's own draft.
     drafts: std::collections::HashMap<String, String>,
@@ -260,6 +262,7 @@ impl ChatView {
             queue: composer::Queue::default(),
             composer_restore: None,
             last_escape: None,
+            rollback: Default::default(),
             drafts: Default::default(),
             draft_owner: None,
             expanded_workflows: Default::default(),
@@ -576,7 +579,7 @@ impl ChatView {
             for row in rows {
                 let reused = old.next().flatten();
                 new.push(match row {
-                    Row::Text(text) | Row::User(text) | Row::Incoming(text) => {
+                    Row::Text(text) | Row::User(text, _) | Row::Incoming(text) => {
                         Some(image_view::sync_message_markdown(text, reused, cx))
                     }
                     _ => None,
@@ -1429,6 +1432,10 @@ impl Render for ChatView {
         let row_cx = rows::RowContext {
             view: cx.entity().downgrade(),
             expanded: self.expanded.clone(),
+            rollback_session: self
+                .selected
+                .clone()
+                .filter(|_| self.child.is_none() && !self.worker_stopped),
             slots: crate::worklog::slots(&rows),
             cwd: self.session_cwd().into(),
             now_ms: std::time::SystemTime::now()
@@ -1693,6 +1700,16 @@ mod tests {
         };
         let user =
             |text, timestamp| json!({"role": "user", "content": text, "timestamp": timestamp});
+        let snapshot_row = |which: &str| {
+            let at = if which == "first" {
+                1_795_755_600_000_i64
+            } else {
+                1_795_755_660_000_i64
+            };
+            let text = format!("snapshot {which}");
+            let key = crate::tree::PromptKey::from_message(&json!({"timestamp":at,"content":text}));
+            Row::User(text, key)
+        };
         let assistant = |text| {
             json!({"role": "assistant", "timestamp": 1_795_755_720_000_i64,
             "content": [{"type": "text", "text": text}]})
@@ -1729,8 +1746,8 @@ mod tests {
             assert_eq!(
                 chat.shown().rows(),
                 [
-                    Row::User("snapshot first".into()),
-                    Row::User("snapshot second".into()),
+                    snapshot_row("first"),
+                    snapshot_row("second"),
                     Row::Text("live partial".into())
                 ]
             );
@@ -1779,13 +1796,13 @@ mod tests {
             assert_eq!(
                 chat.shown().rows(),
                 [
-                    Row::User("snapshot first".into()),
+                    snapshot_row("first"),
                     Row::Supervisor {
                         key: "wait".into(),
                         message: "Live status".into(),
                         review_at: None,
                     },
-                    Row::User("snapshot second".into()),
+                    snapshot_row("second"),
                     Row::Text("live final".into())
                 ]
             );

@@ -365,6 +365,9 @@ impl ChatView {
     }
 
     fn open_tree_picker(&mut self, event: &Value, data: &Value, cx: &mut Context<Self>) {
+        if self.on_message_rollback(event, cx) {
+            return;
+        }
         let user_only = event["id"] == USER_ONLY_TREE;
         let rows = crate::tree_wire::with_tree(&data["tree"], |tree| {
             tree_items(tree, data["leafId"].as_str(), user_only)
@@ -498,20 +501,36 @@ impl ChatView {
                 self.navigate_tree(command, cx);
             }
             _ if command.is_null() => self.notice("Already at this point".into(), false, cx),
-            PickerKind::Tree {
-                summary_prompt: true,
-            } => {
-                let entry_id = command["entryId"].as_str().unwrap_or_default();
-                let picker = Picker::new(PickerKind::TreeSummary, summary_items(entry_id), None);
-                self.open_picker(picker, window, cx);
+            PickerKind::Tree { summary_prompt } => {
+                if let Some(id) = command["entryId"].as_str() {
+                    self.choose_tree_target(id, summary_prompt, cx);
+                }
             }
-            PickerKind::Tree { .. } | PickerKind::TreeSummary => self.navigate_tree(command, cx),
+            PickerKind::TreeSummary => self.navigate_tree(command, cx),
             PickerKind::Session(_) => {
                 let host = command["host"].as_u64().unwrap_or_default() as usize;
                 let session_id = command["sessionId"].as_str().unwrap_or_default();
                 self.open_session(host, session_id, cx);
             }
             _ => self.send(command, cx),
+        }
+    }
+
+    pub(super) fn choose_tree_target(
+        &mut self,
+        entry_id: &str,
+        summary_prompt: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if summary_prompt {
+            self.picker = Some(PickerState::Pending(Picker::new(
+                PickerKind::TreeSummary,
+                summary_items(entry_id),
+                None,
+            )));
+            cx.notify();
+        } else {
+            self.navigate_tree(json!({"type": "navigate_tree", "entryId": entry_id}), cx);
         }
     }
 

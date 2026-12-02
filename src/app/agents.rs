@@ -144,6 +144,7 @@ impl ChatView {
         if id.as_deref() == self.child.as_ref().map(|c| c.id.as_str()) {
             return;
         }
+        self.cancel_message_rollback();
         self.collapse_thinking();
         self.child = id.map(|id| ChildView {
             id,

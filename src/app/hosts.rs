@@ -590,6 +590,7 @@ impl ChatView {
 
     /// Clear what belonged to the previous session before the next one loads.
     pub(super) fn reset_session_view(&mut self, cx: &mut Context<Self>) {
+        self.cancel_message_rollback();
         self.child = None;
         self.main = Default::default();
         super::agents::clear_session_agents(&mut self.agents, &mut self.agent_updates);

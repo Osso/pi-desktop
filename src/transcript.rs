@@ -17,12 +17,15 @@ use crate::questions::QuestionsRequest;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     /// Text the user typed; Up/Down in the composer recalls these.
-    User(String),
+    User(String, Option<crate::tree::PromptKey>),
     /// User-role text the user did not type (agent mailbox messages, extension
     /// prompts): shown like a user message, never recalled as a prompt.
     Incoming(String),
     /// An image the user sent, under their message.
-    UserImage(std::sync::Arc<gpui_kit::Image>),
+    UserImage(
+        std::sync::Arc<gpui_kit::Image>,
+        Option<crate::tree::PromptKey>,
+    ),
     Text(String),
     Thinking(String),
     /// Boxed: a tool row is far larger than the other rows.
@@ -267,7 +270,7 @@ impl Transcript {
         self.rows
             .iter()
             .filter_map(|row| match row {
-                Row::User(text) => Some(text),
+                Row::User(text, _) => Some(text),
                 _ => None,
             })
             .collect()
@@ -681,14 +684,18 @@ impl Transcript {
             true => format_coordination_message(&text).unwrap_or(text),
             false => text,
         };
+        let key = (!extension)
+            .then(|| crate::tree::PromptKey::from_message(message))
+            .flatten();
         if !text.is_empty() {
             self.rows.push(match extension {
                 true => Row::Incoming(text),
-                false => Row::User(text),
+                false => Row::User(text, key.clone()),
             });
         }
-        self.rows
-            .extend(user_images(&message["content"]).map(Row::UserImage));
+        self.rows.extend(
+            user_images(&message["content"]).map(|image| Row::UserImage(image, key.clone())),
+        );
         vec![Splice {
             range: start..start,
             count: self.rows.len() - start,
@@ -1275,7 +1282,8 @@ mod tests {
         assert_eq!(
             transcript.rows(),
             &[Row::User(
-                "I think we can just drop `pi Desktop` text".into()
+                "I think we can just drop `pi Desktop` text".into(),
+                None
             )]
         );
     }
@@ -1354,7 +1362,7 @@ mod tests {
         assert_eq!(
             t.rows(),
             &[
-                Row::User("list files".into()),
+                Row::User("list files".into(), None),
                 Row::Thinking("Need ls".into()),
                 Row::Text("Let me look.".into()),
                 Row::Tool(Box::new(running_tool.clone())),
@@ -1435,8 +1443,8 @@ mod tests {
             {"type": "image", "data": "not base64!", "mimeType": "image/png"},
         ]})]);
         assert_eq!(t.rows().len(), 2);
-        assert_eq!(t.rows()[0], Row::User("can you also fix this".into()));
-        let Row::UserImage(image) = &t.rows()[1] else {
+        assert_eq!(t.rows()[0], Row::User("can you also fix this".into(), None));
+        let Row::UserImage(image, _) = &t.rows()[1] else {
             panic!("expected an image row, got {:?}", t.rows()[1]);
         };
         assert_eq!(image.format, gpui_kit::ImageFormat::Png);
@@ -1460,7 +1468,7 @@ mod tests {
                 count: 2
             }]
         );
-        assert_eq!(t.rows()[0], Row::User("read it".into()));
+        assert_eq!(t.rows()[0], Row::User("read it".into(), None));
         assert_eq!(
             t.rows()[1],
             Row::Tool(Box::new(ToolRow {
@@ -1589,7 +1597,7 @@ mod tests {
                 .iter()
                 .map(|row| match row {
                     Row::Custom(card) => card.label.clone(),
-                    Row::User(text) => text.clone(),
+                    Row::User(text, _) => text.clone(),
                     Row::Supervisor {
                         message, review_at, ..
                     } => {
@@ -1642,7 +1650,7 @@ mod tests {
             t.rows()
                 .iter()
                 .map(|row| match row {
-                    Row::User(text) => text.clone(),
+                    Row::User(text, _) => text.clone(),
                     Row::Notice { text, .. } => text.clone(),
                     Row::Supervisor { message, .. } => format!("[Supervisor] {message}"),
                     other => format!("{other:?}"),
