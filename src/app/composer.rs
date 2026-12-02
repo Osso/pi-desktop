@@ -444,6 +444,10 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let key = keystroke.key.as_str();
+        if !matches!(key, "up" | "down" | "tab") {
+            return false;
+        }
         let m = &keystroke.modifiers;
         if m.control || m.alt || m.platform || m.shift {
             return false;
@@ -451,16 +455,15 @@ impl ChatView {
         if !self.input.read(cx).focus_handle(cx).is_focused(window) {
             return false;
         }
-        let text = self.input.read(cx).value().trim_start().to_owned();
-        let count = self.commands.suggestions(&text).len();
+        let text = self.input.read(cx).value();
+        let count = self.commands.suggestions(text.trim_start()).len();
         if count == 0 {
             return false;
         }
-        match keystroke.key.as_str() {
+        match key {
             "down" => self.suggestion = (self.suggestion + 1) % count,
             "up" => self.suggestion = (self.suggestion + count - 1) % count,
-            "tab" => return self.complete_command(window, cx),
-            _ => return false,
+            _ => return self.complete_command(window, cx),
         }
         cx.notify();
         true

@@ -27,6 +27,29 @@ fn pending_is_visible(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle
 }
 
 #[gpui_kit::test]
+fn typing_a_command_prefix_then_down_and_tab_completes_the_highlighted_command(
+    cx: &mut TestAppContext,
+) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.commands.load(&[
+            json!({"name":"report-daily"}),
+            json!({"name":"report-weekly"}),
+        ])
+    });
+    draw(cx, window);
+    cx.simulate_input(window, "/");
+    cx.simulate_keystrokes(window, "r e p");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "/rep")
+    });
+    cx.simulate_keystrokes(window, "down tab");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "/report-weekly ")
+    });
+}
+
+#[gpui_kit::test]
 fn enter_sends_a_prompt_after_completing_its_final_file_token(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     fixture_file(dir.path(), "report.txt");
