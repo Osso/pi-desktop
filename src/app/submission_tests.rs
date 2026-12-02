@@ -264,6 +264,42 @@ fn switch_session_and_render(
 }
 
 #[gpui_kit::test]
+fn queued_text_returned_before_a_switch_stays_with_its_original_draft(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].sessions.push(SessionSummary::from_value(&json!({
+            "sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"
+        })).unwrap());
+    });
+    draw(cx, window);
+    let restore = |text: &str| {
+        json!({"type":"response", "command":"clear_queue", "success":true,
+        "data":{"steering":[text], "followUp":[]}})
+    };
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.input
+                .update(cx, |input, cx| input.set_value("A draft", window, cx));
+            chat.apply_rpc(restore("A only"), cx);
+            chat.apply_rpc(restore("A follow-up"), cx);
+            chat.open_session(0, "s2", cx);
+            chat.hosts.take_outbox(0);
+        });
+    })
+    .unwrap();
+    draw(cx, window);
+    chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), ""));
+    switch_session_and_render(cx, window, &chat, "s1", "r1");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(
+            chat.input.read(cx).value(),
+            "A only\n\nA follow-up\n\nA draft"
+        )
+    });
+}
+
+#[gpui_kit::test]
 fn switching_sessions_restores_only_their_own_text_and_attachments(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().expect("attachment fixture directory");
     let copied = fixture_file(dir.path(), "a-copied.txt");

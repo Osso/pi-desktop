@@ -110,8 +110,8 @@ pub struct ChatView {
     /// Slash commands for completion.
     commands: Commands,
     queue: composer::Queue,
-    /// Text for the composer from `/fork`, `/tree` or Alt+Up, applied at the next render.
-    composer_restore: Option<String>,
+    /// Returned text to prepend the next time its session's composer renders.
+    composer_restores: std::collections::HashMap<hosts::Selected, String>,
     /// The first Esc of a double Esc (the rollback picker).
     last_escape: Option<std::time::Instant>,
     rollback: message_rollback::RollbackRequest,
@@ -265,7 +265,7 @@ impl ChatView {
             footer: Footer::default(),
             commands: Commands::default(),
             queue: composer::Queue::default(),
-            composer_restore: None,
+            composer_restores: Default::default(),
             last_escape: None,
             rollback: Default::default(),
             drafts: Default::default(),
