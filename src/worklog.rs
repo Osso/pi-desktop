@@ -7,6 +7,7 @@
 //!
 //! Also collects the files the session edited, for the diff panel.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
 
@@ -357,7 +358,8 @@ impl EditedFile {
 
 /// Files changed by successful `edit` and `write` calls, in order of first change.
 pub fn edited_files(rows: &[Row]) -> Vec<EditedFile> {
-    let mut files: Vec<EditedFile> = Vec::new();
+    let mut files = Vec::new();
+    let mut by_path = HashMap::new();
     for (ix, row) in rows.iter().enumerate() {
         let Row::Tool(tool) = row else { continue };
         if tool.status != ToolStatus::Done {
@@ -368,14 +370,16 @@ pub fn edited_files(rows: &[Row]) -> Vec<EditedFile> {
             "write" => diff::added_lines(str_field(&tool.args, "content")),
             _ => continue,
         };
-        let path = str_field(&tool.args, "path").to_owned();
-        match files.iter_mut().find(|f| f.path == path) {
-            Some(file) => file.changes.push((ix, lines)),
-            None => files.push(EditedFile {
-                path,
-                changes: vec![(ix, lines)],
-            }),
-        }
+        let path = str_field(&tool.args, "path");
+        let file_ix = *by_path.entry(path).or_insert_with(|| {
+            let index = files.len();
+            files.push(EditedFile {
+                path: path.to_owned(),
+                changes: Vec::new(),
+            });
+            index
+        });
+        files[file_ix].changes.push((ix, lines));
     }
     files
 }
@@ -556,7 +560,7 @@ mod tests {
     fn edit_meta_and_edited_files_use_pi_diff() {
         let mut edit = tool(
             "edit",
-            json!({"path": "/w/a.rs", "edits": [{"oldText": "x", "newText": "y"}]}),
+            json!({"path": "/w/z.rs", "edits": [{"oldText": "x", "newText": "y"}]}),
             ToolStatus::Done,
         );
         edit.details = json!({"diff": " 1 keep\n-2 old\n+2 new\n+3 more"});
@@ -593,7 +597,7 @@ mod tests {
         assert_eq!(
             summary,
             [
-                ("/w/a.rs", vec![0, 3], (4, 2)),
+                ("/w/z.rs", vec![0, 3], (4, 2)),
                 ("/w/b.rs", vec![1], (3, 0))
             ]
         );
