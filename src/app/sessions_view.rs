@@ -1,6 +1,6 @@
 //! Ctrl+L: every session on every machine as the main body, as `pi -r`
 //! lists them, grouped by machine, then by project under each machine.
-//! Type to filter; Up/Down or a click
+//! Type to filter; Page Up/Down move by one viewport; Up/Down or a click
 //! select; Enter opens; Ctrl+R renames (Enter saves, Esc cancels); Ctrl+D
 //! deletes and Ctrl+A archives an ended session (each asks for the same
 //! key again); Esc or Ctrl+L closes. The Archived button or Ctrl+H switches
@@ -97,6 +97,37 @@ fn is_machine_folded(toggled: &HashSet<Group>, entry: &Entry) -> bool {
 fn is_folded(toggled: &HashSet<Group>, entry: &Entry) -> bool {
     is_machine_folded(toggled, entry)
         || toggled.contains(&(entry.machine.clone(), Some(entry.cwd.clone())))
+}
+
+/// Scroll one viewport and select the row at the new position. Each
+/// scroll child includes any group headers above its session row.
+fn page_selection(scroll: &ScrollHandle, items: &[usize], current: usize, down: bool) -> usize {
+    let height = scroll.bounds().size.height;
+    let distance = if down { height } else { -height };
+    let mut offset = scroll.offset();
+    offset.y = (offset.y - distance).clamp(-scroll.max_offset().y, px(0.));
+    scroll.set_offset(offset);
+    let Some(from) = scroll.bounds_for_item(items[current]) else {
+        return current;
+    };
+    let target = from.bottom() + distance;
+    if down {
+        items
+            .partition_point(|&ix| {
+                scroll
+                    .bounds_for_item(ix)
+                    .is_some_and(|b| b.bottom() < target)
+            })
+            .min(items.len() - 1)
+    } else {
+        items
+            .partition_point(|&ix| {
+                scroll
+                    .bounds_for_item(ix)
+                    .is_some_and(|b| b.bottom() <= target)
+            })
+            .saturating_sub(1)
+    }
 }
 
 /// What the next press of a destructive key confirms.
@@ -441,9 +472,7 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let entries = self.filtered_entries(cx);
-        let matching = self.matching_entries(cx);
-        let Some(view) = self.sessions_view_mut() else {
+        let Some(view) = self.sessions_view() else {
             return false;
         };
         let m = &keystroke.modifiers;
@@ -458,29 +487,39 @@ impl ChatView {
                 return true;
             }
             "escape" if view.rename.is_some() => {
+                let view = self.sessions_view_mut().unwrap();
                 view.rename = None;
                 view.filter.update(cx, |input, cx| input.focus(window, cx));
             }
-            "up" | "down" if view.rename.is_none() => {
-                let current = view.selected.index(&entries);
-                let next = match keystroke.key.as_str() {
-                    "up" => current.saturating_sub(1),
-                    _ => current + 1,
-                };
-                view.selected.select(&entries, next);
-                view.armed = None;
-                // One child per matching entry: scroll to the selected one's.
-                if let Some(item) = matching
-                    .iter()
-                    .position(|e| Some(e.key()) == view.selected.key)
-                {
-                    view.scroll.scroll_to_item(item);
-                }
+            "up" | "down" | "pageup" | "pagedown" if view.rename.is_none() => {
+                self.move_session_selection(&keystroke.key, cx);
             }
             _ => return false,
         }
         cx.notify();
         true
+    }
+
+    fn move_session_selection(&mut self, key: &str, cx: &App) {
+        let (items, entries): (Vec<_>, Vec<_>) = self
+            .matching_entries(cx)
+            .into_iter()
+            .enumerate()
+            .filter(|(_, entry)| !is_folded(&self.toggled_groups, entry))
+            .unzip();
+        if entries.is_empty() {
+            return;
+        }
+        let view = self.sessions_view_mut().unwrap();
+        let current = view.selected.index(&entries);
+        let next = match key {
+            "up" => current.saturating_sub(1),
+            "down" => (current + 1).min(entries.len() - 1),
+            _ => page_selection(&view.scroll, &items, current, key == "pagedown"),
+        };
+        view.selected.select(&entries, next);
+        view.armed = None;
+        view.scroll.scroll_to_item(items[next]);
     }
 
     fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1003,6 +1042,49 @@ mod tests {
             .map(|s| SessionSummary::from_value(s).unwrap())
             .collect();
         host
+    }
+
+    #[gpui_kit::test]
+    fn session_list_page_keys_scroll_and_select_with_search_focused(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update(crate::app::picker::bind_keys);
+        cx.update(super::bind_keys);
+        chat.update(cx, |chat, _| {
+            let sessions = (0..150).map(|n| json!({"sessionId":format!("id-{n:03}"),"name":format!("Match {n:03}"),"cwd":"/project"})).collect::<Vec<_>>();
+            chat.hosts.list[0].sessions = host("hub", &sessions).sessions;
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-l m");
+        draw(cx, window);
+        let position = |cx: &mut gpui_kit::TestAppContext| {
+            chat.read_with(cx, |chat, cx| {
+                let view = chat.sessions_view().unwrap();
+                assert_eq!(view.filter.read(cx).value(), "m");
+                let entries = chat.filtered_entries(cx);
+                (
+                    view.selected.index(&entries),
+                    view.scroll.offset().y,
+                    view.scroll.bounds().size.height,
+                )
+            })
+        };
+        let (first, top, height) = position(cx);
+        assert_eq!(first, 0);
+        assert!(height > gpui_kit::px(0.));
+        cx.simulate_keystrokes(window, "pagedown");
+        draw(cx, window);
+        let (next, scrolled, _) = position(cx);
+        assert!(next > 1 && next < 149, "expected a page, got row {next}");
+        assert!(
+            top - scrolled >= height * 0.8,
+            "expected a viewport of scroll"
+        );
+        cx.simulate_keystrokes(window, "pageup");
+        draw(cx, window);
+        assert_eq!(position(cx), (first, top, height));
     }
 
     #[test]
