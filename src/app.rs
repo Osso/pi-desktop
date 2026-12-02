@@ -1439,6 +1439,55 @@ fn rpx(px: f32) -> Rems {
     rems(px / 16.)
 }
 
+impl ChatView {
+    /// Build the scroller only when the transcript is visible.
+    fn render_timeline(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.shown().rows().to_vec();
+        let markdown = self.markdown.clone();
+        let heights = self.row_heights.clone();
+        let row_cx = rows::RowContext {
+            view: cx.entity().downgrade(),
+            expanded: self.expanded.clone(),
+            rollback_session: self
+                .selected
+                .clone()
+                .filter(|_| self.child.is_none() && !self.worker_stopped),
+            slots: crate::worklog::slots(&rows),
+            cwd: self.session_cwd().into(),
+            now_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
+            split_diff: self.diff.split,
+        };
+        MessageScroller::new(
+            "transcript",
+            self.scroller.clone(),
+            move |ix, _, cx| match (rows.get(ix), markdown.get(ix)) {
+                (Some(row), Some(md)) => {
+                    let heights = heights.clone();
+                    div()
+                        .relative()
+                        .child(rows::render_row(ix, row, md.as_ref(), &row_cx, cx))
+                        .child(
+                            canvas(
+                                move |bounds, _, _| heights.record(ix, bounds.size.height),
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                        .into_any_element()
+                }
+                _ => div().into_any_element(),
+            },
+        )
+        .with_bottom_fade(cx.theme().background)
+        .with_row_style(StyleRefinement::default().px_5().pb_0())
+        .flex_1()
+        .min_h_0()
+    }
+}
+
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // gpui-kit does not tie the rem size to the theme's text size: without
@@ -1475,49 +1524,6 @@ impl Render for ChatView {
         {
             self.root_focus.focus(window, cx);
         }
-        let rows = self.shown().rows().to_vec();
-        let markdown = self.markdown.clone();
-        let heights = self.row_heights.clone();
-        let row_cx = rows::RowContext {
-            view: cx.entity().downgrade(),
-            expanded: self.expanded.clone(),
-            rollback_session: self
-                .selected
-                .clone()
-                .filter(|_| self.child.is_none() && !self.worker_stopped),
-            slots: crate::worklog::slots(&rows),
-            cwd: self.session_cwd().into(),
-            now_ms: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as u64),
-            split_diff: self.diff.split,
-        };
-        let timeline = MessageScroller::new(
-            "transcript",
-            self.scroller.clone(),
-            move |ix, _, cx| match (rows.get(ix), markdown.get(ix)) {
-                (Some(row), Some(md)) => {
-                    let heights = heights.clone();
-                    div()
-                        .relative()
-                        .child(rows::render_row(ix, row, md.as_ref(), &row_cx, cx))
-                        .child(
-                            canvas(
-                                move |bounds, _, _| heights.record(ix, bounds.size.height),
-                                |_, _, _, _| {},
-                            )
-                            .absolute()
-                            .size_full(),
-                        )
-                        .into_any_element()
-                }
-                _ => div().into_any_element(),
-            },
-        )
-        .with_bottom_fade(cx.theme().background)
-        .with_row_style(StyleRefinement::default().px_5().pb_0())
-        .flex_1()
-        .min_h_0();
         let transcript = if let Some(sessions) = self.render_sessions_view(cx) {
             sessions
         } else if let Some(page) = self.render_new_session_page(cx) {
@@ -1535,7 +1541,7 @@ impl Render for ChatView {
                 .pt_2()
                 .flex()
                 .flex_col()
-                .child(timeline)
+                .child(self.render_timeline(cx))
                 .into_any_element()
         };
         let sidebar = self
@@ -2084,6 +2090,28 @@ mod tests {
                 "reattached: {sent:?}"
             );
         });
+    }
+
+    #[gpui_kit::test]
+    fn closing_sessions_shows_a_reply_received_while_the_transcript_was_hidden(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, chat) = open_chat(cx);
+        cx.update(super::picker::bind_keys);
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        visual.simulate_keystrokes("ctrl-l");
+        chat.update(&mut visual, |chat, cx| {
+            assert!(chat.sessions_view().is_some());
+            chat.apply_rpc(json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Reply while searching"}]}}), cx);
+            cx.notify();
+        });
+        draw(&mut visual, window);
+        assert!(visual.debug_bounds("message-text-0").is_none());
+        visual.simulate_keystrokes("escape");
+        draw(&mut visual, window);
+        assert!(visual.debug_bounds("message-text-0").is_some());
+        chat.read_with(&visual, |chat, _| assert!(matches!(chat.shown().rows(), [crate::transcript::Row::Text(text)] if text == "Reply while searching")));
     }
 
     /// The report: after Ctrl+L, typed text did not reach the search field
