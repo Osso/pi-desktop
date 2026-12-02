@@ -288,6 +288,7 @@ fn file_picker_returns_to_the_session_that_opened_it(cx: &mut TestAppContext) {
 fn sending_a_recalled_prompt_ends_history_browsing(cx: &mut TestAppContext) {
     for (submit, behavior) in [("enter", "steer"), ("alt-enter", "followUp")] {
         let (window, chat) = open_chat(cx);
+        cx.update(super::picker::bind_keys);
         chat.update(cx, |chat, cx| {
             chat.links.clear();
             chat.apply_rpc(
@@ -313,9 +314,23 @@ fn sending_a_recalled_prompt_ends_history_browsing(cx: &mut TestAppContext) {
                 "id":command["command"]["id"], "success":true}),
                 cx,
             );
+            cx.notify();
         });
         draw(cx, window);
-        cx.simulate_keystrokes(window, "r e p e a t down");
+        assert!(!pending_is_visible(cx, window));
+        cx.update_window(window, |_, window, cx| {
+            chat.read(cx)
+                .input
+                .clone()
+                .update(cx, |input, cx| input.focus(window, cx));
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "r e p e a t");
+        chat.read_with(cx, |chat, cx| {
+            assert_eq!(chat.input.read(cx).value(), "repeat", "draft before Down")
+        });
+        cx.simulate_keystrokes(window, "down");
         chat.read_with(cx, |chat, cx| {
             assert_eq!(
                 chat.input.read(cx).value(),
