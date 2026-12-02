@@ -158,27 +158,22 @@ pub fn install(update: &Update, asset: &str, exe: &Path) -> Result<()> {
     if actual != expected {
         bail!("checksum mismatch for {asset}: expected {expected}, downloaded {actual}");
     }
-    replace_executable(exe, &binary)
+    replace_executable(exe, &binary).with_context(|| format!("replace {}", exe.display()))
 }
 
 /// Write `binary` next to `exe`, then rename it over `exe` (atomic on one
 /// filesystem, and allowed while `exe` runs).
 fn replace_executable(exe: &Path, binary: &[u8]) -> Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
-    let staged = exe.with_file_name(format!(".pi-desktop-update-{}", std::process::id()));
-    let write = || -> Result<()> {
-        let mut file = std::fs::File::create(&staged)?;
-        file.write_all(binary)?;
-        file.sync_all()?;
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
-        std::fs::rename(&staged, exe)?;
-        Ok(())
-    };
-    write()
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(&staged);
-        })
-        .with_context(|| format!("replace {}", exe.display()))
+    let dir = exe.parent().context("executable has no parent directory")?;
+    let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+    staged.write_all(binary)?;
+    staged
+        .as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o755))?;
+    staged.as_file().sync_all()?;
+    staged.persist(exe)?;
+    Ok(())
 }
 
 /// The running executable, resolved before [`install`] renames over it (on
@@ -312,14 +307,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_verified_download_replaces_the_executable() {
-        let dir = tempfile::tempdir().unwrap();
+    fn a_verified_download_replaces_only_the_executable() {
+        let test_binary = std::env::current_exe().unwrap();
+        let dir = tempfile::tempdir_in(test_binary.parent().unwrap()).unwrap();
         let exe = installed(dir.path());
+        let neighbor = dir
+            .path()
+            .join(format!(".pi-desktop-update-{}", std::process::id()));
+        std::fs::write(&neighbor, b"keep this file").unwrap();
         let new = b"#!/bin/sh\necho new build\n";
         let api = release("v0.2.1", new, &hex_digest(new));
         let update = check(&api, "0.2.0", ASSET).unwrap().unwrap();
         install(&update, ASSET, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), new);
+        assert_eq!(std::fs::read(&neighbor).unwrap(), b"keep this file");
         let mode = std::fs::metadata(&exe).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o755);
         let out = std::process::Command::new(&exe).output().unwrap();

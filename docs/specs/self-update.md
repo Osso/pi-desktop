@@ -12,7 +12,7 @@ Pi Desktop updates itself from this repository's GitHub Releases on Linux x86_64
 
 ## How it works
 
-- `src/update.rs`: release check, checksum verification, executable replacement (write beside it, then rename), restart (`exec`).
+- `src/update.rs`: release check, checksum verification, executable replacement (write to a new temporary file in the install directory, then rename it over the executable without touching neighboring files), restart (`exec`).
 - `src/app/update.rs`: periodic check and the sidebar entry.
 
 ## Tests asserting this spec

@@ -52,7 +52,7 @@ serde_stacker = "0.1.14"
 # Verifies self-update downloads against the release's SHA256SUMS.
 sha2 = "0.10"
 
-# Owner-only temporary files for clipboard images and external-editor drafts.
+# Private temporary files for clipboard images, editor drafts and staged updates.
 tempfile = "3"
 
 [dev-dependencies]
