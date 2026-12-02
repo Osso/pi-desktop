@@ -188,19 +188,20 @@ impl ChatView {
     }
 
     /// Machine `ix`'s projects: `~/claude` on this computer (the default),
-    /// then the directories of its sessions.
-    fn machine_projects(&self, ix: usize) -> Vec<String> {
+    /// then the directories of its sessions in first-seen order.
+    fn machine_projects(&self, ix: usize, home: Option<&str>) -> Vec<String> {
         let host = &self.hosts.list[ix];
-        let mut dirs: Vec<String> = Vec::new();
-        if let (true, Some(home)) = (host.local, self.machine_home(ix)) {
-            dirs.push(format!("{}/claude", home.trim_end_matches('/')));
-        }
-        for session in &host.sessions {
-            if !session.cwd.is_empty() && !dirs.contains(&session.cwd) {
-                dirs.push(session.cwd.clone());
-            }
-        }
-        dirs
+        let default = home
+            .filter(|_| host.local)
+            .map(|home| format!("{}/claude", home.trim_end_matches('/')));
+        let mut seen = std::collections::HashSet::new();
+        default
+            .as_deref()
+            .into_iter()
+            .chain(host.sessions.iter().map(|session| session.cwd.as_str()))
+            .filter(|&dir| !dir.is_empty() && seen.insert(dir))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// Open the page on the machine whose button was clicked (`clicked`),
@@ -478,7 +479,8 @@ impl ChatView {
                 .filter(|listing| listing.host == ix && listing.dir == dir)
                 .map(|listing| listing.names.clone())
         };
-        let found = suggestions(&typed, home.as_deref(), &self.machine_projects(ix), listed);
+        let projects = self.machine_projects(ix, home.as_deref());
+        let found = suggestions(&typed, home.as_deref(), &projects, listed);
         (found, home)
     }
 
@@ -846,8 +848,18 @@ mod tests {
                 let shown = *page.machines.read(cx).selected_value().unwrap();
                 assert_eq!(chat.hosts.list[shown].host_id, "aso");
                 let home = std::env::var("HOME").unwrap();
+                let default = format!("{}/claude", home.trim_end_matches('/'));
+                let sessions = ["/work/z", default.as_str(), "", "/work/a", "/work/z"];
+                chat.hosts.list[shown]
+                    .sessions
+                    .extend(sessions.iter().enumerate().map(|(id, cwd)| {
+                        crate::server::SessionSummary::from_value(
+                            &json!({"sessionId": id.to_string(), "cwd": cwd}),
+                        )
+                        .unwrap()
+                    }));
                 let (found, _) = chat.new_session_suggestions(cx);
-                assert_eq!(found.first(), Some(&format!("{home}/claude")));
+                assert_eq!(found, [default.as_str(), "/work/z", "/work/a"]);
             })
         })
         .unwrap();
