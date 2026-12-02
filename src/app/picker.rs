@@ -341,9 +341,9 @@ impl ChatView {
                 .map(|model| {
                     model
                         .split_once('/')
-                        .map_or(model, |(_, model_id)| model_id)
+                        .map_or((None, model), |(provider, id)| (Some(provider), id))
                 }),
-            None => self.footer.model_id(),
+            None => self.footer.current_model(),
         };
         let (mut items, current) = model_items(models, current);
         if let Some((id, _)) = agent_request {
@@ -800,6 +800,32 @@ mod tests {
             );
         });
         draw(cx, window);
+    }
+
+    #[gpui_kit::test]
+    fn model_pickers_keep_the_current_provider_for_a_shared_model_id(cx: &mut TestAppContext) {
+        let (_, chat) = open_chat(cx);
+        chat.update(cx, |chat, _| {
+            chat.footer.apply(
+                &json!({"type":"response", "command":"get_state", "success":true,
+                "data":{"model":{"provider":"second", "id":"shared"}}}),
+            );
+            chat.agents.load(&[
+                json!({"id":"agent_7", "model":{"providerId":"third", "modelId":"shared"}}),
+            ]);
+            let data = json!({"models":[{"provider":"first", "id":"shared"},
+                {"provider":"second", "id":"shared"}, {"provider":"third", "id":"shared"}]});
+            for (request, expected) in [
+                ("main-models", "second/shared"),
+                ("agent-models:agent_7", "third/shared"),
+            ] {
+                chat.open_model_picker(&json!({"id":request}), &data);
+                let Some(super::PickerState::Pending(picker)) = &chat.picker else {
+                    panic!("expected model picker")
+                };
+                assert_eq!(picker.chosen().unwrap().label, expected);
+            }
+        });
     }
 
     #[gpui_kit::test]

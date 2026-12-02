@@ -202,8 +202,8 @@ impl Footer {
         }
     }
 
-    pub fn model_id(&self) -> Option<&str> {
-        self.model.as_deref()
+    pub fn current_model(&self) -> Option<(Option<&str>, &str)> {
+        Some((self.provider.as_deref(), self.model.as_deref()?))
     }
 
     pub fn session_file(&self) -> Option<&str> {
@@ -367,7 +367,10 @@ mod tests {
         footer.apply(&json!({"type": "response", "command": "get_state", "success": true,
             "data": {"model": {"id": "claude-opus-5", "provider": "proxy"}, "thinkingLevel": "high"}}));
         assert_eq!(footer.stats(), "cost $0.46");
-        assert_eq!(footer.model_id(), Some("claude-opus-5"));
+        assert_eq!(
+            footer.current_model(),
+            Some((Some("proxy"), "claude-opus-5"))
+        );
         assert_eq!(footer.thinking(), Some("high"));
         footer.apply(&json!({"type": "response", "command": "get_session_stats", "success": true,
             "data": {"cost": 0, "contextUsage": {"tokens": null, "contextWindow": 1048576, "percent": null}}}));
@@ -391,7 +394,7 @@ mod tests {
             let failed = json!({"type": "response", "command": command, "success": false, "error": "timed out"});
             assert!(!footer.apply(&failed));
         }
-        assert_eq!(footer.model_id(), Some("claude-opus-5"));
+        assert_eq!(footer.current_model(), Some((None, "claude-opus-5")));
         assert_eq!(footer.thinking_levels(), ["off"]);
         assert_eq!(footer.stats(), "cost $0.50");
         assert_eq!(footer.context_percent(), Some(30.0));

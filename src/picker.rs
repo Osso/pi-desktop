@@ -131,7 +131,10 @@ impl Picker {
 }
 
 /// Model entries from a `get_available_models` response; the current model first-selected.
-pub fn model_items(models: &[Value], current_id: Option<&str>) -> (Vec<PickerItem>, Option<usize>) {
+pub fn model_items(
+    models: &[Value],
+    current_model: Option<(Option<&str>, &str)>,
+) -> (Vec<PickerItem>, Option<usize>) {
     let items: Vec<PickerItem> = models
         .iter()
         .filter_map(|model| {
@@ -144,10 +147,10 @@ pub fn model_items(models: &[Value], current_id: Option<&str>) -> (Vec<PickerIte
             })
         })
         .collect();
-    let current = current_id.and_then(|id| {
-        items
-            .iter()
-            .position(|item| item.command["modelId"].as_str() == Some(id))
+    let current = current_model.and_then(|(provider, id)| {
+        items.iter().position(|item| {
+            item.command["modelId"] == id && provider.is_none_or(|p| item.command["provider"] == p)
+        })
     });
     (items, current)
 }
@@ -259,7 +262,7 @@ mod tests {
             json!({"provider": "openai-codex", "id": "gpt-6", "name": "GPT-6"}),
             json!({"provider": "proxy", "id": "gpt-6-astra", "name": "GPT-6 Astra"}),
         ];
-        let (items, current) = model_items(&models, Some("gpt-6"));
+        let (items, current) = model_items(&models, Some((None, "gpt-6")));
         let mut picker = Picker::new(PickerKind::Model, items, current);
         assert_eq!(picker.chosen().unwrap().label, "openai-codex/gpt-6");
 
