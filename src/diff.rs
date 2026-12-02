@@ -116,6 +116,14 @@ pub fn diff_from_edit_args(args: &Value) -> Vec<DiffLine> {
             lines.push(DiffLine::gap());
         }
         for (kind, text) in [(LineKind::Removed, old), (LineKind::Added, new)] {
+            // Pi normalizes CRLF and lone CR before it applies an edit.
+            let normalized;
+            let text = if text.contains('\r') {
+                normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+                &normalized
+            } else {
+                text
+            };
             lines.extend(text.lines().map(|line| DiffLine {
                 kind,
                 old: None,
@@ -276,6 +284,17 @@ mod tests {
         assert_eq!(stats(&lines), (3, 3));
         let legacy = diff_from_edit_args(&json!({"oldText": "p", "newText": "q"}));
         assert_eq!(stats(&legacy), (1, 1));
+    }
+
+    #[test]
+    fn edit_preview_counts_cr_crlf_and_lf_as_single_line_breaks() {
+        let args = json!({"edits": [{"oldText": "first\r\r\nthird\n", "newText": "new\rlast\r"}]});
+        let lines = diff_from_edit_args(&args);
+        assert_eq!(stats(&lines), (2, 3));
+        assert_eq!(
+            lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+            ["first", "", "third", "new", "last"]
+        );
     }
 
     #[test]
