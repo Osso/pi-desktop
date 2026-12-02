@@ -1097,14 +1097,20 @@ mod tests {
         draw(cx, window);
         let (next, scrolled, _) = position(cx);
         assert!(next > 1 && next < 149, "expected a page, got row {next}");
-        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
-        let selected = visual
-            .debug_bounds(&format!("session-entry-id-{next:03}"))
-            .expect("paged row was drawn");
-        let viewport = chat.read_with(&visual, |chat, _| {
-            chat.sessions_view().unwrap().scroll.bounds()
+        chat.read_with(cx, |chat, cx| {
+            let view = chat.sessions_view().unwrap();
+            let selected = chat.selected_entry(cx).unwrap();
+            assert_eq!(selected.cwd, "/project");
+            let item = chat
+                .matching_entries(cx)
+                .iter()
+                .position(|entry| entry.key() == selected.key())
+                .unwrap();
+            assert!(
+                (view.scroll.top_item()..=view.scroll.bottom_item()).contains(&item),
+                "the selected session must be visible after paging past a folded project"
+            );
         });
-        assert!(selected.top() >= viewport.top() && selected.bottom() <= viewport.bottom());
         assert!(
             top - scrolled >= height * 0.8,
             "expected a viewport of scroll"
