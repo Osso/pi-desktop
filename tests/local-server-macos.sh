@@ -71,7 +71,17 @@ case $1 in
     *) exit 99 ;;
 esac
 SH
-chmod +x "$sandbox/bin/id" "$sandbox/bin/launchctl"
+# Simulate another installer publishing its plist just before our link.
+real_ln=$(command -v ln)
+cat >"$sandbox/bin/ln" <<'SH'
+#!/bin/sh
+set -eu
+if [ "$scenario" = collision ]; then
+    cp "$original_plist" "$2/${1##*/}"
+fi
+exec "$real_ln" "$@"
+SH
+chmod +x "$sandbox/bin/id" "$sandbox/bin/launchctl" "$sandbox/bin/ln"
 
 label=works.earendil.pi-server
 # Paths containing spaces, non-ASCII, XML characters and backslashes.
@@ -104,6 +114,7 @@ invoke() {
     expected_trace=$2
     status=0
     HOME="$home" PATH="$caller_path" XDG_RUNTIME_DIR="$runtime" trace="$trace" scenario="$scenario" \
+        real_ln="$real_ln" original_plist="$sandbox/original.plist" \
         /bin/sh -c "$script" pi-desktop >"$trace.out" 2>&1 || status=$?
     if [ "$status" -ne "$expected_status" ] ||
         [ "$(cat "$trace" 2>/dev/null || :)" != "$expected_trace" ]; then
@@ -198,6 +209,16 @@ fixture disabled-loaded
 invoke 1 'print
 print-disabled'
 assert_error 'explicitly disabled'
+
+fixture collision
+install_fake_pi
+invoke 1 'print
+print-disabled'
+assert_error 'without replacing an existing file'
+cmp "$plist" "$sandbox/original.plist"
+for staging in "${plist%/*}"/.pi-server.*; do
+    [ ! -e "$staging" ]
+done
 
 fixture print-error
 invoke 1 'print'
