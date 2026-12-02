@@ -199,7 +199,7 @@ pub fn restart(exe: &Path) -> anyhow::Error {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::{
         collections::HashMap,
@@ -213,7 +213,7 @@ mod tests {
     /// A real HTTP server on localhost with release `tag`: its JSON at
     /// `/latest`, the binary `binary`, and a SHA256SUMS listing `digest`.
     /// Returns the API URL.
-    fn release(tag: &str, binary: &[u8], digest: &str) -> String {
+    pub(crate) fn release(tag: &str, binary: &[u8], digest: &str) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let json = serde_json::json!({"tag_name": tag, "assets": [

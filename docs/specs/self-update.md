@@ -25,6 +25,6 @@ Pi Desktop updates itself from this repository's GitHub Releases on Linux x86_64
 - Linux: the v0.2.0 release ran on an isolated display on aso. Clicking **Update to v0.2.1** replaced the executable. The running process then mapped the new file, whose SHA-256 matched the Linux release.
 - Apple Silicon: the local v0.2.0 build launched with a visible window. After the update, the same PID mapped a different executable inode; its SHA-256 matched the published arm64 v0.2.1 binary. The user confirmed that the hub sessions were visible after the update. The Mac install click was not independently observed.
 
-## Known gaps (current cycle)
+## Sidebar regression coverage
 
-- [ ] No automated render test for the sidebar entry.
+- `src/app/update.rs`: a window test shows the update entry after a newer release, keeps it after an HTTP error, and hides it when a successful check finds no newer release.

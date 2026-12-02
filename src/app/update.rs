@@ -28,14 +28,7 @@ impl ChatView {
                     update::check(update::RELEASES_API, env!("CARGO_PKG_VERSION"), asset)
                 });
                 let result = check.await;
-                let alive = this.update(cx, |this, cx| match result {
-                    Ok(found) => {
-                        if this.update_state.apply_release_check(found) {
-                            cx.notify();
-                        }
-                    }
-                    Err(err) => log::warn!("update check: {err:#}"),
-                });
+                let alive = this.update(cx, |this, cx| this.finish_update_check(result, cx));
                 if alive.is_err() {
                     break;
                 }
@@ -43,6 +36,21 @@ impl ChatView {
             }
         })
         .detach();
+    }
+
+    fn finish_update_check(
+        &mut self,
+        result: anyhow::Result<Option<Update>>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(found) => {
+                if self.update_state.apply_release_check(found) {
+                    cx.notify();
+                }
+            }
+            Err(err) => log::warn!("update check: {err:#}"),
+        }
     }
 
     fn install_update(&mut self, found: Update, cx: &mut Context<Self>) {
@@ -121,5 +129,30 @@ impl ChatView {
                 }))
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::{draw, open_chat};
+
+    #[gpui_kit::test]
+    fn sidebar_keeps_offer_on_check_error_but_removes_it_after_withdrawal(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        let api = crate::update::tests::release("v0.3.1", b"binary", "unused");
+        let withdrawn = crate::update::tests::release("v0.3.0", b"old binary", "unused");
+        let check = |url: &str| update::check(url, "0.3.0", "pi-desktop-linux-x86_64");
+        let missing = format!("{api}/missing");
+        for (result, visible) in [
+            (check(&api), true),
+            (check(&missing), true),
+            (check(&withdrawn), false),
+        ] {
+            chat.update(cx, |chat, cx| chat.finish_update_check(result, cx));
+            draw(cx, window);
+            let visual = VisualTestContext::from_window(window, cx);
+            assert_eq!(visual.debug_bounds("sidebar-update").is_some(), visible);
+        }
     }
 }
