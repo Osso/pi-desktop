@@ -192,7 +192,7 @@ fn unix_millis_of(value: &Value) -> Option<i64> {
     }
 }
 
-fn unix_seconds_of(value: &Value) -> Option<i64> {
+pub(crate) fn unix_seconds_of(value: &Value) -> Option<i64> {
     unix_millis_of(value).map(|ms| ms.div_euclid(1000))
 }
 

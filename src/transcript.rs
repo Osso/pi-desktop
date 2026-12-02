@@ -186,12 +186,8 @@ impl Status {
             id: id.to_owned(),
             key,
             message: str_field(data, "message").to_owned(),
-            at: entry["timestamp"]
-                .as_str()
-                .and_then(crate::picker::unix_seconds),
-            review_at: data["reviewAt"]
-                .as_str()
-                .and_then(crate::picker::unix_seconds),
+            at: crate::server::unix_seconds_of(&entry["timestamp"]),
+            review_at: crate::server::unix_seconds_of(&data["reviewAt"]),
         })
     }
 
