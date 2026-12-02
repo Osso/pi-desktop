@@ -698,6 +698,38 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn resume_picker_reopens_an_ended_external_session_with_its_original_id(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let session = crate::server::SessionSummary::from_value(&json!({
+                "sessionId": "saved-id", "name": "Saved work", "cwd": "/p",
+                "owner": "external", "status": "ended", "attachment": "none"
+            }))
+            .unwrap();
+            chat.hosts.list[0].sessions.push(session);
+            chat.request_session_picker("Saved work");
+            cx.notify();
+        });
+        draw(cx, window);
+        assert_eq!(
+            chat.read_with(cx, |chat, _| chat.picker_labels()),
+            ["Saved work"]
+        );
+        cx.simulate_keystrokes(window, "enter");
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let starts: Vec<_> = frames
+            .iter()
+            .filter(|f| f["type"] == "start_session")
+            .collect();
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts[0]["resumeSessionId"], "saved-id");
+        assert_eq!(starts[0]["cwd"], "/p");
+    }
+
+    #[gpui_kit::test]
     fn escape_closes_filtered_model_picker_without_interrupting_turn(cx: &mut TestAppContext) {
         use gpui_kit::{AppContext as _, Focusable as _};
 

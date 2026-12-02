@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use crate::server::{Owner, SessionSummary, SessionTurn};
+use crate::server::{SessionSummary, SessionTurn};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionScope {
@@ -223,7 +223,7 @@ pub struct Listed<'a> {
 }
 
 /// Sessions to open, named ones first as in the TUI, then newest first.
-/// Terminal sessions and the open one are left out. Choosing one sends the
+/// Running terminal sessions and the open one are left out. Choosing one sends the
 /// client command `open_session`.
 pub fn session_items(
     sessions: &[Listed],
@@ -232,7 +232,7 @@ pub fn session_items(
 ) -> Vec<PickerItem> {
     let mut listed: Vec<&Listed> = sessions
         .iter()
-        .filter(|l| l.session.owner == Owner::Server)
+        .filter(|l| !l.session.in_terminal())
         .filter(|l| current != Some((l.host, l.session.session_id.as_str())))
         .collect();
     listed.sort_by_key(|l| {
@@ -347,21 +347,26 @@ mod tests {
     }
 
     #[test]
-    fn session_picker_lists_server_sessions_named_first_without_the_open_one() {
-        let session =
-            |id: &str, name: Option<&str>, runtime: Option<&str>, owner: &str, at: &str| {
-                SessionSummary::from_value(
-                    &json!({"sessionId": id, "name": name, "cwd": "/p", "owner": owner,
-                "runtimeInstanceId": runtime, "lastActiveAt": at}),
-                )
-                .unwrap()
-            };
+    fn session_picker_lists_resumable_sessions_named_first_without_the_open_one() {
+        let session = |id: &str,
+                       name: Option<&str>,
+                       runtime: Option<&str>,
+                       owner: &str,
+                       status: &str,
+                       at: &str| {
+            SessionSummary::from_value(
+                &json!({"sessionId": id, "name": name, "cwd": "/p", "owner": owner,
+                "runtimeInstanceId": runtime, "status": status, "lastActiveAt": at}),
+            )
+            .unwrap()
+        };
         let sessions = [
             session(
                 "new1",
                 None,
                 Some("r"),
                 "server",
+                "running",
                 "2026-11-26T19:00:00.000Z",
             ),
             session(
@@ -369,13 +374,15 @@ mod tests {
                 Some("Open"),
                 Some("r"),
                 "server",
+                "running",
                 "2026-11-26T19:00:00.000Z",
             ),
             session(
                 "old1",
                 Some("Bug hunt"),
                 None,
-                "server",
+                "external",
+                "ended",
                 "2026-11-26T15:00:00.000Z",
             ),
             session(
@@ -383,6 +390,7 @@ mod tests {
                 Some("Terminal"),
                 None,
                 "external",
+                "running",
                 "2026-11-26T19:00:00.000Z",
             ),
         ];
