@@ -22,7 +22,7 @@ pi-desktop opens one connection, to the hub (docs/pi-server-design.md section 7)
 - On the hub itself (its name is this computer's hostname) pi-desktop runs `pi server --stdio`; elsewhere `ssh -T -o BatchMode=yes -o ConnectTimeout=10 <hub> ~/.local/bin/pi server --stdio` (the install path, because `~/.local/bin` is not on a non-interactive SSH `PATH`). SSH must work without a prompt. `PI_DESKTOP_PI=pi-dev` runs another pi executable on the hub itself.
 - The machines are the hub's `list_machines` and `machine_updated`, the hub first (with a server-cog icon). Each shows Online, Offline (hover: not linked to the hub, and when it was last seen) or Unknown. An offline machine keeps its last known sessions and questions.
 - Every command for a session or question carries the machine's `hostId`; responses come back by their id, events by their `hostId` tag (none: the hub's own).
-- When the hub is unreachable, nothing else is: the header shows "Hub unreachable" and the machines list shows the reason once, with a countdown to the next attempt (2 s, doubling to 60 s, with jitter). Every machine keeps its last known sessions and questions; the open session reopens when the hub and its machine are back.
+- When the hub is unreachable, nothing else is: the header shows "Hub unreachable" and the machines list shows the reason once, with a countdown to the next attempt (2 s, doubling to 60 s, with jitter). Every machine keeps its last known sessions and questions while offline. When the hub and machine reconnect, Desktop reopens the selected session if it is still listed. If it was deleted or archived meanwhile, Desktop closes its transcript.
 
 ## Session opening timings
 
