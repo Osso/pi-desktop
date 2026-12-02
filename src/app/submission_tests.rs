@@ -259,7 +259,11 @@ fn switching_sessions_restores_only_their_own_text_and_attachments(cx: &mut Test
             &copied,
             UploadState::Copied("/fixture/a-copy.txt".into()),
         );
-        simulate_upload(chat, &copying, UploadState::Copying);
+        simulate_upload(
+            chat,
+            &copying,
+            UploadState::Copying("/fixture/a-pending.txt".into()),
+        );
         cx.notify();
     });
     submit_text(cx, window, &chat, "A prompt waiting for its files");
@@ -299,7 +303,7 @@ fn switching_sessions_restores_only_their_own_text_and_attachments(cx: &mut Test
         assert_eq!(chat.input.read(cx).value(), "A prompt waiting for its files");
         assert_eq!(chat.attachments, [copied.clone(), copying.clone()]);
         assert!(matches!(chat.upload_state(&copied), Some(UploadState::Copied(path)) if path == "/fixture/a-copy.txt"));
-        assert!(matches!(chat.upload_state(&copying), Some(UploadState::Copying)));
+        assert!(matches!(chat.upload_state(&copying), Some(UploadState::Copying(_))));
         assert!(chat.upload_state(&other).is_none());
     });
 
@@ -325,15 +329,15 @@ fn copies_finishing_on_either_side_of_a_draft_switch_stay_with_their_files(
     let owner = chat.update(cx, |chat, cx| {
         chat.links.clear();
         let owner = chat.selected.clone().unwrap();
-        simulate_upload(chat, before, UploadState::Copying);
-        simulate_upload(chat, after, UploadState::Copying);
+        simulate_upload(chat, before, UploadState::Copying("/uploaded/first".into()));
+        simulate_upload(chat, after, UploadState::Copying("/uploaded/second".into()));
         chat.leave_session(cx);
-        chat.finish_upload(Some(&owner), before, Ok("/uploaded/first".into()), cx);
+        chat.finish_upload(Some(&owner), before, "/uploaded/first".into(), Ok(()), cx);
         owner
     });
     draw(cx, window);
     chat.update(cx, |chat, cx| {
-        chat.finish_upload(Some(&owner), after, Ok("/uploaded/second".into()), cx);
+        chat.finish_upload(Some(&owner), after, "/uploaded/second".into(), Ok(()), cx);
         assert!(chat.attachments.is_empty());
     });
     switch_session_and_render(cx, window, &chat, "s1", "r1");
@@ -347,6 +351,42 @@ fn copies_finishing_on_either_side_of_a_draft_switch_stay_with_their_files(
         prompt["command"]["message"],
         "Both files\n/uploaded/first\n/uploaded/second"
     );
+}
+
+#[gpui_kit::test]
+fn a_removed_upload_cannot_release_a_prompt_waiting_for_its_replacement(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    draw(cx, window);
+    let file = Path::new("report.txt");
+    let owner = chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        simulate_upload(chat, file, UploadState::Copying("/old/report.txt".into()));
+        chat.remove_attachment(0, cx);
+        simulate_upload(chat, file, UploadState::Copying("/new/report.txt".into()));
+        chat.selected.clone()
+    });
+    submit_text(cx, window, &chat, "Use the replacement");
+    chat.update(cx, |chat, cx| {
+        chat.finish_upload(owner.as_ref(), file, "/old/report.txt".into(), Ok(()), cx);
+        assert!(
+            !chat
+                .hosts
+                .take_outbox(0)
+                .iter()
+                .any(|f| f["command"]["type"] == "prompt")
+        );
+        chat.finish_upload(owner.as_ref(), file, "/new/report.txt".into(), Ok(()), cx);
+        let frames = chat.hosts.take_outbox(0);
+        let prompts: Vec<_> = frames
+            .iter()
+            .filter(|f| f["command"]["type"] == "prompt")
+            .collect();
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(
+            prompts[0]["command"]["message"],
+            "Use the replacement\n/new/report.txt"
+        );
+    });
 }
 
 #[gpui_kit::test]

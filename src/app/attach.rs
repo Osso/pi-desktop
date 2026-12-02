@@ -26,7 +26,7 @@ pub(super) struct Upload {
 }
 
 pub(super) enum UploadState {
-    Copying,
+    Copying(String),
     Copied(String),
     Failed(String),
 }
@@ -99,7 +99,7 @@ pub(super) struct WaitingSend {
 /// Whether `path` is still copying to `host`.
 pub(super) fn is_copying(path: &Path, host: Option<&str>, uploads: &Uploads) -> bool {
     host.zip(uploads.get(path))
-        .is_some_and(|(host, u)| u.host == host && matches!(u.state, UploadState::Copying))
+        .is_some_and(|(host, u)| u.host == host && matches!(u.state, UploadState::Copying(_)))
 }
 
 /// The oldest waiting messages whose copies have all ended (copied or
@@ -135,7 +135,7 @@ pub(super) fn message_paths(
             match uploads.get(path) {
                 Some(Upload { host: to, state }) if to == host => match state {
                     UploadState::Copied(remote) => Ok(remote.clone()),
-                    UploadState::Copying => Err(format!("{name} is still copying to {host}")),
+                    UploadState::Copying(_) => Err(format!("{name} is still copying to {host}")),
                     UploadState::Failed(error) => Err(format!("Could not copy {name}: {error}")),
                 },
                 Some(Upload { host: to, .. }) => Err(format!(
@@ -213,7 +213,7 @@ impl ChatView {
             path.clone(),
             Upload {
                 host: host.clone(),
-                state: UploadState::Copying,
+                state: UploadState::Copying(remote.clone()),
             },
         );
         let owner = self.selected.clone();
@@ -223,9 +223,9 @@ impl ChatView {
                 .spawn(async move { copy_to_host(&host, &path, &remote) })
         };
         cx.spawn(async move |this, cx| {
-            let result = copying.await.map(|()| remote);
+            let result = copying.await;
             let _ = this.update(cx, |this, cx| {
-                this.finish_upload(owner.as_ref(), &path, result, cx)
+                this.finish_upload(owner.as_ref(), &path, remote, result, cx)
             });
         })
         .detach();
@@ -237,7 +237,8 @@ impl ChatView {
         &mut self,
         owner: Option<&Selected>,
         path: &Path,
-        result: Result<String>,
+        remote: String,
+        result: Result<()>,
         cx: &mut Context<Self>,
     ) {
         let uploads = if owner == self.draft_owner.as_ref() {
@@ -250,8 +251,11 @@ impl ChatView {
         let Some(upload) = uploads.and_then(|files| files.get_mut(path)) else {
             return;
         };
+        if !matches!(&upload.state, UploadState::Copying(target) if *target == remote) {
+            return;
+        }
         upload.state = match result {
-            Ok(remote) => UploadState::Copied(remote),
+            Ok(()) => UploadState::Copied(remote),
             Err(error) => UploadState::Failed(format!("{error:#}")),
         };
         if owner == self.selected.as_ref() {
@@ -324,7 +328,7 @@ mod tests {
         let mut uploads = Uploads::new();
         let copying_to = |host: &str| Upload {
             host: host.into(),
-            state: UploadState::Copying,
+            state: UploadState::Copying("/tmp/pi-desktop-uploads/9-shot.png".into()),
         };
         uploads.insert(shot.into(), copying_to("aso"));
         let mut waiting = VecDeque::from([

@@ -237,7 +237,7 @@ impl ChatView {
             .enumerate()
             .map(|(ix, path)| {
                 let state = self.upload_state(path);
-                let copying = matches!(state, Some(UploadState::Copying));
+                let copying = matches!(state, Some(UploadState::Copying(_)));
                 let content = if attach::is_image(path) {
                     img(path.clone())
                         .size_full()
@@ -282,7 +282,9 @@ impl ChatView {
                             Some(UploadState::Failed(error)) => {
                                 format!("{}\n{error}", path.display())
                             }
-                            Some(UploadState::Copying) => format!("{}\nCopying...", path.display()),
+                            Some(UploadState::Copying(_)) => {
+                                format!("{}\nCopying...", path.display())
+                            }
                             _ => path.display().to_string(),
                         };
                         move |window, cx| {
