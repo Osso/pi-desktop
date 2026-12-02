@@ -452,6 +452,7 @@ impl ChatView {
 
     fn attach(&mut self, selected: &Selected, cx: &mut Context<Self>) {
         let attached = self.hosts.attach(selected.host, &selected.session_id);
+        self.attach_started = attached.is_ok().then(Instant::now);
         self.after_request(attached, cx);
     }
 
@@ -553,7 +554,15 @@ impl ChatView {
         self.collapse_thinking();
         self.focus_after_attach = self.loading;
         self.loading = false;
+        let received = Instant::now();
         self.load_attach_history(history, cx);
+        if let Some(started) = self.attach_started.take() {
+            log::info!(
+                "session open: attach to snapshot {:?}, build transcript rows {:?}",
+                received.duration_since(started),
+                received.elapsed()
+            );
+        }
         self.refresh_session_metadata(cx);
         self.send(json!({"type": "get_commands"}), cx);
         if read_only {

@@ -98,6 +98,7 @@ pub struct ChatView {
     view: View,
     /// A session is opening: set until its history arrives or it fails.
     loading: bool,
+    attach_started: Option<std::time::Instant>,
     /// The highlighted slash-command suggestion (Up/Down), 0 when the text changes.
     suggestion: usize,
     /// Distinguishes status requests from successive attachments of a session.
@@ -257,6 +258,7 @@ impl ChatView {
             agent_updates: Vec::new(),
             view: View::Transcript,
             loading: false,
+            attach_started: None,
             suggestion: 0,
             attach_status_request: 0,
             worker_stopped: false,
