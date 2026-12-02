@@ -89,8 +89,8 @@ pub fn set_theme(name: &str, cx: &mut App) -> Result<()> {
 
 /// Base text sizes (`assets/theme.json`); the rem size follows `font_size`,
 /// so zooming it scales all rem-based text.
-const FONT_SIZE: f32 = 24.;
-const MONO_FONT_SIZE: f32 = 22.;
+const FONT_SIZE: f32 = 23.;
+const MONO_FONT_SIZE: f32 = 21.;
 
 /// The zoomed base text size: `steps` of 1 px from the default, within 12–36 px.
 pub fn zoomed_size(current: f32, steps: i32) -> f32 {
