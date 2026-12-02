@@ -206,7 +206,10 @@ pub fn read_range(args: &Value) -> String {
     }
     let start = offset.unwrap_or(1);
     match limit {
-        Some(count) => format!(":{start}-{}", start + count - 1),
+        Some(count) => {
+            let end = u128::from(start) + u128::from(count) - 1;
+            format!(":{start}-{end}")
+        }
         None => format!(":{start}"),
     }
 }
@@ -535,6 +538,19 @@ mod tests {
         assert_eq!(read_range(&json!({"offset": 7})), ":7");
         assert_eq!(read_range(&json!({"limit": 3})), ":1-3");
         assert_eq!(relative_path("/etc/hosts", cwd), "/etc/hosts");
+    }
+
+    #[test]
+    fn read_preview_displays_the_full_requested_line_range() {
+        let read = tool(
+            "read",
+            json!({"path":"notes.txt", "offset":u64::MAX, "limit":2}),
+            ToolStatus::Error,
+        );
+        assert_eq!(
+            preview(&read, Path::new("/project")),
+            "notes.txt:18446744073709551615-18446744073709551616"
+        );
     }
 
     #[test]
