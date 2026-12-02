@@ -538,6 +538,12 @@ impl ChatView {
         let Some(entry) = self.selected_entry(cx).filter(|_| !self.archived_shown()) else {
             return;
         };
+        if let Some((key, input)) = self.sessions_view().and_then(|view| view.rename.as_ref())
+            && entry.matches_key(key)
+        {
+            input.update(cx, |input, cx| input.focus(window, cx));
+            return;
+        }
         let current = self.hosts.list[entry.host]
             .session(&entry.session_id)
             .and_then(|s| s.name.clone())
@@ -1068,6 +1074,26 @@ mod tests {
             .map(|s| SessionSummary::from_value(s).unwrap())
             .collect();
         host
+    }
+
+    #[gpui_kit::test]
+    fn repeating_rename_keeps_the_name_being_edited(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update(crate::app::picker::bind_keys);
+        cx.update(super::bind_keys);
+        chat.update(cx, |chat, _| chat.links.clear());
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-l ctrl-r");
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "a b ctrl-r c enter");
+        let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let names: Vec<_> = sent
+            .iter()
+            .filter(|f| f["type"] == "rename_session")
+            .map(|f| (&f["sessionId"], &f["name"]))
+            .collect();
+        assert_eq!(names, [(&json!("s1"), &json!("abc"))]);
     }
 
     #[gpui_kit::test]
