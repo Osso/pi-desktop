@@ -306,10 +306,7 @@ impl ChatView {
             path,
             highlight: Some(0),
             listing: None,
-            // The chosen machine's hub, else the user's own.
-            error: (self.hosts)
-                .require_hub(host.map_or(0, |ix| self.hosts.list[ix].account))
-                .err(),
+            error: None,
             start: Start::Idle,
             previous: Box::new(previous),
             scroll: ScrollHandle::new(),
@@ -645,7 +642,10 @@ impl ChatView {
         // `~/…` cannot start where the home directory is unknown: say so as it is typed.
         let note = match (machine, expand_home(typed.trim(), home.as_deref())) {
             (Some(host), None) => Some(unknown_home(&host.host_id)),
-            _ => page.error.clone(),
+            _ => page.error.clone().or_else(|| {
+                let account = machine.map_or(0, |host| host.account);
+                self.hosts.require_hub(account).err()
+            }),
         };
         let theme = cx.theme();
         let (accent, muted) = (theme.accent, tokens::muted_text(cx));
@@ -717,7 +717,13 @@ impl ChatView {
                     .child(label("Project"))
                     .child(Input::new(&page.path).small().disabled(starting)),
             )
-            .children(note.map(|note| div().text_xs().text_color(tokens::error()).child(note)))
+            .children(note.map(|note| {
+                div()
+                    .debug_selector(|| format!("new-session-note-{note}"))
+                    .text_xs()
+                    .text_color(tokens::error())
+                    .child(note)
+            }))
             .child(
                 div()
                     .id("new-session-dirs")
@@ -841,6 +847,47 @@ mod tests {
         hosts.receive(0, ok(&lists[0]["id"], "list_machines", machines));
         hosts.take_outbox(0);
         hosts
+    }
+
+    #[gpui_kit::test]
+    fn new_session_shows_the_hub_error_until_reconnected(cx: &mut TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.hosts.disconnected(0, "connection refused".into());
+                chat.open_new_session_page(None, window, cx);
+            })
+        })
+        .unwrap();
+        let note = "new-session-note-The hub agent-server is unreachable: connection refused";
+        let visible = |cx: &mut TestAppContext| {
+            draw(cx, window);
+            gpui_kit::VisualTestContext::from_window(window, cx)
+                .debug_bounds(note)
+                .is_some()
+        };
+        assert!(visible(cx), "show why no hub is available on open");
+        cx.simulate_input(window, "/work");
+        assert!(visible(cx), "typing does not reconnect the hub");
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.hosts.connected(0);
+                let hello = chat.hosts.take_outbox(0).remove(0);
+                chat.hosts.receive(
+                    0,
+                    ok(
+                        &hello["id"],
+                        "hello",
+                        json!({"version": 1, "hostId": "agent-server"}),
+                    ),
+                );
+                chat.sync_new_session_machines(window, cx);
+                cx.notify();
+            })
+        })
+        .unwrap();
+        assert!(!visible(cx), "remove the old connection error");
     }
 
     #[gpui_kit::test]
