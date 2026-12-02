@@ -212,7 +212,7 @@ fn path_suggestions(
         .filter(|name| name.starts_with(prefix))
         .filter(|name| prefix.starts_with('.') || !name.starts_with('.'))
         .collect();
-    names.sort_by_key(|name| name.to_lowercase());
+    names.sort_by_cached_key(|name| name.to_lowercase());
     for name in names {
         let path = format!("{dir}{name}");
         if !found.contains(&path) {
@@ -424,6 +424,19 @@ mod tests {
             listing_dir("~/Projects/a", home).as_deref(),
             Some("/Users/ana/Projects/")
         );
+    }
+
+    #[test]
+    fn directory_completion_preserves_case_ties_at_the_suggestion_limit() {
+        let list = |_: &str| {
+            let mut names = vec!["Zulu".into(), "zULU".into(), "ZULU".into()];
+            names.extend((0..48).rev().map(|n| format!("dir-{n:02}")));
+            Some(names)
+        };
+        let found = suggestions("/work/", None, &[], list);
+        assert_eq!(found.len(), MAX_SUGGESTIONS);
+        assert_eq!(found[0], "/work/dir-00");
+        assert_eq!(&found[47..], ["/work/dir-47", "/work/Zulu", "/work/zULU"]);
     }
 
     #[test]
