@@ -1656,12 +1656,14 @@ impl Hosts {
                 events
             }
             Pending::ListSessions => {
+                let mut events = Vec::new();
                 for (ix, sessions) in self.group_by_host(account, &data["sessions"]) {
                     let host = &mut self.list[ix];
                     host.sessions = parse_list(&Value::Array(sessions), SessionSummary::from_value);
                     host.sessions_revision = None;
+                    events.push(Event::Host(ix, HostEvent::Changed));
                 }
-                vec![Event::Changed]
+                events
             }
             Pending::ListQuestions => {
                 self.accounts[account].question_error = None;

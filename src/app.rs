@@ -1915,6 +1915,35 @@ mod tests {
         assert!(picked(cx));
     }
 
+    #[gpui_kit::test]
+    fn reconnect_closes_a_session_missing_from_the_new_inventory(cx: &mut TestAppContext) {
+        let (_, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            let receive = |chat: &mut ChatView, frame, cx: &mut gpui_kit::Context<ChatView>| {
+                for event in chat.hosts.receive(0, frame) {
+                    chat.on_hub_event(0, event, cx);
+                }
+            };
+            chat.apply_rpc(json!({"type":"message_end", "message":{"role":"user", "content":"Old transcript"}}), cx);
+            chat.hosts.disconnected(0, "lost link".into());
+            assert!(chat.selected.is_some());
+            assert!(matches!(chat.shown().rows(), [crate::transcript::Row::User(text, _)] if text == "Old transcript"));
+            chat.hosts.connected(0);
+            let hello = chat.hosts.take_outbox(0).remove(0);
+            chat.links = vec![Default::default()];
+            receive(chat, ok(&hello["id"], "hello", json!({"version":1, "hostId":"agent-server"})), cx);
+            chat.links.clear(); // Keep the simulated hub's requests in its outbox.
+            let lists = chat.hosts.take_outbox(0);
+            let request = |kind: &str| &lists.iter().find(|f| f["type"] == kind).unwrap()["id"];
+            receive(chat, ok(request("list_machines"), "list_machines", json!({"machines":[{"hostId":"agent-server", "status":"online"}]})), cx);
+            assert!(chat.selected.is_some(), "machine status alone does not remove a session");
+            receive(chat, ok(request("list_sessions"), "list_sessions", json!({"sessions":[]})), cx);
+            assert!(chat.hosts.list[0].sessions.is_empty());
+            assert!(chat.selected.is_none(), "the missing session is no longer open");
+            assert!(matches!(chat.shown().rows(), [crate::transcript::Row::Notice { text, .. }] if text == "The session was deleted or archived."));
+        });
+    }
+
     /// The report: after a hub restart the open session showed "This
     /// session's worker stopped." while it ran. When its machine lists it
     /// running again, the view reattaches and the banner goes.
