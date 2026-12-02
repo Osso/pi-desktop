@@ -152,12 +152,11 @@ pub fn suggestions(
     list_dir: impl Fn(&str) -> Option<Vec<String>>,
 ) -> Vec<String> {
     let typed = typed.trim_start();
-    let mut found = match is_path(typed) {
-        true => path_suggestions(typed, home, projects, list_dir),
-        false => projects_with_words(typed, home, projects),
-    };
-    found.truncate(MAX_SUGGESTIONS);
-    found
+    if is_path(typed) {
+        path_suggestions(typed, home, projects, list_dir)
+    } else {
+        projects_with_words(typed, home, projects)
+    }
 }
 
 /// The projects whose path, in full or as shown, contains every word of
@@ -172,6 +171,7 @@ fn projects_with_words(typed: &str, home: Option<&str>, projects: &[String]) -> 
             let shown = shown.to_lowercase();
             words.iter().all(|word| shown.contains(word))
         })
+        .take(MAX_SUGGESTIONS)
         .cloned()
         .collect()
 }
@@ -193,8 +193,12 @@ fn path_suggestions(
             "~" => std::path::Path::new(project).starts_with(&expanded),
             _ => project.starts_with(&expanded),
         })
+        .take(MAX_SUGGESTIONS)
         .cloned()
         .collect();
+    if found.len() == MAX_SUGGESTIONS {
+        return found;
+    }
     let Some(dir) = listing_dir(typed, home) else {
         return found;
     };
@@ -213,6 +217,9 @@ fn path_suggestions(
         let path = format!("{dir}{name}");
         if !found.contains(&path) {
             found.push(path);
+            if found.len() == MAX_SUGGESTIONS {
+                break;
+            }
         }
     }
     found
@@ -417,6 +424,27 @@ mod tests {
             listing_dir("~/Projects/a", home).as_deref(),
             Some("/Users/ana/Projects/")
         );
+    }
+
+    #[test]
+    fn the_suggestion_limit_preserves_project_priority_and_skips_duplicates() {
+        let projects: Vec<_> = (0..60)
+            .rev()
+            .map(|i| format!("/work/project-{i:02}"))
+            .collect();
+        let list = |_: &str| {
+            Some(vec![
+                "project-59".to_owned(),
+                "project-60".to_owned(),
+                "project-61".to_owned(),
+            ])
+        };
+        for query in ["work project", "/work/"] {
+            assert_eq!(suggestions(query, None, &projects, list), projects[..50]);
+        }
+        let mut expected = projects[..49].to_vec();
+        expected.push("/work/project-60".to_owned());
+        assert_eq!(suggestions("/work/", None, &projects[..49], list), expected);
     }
 
     #[test]
