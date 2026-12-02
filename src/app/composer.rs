@@ -395,12 +395,18 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let draft = self.input.read(cx).text();
+        let empty = draft.len() == 0;
+        if self.history.is_none() && (!empty || !older) {
+            return false;
+        }
         let prompts = self.main.typed_prompts();
-        let current = self.input.read(cx).value().to_string();
-        let browsing = self
-            .history
-            .filter(|ix| prompts.get(*ix).is_some_and(|text| **text == current));
-        if browsing.is_none() && !current.is_empty() {
+        let browsing = self.history.filter(|ix| {
+            prompts
+                .get(*ix)
+                .is_some_and(|prompt| draft == prompt.as_str())
+        });
+        if browsing.is_none() && !empty {
             return false;
         }
         let Some(step) = history_step(prompts.len(), browsing, older) else {

@@ -308,6 +308,29 @@ fn file_picker_returns_to_the_session_that_opened_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn up_and_down_move_the_caret_in_a_multiline_draft_with_prompt_history(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(
+            json!({"type":"message_start", "message":{
+        "role":"user", "content":[{"type":"text", "text":"prior prompt"}]}}),
+            cx,
+        )
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "up");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "prior prompt")
+    });
+    cx.simulate_keystrokes(window, "down a shift-enter b");
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "up x down y");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "ax\nby")
+    });
+}
+
+#[gpui_kit::test]
 fn sending_a_recalled_prompt_ends_history_browsing(cx: &mut TestAppContext) {
     for (submit, behavior) in [("enter", "steer"), ("alt-enter", "followUp")] {
         let (window, chat) = open_chat(cx);
