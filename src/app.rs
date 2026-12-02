@@ -1971,7 +1971,7 @@ mod tests {
             chat.links.clear();
             let session = chat.selected.clone().unwrap();
             let message = |at: u64| json!({"role":"user","timestamp":at,"content":"again"});
-            let request = |chat: &mut ChatView, at, cx: &mut Context<ChatView>| {
+            let request = |chat: &mut ChatView, at, cx: &mut gpui_kit::Context<ChatView>| {
                 chat.request_message_rollback(&session, &crate::tree::PromptKey::from_message(&message(at)).unwrap(), cx);
                 chat.hosts.take_outbox(0).into_iter().find(|f| f["command"]["type"] == "get_tree").unwrap()["command"]["id"].clone()
             };
