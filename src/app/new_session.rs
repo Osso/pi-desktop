@@ -78,6 +78,30 @@ struct Listing {
     host: usize,
     dir: String,
     names: Vec<String>,
+    // Dropping the listing cancels a remote request that is still waiting to be sent.
+    _delay: Option<Task<()>>,
+}
+
+impl Listing {
+    /// Read local names now. Wait for typing to settle before asking a remote machine.
+    fn new(host: usize, dir: String, local: bool, cx: &mut Context<ChatView>) -> Self {
+        let (names, delay) = if local {
+            (read_subdirs(&dir), None)
+        } else {
+            let path = dir.clone();
+            let task = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(REMOTE_LISTING_DELAY).await;
+                let _ = this.update(cx, |this, cx| this.request_listing(host, &path, cx));
+            });
+            (Vec::new(), Some(task))
+        };
+        Self {
+            host,
+            dir,
+            names,
+            _delay: delay,
+        }
+    }
 }
 
 pub(super) struct NewSessionPage {
@@ -398,39 +422,17 @@ impl ChatView {
             let home = self.machine_home(ix);
             listing_dir(typed, home.as_deref()).map(|dir| (ix, dir))
         });
+        let local = page.host.is_some_and(|ix| self.hosts.list[ix].local);
         let Some(page) = self.new_session_page_mut() else {
             return;
         };
         page.highlight = (!is_path(typed)).then_some(0);
         page.error = None;
-        let current = page.listing.as_ref().map(|l| (l.host, l.dir.clone()));
-        if current != wanted {
-            page.listing = wanted.clone().map(|(host, dir)| Listing {
-                host,
-                dir,
-                names: Vec::new(),
-            });
-            if let Some((ix, dir)) = wanted {
-                self.list_subdirs(ix, dir, cx);
-            }
+        let current = page.listing.as_ref().map(|l| (l.host, &l.dir));
+        if current != wanted.as_ref().map(|(ix, dir)| (*ix, dir)) {
+            page.listing = wanted.map(|(host, dir)| Listing::new(host, dir, local, cx));
         }
         cx.notify();
-    }
-
-    /// List `dir` on machine `ix`: at once on this computer, else with
-    /// `list_directory` once the typed directory has stayed the same for
-    /// [`REMOTE_LISTING_DELAY`].
-    fn list_subdirs(&mut self, ix: usize, dir: String, cx: &mut Context<Self>) {
-        if self.hosts.list[ix].local {
-            let names = read_subdirs(&dir);
-            self.directory_listed(ix, &dir, names, cx);
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(REMOTE_LISTING_DELAY).await;
-            let _ = this.update(cx, |this, cx| this.request_listing(ix, &dir, cx));
-        })
-        .detach();
     }
 
     /// Whether the page still completes `dir` on machine `ix`.
@@ -814,6 +816,43 @@ mod tests {
         hosts.receive(0, ok(&lists[0]["id"], "list_machines", machines));
         hosts.take_outbox(0);
         hosts
+    }
+
+    #[gpui_kit::test]
+    fn revisiting_a_remote_directory_restarts_its_listing_delay(cx: &mut TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.open_new_session_page(Some(0), window, cx);
+            })
+        })
+        .unwrap();
+        draw(cx, window);
+        let listings = |cx: &mut TestAppContext| {
+            chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+                .into_iter()
+                .filter(|f| f["type"] == "list_directory")
+                .map(|f| f["path"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let tick = |cx: &mut TestAppContext| {
+            cx.background_executor
+                .advance_clock(super::REMOTE_LISTING_DELAY / 2);
+            cx.run_until_parked();
+        };
+        cx.simulate_input(window, "/work/");
+        tick(cx);
+        cx.simulate_input(window, "a/");
+        cx.simulate_keystrokes(window, "backspace backspace");
+        tick(cx);
+        assert!(
+            listings(cx).is_empty(),
+            "the first visit must not issue a request"
+        );
+        tick(cx);
+        assert_eq!(listings(cx), ["/work/"]);
     }
 
     #[gpui_kit::test]
