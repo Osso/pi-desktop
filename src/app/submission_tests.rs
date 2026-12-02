@@ -1,6 +1,9 @@
+use super::attach::{Upload, UploadState};
 use crate::app::tests::{draw, open_chat};
+use crate::server::SessionSummary;
 use gpui_kit::{AppContext as _, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 
 fn submit_text(
     cx: &mut TestAppContext,
@@ -65,7 +68,6 @@ fn typing_and_enter_are_ignored_until_the_prompt_echo(cx: &mut TestAppContext) {
 fn an_accepted_screenshot_leaves_the_composer_without_waiting_for_transcript_delivery(
     cx: &mut TestAppContext,
 ) {
-    use std::path::PathBuf;
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| {
         chat.links.clear();
@@ -175,6 +177,141 @@ fn a_follow_up_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppCon
         chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
             .is_empty()
     );
+}
+
+fn fixture_file(dir: &Path, name: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, name).expect("write attachment fixture");
+    path
+}
+
+/// Supply an upload at the transfer boundary without launching ssh or scp.
+fn simulate_upload(chat: &mut super::ChatView, path: &Path, state: UploadState) {
+    chat.attachments.push(path.to_owned());
+    let host = chat.other_machine().expect("fixture machine is remote");
+    chat.uploads.insert(path.to_owned(), Upload { host, state });
+}
+
+fn switch_session_and_render(
+    cx: &mut TestAppContext,
+    window: gpui_kit::AnyWindowHandle,
+    chat: &gpui_kit::Entity<super::ChatView>,
+    session_id: &str,
+    runtime: &str,
+) {
+    let attach = chat.update(cx, |chat, cx| {
+        chat.open_session(0, session_id, cx);
+        assert!(chat.loading);
+        let frames = chat.hosts.take_outbox(0);
+        assert!(
+            frames
+                .iter()
+                .all(|frame| frame["command"]["type"] != "prompt")
+        );
+        frames
+            .into_iter()
+            .find(|frame| frame["type"] == "attach_session")
+            .expect("session switch requested attachment")
+    });
+    draw(cx, window);
+    chat.update(cx, |chat, cx| {
+        let response = json!({"type": "response", "id": attach["id"],
+        "command": "attach_session", "success": true, "data": {
+            "mode": "control", "runtimeInstanceId": runtime, "firstSequence": 0,
+            "snapshot": {"get_messages": {"messages": []}}
+        }});
+        for event in chat.hosts.receive(0, response) {
+            chat.on_hub_event(0, event, cx);
+        }
+        assert!(!chat.loading);
+        cx.notify();
+    });
+    draw(cx, window);
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert!(
+        frames
+            .iter()
+            .all(|frame| frame["command"]["type"] != "prompt")
+    );
+}
+
+#[gpui_kit::test]
+fn switching_sessions_restores_only_their_own_text_and_attachments(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("attachment fixture directory");
+    let copied = fixture_file(dir.path(), "a-copied.txt");
+    let copying = fixture_file(dir.path(), "a-copying.txt");
+    let other = fixture_file(dir.path(), "b-file.txt");
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].local = false;
+        let session = SessionSummary::from_value(&json!({"sessionId": "s2",
+            "cwd": "/fixture", "status": "running", "owner": "server",
+            "runtimeInstanceId": "r2"}))
+        .expect("second session fixture");
+        chat.hosts.list[0].sessions.push(session);
+    });
+    draw(cx, window);
+
+    chat.update(cx, |chat, cx| {
+        simulate_upload(
+            chat,
+            &copied,
+            UploadState::Copied("/fixture/a-copy.txt".into()),
+        );
+        simulate_upload(chat, &copying, UploadState::Copying);
+        cx.notify();
+    });
+    submit_text(cx, window, &chat, "A prompt waiting for its files");
+    draw(cx, window);
+    assert!(pending_is_visible(cx, window));
+    assert!(
+        chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+            .is_empty()
+    );
+
+    switch_session_and_render(cx, window, &chat, "s2", "r2");
+    assert!(!pending_is_visible(cx, window));
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "");
+        assert!(chat.attachments.is_empty());
+        assert!(chat.upload_state(&copied).is_none());
+        assert!(chat.upload_state(&copying).is_none());
+    });
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            simulate_upload(
+                chat,
+                &other,
+                UploadState::Copied("/fixture/b-copy.txt".into()),
+            );
+            chat.input
+                .update(cx, |input, cx| input.set_value("B draft", window, cx));
+            cx.notify();
+        });
+    })
+    .unwrap();
+    draw(cx, window);
+
+    switch_session_and_render(cx, window, &chat, "s1", "r1");
+    assert!(!pending_is_visible(cx, window));
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "A prompt waiting for its files");
+        assert_eq!(chat.attachments, [copied.clone(), copying.clone()]);
+        assert!(matches!(chat.upload_state(&copied), Some(UploadState::Copied(path)) if path == "/fixture/a-copy.txt"));
+        assert!(matches!(chat.upload_state(&copying), Some(UploadState::Copying)));
+        assert!(chat.upload_state(&other).is_none());
+    });
+
+    switch_session_and_render(cx, window, &chat, "s2", "r2");
+    assert!(!pending_is_visible(cx, window));
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "B draft");
+        assert_eq!(chat.attachments, [other.clone()]);
+        assert!(matches!(chat.upload_state(&other), Some(UploadState::Copied(path)) if path == "/fixture/b-copy.txt"));
+        assert!(chat.upload_state(&copied).is_none());
+        assert!(chat.upload_state(&copying).is_none());
+    });
 }
 
 #[gpui_kit::test]
