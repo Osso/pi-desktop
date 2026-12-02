@@ -199,18 +199,37 @@ pub(crate) mod tests {
     use std::{
         collections::HashMap,
         io::{BufRead as _, BufReader},
-        net::TcpListener,
+        net::{SocketAddr, TcpListener, TcpStream},
         os::unix::fs::PermissionsExt as _,
+        sync::mpsc,
+        thread::JoinHandle,
     };
 
     const ASSET: &str = "pi-desktop-linux-x86_64";
 
-    /// A real HTTP server on localhost with release `tag`: its JSON at
-    /// `/latest`, the binary `binary`, and a SHA256SUMS listing `digest`.
-    /// Returns the API URL.
-    pub(crate) fn release(tag: &str, binary: &[u8], digest: &str) -> String {
+    pub(crate) struct ReleaseFixture {
+        pub url: String,
+        addr: SocketAddr,
+        stop: mpsc::Sender<()>,
+        worker: Option<JoinHandle<()>>,
+    }
+
+    impl Drop for ReleaseFixture {
+        fn drop(&mut self) {
+            // If the receiver has already exited, join reports its result.
+            let _ = self.stop.send(());
+            let joined = self.worker.take().unwrap().join();
+            if !std::thread::panicking() {
+                joined.expect("release fixture worker failed");
+            }
+        }
+    }
+
+    /// Serve release metadata, its binary and checksums until the fixture is dropped.
+    pub(crate) fn release(tag: &str, binary: &[u8], digest: &str) -> ReleaseFixture {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://{addr}");
         let json = serde_json::json!({"tag_name": tag, "assets": [
             {"name": ASSET, "browser_download_url": format!("{base}/dl/{ASSET}")},
             {"name": "SHA256SUMS", "browser_download_url": format!("{base}/dl/SHA256SUMS")},
@@ -223,31 +242,53 @@ pub(crate) mod tests {
                 format!("{digest}  {ASSET}\n0000  pi-desktop-macos-aarch64\n").into_bytes(),
             ),
         ]);
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                // Read the whole request head: closing with unread bytes resets the connection.
-                let mut reader = BufReader::new(&stream);
-                let mut request = String::new();
-                reader.read_line(&mut request).unwrap();
-                let mut header = String::new();
-                while reader.read_line(&mut header).unwrap() > 2 {
-                    header.clear();
+        listener.set_nonblocking(true).unwrap();
+        let (stop, shutdown) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            loop {
+                match listener.accept() {
+                    Ok((stream, _)) => serve_request(stream, &files),
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        if shutdown.recv_timeout(Duration::from_millis(5)).is_ok() {
+                            break;
+                        }
+                    }
+                    Err(err) => panic!("accept release fixture connection: {err}"),
                 }
-                let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
-                let (status, body) = match files.get(&path) {
-                    Some(body) => ("200 OK", body.clone()),
-                    None => ("404 Not Found", Vec::new()),
-                };
-                let head = format!(
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                let _ = stream.write_all(head.as_bytes());
-                let _ = stream.write_all(&body);
             }
         });
-        format!("{base}/latest")
+        ReleaseFixture {
+            url: format!("{base}/latest"),
+            addr,
+            stop,
+            worker: Some(worker),
+        }
+    }
+
+    fn serve_request(mut stream: TcpStream, files: &HashMap<String, Vec<u8>>) {
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        // Read the whole request head: closing with unread bytes resets the connection.
+        let mut reader = BufReader::new(&stream);
+        let mut request = String::new();
+        reader.read_line(&mut request).unwrap();
+        let mut header = String::new();
+        while reader.read_line(&mut header).unwrap() > 2 {
+            header.clear();
+        }
+        let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
+        let (status, body) = match files.get(&path) {
+            Some(body) => ("200 OK", body.clone()),
+            None => ("404 Not Found", Vec::new()),
+        };
+        let head = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&body);
     }
 
     fn installed(dir: &Path) -> PathBuf {
@@ -257,14 +298,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn dropping_a_release_fixture_closes_its_listener() {
+        let api = release("v0.2.1", b"build", "unused");
+        let addr = api.addr;
+        assert!(check(&api.url, "0.2.0", ASSET).unwrap().is_some());
+        drop(api);
+        let result = TcpStream::connect(addr);
+        assert_eq!(
+            result.unwrap_err().kind(),
+            std::io::ErrorKind::ConnectionRefused
+        );
+    }
+
+    #[test]
     fn a_newer_release_is_an_update_and_the_same_or_older_is_not() {
         let new = b"new build";
         let api = release("v0.2.1", new, &hex_digest(new));
-        let update = check(&api, "0.2.0", ASSET).unwrap().expect("0.2.1 > 0.2.0");
+        let update = check(&api.url, "0.2.0", ASSET)
+            .unwrap()
+            .expect("0.2.1 > 0.2.0");
         assert_eq!(update.version, "0.2.1");
-        assert_eq!(check(&api, "0.2.1", ASSET).unwrap(), None);
+        assert_eq!(check(&api.url, "0.2.1", ASSET).unwrap(), None);
         assert_eq!(
-            check(&api, "0.10.0", ASSET).unwrap(),
+            check(&api.url, "0.10.0", ASSET).unwrap(),
             None,
             "numeric, not text, order"
         );
@@ -298,7 +354,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let exe = installed(dir.path());
         let api = release("v0.2.1", b"tampered build", &hex_digest(b"new build"));
-        let update = check(&api, "0.2.0", ASSET).unwrap().unwrap();
+        let update = check(&api.url, "0.2.0", ASSET).unwrap().unwrap();
         let err = install(&update, ASSET, &exe).unwrap_err();
         assert!(err.to_string().contains("checksum mismatch"), "{err:#}");
         assert_eq!(std::fs::read(&exe).unwrap(), b"old build");
@@ -317,7 +373,7 @@ pub(crate) mod tests {
         std::fs::write(&neighbor, b"keep this file").unwrap();
         let new = b"#!/bin/sh\necho new build\n";
         let api = release("v0.2.1", new, &hex_digest(new));
-        let update = check(&api, "0.2.0", ASSET).unwrap().unwrap();
+        let update = check(&api.url, "0.2.0", ASSET).unwrap().unwrap();
         install(&update, ASSET, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), new);
         assert_eq!(std::fs::read(&neighbor).unwrap(), b"keep this file");

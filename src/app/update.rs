@@ -145,11 +145,11 @@ mod tests {
         let api = crate::update::tests::release("v0.3.1", b"binary", "unused");
         let withdrawn = crate::update::tests::release("v0.3.0", b"old binary", "unused");
         let check = |url: &str| update::check(url, "0.3.0", "pi-desktop-linux-x86_64");
-        let missing = format!("{api}/missing");
+        let missing = format!("{}/missing", api.url);
         for (result, visible) in [
-            (check(&api), true),
+            (check(&api.url), true),
             (check(&missing), true),
-            (check(&withdrawn), false),
+            (check(&withdrawn.url), false),
         ] {
             chat.update(cx, |chat, cx| chat.finish_update_check(result, cx));
             draw(cx, window);
