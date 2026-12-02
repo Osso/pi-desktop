@@ -469,7 +469,7 @@ impl ChatView {
         cx.notify();
     }
 
-    fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.picker = None;
         self.input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
@@ -547,11 +547,7 @@ impl ChatView {
         self.send(command, cx);
     }
 
-    fn on_picker_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key == "escape" {
-            self.close_picker(window, cx);
-            return;
-        }
+    fn on_picker_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(PickerState::Open(panel)) = self.picker.as_mut() else {
             return;
         };
@@ -699,6 +695,42 @@ mod tests {
         });
         draw(cx, window);
         (window, chat)
+    }
+
+    #[gpui_kit::test]
+    fn escape_closes_filtered_model_picker_without_interrupting_turn(cx: &mut TestAppContext) {
+        use gpui_kit::{AppContext as _, Focusable as _};
+
+        let (window, chat) = open_many_model_picker(cx);
+        chat.update(cx, |chat, _| {
+            chat.main.set_running(true);
+            chat.hosts.take_outbox(0);
+        });
+        cx.simulate_keystrokes(window, "1");
+        draw(cx, window);
+        assert_eq!(chat.read_with(cx, |chat, _| chat.picker_labels().len()), 7);
+        // The composer remains visible and can take focus while the picker is open.
+        cx.update_window(window, |_, window, cx| {
+            chat.read(cx)
+                .input
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "escape");
+        draw(cx, window);
+        cx.update_window(window, |_, window, cx| {
+            let chat = chat.read(cx);
+            assert!(chat.picker.is_none(), "Escape left the picker open");
+            assert!(chat.input.read(cx).focus_handle(cx).is_focused(window));
+        })
+        .unwrap();
+        assert!(
+            chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+                .is_empty()
+        );
     }
 
     #[gpui_kit::test]

@@ -1240,7 +1240,7 @@ impl ChatView {
     /// The window's keys, ahead of every panel's own (the capture phase
     /// runs from the root). Esc closes the sessions list or the inbox shown
     /// in place of the transcript, then the command output cards, then
-    /// cancels the extension dialog or leaves the picker to close itself;
+    /// cancels the extension dialog or closes the picker;
     /// else it aborts the branch summary or the running turn, as in the
     /// TUI. True when handled.
     fn on_window_key(
@@ -1267,7 +1267,8 @@ impl ChatView {
             return true;
         }
         if escape && self.picker.is_some() {
-            return false;
+            self.close_picker(window, cx);
+            return true;
         }
         if escape && self.summarizing {
             self.send(json!({"type": "abort_branch_summary"}), cx);
