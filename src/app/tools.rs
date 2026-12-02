@@ -205,6 +205,13 @@ fn render_read(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
                     .border_color(theme.border.opacity(0.55)),
             )
         })
+        .children(tool.images.iter().enumerate().map(|(ix, image)| {
+            img(image.clone())
+                .debug_selector(move || format!("read-result-image-{ix}"))
+                .max_w_full()
+                .max_h(rpx(360.))
+                .object_fit(ObjectFit::Contain)
+        }))
         .children(footer(facts, cx))
         .into_any_element()
 }

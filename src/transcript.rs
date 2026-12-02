@@ -63,6 +63,7 @@ pub struct ToolRow {
     /// What the call was asked to do, shown when its card is expanded.
     pub input: ToolInput,
     pub output: String,
+    pub images: Vec<std::sync::Arc<gpui_kit::Image>>,
     pub status: ToolStatus,
     /// The call's arguments, as streamed so far.
     pub args: Value,
@@ -95,7 +96,8 @@ pub enum ToolStatus {
 impl ToolRow {
     fn show_result(&mut self, result: &ToolResult) {
         self.status = result.status;
-        self.output = result.output.clone();
+        self.output.clone_from(&result.output);
+        self.images.clone_from(&result.images);
         if let Some(diff) = result.details["diff"].as_str() {
             self.input = ToolInput::Diff(diff.to_owned());
         }
@@ -115,6 +117,7 @@ fn result_status(failed: bool) -> ToolStatus {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct ToolResult {
     output: String,
+    images: Vec<std::sync::Arc<gpui_kit::Image>>,
     status: ToolStatus,
     details: Value,
     started_at: Option<u64>,
@@ -358,7 +361,7 @@ impl Transcript {
             "content": str_field(result, "output"),
             "details": {"exitCode": result["exitCode"]},
         });
-        self.record_result(id, status, Some(&output), (None, None))
+        self.record_result(id, "bash", status, Some(&output), (None, None))
     }
 
     /// A new `[Supervisor]` line; earlier lines lose their countdown, as
@@ -634,7 +637,13 @@ impl Transcript {
                     self.tool_starts.get(id).copied(),
                     message["timestamp"].as_u64(),
                 );
-                self.record_result(id, status, Some(message), timing)
+                self.record_result(
+                    id,
+                    str_field(message, "toolName"),
+                    status,
+                    Some(message),
+                    timing,
+                )
             }
             "toolResult" => Vec::new(),
             "bashExecution" if end => {
@@ -694,7 +703,7 @@ impl Transcript {
             });
         }
         self.rows.extend(
-            user_images(&message["content"]).map(|image| Row::UserImage(image, key.clone())),
+            content_images(&message["content"]).map(|image| Row::UserImage(image, key.clone())),
         );
         vec![Splice {
             range: start..start,
@@ -772,7 +781,13 @@ impl Transcript {
         result: Option<&Value>,
     ) -> Vec<Splice> {
         let timing = (event["startedAt"].as_u64(), event["finishedAt"].as_u64());
-        self.record_result(str_field(event, "toolCallId"), status, result, timing)
+        self.record_result(
+            str_field(event, "toolCallId"),
+            str_field(event, "toolName"),
+            status,
+            result,
+            timing,
+        )
     }
 
     /// `result` is a tool result (`content`, optional `details`): an
@@ -780,30 +795,47 @@ impl Transcript {
     fn record_result(
         &mut self,
         id: &str,
+        name: &str,
         status: ToolStatus,
         result: Option<&Value>,
         (started_at, finished_at): Timing,
     ) -> Vec<Splice> {
+        let row = self
+            .rows
+            .iter_mut()
+            .enumerate()
+            .rev()
+            .find_map(|(index, row)| match row {
+                Row::Tool(tool) if tool.id == id => Some((index, tool)),
+                _ => None,
+            });
+        let is_read = row
+            .as_ref()
+            .map_or(name == "read", |(_, tool)| tool.name == "read");
         let entry = self.results.entry(id.to_owned()).or_default();
         entry.status = status;
         if let Some(result) = result {
-            entry.output = content_text(&result["content"]);
+            let content = &result["content"];
+            entry.images = if is_read {
+                content_images(content).collect()
+            } else {
+                Vec::new()
+            };
+            entry.output = if entry.images.is_empty() {
+                content_text(content)
+            } else {
+                text_blocks(content)
+            };
             if !result["details"].is_null() {
                 entry.details = result["details"].clone();
             }
         }
         entry.started_at = started_at.or(entry.started_at);
         entry.finished_at = finished_at.or(entry.finished_at);
-        let Some(index) = self
-            .rows
-            .iter()
-            .rposition(|row| matches!(row, Row::Tool(tool) if tool.id == id))
-        else {
+        let Some((index, tool)) = row else {
             return Vec::new();
         };
-        if let Row::Tool(tool) = &mut self.rows[index] {
-            tool.show_result(entry);
-        }
+        tool.show_result(entry);
         vec![Splice {
             range: index..index + 1,
             count: 1,
@@ -957,7 +989,7 @@ pub(crate) fn text_blocks(content: &Value) -> String {
 
 /// The images of a message `content` (`{type: "image", data: <base64>, mimeType}`);
 /// one that does not decode is left out with a log line.
-fn user_images(content: &Value) -> impl Iterator<Item = std::sync::Arc<gpui_kit::Image>> + '_ {
+fn content_images(content: &Value) -> impl Iterator<Item = std::sync::Arc<gpui_kit::Image>> + '_ {
     use base64::Engine as _;
     let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
     blocks
@@ -966,7 +998,7 @@ fn user_images(content: &Value) -> impl Iterator<Item = std::sync::Arc<gpui_kit:
         .filter_map(|block| {
             let mime = str_field(block, "mimeType");
             let Some(format) = gpui_kit::ImageFormat::from_mime_type(mime) else {
-                log::warn!("user image: unsupported type {mime:?}");
+                log::warn!("message image: unsupported type {mime:?}");
                 return None;
             };
             match base64::engine::general_purpose::STANDARD.decode(str_field(block, "data")) {
@@ -974,7 +1006,7 @@ fn user_images(content: &Value) -> impl Iterator<Item = std::sync::Arc<gpui_kit:
                     format, bytes,
                 ))),
                 Err(err) => {
-                    log::warn!("user image: {err}");
+                    log::warn!("message image: {err}");
                     None
                 }
             }
