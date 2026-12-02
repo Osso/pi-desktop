@@ -52,8 +52,9 @@ serde_stacker = "0.1.14"
 # Verifies self-update downloads against the release's SHA256SUMS.
 sha2 = "0.10"
 
-[dev-dependencies]
-# Temporary local settings and scripts in tests.
+# Owner-only temporary files for clipboard images and external-editor drafts.
 tempfile = "3"
+
+[dev-dependencies]
 # Window tests (gpui_kit::test) of rendered components.
 gpui-kit = { version = "0.11", features = ["test-support"] }

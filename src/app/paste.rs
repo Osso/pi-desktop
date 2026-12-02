@@ -6,7 +6,6 @@
 //! `ImageContent`, and the paths are those of the copies (see [`super::attach`]).
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use gpui_kit::*;
@@ -17,30 +16,25 @@ use super::attach::{self, WaitingSend};
 
 /// Temp files of pasted images, removed when the app quits ([`ChatView::new`]).
 #[derive(Default)]
-pub(super) struct PastedImages(Vec<PathBuf>);
+pub(super) struct PastedImages(Vec<tempfile::TempPath>);
 
 impl PastedImages {
     pub(super) fn remove_all(&mut self) {
         for path in self.0.drain(..) {
-            if let Err(error) = std::fs::remove_file(&path) {
-                log::warn!("could not remove pasted image {}: {error}", path.display());
+            if let Err(error) = path.close() {
+                log::warn!("could not remove pasted image: {error}");
             }
         }
     }
 }
 
 /// Write `bytes` to a new `pi-clipboard-*.<extension>` file in `dir`.
-fn save_pasted_image(dir: &Path, extension: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos())
-        .unwrap_or_default();
-    let path = dir.join(format!(
-        "pi-clipboard-{}-{nanos}.{extension}",
-        std::process::id()
-    ));
-    std::fs::write(&path, bytes)?;
-    Ok(path)
+fn save_pasted_image(
+    dir: &Path,
+    extension: &str,
+    bytes: &[u8],
+) -> std::io::Result<tempfile::TempPath> {
+    super::temp_file::write_private_file(dir, "pi-clipboard-", extension, bytes)
 }
 
 impl ChatView {
@@ -60,8 +54,9 @@ impl ChatView {
             &image.bytes,
         ) {
             Ok(path) => {
-                self.pasted_images.0.push(path.clone());
-                self.attach_file(path, cx);
+                let attachment = path.to_path_buf();
+                self.pasted_images.0.push(path);
+                self.attach_file(attachment, cx);
             }
             Err(error) => self.notice(
                 format!("Could not save the pasted image: {error}"),
@@ -169,14 +164,15 @@ mod tests {
     #[test]
     fn images_for_another_machine_travel_as_base64_content() {
         let path = save_pasted_image(&std::env::temp_dir(), "jpg", b"jpeg!").unwrap();
-        let images = image_contents(std::slice::from_ref(&path)).unwrap();
-        std::fs::remove_file(&path).unwrap();
+        let saved = path.to_path_buf();
+        let images = image_contents(std::slice::from_ref(&saved)).unwrap();
+        path.close().unwrap();
         assert_eq!(
             images,
             [serde_json::json!({"type": "image", "data": "anBlZyE=", "mimeType": "image/jpeg"})]
         );
         assert!(
-            image_contents(&[path])
+            image_contents(&[saved])
                 .unwrap_err()
                 .starts_with("Could not read")
         );
@@ -198,11 +194,17 @@ mod tests {
         let dir = std::env::temp_dir();
         let first = save_pasted_image(&dir, "png", b"\x89PNG one").unwrap();
         let second = save_pasted_image(&dir, "jpg", b"jpeg two").unwrap();
-        assert_ne!(first, second);
+        assert_ne!(*first, *second);
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            first.metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         assert_eq!(first.extension().unwrap(), "png");
         assert_eq!(std::fs::read(&second).unwrap(), b"jpeg two");
 
-        PastedImages(vec![first.clone(), second.clone()]).remove_all();
-        assert!(!first.exists() && !second.exists());
+        let paths = [first.to_path_buf(), second.to_path_buf()];
+        PastedImages(vec![first, second]).remove_all();
+        assert!(paths.iter().all(|p| !p.exists()));
     }
 }

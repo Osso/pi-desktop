@@ -25,6 +25,7 @@ mod settings;
 mod sidebar;
 #[cfg(test)]
 mod submission_tests;
+mod temp_file;
 mod tools;
 mod update;
 mod workflows;

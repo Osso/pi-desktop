@@ -3,7 +3,6 @@
 
 use std::process::Command;
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures::channel::oneshot;
 use gpui_kit::component::input::TextareaState;
@@ -313,7 +312,7 @@ impl ChatView {
             }
         };
         let initial = self.input.read(cx).value().to_string();
-        let path = match write_external_editor_file(&initial) {
+        let editor_file = match write_external_editor_file(&initial) {
             Ok(path) => path,
             Err(error) => {
                 self.notice(error, true, cx);
@@ -321,26 +320,16 @@ impl ChatView {
             }
         };
         let (sender, receiver) = oneshot::channel();
-        let editor_file = path.clone();
         let spawn = thread::Builder::new()
             .name("pi-external-editor".into())
             .spawn(move || {
                 let result = run_external_editor(&program, arguments, &editor_file);
-                if let Err(error) = std::fs::remove_file(&editor_file) {
-                    log::warn!(
-                        "remove external editor file {}: {error}",
-                        editor_file.display()
-                    );
+                if let Err(error) = editor_file.close() {
+                    log::warn!("could not remove external editor draft: {error}");
                 }
                 let _ = sender.send(result);
             });
         if let Err(error) = spawn {
-            if let Err(remove_error) = std::fs::remove_file(&path) {
-                log::warn!(
-                    "remove external editor file {}: {remove_error}",
-                    path.display()
-                );
-            }
             self.notice(
                 format!("Could not start the external editor: {error}"),
                 true,
@@ -594,12 +583,14 @@ fn configured_editor() -> Result<(String, Vec<String>), String> {
     Ok((program.to_owned(), parts.map(str::to_owned).collect()))
 }
 
-fn write_external_editor_file(text: &str) -> Result<std::path::PathBuf, String> {
-    let path = external_editor_file_path()
-        .ok_or_else(|| "Could not create an external editor file name".to_owned())?;
-    std::fs::write(&path, text)
-        .map_err(|error| format!("Could not write editor file {}: {error}", path.display()))?;
-    Ok(path)
+fn write_external_editor_file(text: &str) -> Result<tempfile::TempPath, String> {
+    super::temp_file::write_private_file(
+        &std::env::temp_dir(),
+        "pi-desktop-editor-",
+        "md",
+        text.as_bytes(),
+    )
+    .map_err(|error| format!("Could not write external editor draft: {error}"))
 }
 
 fn run_external_editor(
@@ -617,17 +608,6 @@ fn run_external_editor(
     }
     std::fs::read_to_string(path)
         .map_err(|error| format!("Could not read editor file {}: {error}", path.display()))
-}
-
-fn external_editor_file_path() -> Option<std::path::PathBuf> {
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()?
-        .as_nanos();
-    Some(std::env::temp_dir().join(format!(
-        "pi-desktop-editor-{}-{timestamp}.md",
-        std::process::id()
-    )))
 }
 
 /// One Up (`older`) or Down step through `len` earlier prompts from
@@ -722,6 +702,18 @@ mod tests {
             queued_text(&response),
             "where's the button?\n\nthen summarize"
         );
+    }
+
+    #[test]
+    fn external_editor_draft_is_private_and_removed_on_close() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let file = super::write_external_editor_file("Private draft").unwrap();
+        let path = file.to_path_buf();
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(path.extension().unwrap(), "md");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "Private draft");
+        file.close().unwrap();
+        assert!(!path.exists());
     }
 
     #[test]
