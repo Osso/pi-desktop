@@ -1637,6 +1637,9 @@ impl Render for ChatView {
                             .flex_1()
                             .min_w_0()
                             .h_full()
+                            .when(sessions_search.is_some(), |column| {
+                                Self::bind_sessions_actions(column, cx)
+                            })
                             .child(self.render_header(sessions_search, cx))
                             .children(agent_details.filter(|_| !body_view))
                             .child(transcript)

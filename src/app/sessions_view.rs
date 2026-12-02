@@ -603,6 +603,25 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Session shortcuts must enclose both the header search field and the list body.
+    pub(super) fn bind_sessions_actions(body: Div, cx: &mut Context<Self>) -> Div {
+        body.key_context(SESSIONS_CONTEXT)
+            .on_action(
+                cx.listener(|this, _: &RenameSelected, window, cx| this.start_rename(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &DeleteSelected, _, cx| {
+                this.remove_selected(Removal::Delete, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ArchiveSelected, _, cx| {
+                this.remove_selected(Removal::Archive, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &ToggleArchived, window, cx| {
+                    this.toggle_archived(window, cx)
+                }),
+            )
+    }
+
     /// The search header and list body share the same matching sessions.
     pub(super) fn render_sessions_view(
         &self,
@@ -759,21 +778,6 @@ impl ChatView {
                 .px_6()
                 .pt_2()
                 .gap_2()
-                .key_context(SESSIONS_CONTEXT)
-                .on_action(
-                    cx.listener(|this, _: &RenameSelected, window, cx| {
-                        this.start_rename(window, cx)
-                    }),
-                )
-                .on_action(cx.listener(|this, _: &DeleteSelected, _, cx| {
-                    this.remove_selected(Removal::Delete, cx)
-                }))
-                .on_action(cx.listener(|this, _: &ArchiveSelected, _, cx| {
-                    this.remove_selected(Removal::Archive, cx)
-                }))
-                .on_action(cx.listener(|this, _: &ToggleArchived, window, cx| {
-                    this.toggle_archived(window, cx)
-                }))
                 .child(
                     div()
                         .id("session-entries")
