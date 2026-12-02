@@ -102,6 +102,14 @@ pub(super) struct NewSessionPage {
     _subscriptions: Vec<Subscription>,
 }
 
+impl NewSessionPage {
+    /// An inventory refresh can remove the old highlighted index.
+    fn highlighted_index(&self, count: usize) -> Option<usize> {
+        let last = count.checked_sub(1)?;
+        self.highlight.map(|index| index.min(last))
+    }
+}
+
 /// Every machine the hubs report; the hubs and machines that are not online say so.
 fn machine_choices(hosts: &crate::server::Hosts) -> Vec<MachineChoice> {
     crate::server::shown_order(&hosts.list)
@@ -495,7 +503,7 @@ impl ChatView {
             return false;
         };
         let last = count.checked_sub(1);
-        page.highlight = match (keystroke.key.as_str(), page.highlight) {
+        page.highlight = match (keystroke.key.as_str(), page.highlighted_index(count)) {
             ("down", None) => last.map(|_| 0),
             ("down", Some(ix)) => last.map(|last| (ix + 1).min(last)),
             ("up", None) => None,
@@ -525,7 +533,9 @@ impl ChatView {
         let Some(page) = self.new_session_page() else {
             return;
         };
-        let ix = ix.or(page.highlight).unwrap_or(0);
+        let ix = ix
+            .or_else(|| page.highlighted_index(found.len()))
+            .unwrap_or(0);
         let Some(path) = found.get(ix) else {
             return;
         };
@@ -566,8 +576,8 @@ impl ChatView {
             self.set_new_session_error(error, cx);
             return;
         };
-        let typed = match page.highlight.and_then(|h| found.get(h)) {
-            Some(path) => path.clone(),
+        let typed = match page.highlighted_index(found.len()) {
+            Some(ix) => found[ix].clone(),
             None => page.path.read(cx).value().to_string(),
         };
         let cwd = match cwd_to_start(&typed, home.as_deref()) {
@@ -625,9 +635,7 @@ impl ChatView {
                 .text_color(muted)
                 .child(text)
         };
-        let highlight = page
-            .highlight
-            .map(|ix| ix.min(found.len().saturating_sub(1)));
+        let highlight = page.highlighted_index(found.len());
         let rows = found.iter().enumerate().map(|(ix, path)| {
             let shown = contract_home(path, home.as_deref());
             div()
@@ -787,6 +795,44 @@ mod tests {
         hosts.receive(0, ok(&lists[0]["id"], "list_machines", machines));
         hosts.take_outbox(0);
         hosts
+    }
+
+    #[gpui_kit::test]
+    fn enter_uses_the_visible_project_after_suggestions_shrink(cx: &mut TestAppContext) {
+        let (window, chat) = crate::app::tests::open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                let host = &mut chat.hosts.list[0];
+                host.sessions = ["/work/one", "/work/two", "/work/three"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, cwd)| {
+                        crate::server::SessionSummary::from_value(
+                            &json!({"sessionId": i.to_string(), "cwd": cwd}),
+                        )
+                        .unwrap()
+                    })
+                    .collect();
+                chat.open_new_session_page(Some(0), window, cx);
+            })
+        })
+        .unwrap();
+        crate::app::tests::draw(cx, window);
+        cx.simulate_keystrokes(window, "w o r k down down");
+        chat.update(cx, |chat, cx| {
+            assert_eq!(chat.new_session_page().unwrap().highlight, Some(2));
+            chat.hosts.list[0].sessions.pop();
+            cx.notify();
+        });
+        crate::app::tests::draw(cx, window);
+        cx.simulate_keystrokes(window, "enter");
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let start = frames
+            .iter()
+            .find(|frame| frame["type"] == "start_session")
+            .expect("start requested");
+        assert_eq!(start["cwd"], "/work/two");
     }
 
     #[gpui_kit::test]
