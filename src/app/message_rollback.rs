@@ -45,6 +45,11 @@ impl ChatView {
         let Some(key) = self.rollback.prompt.take() else {
             return true;
         };
+        if event["success"] != true {
+            let error = event["error"].as_str().unwrap_or("unknown error");
+            self.notice(format!("Cannot open session tree: {error}"), true, cx);
+            return true;
+        }
         let data = &event["data"];
         let found = crate::tree_wire::with_tree(&data["tree"], |tree| {
             prompt_entry(tree, data["leafId"].as_str(), &key)

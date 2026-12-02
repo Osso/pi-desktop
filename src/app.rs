@@ -1962,6 +1962,33 @@ mod tests {
         });
     }
 
+    #[gpui_kit::test]
+    fn clicked_prompt_ignores_superseded_failure_and_navigates_to_newer_selection(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let session = chat.selected.clone().unwrap();
+            let message = |at: u64| json!({"role":"user","timestamp":at,"content":"again"});
+            let request = |chat: &mut ChatView, at, cx: &mut Context<ChatView>| {
+                chat.request_message_rollback(&session, &crate::tree::PromptKey::from_message(&message(at)).unwrap(), cx);
+                chat.hosts.take_outbox(0).into_iter().find(|f| f["command"]["type"] == "get_tree").unwrap()["command"]["id"].clone()
+            };
+            let first = request(chat, 1, cx);
+            let second = request(chat, 2, cx);
+            let before = chat.main.rows().to_vec();
+            chat.on_picker_event(&json!({"id":first,"type":"response","command":"get_tree","success":false,"error":"old response"}), cx);
+            assert_eq!(chat.main.rows(),before);
+            let tree = json!([{"entry":{"type":"message","id":"first","message":message(1)},"children":[{"entry":{"type":"message","id":"second","message":message(2)},"children":[]}]}]);
+            chat.on_picker_event(&json!({"id":second,"type":"response","command":"get_tree","success":true,"data":{"tree":tree.to_string(),"leafId":"second","branchSummarySkipPrompt":true}}), cx);
+            let out = chat.hosts.take_outbox(0);
+            assert_eq!(out.len(),1);
+            assert_eq!(out[0]["command"]["type"],"navigate_tree");
+            assert_eq!(out[0]["command"]["entryId"],"second");
+        });
+    }
+
     /// The report: no way to roll a conversation back. Esc twice on an idle
     /// session opens the TUI's rollback picker: only the user messages, and
     /// a pick sends `navigate_tree` to that message.

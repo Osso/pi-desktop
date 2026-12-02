@@ -290,6 +290,9 @@ impl ChatView {
         if !is_picker_response(command) {
             return false;
         }
+        if command == "get_tree" && self.on_message_rollback(event, cx) {
+            return true;
+        }
         if event["success"] != true {
             let error = event["error"].as_str().unwrap_or("unknown error");
             self.notice(format!("{command} failed: {error}"), true, cx);
@@ -365,9 +368,6 @@ impl ChatView {
     }
 
     fn open_tree_picker(&mut self, event: &Value, data: &Value, cx: &mut Context<Self>) {
-        if self.on_message_rollback(event, cx) {
-            return;
-        }
         let user_only = event["id"] == USER_ONLY_TREE;
         let rows = crate::tree_wire::with_tree(&data["tree"], |tree| {
             tree_items(tree, data["leafId"].as_str(), user_only)
