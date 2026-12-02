@@ -14,6 +14,7 @@ use anyhow::{Context as _, Result, bail};
 use gpui_kit::*;
 
 use super::ChatView;
+use super::hosts::Selected;
 
 /// The directory the copies go to on the other machine.
 const UPLOAD_DIR: &str = "/tmp/pi-desktop-uploads";
@@ -222,35 +223,45 @@ impl ChatView {
                 .spawn(async move { copy_to_host(&host, &path, &remote) })
         };
         cx.spawn(async move |this, cx| {
-            let result = copying.await;
+            let result = copying.await.map(|()| remote);
             let _ = this.update(cx, |this, cx| {
-                let active = owner == this.draft_owner;
-                let uploads = if active {
-                    Some(&mut this.uploads)
-                } else {
-                    owner
-                        .as_ref()
-                        .and_then(|s| this.drafts.get_mut(s))
-                        .map(|d| &mut d.uploads)
-                };
-                let Some(upload) = uploads.and_then(|files| files.get_mut(&path)) else {
-                    return;
-                };
-                upload.state = match result {
-                    Ok(()) => UploadState::Copied(remote),
-                    Err(error) => UploadState::Failed(format!("{error:#}")),
-                };
-                if active {
-                    if let UploadState::Failed(error) = &upload.state {
-                        let notice = format!("Could not copy {}: {error}", path.display());
-                        this.notice(notice, true, cx);
-                    }
-                    this.send_copied(cx);
-                }
-                cx.notify();
+                this.finish_upload(owner.as_ref(), &path, result, cx)
             });
         })
         .detach();
+    }
+
+    /// Selection can change before the next render moves the old draft out
+    /// of the composer. Route the copy to the draft that owns the file.
+    pub(super) fn finish_upload(
+        &mut self,
+        owner: Option<&Selected>,
+        path: &Path,
+        result: Result<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let uploads = if owner == self.draft_owner.as_ref() {
+            Some(&mut self.uploads)
+        } else {
+            owner
+                .and_then(|s| self.drafts.get_mut(s))
+                .map(|d| &mut d.uploads)
+        };
+        let Some(upload) = uploads.and_then(|files| files.get_mut(path)) else {
+            return;
+        };
+        upload.state = match result {
+            Ok(remote) => UploadState::Copied(remote),
+            Err(error) => UploadState::Failed(format!("{error:#}")),
+        };
+        if owner == self.selected.as_ref() {
+            if let UploadState::Failed(error) = &upload.state {
+                let notice = format!("Could not copy {}: {error}", path.display());
+                self.notice(notice, true, cx);
+            }
+            self.send_copied(cx);
+        }
+        cx.notify();
     }
 
     /// Remove attachment `ix` and its copy state.

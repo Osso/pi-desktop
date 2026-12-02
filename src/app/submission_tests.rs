@@ -315,6 +315,41 @@ fn switching_sessions_restores_only_their_own_text_and_attachments(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn copies_finishing_on_either_side_of_a_draft_switch_stay_with_their_files(
+    cx: &mut TestAppContext,
+) {
+    let (window, chat) = open_chat(cx);
+    draw(cx, window);
+    let before = Path::new("before.txt");
+    let after = Path::new("after.txt");
+    let owner = chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let owner = chat.selected.clone().unwrap();
+        simulate_upload(chat, before, UploadState::Copying);
+        simulate_upload(chat, after, UploadState::Copying);
+        chat.leave_session(cx);
+        chat.finish_upload(Some(&owner), before, Ok("/uploaded/first".into()), cx);
+        owner
+    });
+    draw(cx, window);
+    chat.update(cx, |chat, cx| {
+        chat.finish_upload(Some(&owner), after, Ok("/uploaded/second".into()), cx);
+        assert!(chat.attachments.is_empty());
+    });
+    switch_session_and_render(cx, window, &chat, "s1", "r1");
+    submit_text(cx, window, &chat, "Both files");
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    let prompt = frames
+        .iter()
+        .find(|f| f["command"]["type"] == "prompt")
+        .unwrap();
+    assert_eq!(
+        prompt["command"]["message"],
+        "Both files\n/uploaded/first\n/uploaded/second"
+    );
+}
+
+#[gpui_kit::test]
 fn a_rejected_async_prompt_is_editable_again(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| chat.links.clear());
