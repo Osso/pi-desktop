@@ -134,8 +134,10 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use gpui_kit::{TestAppContext, VisualTestContext};
+
     use crate::app::tests::{draw, open_chat};
+    use crate::update;
 
     #[gpui_kit::test]
     fn sidebar_keeps_offer_on_check_error_but_removes_it_after_withdrawal(cx: &mut TestAppContext) {
@@ -151,7 +153,7 @@ mod tests {
         ] {
             chat.update(cx, |chat, cx| chat.finish_update_check(result, cx));
             draw(cx, window);
-            let visual = VisualTestContext::from_window(window, cx);
+            let mut visual = VisualTestContext::from_window(window, cx);
             assert_eq!(visual.debug_bounds("sidebar-update").is_some(), visible);
         }
     }
