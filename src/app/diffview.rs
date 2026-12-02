@@ -96,7 +96,11 @@ fn unified_line(line: &DiffLine, cx: &App) -> Div {
         .child(code(line, cx))
 }
 
-fn split_half(line: Option<&DiffLine>, cx: &App) -> Div {
+fn split_half(
+    line: Option<&DiffLine>,
+    line_number: fn(&DiffLine) -> Option<usize>,
+    cx: &App,
+) -> Div {
     let Some(line) = line else {
         // The other side has no counterpart: a blank, hatched-looking cell.
         return div()
@@ -106,17 +110,13 @@ fn split_half(line: Option<&DiffLine>, cx: &App) -> Div {
             .bg(cx.theme().foreground.opacity(0.03));
     };
     let (bg, number_bg, sign_color) = tints(line.kind, cx);
-    let shown = match line.kind {
-        LineKind::Added => line.new,
-        _ => line.old.or(line.new),
-    };
     h_flex()
         .flex_1()
         .min_w_0()
         .items_start()
         .self_stretch()
         .when_some(bg, |el, bg| el.bg(bg))
-        .child(number(shown, number_bg, cx))
+        .child(number(line_number(line), number_bg, cx))
         .child(
             div()
                 .w(rpx(14.))
@@ -141,20 +141,12 @@ pub(super) fn render_lines(
         let hidden = rows.len().saturating_sub(limit);
         v_flex()
             .children(rows.iter().take(limit).map(|row| {
-                // A new right-side number for context lines, as in the unified view.
-                let right = row.right.as_ref().map(|line| match line.kind {
-                    LineKind::Context => DiffLine {
-                        old: line.new,
-                        ..line.clone()
-                    },
-                    _ => line.clone(),
-                });
                 h_flex()
                     .w_full()
                     .items_start()
-                    .child(split_half(row.left.as_ref(), cx))
+                    .child(split_half(row.left, |line| line.old, cx))
                     .child(div().w_px().self_stretch().bg(theme.border))
-                    .child(split_half(right.as_ref(), cx))
+                    .child(split_half(row.right, |line| line.new, cx))
             }))
             .when(hidden > 0, |el| el.child(more_lines(hidden, cx)))
     } else {

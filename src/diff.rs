@@ -154,22 +154,22 @@ pub fn stats(lines: &[DiffLine]) -> (usize, usize) {
 
 /// One row of a side-by-side diff: the original line left, the new one right.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SplitRow {
-    pub left: Option<DiffLine>,
-    pub right: Option<DiffLine>,
+pub struct SplitRow<'a> {
+    pub left: Option<&'a DiffLine>,
+    pub right: Option<&'a DiffLine>,
 }
 
 /// Pair each run of removed lines with the added lines that follow it;
 /// context and gaps show on both sides.
-pub fn split_rows(lines: &[DiffLine]) -> Vec<SplitRow> {
+pub fn split_rows(lines: &[DiffLine]) -> Vec<SplitRow<'_>> {
     let mut rows = Vec::new();
     let mut ix = 0;
     while ix < lines.len() {
         let line = &lines[ix];
         if matches!(line.kind, LineKind::Context | LineKind::Gap) {
             rows.push(SplitRow {
-                left: Some(line.clone()),
-                right: Some(line.clone()),
+                left: Some(line),
+                right: Some(line),
             });
             ix += 1;
             continue;
@@ -188,8 +188,8 @@ pub fn split_rows(lines: &[DiffLine]) -> Vec<SplitRow> {
         let added = &lines[removed_end..added_end];
         for pair in 0..removed.len().max(added.len()) {
             rows.push(SplitRow {
-                left: removed.get(pair).cloned(),
-                right: added.get(pair).cloned(),
+                left: removed.get(pair),
+                right: added.get(pair),
             });
         }
         ix = added_end;
@@ -236,13 +236,16 @@ mod tests {
 
     #[test]
     fn split_rows_pair_removed_with_following_added() {
-        let rows = split_rows(&parse_display_diff(PI_DIFF));
+        let lines = parse_display_diff(PI_DIFF);
+        let rows = split_rows(&lines);
+        assert_eq!(rows[3].left.and_then(|line| line.old), Some(10));
+        assert_eq!(rows[3].right.and_then(|line| line.new), Some(11));
         let texts: Vec<(Option<&str>, Option<&str>)> = rows
             .iter()
             .map(|r| {
                 (
-                    r.left.as_ref().map(|l| l.text.as_str()),
-                    r.right.as_ref().map(|l| l.text.as_str()),
+                    r.left.map(|l| l.text.as_str()),
+                    r.right.map(|l| l.text.as_str()),
                 )
             })
             .collect();
