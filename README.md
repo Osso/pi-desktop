@@ -24,6 +24,10 @@ pi-desktop opens one connection, to the hub (docs/pi-server-design.md section 7)
 - Every command for a session or question carries the machine's `hostId`; responses come back by their id, events by their `hostId` tag (none: the hub's own).
 - When the hub is unreachable, nothing else is: the header shows "Hub unreachable" and the machines list shows the reason once, with a countdown to the next attempt (2 s, doubling to 60 s, with jitter). Every machine keeps its last known sessions and questions; the open session reopens when the hub and its machine are back.
 
+## Session opening timings
+
+The debug service logs to `/tmp/pi-desktop.log`. Its `session open` line reports the time from a successful attach request to receipt of the snapshot, and the time to build transcript rows from that snapshot. These timings do not measure first paint.
+
 ## Frame benchmark
 
 `PI_DESKTOP_BENCH=scroll` (wheel up then down, 40 px per frame) or `PI_DESKTOP_BENCH=stream` (grow one markdown message per frame) measures inside the real window and prints one `PI_DESKTOP_BENCH {json}` line to stderr, then quits. `PI_DESKTOP_BENCH_FRAMES` sets the frame count (default 600). Use a long session, e.g. `-- --session <path>`.
