@@ -1190,13 +1190,19 @@ mod tests {
                 "sessionPath": format!("/s/--p--/{started}_{id}.jsonl")}))
             .unwrap()
         };
-        // a-old started first but was active last; l-new started last.
+        // Recent activity must not move a-old above a-new, or the laptop above this computer.
         let aso = vec![
             session(
                 "a-old",
                 "running",
                 "2026-11-26T08-00-00-000Z",
                 "2026-11-26T12:00:00Z",
+            ),
+            session(
+                "a-new",
+                "running",
+                "2026-11-26T09-00-00-000Z",
+                "2026-11-26T09:01:00Z",
             ),
             session(
                 "a-ended",
@@ -1222,7 +1228,7 @@ mod tests {
             .into_iter()
             .map(|(ix, s)| (ix, s.session_id.as_str()))
             .collect();
-        assert_eq!(running, [(1, "a-old"), (0, "l-new")]);
+        assert_eq!(running, [(1, "a-new"), (1, "a-old"), (0, "l-new")]);
         let rows = super::numbered_machine_rows(&hosts);
         let labels = |ix: usize| {
             rows[ix]
@@ -1230,8 +1236,8 @@ mod tests {
                 .map(|(s, n)| (s.session_id.as_str(), *n))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(labels(1), [("a-old", Some(1))]);
-        assert_eq!(labels(0), [("l-new", Some(2))]);
+        assert_eq!(labels(1), [("a-new", Some(1)), ("a-old", Some(2))]);
+        assert_eq!(labels(0), [("l-new", Some(3))]);
     }
 
     #[test]
