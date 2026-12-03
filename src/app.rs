@@ -633,8 +633,11 @@ impl ChatView {
             for row in rows {
                 let reused = old.next().flatten();
                 new.push(match row {
-                    Row::Text(text) | Row::User(text, _) | Row::Incoming(text) => {
+                    Row::Text(text) | Row::User(text, _) => {
                         Some(image_view::sync_message_markdown(text, reused, cx))
+                    }
+                    Row::Incoming(text) => {
+                        reused.map(|state| image_view::sync_message_markdown(text, Some(state), cx))
                     }
                     _ => None,
                 });
@@ -1539,8 +1542,19 @@ fn rpx(px: f32) -> Rems {
 
 impl ChatView {
     /// Build the scroller only when the transcript is visible.
-    fn render_timeline(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_timeline(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.shown().rows().to_vec();
+        // Collapsed mailbox rows show plain previews. Parse the body on first expansion.
+        for key in &self.expanded {
+            if let Some(ix) = key
+                .strip_prefix("incoming:")
+                .and_then(|ix| ix.parse::<usize>().ok())
+                && let Some(Row::Incoming(text)) = rows.get(ix)
+                && let Some(slot @ None) = self.markdown.get_mut(ix)
+            {
+                *slot = Some(image_view::sync_message_markdown(text, None, cx));
+            }
+        }
         let markdown = self.markdown.clone();
         let heights = self.row_heights.clone();
         let row_cx = rows::RowContext {
