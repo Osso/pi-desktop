@@ -568,6 +568,47 @@ fn a_local_attachment_never_substitutes_a_different_filename(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_childs_acknowledgement_keeps_another_childs_upload_of_the_same_file(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let file = Path::new("notes.txt");
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.agents.load(&[
+            json!({"id":"a","lifecycle":"running"}),
+            json!({"id":"b","lifecycle":"running"}),
+        ]);
+        chat.select_agent(Some("a".into()), cx);
+        simulate_upload(chat, file, UploadState::Copied("/remote/first.txt".into()));
+        chat.hosts.take_outbox(0);
+    });
+    draw(cx, window);
+    submit_text(cx, window, &chat, "First");
+    let first = chat.update(cx, |chat, cx| {
+        let frame = chat.hosts.take_outbox(0).pop().unwrap();
+        assert_eq!(frame["command"]["agentId"], "a");
+        chat.select_agent(Some("b".into()), cx);
+        simulate_upload(
+            chat,
+            file,
+            UploadState::Copying("/remote/second.txt".into()),
+        );
+        chat.hosts.take_outbox(0);
+        frame
+    });
+    submit_text(cx, window, &chat, "Second");
+    chat.update(cx, |chat, cx| {
+        assert!(chat.hosts.take_outbox(0).is_empty());
+        chat.apply_rpc(json!({"type":"response", "command":"steer_agent", "id":first["command"]["id"], "success":true}), cx);
+        let owner = chat.selected.clone();
+        chat.finish_upload(owner.as_ref(), file, "/remote/second.txt".into(), Ok(()), cx);
+        let sent = chat.hosts.take_outbox(0);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["command"]["agentId"], "b");
+        assert_eq!(sent[0]["command"]["message"], "Second\n/remote/second.txt");
+    });
+}
+
+#[gpui_kit::test]
 fn remote_child_uses_the_uploaded_image_after_the_local_file_is_removed(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let file = fixture_file(dir.path(), "chart.png");

@@ -136,7 +136,15 @@ impl ChatView {
 
     fn confirm_submission(&mut self, ix: usize) {
         for file in self.sending.remove(ix).message.files {
-            self.uploads.remove(&file);
+            let still_used = self.attachments.contains(&file)
+                || self
+                    .waiting
+                    .iter()
+                    .chain(self.sending.iter().map(|s| &s.message))
+                    .any(|message| message.files.contains(&file));
+            if !still_used {
+                self.uploads.remove(&file);
+            }
         }
     }
 
