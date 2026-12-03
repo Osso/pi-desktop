@@ -455,9 +455,10 @@ impl ChatView {
             && event["message"]["role"] == "user"
             && event["message"]["inputSource"] != "extension"
         {
-            self.confirm_echo(&crate::transcript::text_blocks(
-                &event["message"]["content"],
-            ));
+            self.confirm_echo(
+                &crate::transcript::text_blocks(&event["message"]["content"]),
+                None,
+            );
         }
         if event["command"] == "get_messages" {
             self.show_loaded_history(splices, cx);

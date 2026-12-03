@@ -44,11 +44,11 @@ impl Queue {
     }
 
     /// New queue entries confirm submission; repeated snapshots do not.
-    fn additions<'a>(&'a self, previous: &Self) -> Vec<&'a str> {
+    fn additions<'a>(&'a self, previous: &Self) -> Vec<(bool, &'a str)> {
         let mut added = Vec::new();
-        for (old, new) in [
-            (&previous.steering, &self.steering),
-            (&previous.follow_up, &self.follow_up),
+        for (follow_up, old, new) in [
+            (false, &previous.steering, &self.steering),
+            (true, &previous.follow_up, &self.follow_up),
         ] {
             let mut counts = std::collections::HashMap::new();
             for text in old {
@@ -57,7 +57,7 @@ impl Queue {
             for text in new {
                 let count = counts.entry(text.as_str()).or_default();
                 if *count == 0 {
-                    added.push(text.as_str());
+                    added.push((follow_up, text.as_str()));
                 } else {
                     *count -= 1;
                 }
@@ -141,12 +141,13 @@ impl ChatView {
         }
     }
 
-    pub(super) fn confirm_echo(&mut self, text: &str) {
-        if let Some(ix) = self
-            .sending
-            .iter()
-            .position(|s| s.agent.is_none() && s.text == text)
-        {
+    /// Transcript echoes have no queue; queue updates must match the requested delivery mode.
+    pub(super) fn confirm_echo(&mut self, text: &str, follow_up: Option<bool>) {
+        if let Some(ix) = self.sending.iter().position(|s| {
+            s.agent.is_none()
+                && s.text == text
+                && follow_up.is_none_or(|mode| mode == s.message.follow_up)
+        }) {
             self.confirm_submission(ix);
         }
     }
@@ -172,8 +173,8 @@ impl ChatView {
         match (event["type"].as_str(), event["command"].as_str()) {
             (Some("queue_update"), _) => {
                 let next = Queue::from_update(event);
-                for text in next.additions(&self.queue) {
-                    self.confirm_echo(text);
+                for (follow_up, text) in next.additions(&self.queue) {
+                    self.confirm_echo(text, Some(follow_up));
                 }
                 self.queue = next;
                 true

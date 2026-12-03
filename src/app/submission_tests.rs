@@ -254,6 +254,18 @@ fn a_steer_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppContext
         .expect("steer prompt sent");
     assert_eq!(prompt["command"]["streamingBehavior"], "steer");
     assert_eq!(prompt["command"]["message"], "steer this turn");
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(
+            json!({"type":"queue_update", "steering":[], "followUp":["steer this turn"]}),
+            cx,
+        );
+        cx.notify();
+    });
+    draw(cx, window);
+    assert!(
+        pending_is_visible(cx, window),
+        "a follow-up cannot confirm a steer"
+    );
 
     cx.simulate_keystrokes(window, "x");
     chat.update(cx, |chat, cx| {
@@ -294,6 +306,18 @@ fn a_follow_up_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppCon
         .expect("follow-up prompt sent");
     assert_eq!(prompt["command"]["streamingBehavior"], "followUp");
     assert_eq!(prompt["command"]["message"], "follow up after this");
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(
+            json!({"type":"queue_update", "steering":["follow up after this"], "followUp":[]}),
+            cx,
+        );
+        cx.notify();
+    });
+    draw(cx, window);
+    assert!(
+        pending_is_visible(cx, window),
+        "a steer cannot confirm a follow-up"
+    );
 
     cx.simulate_keystrokes(window, "x");
     chat.update(cx, |chat, cx| {
