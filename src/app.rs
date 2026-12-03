@@ -760,14 +760,8 @@ impl ChatView {
         )
     }
 
-    /// The questions the form should show: an inbox question the user
-    /// opened, else the open session's active request.
-    fn wanted_questions(&mut self) -> Option<(Option<usize>, &crate::questions::QuestionsRequest)> {
-        // The sessions list and the New session page show no questions form;
-        // one kept there would take their keys (Enter, ↑/↓, Esc).
-        if matches!(self.view, View::Sessions(_) | View::NewSession(_)) {
-            return None;
-        }
+    /// Clear the Inbox selection when its question closes or leaves user review.
+    fn clear_stale_inbox_selection(&mut self) {
         if let View::Inbox { open } = &mut self.view
             && let Some((host, id)) = open
             && !self
@@ -775,8 +769,16 @@ impl ChatView {
                 .question(*host, id)
                 .is_some_and(|q| q.is_for_user())
         {
-            // Closed or no longer offered to the user in the Inbox.
             *open = None;
+        }
+    }
+
+    /// The questions the form should show: an inbox question the user
+    /// opened, else the open session's active request.
+    fn wanted_questions(&self) -> Option<(Option<usize>, &crate::questions::QuestionsRequest)> {
+        // The sessions list and the New session page keep the keyboard.
+        if matches!(self.view, View::Sessions(_) | View::NewSession(_)) {
+            return None;
         }
         match self.inbox_open() {
             Some((host, id)) => self
@@ -826,12 +828,13 @@ impl ChatView {
 
     /// Rebuild the questions panel when the wanted request changed.
     fn sync_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_stale_inbox_selection();
         let shown = self
             .questions
             .as_ref()
-            .map(|p| (p.inbox, p.form.request.id.clone()));
+            .map(|p| (p.inbox, p.form.request.id.as_str()));
         let wanted = self.wanted_questions();
-        if wanted.map(|(inbox, r)| (inbox, r.id.clone())) == shown {
+        if wanted.map(|(inbox, r)| (inbox, r.id.as_str())) == shown {
             return;
         }
         let wanted = wanted.map(|(inbox, request)| (inbox, request.clone()));
