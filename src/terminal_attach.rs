@@ -7,13 +7,12 @@ use std::process::{Command, Stdio};
 use anyhow::{Context as _, Result, bail};
 use serde_json::Value;
 
-/// The terminal command that runs a program: `$TERMINAL -e`, else
-/// `rio -e`.
-fn terminal() -> Vec<String> {
-    match std::env::var("TERMINAL") {
-        Ok(terminal) if !terminal.trim().is_empty() => vec![terminal, "-e".to_owned()],
-        _ => vec!["rio".to_owned(), "-e".to_owned()],
-    }
+/// The terminal that runs a program with `-e`: `$TERMINAL`, else `rio`.
+fn terminal(configured: Option<&str>) -> &str {
+    configured
+        .map(str::trim)
+        .filter(|terminal| !terminal.is_empty())
+        .unwrap_or("rio")
 }
 
 /// The remote-agent session running pi session `session_id`, from a
@@ -50,22 +49,29 @@ pub fn open(host: &str, session_id: &str) -> Result<()> {
             "remote-agent on {host} does not host this session; open it in the terminal that runs it"
         );
     };
-    let terminal = terminal();
-    Command::new(&terminal[0])
-        .args(&terminal[1..])
-        .args(["remote-agent", "--host", host, "attach", &name])
+    let configured = std::env::var("TERMINAL").ok();
+    let terminal = terminal(configured.as_deref());
+    Command::new(terminal)
+        .args(["-e", "remote-agent", "--host", host, "attach", &name])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .with_context(|| format!("start {}", terminal[0]))?;
+        .with_context(|| format!("start {terminal}"))?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::remote_agent_name;
+    use super::{remote_agent_name, terminal};
     use serde_json::json;
+
+    #[test]
+    fn terminal_uses_the_trimmed_setting_or_rio() {
+        assert_eq!(terminal(Some(" kitty \n")), "kitty");
+        assert_eq!(terminal(Some("  ")), "rio");
+        assert_eq!(terminal(None), "rio");
+    }
 
     #[test]
     fn finds_the_running_remote_agent_session_by_pi_session_id() {
