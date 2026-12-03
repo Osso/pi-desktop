@@ -1077,7 +1077,7 @@ pub(crate) fn tool_summary(name: &str, args: &Value) -> String {
         .and_then(|key| args[key].as_str())
         .or_else(|| args.as_object()?.values().find_map(Value::as_str));
     if let Some(value) = main {
-        return joined_summary(value.split_whitespace(), " ");
+        return collapsed_summary(value);
     }
     if let Some(questions) = args["questions"].as_array() {
         let prompts = questions
@@ -1086,6 +1086,19 @@ pub(crate) fn tool_summary(name: &str, args: &Value) -> String {
         return joined_summary(prompts, " · ");
     }
     clipped_summary(args.to_string().chars())
+}
+
+/// Collapse whitespace without scanning to the end of a word that the header clips.
+fn collapsed_summary(value: &str) -> String {
+    let mut chars = value.trim_start().chars().peekable();
+    clipped_summary(std::iter::from_fn(|| {
+        let ch = chars.next()?;
+        if !ch.is_whitespace() {
+            return Some(ch);
+        }
+        while chars.next_if(|ch| ch.is_whitespace()).is_some() {}
+        chars.peek().map(|_| ' ')
+    }))
 }
 
 /// Join only as much text as the header can display.
