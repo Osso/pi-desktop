@@ -475,6 +475,29 @@ mod tests {
         });
     }
 
+    /// Completion offers these as Desktop commands, so none may reach the
+    /// model as a prompt. (`/quit` would end the test process.)
+    #[gpui_kit::test]
+    fn every_completed_builtin_is_handled_without_a_prompt(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        for (name, _) in crate::commands::BUILTINS
+            .iter()
+            .filter(|(name, _)| *name != "quit")
+        {
+            let (window, chat) = open_chat(cx);
+            chat.update(cx, |chat, _| {
+                chat.links.clear();
+                chat.hosts.take_outbox(0);
+            });
+            draw(cx, window);
+            cx.simulate_input(window, &format!("/{name}"));
+            cx.simulate_keystrokes(window, "enter");
+            let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+            let prompted = frames.iter().any(|f| f["command"]["type"] == "prompt");
+            assert!(!prompted, "/{name} was sent to the model: {frames:?}");
+        }
+    }
+
     #[test]
     fn info_responses_render_as_readable_lists() {
         assert_eq!(
