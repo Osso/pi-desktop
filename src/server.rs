@@ -424,13 +424,16 @@ enum Pending {
 }
 
 impl Pending {
-    /// A malformed inventory snapshot is a failed request, not an empty list.
+    /// Reject incomplete replies before dispatching them to the view.
     fn response_data(&self, mut message: Value) -> Result<Value, Value> {
         if message["success"] != true {
             return Err(message["error"].take());
         }
         let data = message["data"].take();
         let field = match self {
+            Self::Rpc { .. } if !data["response"].is_object() => {
+                return Err(json!("session_rpc returned no response object"));
+            }
             Self::ListMachines => "machines",
             Self::ListSessions | Self::ListArchived => "sessions",
             Self::ListQuestions => "questions",
@@ -891,7 +894,7 @@ impl Host {
             }
             Pending::Attach { session_id, .. } => self.on_attached(session_id, data),
             Pending::Rpc { session_id, .. } => {
-                if self.open_session_id() == Some(&session_id) && data["response"].is_object() {
+                if self.open_session_id() == Some(&session_id) {
                     vec![HostEvent::Rpc(data["response"].take())]
                 } else {
                     Vec::new()
@@ -2481,6 +2484,34 @@ mod tests {
                 HostEvent::Rpc(
                     json!({"type": "response", "id": inner_id, "command": "new_session",
                 "success": false, "error": "use start_session (identity_change)"})
+                )
+            )]
+        );
+    }
+
+    #[test]
+    fn missing_worker_reply_reports_failure_to_the_original_request() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", Some("r1")))],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        attach(&mut hosts, aso, "s1", "r1");
+        hosts
+            .session_rpc(
+                aso,
+                json!({"type":"get_agent_messages", "id":"child:2", "agentId":"helper"}),
+            )
+            .unwrap();
+        let envelope = sent(&mut hosts).remove(0);
+        let events = hosts.receive(0, json!({"type":"response", "command":"session_rpc", "id":envelope["id"], "hostId":"aso", "success":true, "data":{}}));
+        assert_eq!(
+            events,
+            [Event::Host(
+                aso,
+                HostEvent::Rpc(
+                    json!({"type":"response", "command":"get_agent_messages", "id":"child:2", "success":false, "error":"session_rpc returned no response object"})
                 )
             )]
         );
