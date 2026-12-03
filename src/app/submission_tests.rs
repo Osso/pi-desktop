@@ -1363,3 +1363,28 @@ fn a_session_switch_drops_a_waiting_file_completion(cx: &mut TestAppContext) {
         assert_eq!(chat.input.read(cx).value(), "Review @rep")
     });
 }
+
+/// The working directory changes before a repaint: the finished search for
+/// the old directory neither shows nor completes.
+#[gpui_kit::test]
+fn a_search_for_a_previous_directory_does_not_complete(cx: &mut TestAppContext) {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    fixture_file(first.path(), "report.txt");
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].local = true;
+        chat.hosts.list[0].sessions[0].cwd = first.path().display().to_string();
+    });
+    draw(cx, window);
+    submit_text(cx, window, &chat, "Review @rep");
+    chat.update(cx, |chat, _| {
+        chat.hosts.list[0].sessions[0].cwd = second.path().display().to_string();
+    });
+    cx.run_until_parked();
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "Review @rep");
+        assert!(chat.file_suggestions().is_empty());
+    });
+}

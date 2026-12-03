@@ -41,7 +41,7 @@ struct WaitingCompletion {
 
 impl ChatView {
     /// The matches shown above the composer; empty while the search runs.
-    pub(super) fn file_suggestions(&self) -> &[String] {
+    pub(in crate::app) fn file_suggestions(&self) -> &[String] {
         self.file_search
             .as_ref()
             .and_then(|search| search.matches.as_deref())
@@ -81,14 +81,19 @@ impl ChatView {
         true
     }
 
+    /// The (cwd, query) the composer text searches now; None without an
+    /// `@file` token or a local working directory.
+    fn file_search_key(&self, cx: &App) -> Option<(PathBuf, String)> {
+        let text = self.input.read(cx).value();
+        let (_, query) = file_query(&text)?;
+        Some((self.local_cwd()?, query.to_owned()))
+    }
+
     /// Start the `@file` search for the composer text when its query or
     /// working directory changed. It walks the directory off the UI thread;
     /// a newer query cancels it.
     pub(in crate::app) fn refresh_file_search(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value();
-        let key =
-            file_query(&text).and_then(|(_, query)| Some((self.local_cwd()?, query.to_owned())));
-        let Some(key) = key else {
+        let Some(key) = self.file_search_key(cx) else {
             self.file_search = None;
             return;
         };
@@ -132,6 +137,10 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The composer or the directory may have changed since the last repaint.
+        if self.file_search_key(cx).as_ref() != Some(key) {
+            return;
+        }
         let Some(search) = self
             .file_search
             .as_mut()
