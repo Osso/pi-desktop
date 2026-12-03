@@ -415,11 +415,20 @@ impl ChatView {
             Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
             Some("agent_settled") => self.run_started = None,
             Some("response") if event["command"] == "detach_running_tool" => {
-                if event["id"]
+                let manual = event["id"]
                     .as_str()
-                    .is_some_and(|id| id.starts_with(MANUAL_DETACH_PREFIX))
-                    && event["data"]["detached"] == true
-                {
+                    .is_some_and(|id| id.starts_with(MANUAL_DETACH_PREFIX));
+                if !manual {
+                    return;
+                }
+                if event["success"] == false {
+                    let reason = event["error"].as_str().unwrap_or("unknown error");
+                    self.notice(
+                        format!("Could not move tool to background: {reason}"),
+                        true,
+                        cx,
+                    );
+                } else if event["data"]["detached"] == true {
                     self.notice("Detached tool to background job".into(), false, cx);
                 }
                 return;

@@ -411,6 +411,26 @@ fn an_automatic_detach_reply_does_not_consume_the_ctrl_b_confirmation(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn ctrl_b_reports_why_the_hub_refused_to_detach_the_tool(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    cx.update(super::picker::bind_keys);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.main.set_running(true);
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-b");
+    chat.update(cx, |chat, cx| {
+        let request = chat.hosts.take_outbox(0).into_iter().find(|f| f["command"]["type"] == "detach_running_tool").expect("Ctrl+B request");
+        let reply = json!({"type":"response", "command":"session_rpc", "id":request["id"], "success":false,
+            "error":{"code":"read_only", "message":"Another client controls the session"}});
+        for event in chat.hosts.receive(0, reply) { chat.on_hub_event(0, event, cx); }
+        assert!(chat.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:true } if text.contains("Another client controls the session (read_only)"))));
+        assert!(chat.main.is_running());
+    });
+}
+
+#[gpui_kit::test]
 fn a_follow_up_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| {
