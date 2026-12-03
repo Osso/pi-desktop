@@ -911,11 +911,10 @@ impl ChatView {
         let Some(panel) = self.questions.as_mut() else {
             return false;
         };
-        let counts = option_counts(&panel.form);
         let pick = match key {
             "up" | "down" => {
-                let step = if key == "down" { 1 } else { -1 };
-                panel.cursor = step_option(&counts, panel.cursor, step);
+                panel.cursor =
+                    step_option(&option_counts(&panel.form), panel.cursor, key == "down");
                 cx.notify();
                 return true;
             }
@@ -929,10 +928,12 @@ impl ChatView {
                 if panel.inputs.iter().enumerate().any(|(qi, input)| {
                     let input = input.read(cx);
                     input.focus_handle(cx).is_focused(window)
-                        && (counts[qi] == 0 || input.text().len() != 0)
+                        && (panel.form.request.questions[qi].options.is_empty()
+                            || input.text().len() != 0)
                 }) {
                     return false;
                 }
+                let counts = option_counts(&panel.form);
                 let answered: Vec<bool> = (0..counts.len())
                     .map(|qi| panel.form.is_answered(qi))
                     .collect();
@@ -1454,28 +1455,30 @@ fn option_counts(form: &QuestionsForm) -> Vec<usize> {
     questions.iter().map(|q| q.options.len()).collect()
 }
 
-/// The option after `cursor` (`step` 1) or before it (-1) over all the
-/// questions' options in order, wrapping; `counts` is each question's option count.
+/// Move one option down or up, wrapping past questions with no options.
 fn step_option(
     counts: &[usize],
     cursor: Option<(usize, usize)>,
-    step: isize,
+    down: bool,
 ) -> Option<(usize, usize)> {
-    let all: Vec<(usize, usize)> = counts
-        .iter()
-        .enumerate()
-        .flat_map(|(qi, &n)| (0..n).map(move |oi| (qi, oi)))
-        .collect();
-    if all.is_empty() {
-        return None;
+    let cursor = cursor.filter(|&(q, o)| counts.get(q).is_some_and(|&n| o < n));
+    if let Some((q, o)) = cursor {
+        if down && o + 1 < counts[q] {
+            return Some((q, o + 1));
+        }
+        if !down && o > 0 {
+            return Some((q, o - 1));
+        }
     }
-    let len = all.len() as isize;
-    let next = match cursor.and_then(|c| all.iter().position(|&o| o == c)) {
-        Some(ix) => (ix as isize + step).rem_euclid(len),
-        None if step > 0 => 0,
-        None => len - 1,
-    };
-    Some(all[next as usize])
+    let start = cursor.map_or(0, |(q, _)| if down { q + 1 } else { q });
+    let mut wrapped = (start..counts.len()).chain(0..start);
+    if down {
+        wrapped.find(|&q| counts[q] > 0).map(|q| (q, 0))
+    } else {
+        wrapped
+            .rfind(|&q| counts[q] > 0)
+            .map(|q| (q, counts[q] - 1))
+    }
 }
 
 /// The option digit `digit` (1-based) picks: in the highlighted question,
@@ -2031,6 +2034,26 @@ mod tests {
         draw(cx, window);
         cx.simulate_keystrokes(window, "2");
         assert!(picked(cx));
+    }
+
+    #[gpui_kit::test]
+    fn up_and_down_move_the_caret_in_a_free_text_question(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.main.apply(
+                &json!({"type":"extension_ui_request", "id":"notes", "method":"questions",
+                "questions":[{"question":"Release notes?"}]}),
+            );
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "a shift-enter b");
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "up x down y");
+        chat.read_with(cx, |chat, cx| {
+            let panel = chat.questions.as_ref().unwrap();
+            assert_eq!(panel.inputs[0].read(cx).value(), "ax\nby");
+        });
     }
 
     #[gpui_kit::test]
@@ -3192,10 +3215,15 @@ mod tests {
     fn up_down_walk_every_question_option_and_wrap() {
         // Question 0 has two options, question 1 none (free text), question 2 one.
         let counts = [2, 0, 1];
-        assert_eq!(step_option(&counts, None, 1), Some((0, 0)));
-        assert_eq!(step_option(&counts, None, -1), Some((2, 0)));
-        assert_eq!(step_option(&counts, Some((0, 1)), 1), Some((2, 0)));
-        assert_eq!(step_option(&counts, Some((2, 0)), 1), Some((0, 0)));
-        assert_eq!(step_option(&[0], None, 1), None);
+        assert_eq!(step_option(&counts, None, true), Some((0, 0)));
+        assert_eq!(step_option(&counts, None, false), Some((2, 0)));
+        assert_eq!(step_option(&counts, Some((0, 0)), true), Some((0, 1)));
+        assert_eq!(step_option(&counts, Some((0, 1)), true), Some((2, 0)));
+        assert_eq!(step_option(&counts, Some((2, 0)), true), Some((0, 0)));
+        assert_eq!(step_option(&counts, Some((0, 0)), false), Some((2, 0)));
+        assert_eq!(step_option(&counts, Some((2, 0)), false), Some((0, 1)));
+        assert_eq!(step_option(&counts, Some((0, 1)), false), Some((0, 0)));
+        assert_eq!(step_option(&counts, Some((1, 0)), false), Some((2, 0)));
+        assert_eq!(step_option(&[0], None, true), None);
     }
 }
