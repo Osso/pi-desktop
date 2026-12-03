@@ -154,7 +154,7 @@ mod tests {
     fn clipboard_paste_leaves_text_for_the_composer_and_attaches_image_bytes(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        use gpui_kit::{AppContext as _, ClipboardItem, Image, ImageFormat};
+        use gpui_kit::{ClipboardItem, Image, ImageFormat};
 
         let (_, chat) = crate::app::tests::open_chat(cx);
         chat.update(cx, |chat, cx| {
