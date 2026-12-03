@@ -87,7 +87,10 @@ pub fn parse_queued_answers(
     request_id: &str,
     questions: &Value,
 ) -> Option<Map<String, Value>> {
-    let mut remaining = strip_queued_title(body, request_id)?;
+    if queued_answer_request_id(body)? != request_id {
+        return None;
+    }
+    let (_, mut remaining) = body.split_once('\n')?;
     let questions = questions
         .as_array()?
         .iter()
@@ -111,16 +114,15 @@ pub fn parse_queued_answers(
     (answers.len() == questions.len()).then_some(answers)
 }
 
-fn strip_queued_title<'a>(body: &'a str, request_id: &str) -> Option<&'a str> {
-    let (title, remaining) = body.split_once('\n')?;
-    let expected_title = format!("{request_id}):");
-    let actual_title = title
+/// Read the request ID from an exact queued-answer title, not the answer lines.
+/// The caller must establish the message's provenance and validate the records.
+pub fn queued_answer_request_id(body: &str) -> Option<&str> {
+    let (title, _) = body.split_once('\n')?;
+    let request_id = title
         .strip_prefix(USER_ANSWER_TITLE)
-        .or_else(|| title.strip_prefix(SUPERVISOR_ANSWER_TITLE))?;
-    if request_id.is_empty() || actual_title != expected_title {
-        return None;
-    }
-    Some(remaining)
+        .or_else(|| title.strip_prefix(SUPERVISOR_ANSWER_TITLE))?
+        .strip_suffix("):")?;
+    (!request_id.is_empty()).then_some(request_id)
 }
 
 fn strip_answer_prefix<'a>(record: &'a str, question: &str) -> Option<&'a str> {
@@ -326,6 +328,27 @@ mod tests {
             answers["Given this context:\nWhat next?"],
             "First line\nSecond line"
         );
+    }
+
+    #[test]
+    fn extracts_request_id_only_from_an_exact_answer_title() {
+        for title in [
+            "User answered questions (request call_42):",
+            "Supervisor answered questions (request call_42):",
+        ] {
+            let body = format!("{title}\n- Runner? → jest");
+            assert_eq!(queued_answer_request_id(&body), Some("call_42"));
+        }
+        for title in [
+            "User answered questions (request call_42)",
+            "Supervisor answered questions (request call_42): ",
+            "Questions cancelled (request call_42)",
+            "User answered questions (request ):",
+            "Quote: User answered questions (request call_42):",
+        ] {
+            let body = format!("{title}\n- Runner? → jest");
+            assert_eq!(queued_answer_request_id(&body), None, "accepted {title:?}");
+        }
     }
 
     #[test]
