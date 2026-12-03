@@ -129,18 +129,21 @@ pub fn listing_dir(typed: &str, home: Option<&str>) -> Option<String> {
         return None;
     }
     let expanded = expand_home(typed, home)?;
-    listing_dir_for_path(typed, &expanded)
+    let (dir, _) = completion_parts(typed, &expanded)?;
+    Some(dir.into_owned())
 }
 
-fn listing_dir_for_path(typed: &str, expanded: &str) -> Option<String> {
+/// The directory to list (with its trailing slash) and the filename prefix to match.
+fn completion_parts<'a>(typed: &str, expanded: &'a str) -> Option<(Cow<'a, str>, &'a str)> {
     if expanded == "~" {
         return None;
     }
     if typed == "~" {
-        return Some(format!("{}/", expanded.trim_end_matches('/')));
+        let dir = format!("{}/", expanded.trim_end_matches('/'));
+        return Some((Cow::Owned(dir), ""));
     }
-    let cut = expanded.rfind('/')? + 1;
-    Some(expanded[..cut].to_owned())
+    let (dir, prefix) = expanded.split_at(expanded.rfind('/')? + 1);
+    Some((Cow::Borrowed(dir), prefix))
 }
 
 /// Directories (full paths) offered for `typed` on a machine with home
@@ -208,12 +211,8 @@ fn path_suggestions<L: AsRef<[String]>>(
     if found.len() == MAX_SUGGESTIONS {
         return found;
     }
-    let Some(dir) = listing_dir_for_path(typed, &expanded) else {
+    let Some((dir, prefix)) = completion_parts(typed, &expanded) else {
         return found;
-    };
-    let prefix = match typed {
-        "~" => "",
-        _ => &expanded[dir.len()..],
     };
     let Some(listed) = list_dir(&dir) else {
         return found;
