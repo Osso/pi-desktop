@@ -46,6 +46,12 @@ pub fn parse_builtin(text: &str) -> Option<(&str, &str)> {
     (!name.is_empty()).then_some((name, arguments.trim()))
 }
 
+/// Completion ends when the user starts typing arguments.
+fn partial_command(text: &str) -> Option<&str> {
+    let partial = text.strip_prefix('/')?;
+    (!partial.contains(char::is_whitespace)).then_some(partial)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Command {
     pub name: String,
@@ -112,38 +118,35 @@ impl Commands {
     /// Commands for a composer text `/partial` (no space yet): name prefix
     /// matches first, then names containing it.
     pub fn suggestions(&self, text: &str) -> Vec<&Command> {
-        let Some(partial) = text.strip_prefix('/') else {
+        let Some(partial) = partial_command(text) else {
             return Vec::new();
         };
-        if partial.contains(char::is_whitespace) {
-            return Vec::new();
-        }
+        self.ranked_matches(partial).collect()
+    }
+
+    fn ranked_matches<'a>(&'a self, partial: &str) -> impl Iterator<Item = &'a Command> {
         let start = self.list.partition_point(|c| c.name.as_str() < partial);
         let prefix = self.list[start..]
             .iter()
-            .take_while(|c| c.name.starts_with(partial));
+            .take_while(move |c| c.name.starts_with(partial));
         let inner = self
             .list
             .iter()
-            .filter(|c| !c.name.starts_with(partial) && c.name.contains(partial));
-        prefix.chain(inner).take(MAX_SUGGESTIONS).collect()
+            .filter(move |c| !c.name.starts_with(partial) && c.name.contains(partial));
+        prefix.chain(inner).take(MAX_SUGGESTIONS)
     }
 
     /// The completed text for Enter on a partial command, using the
     /// `selected` suggestion; `None` sends the text as is (not a command, or a
     /// full command name while the first suggestion is selected).
     pub fn complete(&self, text: &str, selected: usize) -> Option<String> {
-        let partial = text.strip_prefix('/')?;
-        if selected == 0
-            && self
-                .list
-                .binary_search_by(|c| c.name.as_str().cmp(partial))
-                .is_ok()
-        {
-            return None;
-        }
-        let suggestions = self.suggestions(text);
-        let pick = suggestions.get(selected).or(suggestions.first())?;
+        let partial = partial_command(text)?;
+        let mut matches = self.ranked_matches(partial);
+        let first = matches.next()?;
+        let pick = match selected {
+            0 => first,
+            row => matches.nth(row - 1).unwrap_or(first),
+        };
         // Already completed to this name: send it.
         (pick.name != partial).then(|| pick.completion())
     }
@@ -182,6 +185,7 @@ mod tests {
             Some("/model-info ")
         );
         assert_eq!(commands.complete("/mo", 0).as_deref(), Some("/model "));
+        assert_eq!(commands.complete("/mo", 99).as_deref(), Some("/model "));
         assert_eq!(commands.complete("hello", 0), None);
         // A stale highlight past the only suggestion does not complete it again.
         assert_eq!(commands.complete("/model-info", 1), None);
