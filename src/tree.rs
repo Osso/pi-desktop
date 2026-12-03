@@ -93,30 +93,32 @@ pub fn tree_items(
         let is_leaf = !user_only && leaf_id == Some(id);
         if !user_only {
             record_tool_calls(&mut calls, entry);
+        } else if !is_rollback_entry(entry) {
+            continue;
         }
-        let shown = !user_only
-            || entry["type"] == "compaction"
-            || (entry["type"] == "message" && entry["message"]["role"] == "user");
-        if shown && let Some(text) = entry_text(entry, is_leaf, &calls) {
-            if is_leaf || rollback_path.as_ref().is_some_and(|path| path.contains(id)) {
-                current = Some(items.len());
-            }
-            items.push(PickerItem {
-                label: format!("{gutter}{text}"),
-                detail: if is_leaf {
-                    "current position".into()
-                } else {
-                    String::new()
-                },
-                command: if is_leaf {
-                    Value::Null
-                } else {
-                    json!({"type": "navigate_tree", "entryId": id})
-                },
-            });
+        let Some(text) = entry_text(entry, is_leaf, &calls) else {
+            continue;
+        };
+        if is_leaf || rollback_path.as_ref().is_some_and(|path| path.contains(id)) {
+            current = Some(items.len());
         }
+        let (detail, command) = if is_leaf {
+            ("current position", Value::Null)
+        } else {
+            ("", json!({"type": "navigate_tree", "entryId": id}))
+        };
+        items.push(PickerItem {
+            label: format!("{gutter}{text}"),
+            detail: detail.into(),
+            command,
+        });
     }
     (items, current)
+}
+
+fn is_rollback_entry(entry: &Value) -> bool {
+    entry["type"] == "compaction"
+        || (entry["type"] == "message" && entry["message"]["role"] == "user")
 }
 
 /// Visit entries in display order. Push siblings in reverse so the first is popped first.
@@ -135,15 +137,14 @@ fn entries_with_gutters(tree: &[Value]) -> impl Iterator<Item = (&Value, String)
         match children {
             [] => {}
             [child] => stack.push((child, inner.clone(), inner)),
-            siblings => {
-                for (index, child) in siblings.iter().enumerate().rev() {
-                    let (branch, below) = if index + 1 == siblings.len() {
-                        ("└─ ", "   ")
-                    } else {
-                        ("├─ ", "│  ")
-                    };
-                    stack.push((child, format!("{inner}{branch}"), format!("{inner}{below}")));
-                }
+            [earlier @ .., last] => {
+                stack.push((last, format!("{inner}└─ "), format!("{inner}   ")));
+                stack.extend(
+                    earlier
+                        .iter()
+                        .rev()
+                        .map(|child| (child, format!("{inner}├─ "), format!("{inner}│  "))),
+                );
             }
         }
         Some((&node["entry"], gutter))
