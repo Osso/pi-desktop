@@ -181,6 +181,7 @@ impl ChatView {
         if self.selected.is_none() {
             return;
         }
+        self.pending_agent = None;
         self.focus_after_navigation |=
             !matches!(self.view, super::View::Transcript) || self.picker.is_some();
         self.view = super::View::Transcript;
@@ -401,6 +402,29 @@ mod tests {
                 assert_eq!(reads, target.into_iter().collect::<Vec<_>>());
             });
         }
+    }
+
+    #[gpui_kit::test]
+    fn selecting_main_cancels_a_child_open_waiting_for_the_agent_list(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.refresh_session_metadata(cx);
+            chat.open_session_agent(0, "s1", "helper".into(), cx);
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "alt-0");
+        chat.update(cx, |chat, cx| {
+            let frames = chat.hosts.take_outbox(0);
+            let request = frames.iter().find(|f| f["command"]["type"] == "get_agents").unwrap();
+            chat.apply_rpc(json!({"id":request["command"]["id"], "type":"response", "command":"get_agents", "success":true, "data":{"agents":[snapshot("helper", 1)]}}), cx);
+            assert!(chat.agents.get("helper").is_some(), "the sidebar still refreshes");
+            assert!(chat.child.is_none(), "a late reply reopened the child after Alt+0");
+            assert!(!chat.hosts.take_outbox(0).iter().any(|f| f["command"]["type"] == "get_agent_messages"));
+        });
     }
 
     #[gpui_kit::test]
