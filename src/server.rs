@@ -820,7 +820,8 @@ impl Host {
             }
             Pending::ListQuestions => {
                 self.questions_revision = data["revision"].as_u64();
-                self.questions = parse_questions(&data["questions"]);
+                self.questions =
+                    parse_questions(data["questions"].as_array().into_iter().flatten());
                 vec![HostEvent::Changed]
             }
             Pending::Start => match SessionSummary::from_value(&data["session"]) {
@@ -1245,9 +1246,12 @@ fn subdirectories(entries: &Value) -> Vec<String> {
         .collect()
 }
 
-fn parse_questions(value: &Value) -> BTreeMap<String, QuestionSummary> {
-    parse_list(value, QuestionSummary::from_value)
+fn parse_questions<'a>(
+    entries: impl IntoIterator<Item = &'a Value>,
+) -> BTreeMap<String, QuestionSummary> {
+    entries
         .into_iter()
+        .filter_map(QuestionSummary::from_value)
         .map(|q| (q.id().to_owned(), q))
         .collect()
 }
@@ -1682,7 +1686,10 @@ impl Hosts {
                 let mut events = Vec::new();
                 for (ix, sessions) in self.group_by_host(account, &data["sessions"]) {
                     let host = &mut self.list[ix];
-                    host.sessions = parse_list(&Value::Array(sessions), SessionSummary::from_value);
+                    host.sessions = sessions
+                        .into_iter()
+                        .filter_map(SessionSummary::from_value)
+                        .collect();
                     host.sessions_revision = None;
                     events.push(Event::Host(ix, HostEvent::Changed));
                 }
@@ -1692,7 +1699,7 @@ impl Hosts {
                 self.accounts[account].question_error = None;
                 for (ix, questions) in self.group_by_host(account, &data["questions"]) {
                     let host = &mut self.list[ix];
-                    host.questions = parse_questions(&Value::Array(questions));
+                    host.questions = parse_questions(questions);
                     host.questions_revision = None;
                 }
                 vec![Event::Changed]
@@ -1726,8 +1733,12 @@ impl Hosts {
     /// account `account` gets its list (empty when the hub has none for
     /// it), so the snapshot replaces what was cached. Other accounts'
     /// machines are not in it.
-    fn group_by_host(&mut self, account: usize, entries: &Value) -> Vec<(usize, Vec<Value>)> {
-        let mut groups: Vec<Vec<Value>> = Vec::new();
+    fn group_by_host<'a>(
+        &mut self,
+        account: usize,
+        entries: &'a Value,
+    ) -> Vec<(usize, Vec<&'a Value>)> {
+        let mut groups = Vec::new();
         for entry in entries.as_array().into_iter().flatten() {
             let Some(ix) = self.route(account, entry) else {
                 continue;
@@ -1735,7 +1746,7 @@ impl Hosts {
             if groups.len() <= ix {
                 groups.resize(ix + 1, Vec::new());
             }
-            groups[ix].push(entry.clone());
+            groups[ix].push(entry);
         }
         groups.resize(self.list.len(), Vec::new());
         let list = &self.list;
