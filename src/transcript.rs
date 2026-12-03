@@ -171,7 +171,9 @@ struct Status {
     id: String,
     key: String,
     message: String,
+    /// Unix milliseconds for transcript ordering.
     at: Option<i64>,
+    /// Unix seconds for the displayed countdown.
     review_at: Option<i64>,
 }
 
@@ -189,7 +191,7 @@ impl Status {
             id: id.to_owned(),
             key,
             message: str_field(data, "message").to_owned(),
-            at: crate::server::unix_seconds_of(&entry["timestamp"]),
+            at: crate::server::unix_millis_of(&entry["timestamp"]),
             review_at: crate::server::unix_seconds_of(&data["reviewAt"]),
         })
     }
@@ -225,7 +227,7 @@ fn message_at(message: &Value) -> Option<i64> {
     if message["role"] == "compactionSummary" {
         return None;
     }
-    message["timestamp"].as_i64().map(|ms| ms / 1000)
+    message["timestamp"].as_i64()
 }
 
 fn visible_statuses(statuses: &[Status], first_at: Option<i64>) -> Vec<Status> {
@@ -1767,6 +1769,41 @@ mod tests {
                 "third"
             ]
         );
+    }
+
+    #[test]
+    fn supervisor_history_uses_milliseconds_for_order_and_the_compaction_boundary() {
+        let history = json!({"messages": [
+            {"role": "user", "timestamp": 1250, "content": "first"},
+            {"role": "user", "timestamp": 1750, "content": "second"}
+        ]});
+        let entries = json!({"success": true, "type": "response", "command": "get_entries", "data": {"entries": [
+            {"type": "custom", "customType": "supervisor-status", "id": "old", "timestamp": 1249, "data": {"message": "compacted"}},
+            {"type": "custom", "customType": "supervisor-status", "id": "kept", "timestamp": "1970-01-01T00:00:01.500Z", "data": {"message": "checking"}}
+        ]}});
+        for late_entries in [false, true] {
+            let mut t = Transcript::default();
+            if late_entries {
+                t.load_attach_history(&history);
+                t.apply_attach_statuses(&entries);
+            } else {
+                t.apply(&entries);
+                t.apply(&json!({"type": "response", "command": "get_messages", "success": true, "data": history}));
+            }
+            let labels: Vec<_> = t
+                .rows()
+                .iter()
+                .map(|row| match row {
+                    Row::User(text, _) | Row::Supervisor { message: text, .. } => text.as_str(),
+                    _ => panic!("unexpected row: {row:?}"),
+                })
+                .collect();
+            assert_eq!(
+                labels,
+                ["first", "checking", "second"],
+                "late entries: {late_entries}"
+            );
+        }
     }
 
     #[test]

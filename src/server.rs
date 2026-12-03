@@ -182,7 +182,7 @@ impl QuestionSummary {
 }
 
 /// Milliseconds since the Unix epoch, from either Pi timestamp format.
-fn unix_millis_of(value: &Value) -> Option<i64> {
+pub(crate) fn unix_millis_of(value: &Value) -> Option<i64> {
     match value {
         Value::Number(ms) => ms.as_i64(),
         Value::String(iso) => chrono::DateTime::parse_from_rfc3339(iso)
