@@ -221,13 +221,13 @@ pub struct Listed<'a> {
 /// Sessions to open, named ones first as in the TUI, then newest first.
 /// Running terminal sessions and the open one are left out. Choosing one sends the
 /// client command `open_session`.
-pub fn session_items(
-    sessions: &[Listed],
+pub fn session_items<'a>(
+    sessions: impl IntoIterator<Item = Listed<'a>>,
     current: Option<(usize, &str)>,
     now: i64,
 ) -> Vec<PickerItem> {
-    let mut listed: Vec<&Listed> = sessions
-        .iter()
+    let mut listed: Vec<_> = sessions
+        .into_iter()
         .filter(|l| !l.session.in_terminal())
         .filter(|l| current != Some((l.host, l.session.session_id.as_str())))
         .collect();
@@ -366,7 +366,7 @@ mod tests {
                 session: &later,
             },
         ];
-        let items = session_items(&sessions, None, 65);
+        let items = session_items(sessions, None, 65);
         assert_eq!(items[0].command["sessionId"], "later");
         assert_eq!(items[1].command["sessionId"], "earlier");
         assert!(items.iter().all(|item| item.detail.starts_with("1m  ")));
@@ -420,15 +420,12 @@ mod tests {
                 "2026-11-26T19:00:00.000Z",
             ),
         ];
-        let listed: Vec<Listed> = sessions
-            .iter()
-            .map(|session| Listed {
-                host: 1,
-                machine: "agent-server",
-                session,
-            })
-            .collect();
-        let items = session_items(&listed, Some((1, "open")), 1_795_723_200);
+        let listed = sessions.iter().map(|session| Listed {
+            host: 1,
+            machine: "agent-server",
+            session,
+        });
+        let items = session_items(listed, Some((1, "open")), 1_795_723_200);
         let rows: Vec<_> = items
             .iter()
             .map(|i| (i.label.as_str(), i.detail.as_str()))

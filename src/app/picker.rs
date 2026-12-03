@@ -193,7 +193,7 @@ impl ChatView {
             .map(|s| s.host)
             .or_else(|| self.local_host());
         let cwd = self.session_cwd();
-        let listed: Vec<Listed> = self
+        let listed = self
             .hosts
             .list
             .iter()
@@ -206,13 +206,12 @@ impl ChatView {
                     session,
                 })
             })
-            .filter(|l| scope == SessionScope::All || l.session.cwd == cwd)
-            .collect();
+            .filter(|l| scope == SessionScope::All || l.session.cwd == cwd);
         let current = self
             .selected
             .as_ref()
             .map(|s| (s.host, s.session_id.as_str()));
-        let items = session_items(&listed, current, super::sidebar::unix_now());
+        let items = session_items(listed, current, super::sidebar::unix_now());
         let mut picker = Picker::new(PickerKind::Session(scope), items, None);
         picker.set_query(query);
         self.view = super::View::Transcript;
