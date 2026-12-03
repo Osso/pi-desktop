@@ -423,7 +423,29 @@ enum Pending {
     },
 }
 
-/// One machine behind the hub: its status and cached directory.
+impl Pending {
+    /// A malformed inventory snapshot is a failed request, not an empty list.
+    fn response_data(&self, mut message: Value) -> Result<Value, Value> {
+        if message["success"] != true {
+            return Err(message["error"].take());
+        }
+        let data = message["data"].take();
+        let field = match self {
+            Self::ListMachines => "machines",
+            Self::ListSessions | Self::ListArchived => "sessions",
+            Self::ListQuestions => "questions",
+            _ => return Ok(data),
+        };
+        if data[field].is_array() {
+            Ok(data)
+        } else {
+            Err(Value::String(format!(
+                "Inventory response has no {field} array"
+            )))
+        }
+    }
+}
+
 /// A machine's load: CPU busy over the last 5 seconds and memory in use,
 /// in whole percents.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -805,11 +827,7 @@ impl Host {
         }
     }
 
-    fn on_response(&mut self, pending: Pending, mut message: Value) -> Vec<HostEvent> {
-        if message["success"] != true {
-            return self.on_failure(pending, &message["error"]);
-        }
-        let data = &mut message["data"];
+    fn on_data(&mut self, pending: Pending, data: &mut Value) -> Vec<HostEvent> {
         match pending {
             Pending::ListSessions => {
                 self.sessions_revision = data["revision"].as_u64();
@@ -1664,16 +1682,20 @@ impl Hosts {
             log::warn!("{}: response to unknown id {id:?}", acc.hub);
             return Vec::new();
         };
+        let result = pending.response_data(message);
         match host {
             Some(ix) => {
-                let events = self.list[ix].on_response(pending, message);
+                let events = match result {
+                    Ok(mut data) => self.list[ix].on_data(pending, &mut data),
+                    Err(error) => self.list[ix].on_failure(pending, &error),
+                };
                 self.drain(ix);
                 at(ix, events)
             }
-            None if message["success"] == true => {
-                self.on_hub_data(account, pending, &message["data"])
-            }
-            None => self.on_hub_failure(account, pending, &message["error"]),
+            None => match result {
+                Ok(data) => self.on_hub_data(account, pending, &data),
+                Err(error) => self.on_hub_failure(account, pending, &error),
+            },
         }
     }
 
@@ -3307,6 +3329,45 @@ mod tests {
         );
         assert!(hosts.question_store_offline());
         assert_eq!(hosts.inbox()[0].state, InboxState::Unavailable);
+    }
+
+    #[test]
+    fn malformed_hub_lists_keep_cached_inventory_but_empty_arrays_clear_it() {
+        let mut hosts = hub(
+            json!({}),
+            vec![session("s1", "/project", None)],
+            vec![question("q1", "s1", "none", "2026-11-26T10:00:00Z")],
+        );
+        for valid in [false, true] {
+            hosts.disconnected(0, "reconnecting".into());
+            hosts.connected(0);
+            let hello = sent(&mut hosts).remove(0);
+            hosts.receive(
+                0,
+                ok(
+                    &hello["id"],
+                    "hello",
+                    json!({"version":1,"hostId":"agent-server"}),
+                ),
+            );
+            let lists = sent(&mut hosts);
+            let sessions = if valid {
+                json!({"sessions":[]})
+            } else {
+                json!({})
+            };
+            let questions = if valid {
+                json!({"questions":[]})
+            } else {
+                json!({"questions":{}})
+            };
+            let events = hosts.receive(0, ok(&lists[1]["id"], "list_sessions", sessions));
+            hosts.receive(0, ok(&lists[2]["id"], "list_questions", questions));
+            assert_eq!(hosts.list[0].session("s1").is_none(), valid);
+            assert_eq!(hosts.question(0, "q1").is_none(), valid);
+            assert_eq!(hosts.question_error().is_none(), valid);
+            assert_eq!(events.iter().any(|e| matches!(e, Event::Failed(_))), !valid);
+        }
     }
 
     #[test]
