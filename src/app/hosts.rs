@@ -604,6 +604,8 @@ impl ChatView {
         self.focus_after_navigation = false;
         self.child = None;
         self.main = Default::default();
+        self.commands = Default::default();
+        self.suggestion = 0;
         self.history = None;
         self.agent_refresh = None;
         super::agents::clear_session_agents(&mut self.agents, &mut self.agent_updates);

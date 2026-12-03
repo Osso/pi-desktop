@@ -82,6 +82,53 @@ fn tab_completes_the_local_session_id_command_and_enter_copies_the_id(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn switching_sessions_clears_old_extension_command_suggestions(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let commands = |name| json!({"type":"response", "command":"get_commands", "success":true, "data":{"commands":[{"name":name}]}});
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let mut second = chat.hosts.list[0].sessions[0].clone();
+        second.session_id = "s2".into();
+        second.runtime_instance_id = Some("r2".into());
+        chat.hosts.list[0].sessions.push(second);
+        chat.apply_rpc(commands("project-first"), cx);
+    });
+    draw(cx, window);
+    cx.simulate_input(window, "/project-");
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert!(
+        visual
+            .debug_bounds("command-suggestion-project-first")
+            .is_some()
+    );
+    switch_session_and_render(cx, window, &chat, "s2", "r2");
+    cx.simulate_input(window, "/project-");
+    draw(cx, window);
+    assert!(
+        visual
+            .debug_bounds("command-suggestion-project-first")
+            .is_none()
+    );
+    chat.read_with(cx, |chat, _| {
+        assert_eq!(
+            chat.commands.complete("/session-i", 0).as_deref(),
+            Some("/session-id ")
+        )
+    });
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(commands("project-second"), cx);
+        cx.notify();
+    });
+    draw(cx, window);
+    assert!(
+        visual
+            .debug_bounds("command-suggestion-project-second")
+            .is_some()
+    );
+}
+
+#[gpui_kit::test]
 fn tab_uses_the_visible_highlight_after_the_command_list_shrinks(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     let refresh = |cx: &mut TestAppContext, names: &[&str]| {
