@@ -178,8 +178,8 @@ pub struct ChatView {
     workflows: crate::workflows::Workflows,
     /// Keeps the window's shortcuts working while no composer is shown.
     root_focus: FocusHandle,
-    /// Restore the composer keyboard after the requested session has loaded.
-    focus_after_attach: bool,
+    /// Restore the composer keyboard when navigation shows a transcript.
+    focus_after_navigation: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -276,7 +276,7 @@ impl ChatView {
             open_on_start: open,
             moved_notice: None,
             root_focus: cx.focus_handle(),
-            focus_after_attach: false,
+            focus_after_navigation: false,
             main: Transcript::default(),
             agents: Agents::default(),
             agent_updates: Vec::new(),
@@ -1248,13 +1248,13 @@ impl ChatView {
         idle && double
     }
 
-    fn restore_focus_after_attach(
+    fn restore_focus_after_navigation(
         &mut self,
         show_composer: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !std::mem::take(&mut self.focus_after_attach) || !show_composer {
+        if !std::mem::take(&mut self.focus_after_navigation) || !show_composer {
             return;
         }
         if self.composer_pending() || self.worker_stopped {
@@ -1527,7 +1527,7 @@ impl Render for ChatView {
         let inbox_shown = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
         let show_composer =
             self.selected.is_some() && !inbox_shown && !self.body_view() && !self.loading;
-        self.restore_focus_after_attach(show_composer, window, cx);
+        self.restore_focus_after_navigation(show_composer, window, cx);
         // An open picker or page input owns the keyboard: it is not in the
         // focus tree until this frame is drawn, so it would look unfocused here.
         if !show_composer

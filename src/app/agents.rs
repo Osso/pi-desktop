@@ -173,6 +173,8 @@ impl ChatView {
         if self.selected.is_none() {
             return;
         }
+        self.focus_after_navigation |=
+            !matches!(self.view, super::View::Transcript) || self.picker.is_some();
         self.view = super::View::Transcript;
         self.picker = None;
         self.select_agent(target, cx);

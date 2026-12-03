@@ -552,7 +552,7 @@ impl ChatView {
     fn session_attached(&mut self, read_only: bool, history: &Value, cx: &mut Context<Self>) {
         self.select_main(cx);
         self.collapse_thinking();
-        self.focus_after_attach = self.loading;
+        self.focus_after_navigation = self.loading;
         self.loading = false;
         let received = Instant::now();
         self.load_attach_history(history, cx);
@@ -601,7 +601,7 @@ impl ChatView {
     /// Clear what belonged to the previous session before the next one loads.
     pub(super) fn reset_session_view(&mut self, cx: &mut Context<Self>) {
         self.cancel_message_rollback();
-        self.focus_after_attach = false;
+        self.focus_after_navigation = false;
         self.child = None;
         self.main = Default::default();
         self.history = None;
