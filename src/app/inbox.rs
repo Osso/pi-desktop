@@ -251,6 +251,46 @@ mod tests {
         });
     }
 
+    #[gpui_kit::test]
+    fn a_question_returned_to_supervisor_review_closes_only_in_the_inbox(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use serde_json::json;
+
+        let (window, chat) = open_chat(cx);
+        let update = |revision: u64, review: &str| {
+            json!({
+                "type": "question_updated", "revision": revision,
+                "question": {"questionId":"s1:q", "sessionId":"s1", "state":"pending",
+                             "review":review, "questions":[{"question":"Which build?"}]}
+            })
+        };
+        chat.update(cx, |chat, cx| {
+            chat.hosts.receive(0, update(10, "none"));
+            chat.open_next_question(cx);
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        assert!(visual.debug_bounds("question-text-0").is_some());
+        visual.simulate_keystrokes("a");
+        chat.update(&mut visual, |chat, cx| {
+            chat.hosts.receive(0, update(11, "supervisor"));
+            chat.hosts.take_outbox(0);
+            cx.notify();
+        });
+        draw(&mut visual, window);
+        assert!(visual.debug_bounds("inbox-question-0-s1:q").is_none());
+        assert!(visual.debug_bounds("question-text-0").is_none());
+        visual.simulate_keystrokes("ctrl-enter");
+        chat.update(&mut visual, |chat, _| {
+            assert!(chat.hosts.take_outbox(0).is_empty());
+        });
+        visual.simulate_keystrokes("escape");
+        draw(&mut visual, window);
+        assert!(visual.debug_bounds("question-text-0").is_some());
+    }
+
     #[test]
     fn ctrl_i_walks_the_inbox_and_wraps() {
         let items = vec![(0, "a".to_owned()), (1, "b".to_owned())];

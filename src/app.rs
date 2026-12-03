@@ -771,9 +771,12 @@ impl ChatView {
         }
         if let View::Inbox { open } = &mut self.view
             && let Some((host, id)) = open
-            && self.hosts.question(*host, id).is_none()
+            && !self
+                .hosts
+                .question(*host, id)
+                .is_some_and(|q| q.is_for_user())
         {
-            // Answered elsewhere, or no longer asked.
+            // Closed or no longer offered to the user in the Inbox.
             *open = None;
         }
         match self.inbox_open() {
