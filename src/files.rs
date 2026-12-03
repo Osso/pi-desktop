@@ -49,7 +49,8 @@ fn fuzzy_score(path: &str, query: &str) -> Option<usize> {
     Some(score)
 }
 
-/// Search visible files in `cwd`. `ignore` applies `.gitignore` and global ignore rules.
+/// Search visible files whose relative paths the composer can insert as UTF-8.
+/// `ignore` applies `.gitignore` and global ignore rules.
 pub fn search(cwd: &Path, query: &str, limit: usize) -> Vec<String> {
     let paths = ignore::WalkBuilder::new(cwd)
         .hidden(true)
@@ -59,11 +60,8 @@ pub fn search(cwd: &Path, query: &str, limit: usize) -> Vec<String> {
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
         .filter_map(|entry| {
-            entry
-                .path()
-                .strip_prefix(cwd)
-                .ok()
-                .map(|path| path.to_string_lossy().into_owned())
+            let relative = entry.path().strip_prefix(cwd).ok()?;
+            relative.to_str().map(str::to_owned)
         });
     fuzzy_matches(paths, query, limit)
 }
@@ -103,6 +101,23 @@ mod tests {
     #[test]
     fn file_completion_prefers_an_adjacent_multibyte_character() {
         assert_eq!(fuzzy_matches(["a-é.txt", "aéx.txt"], "aé", 1), ["aéx.txt"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn filesystem_search_returns_only_paths_the_composer_can_represent() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        fs::write(
+            root.join(OsStr::from_bytes(b"report-\xff.txt")),
+            "raw bytes",
+        )
+        .unwrap();
+        fs::write(root.join("report-�.md"), "valid UTF-8").unwrap();
+
+        assert_eq!(search(root, "report", 6), ["report-�.md"]);
     }
 
     #[test]
