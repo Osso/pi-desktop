@@ -1038,6 +1038,14 @@ impl ChatView {
                 self.flush(cx);
             }
         } else {
+            if self
+                .main
+                .active_questions()
+                .is_none_or(|active| active.id != panel.form.request.id)
+            {
+                cx.notify();
+                return;
+            }
             let response = if answered {
                 panel.form.response()
             } else {
@@ -2140,6 +2148,40 @@ mod tests {
         assert!(!selected(&visual));
         visual.simulate_click(at, Default::default());
         assert!(selected(&visual));
+    }
+
+    #[gpui_kit::test]
+    fn a_dismissed_questions_form_cannot_send_before_repaint(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            for id in ["first", "second"] {
+                chat.main.apply(&json!({"type":"extension_ui_request", "method":"questions", "id":id, "questions":[{"question":id}]}));
+            }
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.simulate_input(window, "old answer");
+        draw(cx, window);
+        chat.update(cx, |chat, _| {
+            chat.main
+                .apply(&json!({"type":"extension_ui_dismiss", "id":"first"}));
+        });
+        cx.simulate_keystrokes(window, "ctrl-enter");
+        let sent = |cx: &mut TestAppContext| chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert!(
+            sent(cx).is_empty(),
+            "a withdrawn request must not send an answer"
+        );
+        draw(cx, window);
+        cx.simulate_input(window, "new answer");
+        cx.simulate_keystrokes(window, "ctrl-enter");
+        let frames = sent(cx);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(
+            frames[0]["command"],
+            json!({"type":"extension_ui_response", "id":"second", "answers":{"second":"new answer"}})
+        );
     }
 
     /// The report: with an `ask_questions` form above the composer, typing
