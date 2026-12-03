@@ -404,29 +404,8 @@ impl ChatView {
     /// Apply an RPC event or response of the open session.
     fn apply_rpc(&mut self, mut event: Value, cx: &mut Context<Self>) {
         self.on_submission_response(&event);
-        match event["type"].as_str() {
-            Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
-            Some("agent_settled") => self.run_started = None,
-            Some("response") if event["command"] == "detach_running_tool" => {
-                self.report_manual_detach(&event, cx);
-                return;
-            }
-            Some("working_status") => {
-                self.working_message = event["message"].as_str().map(str::to_owned);
-                return;
-            }
-            // Attached mid-turn: the turn is already running.
-            Some("response") if event["command"] == "get_state" && event["success"] == true => {
-                let streaming = event["data"]["isStreaming"] == true;
-                self.main.set_running(streaming);
-                match streaming {
-                    true => {
-                        self.run_started.get_or_insert_with(std::time::Instant::now);
-                    }
-                    false => self.run_started = None,
-                }
-            }
-            _ => {}
+        if self.track_turn(&event, cx) {
+            return;
         }
         if self.image_viewer.receive_rpc(&event)
             || self.on_workflow_event(&event, cx)
@@ -457,6 +436,35 @@ impl ChatView {
         } else if self.child.is_none() {
             self.sync_rows(splices, cx);
         }
+    }
+
+    /// Follow the turn's start, end and status message. True when the event
+    /// needs no other handling.
+    fn track_turn(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
+        match event["type"].as_str() {
+            Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
+            Some("agent_settled") => self.run_started = None,
+            Some("response") if event["command"] == "detach_running_tool" => {
+                self.report_manual_detach(event, cx);
+                return true;
+            }
+            Some("working_status") => {
+                self.working_message = event["message"].as_str().map(str::to_owned);
+                return true;
+            }
+            // Attached mid-turn: the turn is already running.
+            Some("response") if event["command"] == "get_state" && event["success"] == true => {
+                let streaming = event["data"]["isStreaming"] == true;
+                self.main.set_running(streaming);
+                if streaming {
+                    self.run_started.get_or_insert_with(std::time::Instant::now);
+                } else {
+                    self.run_started = None;
+                }
+            }
+            _ => {}
+        }
+        false
     }
 
     fn apply_status_entries(&mut self, event: &Value, cx: &mut Context<Self>) {

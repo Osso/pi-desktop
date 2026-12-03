@@ -731,6 +731,29 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn turn_state_events_drive_the_working_line(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app::tests::open_chat;
+        use serde_json::json;
+        let (_, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            let state = |streaming| json!({"type":"response", "command":"get_state", "success":true, "data":{"isStreaming":streaming}});
+            chat.apply_rpc(state(true), cx);
+            assert!(chat.main.is_running() && chat.run_started.is_some());
+            assert_eq!(chat.working_label(), "Thinking...");
+            chat.apply_rpc(json!({"type":"working_status", "message":"Waiting for Supervisor review..."}), cx);
+            assert_eq!(chat.working_label(), "Waiting for Supervisor review...");
+            chat.apply_rpc(json!({"type":"working_status"}), cx);
+            assert_eq!(chat.working_label(), "Thinking...");
+            chat.apply_rpc(state(false), cx);
+            assert!(!chat.main.is_running() && chat.run_started.is_none());
+            chat.apply_rpc(json!({"type":"agent_start"}), cx);
+            assert!(chat.run_started.is_some());
+            chat.apply_rpc(json!({"type":"agent_settled"}), cx);
+            assert!(chat.run_started.is_none());
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_child_missing_from_the_agent_list_cannot_show_the_parent_stop_button(
         cx: &mut gpui_kit::TestAppContext,
     ) {
