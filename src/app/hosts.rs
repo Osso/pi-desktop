@@ -647,10 +647,13 @@ impl ChatView {
             }
             return;
         };
-        if self.hosts.list[ix].session(&session_id).is_some() {
-            self.open_on_start = None;
-            self.open_session(ix, &session_id, cx);
+        let host = &self.hosts.list[ix];
+        // A session list can introduce the machine before its status arrives.
+        if host.status == crate::server::Status::Unknown || host.session(&session_id).is_none() {
+            return;
         }
+        self.open_on_start = None;
+        self.open_session(ix, &session_id, cx);
     }
 }
 

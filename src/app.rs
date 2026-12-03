@@ -1767,8 +1767,7 @@ mod tests {
         json!({"type": "response", "id": id, "command": command, "success": true, "data": data})
     }
 
-    #[gpui_kit::test]
-    fn startup_session_waits_for_the_hubs_machine_list(cx: &mut TestAppContext) {
+    fn startup_requests(cx: &mut TestAppContext, status: &str, sessions_first: bool) -> Vec<Value> {
         let (_, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
             chat.selected = None;
@@ -1780,18 +1779,42 @@ mod tests {
             chat.hosts.receive(0, ok(&hello["id"], "hello", json!({"version":1,"hostId":"hub"})));
             let lists = chat.hosts.take_outbox(0);
             let machine = json!({"hostId":"build","status":"online"});
-            let session = json!({"hostId":"build", "sessionId":"s2", "cwd":"/build", "status":"running", "owner":"server", "attachment":"rpc", "runtimeInstanceId":"r2"});
-            for message in [
-                json!({"type":"machine_updated", "machine":{"hostId":"hub","status":"online"}}),
+            let session = json!({"hostId":"build", "sessionId":"s2", "cwd":"/build", "status":status, "owner":"server", "attachment":"rpc", "runtimeInstanceId":(status == "running").then_some("r2")});
+            let mut replies = [
                 ok(&lists[0]["id"], "list_machines", json!({"machines":[machine]})),
                 ok(&lists[1]["id"], "list_sessions", json!({"sessions":[session]})),
-            ] {
+            ];
+            if sessions_first { replies.reverse(); }
+            let update = json!({"type":"machine_updated", "machine":{"hostId":"hub","status":"online"}});
+            for message in [update].into_iter().chain(replies) {
                 for event in chat.hosts.receive(0, message) { chat.on_hub_event(0, event, cx); }
             }
-            let frames = chat.hosts.take_outbox(0);
-            let attach = frames.iter().find(|f| f["type"] == "attach_session").expect("attach requested at startup");
-            assert_eq!((&attach["hostId"], &attach["sessionId"]), (&json!("build"), &json!("s2")));
-        });
+            chat.hosts.take_outbox(0)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn startup_session_waits_for_the_hubs_machine_list(cx: &mut TestAppContext) {
+        let frames = startup_requests(cx, "running", false);
+        let attach = frames
+            .iter()
+            .find(|f| f["type"] == "attach_session")
+            .expect("attach requested at startup");
+        assert_eq!(
+            (&attach["hostId"], &attach["sessionId"]),
+            (&json!("build"), &json!("s2"))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn startup_resumes_an_ended_session_listed_before_its_machine(cx: &mut TestAppContext) {
+        let frames = startup_requests(cx, "ended", true);
+        let resumes: Vec<_> = frames
+            .iter()
+            .filter(|f| f["type"] == "start_session")
+            .map(|f| (&f["hostId"], &f["resumeSessionId"], &f["cwd"]))
+            .collect();
+        assert_eq!(resumes, [(&json!("build"), &json!("s2"), &json!("/build"))]);
     }
 
     /// The hub agent-server online, its running session s1 attached.
