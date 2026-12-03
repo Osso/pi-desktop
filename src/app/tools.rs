@@ -153,15 +153,7 @@ fn render_bash(tool: &ToolRow, expanded: bool, rcx: &RowContext, cx: &App) -> An
         facts.push((format!("timeout {timeout}s"), muted));
     }
     let details = &tool.details;
-    let truncation = &details["truncation"];
-    if truncation["truncated"] == true {
-        let text = match truncation["truncatedBy"].as_str() {
-            Some("lines") => format!(
-                "Truncated: showing {} of {} lines",
-                truncation["outputLines"], truncation["totalLines"]
-            ),
-            _ => format!("Truncated: {} lines shown", truncation["outputLines"]),
-        };
+    if let Some(text) = bash_truncation_note(details) {
         facts.push((text, theme.warning_foreground));
     }
     if let Some(path) = details["fullOutputPath"].as_str() {
@@ -178,6 +170,21 @@ fn render_bash(tool: &ToolRow, expanded: bool, rcx: &RowContext, cx: &App) -> An
         })
         .children(footer(facts, cx))
         .into_any_element()
+}
+
+/// Tool results include truncation counts; user shell commands report only a flag.
+fn bash_truncation_note(details: &serde_json::Value) -> Option<String> {
+    let truncation = &details["truncation"];
+    if truncation["truncated"] != true {
+        return (details["truncated"] == true).then(|| "Output truncated".to_owned());
+    }
+    Some(match truncation["truncatedBy"].as_str() {
+        Some("lines") => format!(
+            "Truncated: showing {} of {} lines",
+            truncation["outputLines"], truncation["totalLines"]
+        ),
+        _ => format!("Truncated: {} lines shown", truncation["outputLines"]),
+    })
 }
 
 fn render_read(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
@@ -412,7 +419,26 @@ fn render_generic(tool: &ToolRow, cx: &App) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{head, tail};
+    use super::{bash_truncation_note, head, tail};
+    use serde_json::json;
+
+    #[test]
+    fn bash_truncation_note_uses_only_the_counts_pi_reports() {
+        for (details, expected) in [
+            (json!({"truncated":true}), Some("Output truncated")),
+            (json!({"truncated":false}), None),
+            (
+                json!({"truncation":{"truncated":true,"truncatedBy":"lines","outputLines":20,"totalLines":25}}),
+                Some("Truncated: showing 20 of 25 lines"),
+            ),
+            (
+                json!({"truncation":{"truncated":true,"truncatedBy":"bytes","outputLines":3}}),
+                Some("Truncated: 3 lines shown"),
+            ),
+        ] {
+            assert_eq!(bash_truncation_note(&details).as_deref(), expected);
+        }
+    }
 
     #[test]
     fn tool_previews_preserve_empty_lines_and_normalize_crlf() {

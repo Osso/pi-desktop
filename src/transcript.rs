@@ -345,7 +345,11 @@ impl Transcript {
         let status = result_status(failed);
         let output = serde_json::json!({
             "content": str_field(result, "output"),
-            "details": {"exitCode": result["exitCode"]},
+            "details": {
+                "exitCode": result["exitCode"],
+                "truncated": result["truncated"],
+                "fullOutputPath": result["fullOutputPath"],
+            },
         });
         self.record_result(id, "bash", status, Some(&output), (None, None))
     }
@@ -1383,6 +1387,28 @@ mod tests {
             ("bash", "calc.py")
         );
         assert_eq!(tools[0].status, ToolStatus::Done);
+    }
+
+    #[test]
+    fn shell_cards_keep_truncation_and_the_reported_full_output_path() {
+        let mut t = Transcript::default();
+        let (id, _) = t.start_shell("list-files");
+        let result = json!({"output":"last line", "exitCode":0, "truncated":true, "fullOutputPath":"/remote/run/full.log"});
+        t.apply(
+            &json!({"type":"response", "command":"bash", "id":id, "success":true, "data":result}),
+        );
+        let check = |t: &Transcript| {
+            let tools = tool_rows(t);
+            assert_eq!(tools[0].output, "last line");
+            assert_eq!(tools[0].details["truncated"], true);
+            assert_eq!(tools[0].details["fullOutputPath"], "/remote/run/full.log");
+        };
+        check(&t);
+        let mut history = result;
+        history["role"] = json!("bashExecution");
+        history["command"] = json!("list-files");
+        t.load_messages(&[history]);
+        check(&t);
     }
 
     #[test]
