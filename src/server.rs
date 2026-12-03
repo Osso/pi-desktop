@@ -857,16 +857,7 @@ impl Host {
                     parse_questions(data["questions"].as_array().into_iter().flatten());
                 vec![HostEvent::Changed]
             }
-            Pending::Start => match SessionSummary::from_value(&data["session"]) {
-                Some(session) => {
-                    let session_id = session.session_id.clone();
-                    self.upsert_session(session, SessionIdSource::StartReply);
-                    vec![HostEvent::Changed, HostEvent::Started { session_id }]
-                }
-                None => vec![HostEvent::StartFailed(
-                    "start_session answered without a session".into(),
-                )],
-            },
+            Pending::Start => self.on_started(data),
             Pending::Stop => {
                 let mut events = vec![HostEvent::Changed];
                 if let Some(session) = SessionSummary::from_value(&data["session"]) {
@@ -881,11 +872,11 @@ impl Host {
             }
             Pending::Rename { session_id } => {
                 let name = data["name"].as_str().map(str::to_owned);
-                if let Some(session) = self
+                let renamed = self
                     .sessions
                     .iter_mut()
-                    .find(|s| s.session_id == session_id)
-                {
+                    .find(|s| s.session_id == session_id);
+                if let Some(session) = renamed {
                     session.name = name;
                 }
                 vec![HostEvent::Changed]
@@ -912,19 +903,7 @@ impl Host {
                     Vec::new()
                 }
             }
-            Pending::Answer { question_id } => {
-                self.answering.remove(&question_id);
-                if let Some(question) = QuestionSummary::from_value(&data["question"]) {
-                    self.upsert_question(question);
-                }
-                vec![
-                    HostEvent::Changed,
-                    HostEvent::Answered {
-                        question_id,
-                        delivery: data["delivery"].as_str().unwrap_or("accepted").to_owned(),
-                    },
-                ]
-            }
+            Pending::Answer { question_id } => self.on_answered(question_id, data),
             Pending::ListDirectory { path } => vec![HostEvent::Listed {
                 path,
                 dirs: subdirectories(&data["entries"]),
@@ -933,20 +912,50 @@ impl Host {
                 session_id,
                 dry_run,
                 ..
-            } => match SessionMove::from_value(data) {
-                Some(plan) if dry_run => vec![HostEvent::MovePlanned(Box::new(plan))],
-                Some(moved) => {
-                    // Archived here: it leaves this machine's list.
-                    self.sessions.retain(|s| s.session_id != session_id);
-                    // Moved first: it leaves the open session before Changed
-                    // would close it as deleted.
-                    vec![HostEvent::Moved(Box::new(moved)), HostEvent::Changed]
-                }
-                None => vec![HostEvent::Failed(
-                    "move_session answered without a plan".into(),
-                )],
-            },
+            } => self.on_move_reply(&session_id, dry_run, data),
             Pending::Detach | Pending::Hello | Pending::ListMachines => Vec::new(),
+        }
+    }
+
+    fn on_started(&mut self, data: &Value) -> Vec<HostEvent> {
+        let Some(session) = SessionSummary::from_value(&data["session"]) else {
+            return vec![HostEvent::StartFailed(
+                "start_session answered without a session".into(),
+            )];
+        };
+        let session_id = session.session_id.clone();
+        self.upsert_session(session, SessionIdSource::StartReply);
+        vec![HostEvent::Changed, HostEvent::Started { session_id }]
+    }
+
+    fn on_answered(&mut self, question_id: String, data: &Value) -> Vec<HostEvent> {
+        self.answering.remove(&question_id);
+        if let Some(question) = QuestionSummary::from_value(&data["question"]) {
+            self.upsert_question(question);
+        }
+        let delivery = data["delivery"].as_str().unwrap_or("accepted").to_owned();
+        vec![
+            HostEvent::Changed,
+            HostEvent::Answered {
+                question_id,
+                delivery,
+            },
+        ]
+    }
+
+    fn on_move_reply(&mut self, session_id: &str, dry_run: bool, data: &Value) -> Vec<HostEvent> {
+        match SessionMove::from_value(data) {
+            Some(plan) if dry_run => vec![HostEvent::MovePlanned(Box::new(plan))],
+            Some(moved) => {
+                // Archived here: it leaves this machine's list.
+                self.sessions.retain(|s| s.session_id != session_id);
+                // Moved first: it leaves the open session before Changed
+                // would close it as deleted.
+                vec![HostEvent::Moved(Box::new(moved)), HostEvent::Changed]
+            }
+            None => vec![HostEvent::Failed(
+                "move_session answered without a plan".into(),
+            )],
         }
     }
 
