@@ -777,6 +777,38 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn cancelled_tree_navigation_keeps_the_draft_and_only_an_abort_requests_the_tree(
+        cx: &mut TestAppContext,
+    ) {
+        for (data, expected_notice, expected_commands) in [
+            (
+                json!({"aborted":true}),
+                "Branch summarization cancelled",
+                &["get_tree"][..],
+            ),
+            (
+                json!({"cancelled":true}),
+                "Navigation cancelled by an extension",
+                &[][..],
+            ),
+        ] {
+            let (window, chat) = open_chat(cx);
+            chat.update(cx, |chat, _| chat.links.clear());
+            draw(cx, window);
+            cx.simulate_input(window, "Unsent notes");
+            chat.update(cx, |chat, cx| chat.apply_rpc(json!({"type":"response", "command":"navigate_tree", "success":true, "data":data}), cx));
+            draw(cx, window);
+            chat.update(cx, |chat, cx| {
+                assert_eq!(chat.input.read(cx).value(), "Unsent notes");
+                assert!(chat.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice {text, error:false} if text == expected_notice)));
+                let frames = chat.hosts.take_outbox(0);
+                let commands: Vec<_> = frames.iter().map(|f| f["command"]["type"].as_str().unwrap()).collect();
+                assert_eq!(commands, expected_commands);
+            });
+        }
+    }
+
+    #[gpui_kit::test]
     fn custom_tree_instructions_are_sent_with_the_selected_branch(cx: &mut TestAppContext) {
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
