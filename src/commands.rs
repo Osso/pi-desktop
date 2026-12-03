@@ -99,6 +99,12 @@ impl Commands {
         self.list.dedup_by(|a, b| a.name == b.name);
     }
 
+    pub fn contains(&self, name: &str) -> bool {
+        self.list
+            .binary_search_by(|c| c.name.as_str().cmp(name))
+            .is_ok()
+    }
+
     /// Keep a keyboard selection by name if it is still visible, otherwise keep the nearest row.
     pub fn reload_selection(
         &mut self,

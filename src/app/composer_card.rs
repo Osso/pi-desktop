@@ -423,6 +423,9 @@ impl ChatView {
                     .when_some(thinking, |el, thinking| {
                         el.child(Self::separator(cx)).child(thinking)
                     })
+                    .when_some(self.render_fast_selector(cx), |el, fast| {
+                        el.child(Self::separator(cx)).child(fast)
+                    })
                     .when(main_view, |el| el.child(Self::separator(cx)).child(mode)),
             )
             .child(
@@ -509,6 +512,70 @@ impl ChatView {
                 .child(button)
                 .into_any_element(),
         )
+    }
+
+    fn composer_fast_mode(&self) -> Option<&'static str> {
+        if self.child.is_some() || !self.commands.contains("fast") {
+            return None;
+        }
+        self.footer.fast_mode()
+    }
+
+    fn render_fast_selector(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let current = self.composer_fast_mode()?;
+        let owner = self.selected.clone()?;
+        let attached = self.selected_host()?.attachment()?;
+        let view = cx.entity().downgrade();
+        let button = Button::new("composer-fast-mode")
+            .ghost()
+            .small()
+            .label(format!("Fast: {current}"))
+            .dropdown_caret(true)
+            .disabled(attached.read_only)
+            .text_color(tokens::muted_text(cx).opacity(0.85))
+            .tooltip("Fast mode for this session")
+            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+                [("off", "Off"), ("on", "On"), ("ultra", "Ultra")]
+                    .into_iter()
+                    .fold(menu, |menu, (mode, label)| {
+                        let view = view.clone();
+                        let owner = owner.clone();
+                        menu.item(PopupMenuItem::new(label).checked(mode == current).on_click(
+                            move |_, _, cx| {
+                                if let Err(err) = view.update(cx, |this, cx| {
+                                    this.apply_composer_fast_mode(&owner, mode, cx)
+                                }) {
+                                    log::warn!("set fast mode: {err}");
+                                }
+                            },
+                        ))
+                    })
+            });
+        Some(
+            div()
+                .debug_selector(move || format!("composer-fast-{current}"))
+                .child(button)
+                .into_any_element(),
+        )
+    }
+
+    fn apply_composer_fast_mode(
+        &mut self,
+        owner: &super::hosts::Selected,
+        mode: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected.as_ref() != Some(owner) || self.composer_fast_mode().is_none() {
+            return;
+        }
+        if self
+            .selected_host()
+            .and_then(|host| host.attachment())
+            .is_none_or(|a| a.read_only)
+        {
+            return;
+        }
+        self.send(json!({"type":"prompt", "message":format!("/fast {mode}"), "streamingBehavior":"steer"}), cx);
     }
 
     fn apply_composer_effort(
@@ -764,6 +831,46 @@ mod tests {
             assert_eq!(commands[0]["params"]["agentId"], "child-1");
             assert_eq!(commands[0]["params"]["thinkingLevel"], "off");
         }
+    }
+
+    #[gpui_kit::test]
+    fn fast_selector_follows_session_status_and_preserves_the_draft(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use gpui_kit::VisualTestContext;
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.commands.load(&[json!({"name":"fast"})]);
+            chat.apply_rpc(json!({"type":"response","command":"get_state","success":true,"data":{"model":{"provider":"openai-codex","id":"gpt-test","reasoning":true},"thinkingLevel":"high", "extensionStatuses":{"codex-fast":"fast ultra"}}}), cx);
+        });
+        draw(cx, window);
+        cx.simulate_input(window, "unsent draft");
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let fast = visual
+            .debug_bounds("composer-fast-ultra")
+            .expect("Ultra from the RPC snapshot");
+        let effort = visual.debug_bounds("composer-effort-High").unwrap();
+        assert!(fast.center().x > effort.center().x);
+        visual.simulate_click(fast.center(), Default::default());
+        draw(&mut visual, window);
+        visual.simulate_keystrokes("down enter");
+        chat.update(&mut visual, |chat,cx| {
+            let frames = chat.hosts.take_outbox(0);
+            assert_eq!(frames.len(),1);
+            assert_eq!(frames[0]["command"]["message"],"/fast off");
+            assert_eq!(chat.input.read(cx).value(),"unsent draft");
+            chat.apply_rpc(json!({"type":"extension_ui_request","method":"setStatus","statusKey":"codex-fast"}),cx);
+        });
+        draw(&mut visual, window);
+        assert!(visual.debug_bounds("composer-fast-off").is_some());
+        chat.update(&mut visual, |chat, cx| {
+            chat.select_agent(Some("helper".into()), cx)
+        });
+        draw(&mut visual, window);
+        assert!(visual.debug_bounds("composer-fast-off").is_none());
     }
 
     #[test]
