@@ -2,6 +2,7 @@
 
 use std::collections::BinaryHeap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Return at most `limit` matches, ordered by score and then by path.
 fn fuzzy_matches<P: AsRef<str> + Ord>(
@@ -50,13 +51,15 @@ fn fuzzy_score(path: &str, query: &str) -> Option<usize> {
 }
 
 /// Search visible files whose relative paths the composer can insert as UTF-8.
-/// `ignore` applies `.gitignore` and global ignore rules.
-pub fn search(cwd: &Path, query: &str, limit: usize) -> Vec<String> {
+/// `ignore` applies `.gitignore` and global ignore rules. The walk stops,
+/// with the matches so far, once `cancelled` is set.
+pub fn search(cwd: &Path, query: &str, limit: usize, cancelled: &AtomicBool) -> Vec<String> {
     let paths = ignore::WalkBuilder::new(cwd)
         .hidden(true)
         .git_ignore(true)
         .git_global(true)
         .build()
+        .take_while(|_| !cancelled.load(Ordering::Relaxed))
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
         .filter_map(|entry| {
@@ -70,6 +73,7 @@ pub fn search(cwd: &Path, query: &str, limit: usize) -> Vec<String> {
 mod tests {
     use super::{fuzzy_matches, search};
     use std::fs;
+    use std::sync::atomic::AtomicBool;
 
     #[test]
     fn fuzzy_filter_orders_contiguous_matches_and_limits_results() {
@@ -117,7 +121,10 @@ mod tests {
         .unwrap();
         fs::write(root.join("report-�.md"), "valid UTF-8").unwrap();
 
-        assert_eq!(search(root, "report", 6), ["report-�.md"]);
+        assert_eq!(
+            search(root, "report", 6, &AtomicBool::new(false)),
+            ["report-�.md"]
+        );
     }
 
     #[test]
@@ -135,6 +142,10 @@ mod tests {
         fs::write(root.join(".gitignore"), "ignored/\n").unwrap();
         fs::write(root.join("visible/example.txt"), "x").unwrap();
         fs::write(root.join("ignored/example.txt"), "x").unwrap();
-        assert_eq!(search(root, "example", 10), ["visible/example.txt"]);
+        assert_eq!(
+            search(root, "example", 10, &AtomicBool::new(false)),
+            ["visible/example.txt"]
+        );
+        assert!(search(root, "example", 10, &AtomicBool::new(true)).is_empty());
     }
 }

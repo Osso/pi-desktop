@@ -423,44 +423,23 @@ impl ChatView {
     }
 
     /// Complete an active `/command` or `@file` token instead of submitting.
-    pub(super) fn complete_command(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// While the `@file` search still runs, the completion waits for it:
+    /// Enter (`submit`) then sends the text if nothing matched.
+    pub(super) fn complete_command(
+        &mut self,
+        submit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let text = self.input.read(cx).value();
-        let completed = self
+        if let Some(completed) = self
             .commands
             .complete(text.trim_start(), self.suggestion.unwrap_or(0))
-            .or_else(|| {
-                let (start, _) = file_query(&text)?;
-                let path = self.refresh_file_matches(cx).first()?;
-                Some(format!("{}@{} ", &text[..start], path))
-            });
-        let Some(completed) = completed else {
-            return false;
-        };
-        self.insert_completion(completed, window, cx);
-        true
-    }
-
-    /// The best `@file` matches for the composer text, searched again only
-    /// when the query or the working directory changed.
-    pub(super) fn refresh_file_matches(&mut self, cx: &App) -> &[String] {
-        let text = self.input.read(cx).value();
-        let key =
-            file_query(&text).and_then(|(_, query)| Some((self.local_cwd()?, query.to_owned())));
-        let Some(key) = key else {
-            self.file_matches = None;
-            return &[];
-        };
-        if self
-            .file_matches
-            .as_ref()
-            .is_none_or(|(cached, _)| *cached != key)
         {
-            let found = crate::files::search(&key.0, &key.1, FILE_SUGGESTIONS);
-            self.file_matches = Some((key, found));
+            self.insert_completion(completed, window, cx);
+            return true;
         }
-        self.file_matches
-            .as_ref()
-            .map_or(&[], |(_, found)| found.as_slice())
+        self.complete_file_token(&text, submit, window, cx)
     }
 
     fn insert_completion(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -521,10 +500,7 @@ impl ChatView {
         // A trailing space ends completion: `/loop ` shows no suggestions.
         let suggestions = self.commands.suggestions(text.trim_start());
         // Refreshed at the start of the render.
-        let file_suggestions = self
-            .file_matches
-            .as_ref()
-            .map_or(&[][..], |(_, found)| found);
+        let file_suggestions = self.file_suggestions();
         let queued = self
             .queue
             .steering
@@ -618,9 +594,6 @@ impl ChatView {
         )
     }
 }
-
-/// `@file` matches shown above the composer; Enter and Tab take the first.
-const FILE_SUGGESTIONS: usize = 6;
 
 fn configured_editor() -> Result<(String, Vec<String>), String> {
     let editor = std::env::var("VISUAL")
@@ -750,6 +723,9 @@ fn file_query(text: &str) -> Option<(usize, &str)> {
     let query = text[start..].strip_prefix('@')?;
     query.chars().nth(1).map(|_| (start, query))
 }
+
+mod file_search;
+pub(super) use file_search::FileSearch;
 
 #[cfg(test)]
 mod tests;

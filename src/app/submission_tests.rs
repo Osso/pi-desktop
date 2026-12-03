@@ -270,6 +270,12 @@ fn enter_sends_a_prompt_after_completing_its_final_file_token(cx: &mut TestAppCo
     });
     draw(cx, window);
     submit_text(cx, window, &chat, "Review:\n  @rep");
+    // Enter arrived before the search ended: nothing is sent while it runs.
+    assert!(
+        chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+            .is_empty()
+    );
+    cx.run_until_parked();
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "Review:\n  @report.txt ")
     });
@@ -284,6 +290,59 @@ fn enter_sends_a_prompt_after_completing_its_final_file_token(cx: &mut TestAppCo
         .collect();
     assert_eq!(prompts.len(), 1);
     assert_eq!(prompts[0]["command"]["message"], "Review:\n  @report.txt");
+}
+
+/// Enter pressed while the `@file` search runs completes or sends only the
+/// text it was pressed on.
+#[gpui_kit::test]
+fn a_waiting_file_completion_sends_unmatched_text_and_skips_edited_text(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    fixture_file(dir.path(), "report.txt");
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].local = true;
+        chat.hosts.list[0].sessions[0].cwd = dir.path().display().to_string();
+    });
+    draw(cx, window);
+    let prompts = |cx: &mut TestAppContext| -> Vec<Value> {
+        chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+            .into_iter()
+            .filter(|f| f["command"]["type"] == "prompt")
+            .map(|f| f["command"]["message"].clone())
+            .collect()
+    };
+    submit_text(cx, window, &chat, "Review @zzq");
+    assert!(prompts(cx).is_empty());
+    cx.run_until_parked();
+    assert_eq!(prompts(cx), [json!("Review @zzq")]);
+
+    // An edit before the token while its search runs: neither completed nor sent.
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].local = true;
+        chat.hosts.list[0].sessions[0].cwd = dir.path().display().to_string();
+    });
+    draw(cx, window);
+    submit_text(cx, window, &chat, "Review @rep");
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.input.update(cx, |input, cx| {
+                input.set_value("Please review @rep", window, cx)
+            })
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "Please review @rep")
+    });
+    assert!(
+        chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+            .iter()
+            .all(|f| f["command"]["type"] != "prompt")
+    );
 }
 
 #[gpui_kit::test]
@@ -305,6 +364,8 @@ fn file_suggestions_follow_the_query_and_the_working_directory(cx: &mut TestAppC
     draw(cx, window);
     cx.simulate_input(window, "see @rep");
     draw(cx, window);
+    cx.run_until_parked();
+    draw(cx, window);
     let shown = |cx: &mut TestAppContext, selector: &'static str| {
         let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
         visual.debug_bounds(selector).is_some()
@@ -315,6 +376,8 @@ fn file_suggestions_follow_the_query_and_the_working_directory(cx: &mut TestAppC
     );
     cx.simulate_input(window, "z");
     draw(cx, window);
+    cx.run_until_parked();
+    draw(cx, window);
     assert!(
         !shown(cx, "file-suggestion-alpha-report.txt"),
         "@repz matches nothing"
@@ -324,6 +387,8 @@ fn file_suggestions_follow_the_query_and_the_working_directory(cx: &mut TestAppC
         set_cwd(chat, second.path());
         cx.notify();
     });
+    draw(cx, window);
+    cx.run_until_parked();
     draw(cx, window);
     assert!(
         shown(cx, "file-suggestion-beta-report.txt")

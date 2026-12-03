@@ -221,7 +221,7 @@ impl ChatView {
                 }
             }))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
-                this.complete_command(window, cx);
+                this.complete_command(false, window, cx);
                 cx.stop_propagation();
             }))
             .child(Textarea::new(&self.input).appearance(false))
