@@ -34,8 +34,20 @@ pub struct QuestionsRequest {
 impl QuestionsRequest {
     /// Decode an `extension_ui_request` with `method: "questions"`.
     pub fn from_event(event: &Value) -> Option<Self> {
-        let id = event["id"].as_str()?.to_owned();
-        let questions = event["questions"]
+        Self::from_fields(
+            event["id"].as_str()?,
+            &event["questions"],
+            event["toolCallId"].as_str(),
+        )
+    }
+
+    /// The live dialog and the hub summary use different ID fields but the same questions.
+    pub(crate) fn from_fields(
+        id: &str,
+        questions: &Value,
+        tool_call_id: Option<&str>,
+    ) -> Option<Self> {
+        let questions = questions
             .as_array()?
             .iter()
             .map(|q| Question {
@@ -54,11 +66,10 @@ impl QuestionsRequest {
                 multi_select: q["multiSelect"].as_bool() == Some(true),
             })
             .collect();
-        let tool_call_id = event["toolCallId"].as_str().map(str::to_owned);
         Some(Self {
-            id,
+            id: id.to_owned(),
             questions,
-            tool_call_id,
+            tool_call_id: tool_call_id.map(str::to_owned),
         })
     }
 }

@@ -155,9 +155,10 @@ pub struct QuestionSummary {
 
 impl QuestionSummary {
     pub fn from_value(value: &Value) -> Option<Self> {
-        let id = value["questionId"].as_str()?;
-        let request = QuestionsRequest::from_event(
-            &json!({"id": id, "questions": value["questions"], "toolCallId": value["toolCallId"]}),
+        let request = QuestionsRequest::from_fields(
+            value["questionId"].as_str()?,
+            &value["questions"],
+            value["toolCallId"].as_str(),
         )?;
         Some(Self {
             request,
@@ -3069,6 +3070,25 @@ mod tests {
             ids,
             [("aso".into(), "q2".into()), ("aso".into(), "q1".into())]
         );
+    }
+
+    #[test]
+    fn listed_questions_decode_the_same_choices_as_live_dialogs_with_their_own_id() {
+        let questions = json!([{"question":"Targets?", "header":"Build", "multiSelect":true,
+            "options":[{"label":"Linux", "description":"x86"}, {"label":"Mac"}]}, {"question":"Notes?"}]);
+        let listed = QuestionSummary::from_value(
+            &json!({"questionId":"s1:dialog", "questions":questions, "toolCallId":"tool-7"}),
+        )
+        .unwrap()
+        .request;
+        let live = QuestionsRequest::from_event(
+            &json!({"id":"dialog", "questions":questions, "toolCallId":"tool-7"}),
+        )
+        .unwrap();
+        assert_eq!(listed.id, "s1:dialog");
+        assert_eq!(live.id, "dialog");
+        assert_eq!(listed.questions, live.questions);
+        assert_eq!(listed.tool_call_id.as_deref(), Some("tool-7"));
     }
 
     #[test]
