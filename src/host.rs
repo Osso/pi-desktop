@@ -53,11 +53,7 @@ impl HostConnection {
                     log::warn!("the server stderr thread panicked");
                     VecDeque::new()
                 });
-                let reason = if tail.is_empty() {
-                    reason
-                } else {
-                    format!("{reason}:\n{}", Vec::from(tail).join("\n"))
-                };
+                let reason = close_reason_with_stderr(reason, tail);
                 // The view may be gone already.
                 let _ = tx.unbounded_send(Incoming::Closed(reason));
             })
@@ -82,6 +78,17 @@ impl Drop for HostConnection {
             log::warn!("wait for the server connection: {err}");
         }
     }
+}
+
+fn close_reason_with_stderr(mut reason: String, tail: VecDeque<String>) -> String {
+    if !tail.is_empty() {
+        reason.push(':');
+        for line in tail {
+            reason.push('\n');
+            reason.push_str(&line);
+        }
+    }
+    reason
 }
 
 /// Lines of the connection's stderr kept for the offline reason.
@@ -191,7 +198,7 @@ mod tests {
         let argv = vec![
             "python3".into(),
             "-c".into(),
-            "import sys; print('bash: /nonexistent/pi: No such file or directory', file=sys.stderr); sys.exit(127)".into(),
+            "import sys; sys.stderr.write('attempt 1\\nattempt 2\\nattempt 3\\nattempt 4\\nattempt 5\\npi: No such file or directory\\n'); sys.exit(127)".into(),
         ];
         let (conn, mut lines) = HostConnection::spawn("agent-server", &argv).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -210,7 +217,10 @@ mod tests {
         hosts.connected(0);
         hosts.disconnected(0, reason.clone());
         assert_eq!(hosts.accounts[0].status, Status::Offline(reason.clone()));
-        assert!(reason.contains("No such file or directory"));
+        assert_eq!(
+            reason,
+            "the connection closed:\nattempt 2\nattempt 3\nattempt 4\nattempt 5\npi: No such file or directory"
+        );
         drop(conn);
     }
 
