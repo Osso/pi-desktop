@@ -962,15 +962,7 @@ fn format_coordination_message(text: &str) -> Option<String> {
 
 /// The text blocks of a user message's `content`; its images are rows of their own.
 pub(crate) fn text_blocks(content: &Value) -> String {
-    match content.as_array() {
-        Some(blocks) => blocks
-            .iter()
-            .filter(|block| block["type"] == "text")
-            .map(|block| str_field(block, "text"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        None => content_text(content),
-    }
+    join_content_blocks(content, None)
 }
 
 /// The images of a message `content` (`{type: "image", data: <base64>, mimeType}`);
@@ -1001,6 +993,10 @@ fn content_images(content: &Value) -> impl Iterator<Item = std::sync::Arc<gpui_k
 
 /// Text of a message `content`: a string or an array of content blocks.
 pub fn content_text(content: &Value) -> String {
+    join_content_blocks(content, Some("[image]"))
+}
+
+fn join_content_blocks(content: &Value, image_placeholder: Option<&str>) -> String {
     if let Some(text) = content.as_str() {
         return text.to_owned();
     }
@@ -1008,8 +1004,8 @@ pub fn content_text(content: &Value) -> String {
     blocks
         .iter()
         .filter_map(|block| match str_field(block, "type") {
-            "text" => Some(str_field(block, "text").to_owned()),
-            "image" => Some("[image]".to_owned()),
+            "text" => Some(str_field(block, "text")),
+            "image" => image_placeholder,
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -1158,6 +1154,17 @@ mod tests {
                 Row::Text("Both bugs are fixed.".into())
             ]
         );
+    }
+
+    #[test]
+    fn mixed_content_keeps_blank_text_blocks_and_skips_unshown_blocks() {
+        let content = json!([
+            {"type":"text", "text":"first"}, {"type":"text", "text":""},
+            {"type":"image"}, {"type":"thinking", "thinking":"hidden"},
+            {"type":"text", "text":"last"}
+        ]);
+        assert_eq!(content_text(&content), "first\n\n[image]\nlast");
+        assert_eq!(text_blocks(&content), "first\n\nlast");
     }
 
     fn tool_rows(t: &Transcript) -> Vec<&ToolRow> {
