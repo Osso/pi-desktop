@@ -176,17 +176,22 @@ pub struct SplitRow<'a> {
 }
 
 /// Pair each run of removed lines with the added lines that follow it;
-/// context and gaps show on both sides.
-pub fn split_rows(lines: &[DiffLine]) -> Vec<SplitRow<'_>> {
+/// context and gaps show on both sides. Return at most `limit` rows and the count left out.
+pub fn split_rows(lines: &[DiffLine], limit: usize) -> (Vec<SplitRow<'_>>, usize) {
     let mut rows = Vec::new();
+    let mut hidden = 0;
     let mut ix = 0;
     while ix < lines.len() {
         let line = &lines[ix];
         if matches!(line.kind, LineKind::Context | LineKind::Gap) {
-            rows.push(SplitRow {
-                left: Some(line),
-                right: Some(line),
-            });
+            if rows.len() < limit {
+                rows.push(SplitRow {
+                    left: Some(line),
+                    right: Some(line),
+                });
+            } else {
+                hidden += 1;
+            }
             ix += 1;
             continue;
         }
@@ -202,7 +207,10 @@ pub fn split_rows(lines: &[DiffLine]) -> Vec<SplitRow<'_>> {
                 .count();
         let removed = &lines[ix..removed_end];
         let added = &lines[removed_end..added_end];
-        for pair in 0..removed.len().max(added.len()) {
+        let pairs = removed.len().max(added.len());
+        let visible = pairs.min(limit - rows.len());
+        hidden += pairs - visible;
+        for pair in 0..visible {
             rows.push(SplitRow {
                 left: removed.get(pair),
                 right: added.get(pair),
@@ -210,7 +218,7 @@ pub fn split_rows(lines: &[DiffLine]) -> Vec<SplitRow<'_>> {
         }
         ix = added_end;
     }
-    rows
+    (rows, hidden)
 }
 
 #[cfg(test)]
@@ -253,7 +261,8 @@ mod tests {
     #[test]
     fn split_rows_pair_removed_with_following_added() {
         let lines = parse_display_diff(PI_DIFF);
-        let rows = split_rows(&lines);
+        let (rows, hidden) = split_rows(&lines, usize::MAX);
+        assert_eq!(hidden, 0);
         assert_eq!(rows[3].left.and_then(|line| line.old), Some(10));
         assert_eq!(rows[3].right.and_then(|line| line.new), Some(11));
         let texts: Vec<(Option<&str>, Option<&str>)> = rows
@@ -277,6 +286,25 @@ mod tests {
                 (Some("    gone"), None),
             ]
         );
+    }
+
+    #[test]
+    fn split_preview_counts_hidden_pairs_not_individual_changes() {
+        let mut lines = vec![line(LineKind::Context, Some(1), Some(1), "first")];
+        lines.extend((2..=406).map(|n| line(LineKind::Removed, Some(n), None, "old")));
+        lines.extend((2..=411).map(|n| line(LineKind::Added, None, Some(n), "new")));
+        lines.push(DiffLine::gap());
+        lines.push(line(LineKind::Context, Some(450), Some(455), "end"));
+
+        let (rows, hidden) = split_rows(&lines, 400);
+        assert_eq!((rows.len(), hidden), (400, 13));
+        assert_eq!(rows[399].left.unwrap().old, Some(400));
+        assert_eq!(rows[399].right.unwrap().new, Some(400));
+        let (full, hidden) = split_rows(&lines, usize::MAX);
+        assert_eq!((full.len(), hidden), (413, 0));
+        assert_eq!(full[410].left, None);
+        assert_eq!(full[410].right.unwrap().new, Some(411));
+        assert_eq!(full[412].right.unwrap().text, "end");
     }
 
     #[test]

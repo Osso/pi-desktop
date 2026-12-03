@@ -137,10 +137,9 @@ pub(super) fn render_lines(
     let theme = cx.theme();
     let limit = limit.unwrap_or(usize::MAX);
     if split {
-        let rows = split_rows(lines);
-        let hidden = rows.len().saturating_sub(limit);
+        let (rows, hidden) = split_rows(lines, limit);
         diff_body(
-            rows.iter().take(limit).map(|row| {
+            rows.into_iter().map(|row| {
                 h_flex()
                     .w_full()
                     .items_start()
