@@ -764,8 +764,8 @@ mod tests {
     fn a_stop_click_drawn_for_another_session_or_turn_aborts_nothing(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        use crate::app::tests::{draw, open_chat};
-        use gpui_kit::{MouseButton, VisualTestContext};
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        use gpui_kit::VisualTestContext;
         use serde_json::json;
         type Change = fn(&mut super::ChatView, &mut gpui_kit::Context<super::ChatView>);
         let changes: [Option<Change>; 3] = [
@@ -792,13 +792,13 @@ mod tests {
                 .debug_bounds("composer-stop")
                 .expect("Stop shown")
                 .center();
-            visual.simulate_mouse_down(at, MouseButton::Left, Default::default());
-            if let Some(change) = change {
-                chat.update(&mut visual, change);
-            }
-            visual.simulate_mouse_up(at, MouseButton::Left, Default::default());
+            click_before_repaint(cx, window, &chat, at, |chat, cx| {
+                if let Some(change) = change {
+                    change(chat, cx);
+                }
+            });
             let aborted = chat
-                .update(&mut visual, |chat, _| chat.hosts.take_outbox(0))
+                .update(cx, |chat, _| chat.hosts.take_outbox(0))
                 .iter()
                 .any(|frame| frame["command"]["type"] == "abort");
             assert_eq!(aborted, change.is_none());
