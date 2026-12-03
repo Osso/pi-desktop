@@ -727,6 +727,10 @@ impl ChatView {
         matches!(self.view, View::Inbox { .. })
     }
 
+    fn inbox_list_only(&self) -> bool {
+        matches!(self.view, View::Inbox { open: None })
+    }
+
     fn inbox_open(&self) -> Option<&(usize, String)> {
         match &self.view {
             View::Inbox { open } => open.as_ref(),
@@ -838,7 +842,8 @@ impl ChatView {
             return;
         }
         let closed = self.questions.is_some();
-        let picker_closed = self.picker.is_none() && !self.new_session_shown();
+        let picker_closed =
+            self.picker.is_none() && !self.new_session_shown() && !self.inbox_list_only();
         self.questions = wanted.map(|(inbox, request)| {
             let inputs: Vec<_> = request
                 .questions
@@ -902,6 +907,9 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.inbox_list_only() {
+            return false;
+        }
         let Some(panel) = self.questions.as_ref() else {
             return false;
         };
@@ -1521,7 +1529,13 @@ impl Render for ChatView {
         self.sync_new_session_machines(window, cx);
         self.swap_draft(window, cx);
         self.apply_composer_restore(window, cx);
-        let questions = self.render_questions(window.viewport_size().height * 0.6, cx);
+        // Keep the transcript's answer draft, but don't show it on the Inbox list.
+        let questions = if self.inbox_list_only() {
+            None
+        } else {
+            self.render_questions(window.viewport_size().height * 0.6, cx)
+        };
+        let questions_visible = questions.is_some();
         // The composer belongs to a session: none open, or an inbox question
         // shown, has no prompt box. The root then keeps the keyboard shortcuts.
         let inbox_shown = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
@@ -1531,7 +1545,7 @@ impl Render for ChatView {
         // An open picker or page input owns the keyboard: it is not in the
         // focus tree until this frame is drawn, so it would look unfocused here.
         if !show_composer
-            && self.questions.is_none()
+            && !questions_visible
             && self.sessions_view().is_none()
             && !self.new_session_shown()
             && self.picker.is_none()
@@ -1659,7 +1673,7 @@ impl Render for ChatView {
                             .child(transcript)
                             // The inbox and the sessions list take the whole body;
                             // only an inbox question's form shows under them.
-                            .when(!body_view || self.questions.is_some(), |el| {
+                            .when(!body_view || questions_visible, |el| {
                                 el.child(
                                     div().px_5().pt_2().pb_2().child(rows::column_of(
                                         composer_card::COMPOSER_WIDTH,
@@ -2342,6 +2356,37 @@ mod tests {
                 chat.picker_labels(),
                 ["user: fix the bug", "user: now the tests"]
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_inbox_does_not_display_the_sessions_question(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.main.apply(&json!({"type":"extension_ui_request", "id":"local", "method":"questions", "questions":[{"question":"Which build?"}]}));
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        assert!(visual.debug_bounds("question-text-0").is_some());
+        visual.simulate_keystrokes("a");
+        chat.update(&mut visual, |chat, cx| chat.toggle_inbox_view(cx));
+        draw(&mut visual, window);
+        assert!(
+            visual.debug_bounds("question-text-0").is_none(),
+            "no Inbox item is selected"
+        );
+        visual.simulate_keystrokes("ctrl-enter escape");
+        draw(&mut visual, window);
+        assert!(
+            visual.debug_bounds("question-text-0").is_some(),
+            "the transcript request is still pending"
+        );
+        chat.read_with(&visual, |chat, cx| {
+            assert_eq!(
+                chat.questions.as_ref().unwrap().inputs[0].read(cx).value(),
+                "a"
+            )
         });
     }
 
