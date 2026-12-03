@@ -174,6 +174,10 @@ impl QuestionSummary {
         &self.request.id
     }
 
+    pub fn pending_from_main_session(&self, session_id: &str) -> bool {
+        self.session_id == session_id && self.agent_id.is_none() && self.state == "pending"
+    }
+
     /// The inbox shows only questions that reach the user: asked directly
     /// or escalated by the Supervisor, not ones a parent agent or the
     /// Supervisor still reviews (design §6).
@@ -1974,9 +1978,10 @@ impl Hosts {
         session_id: &str,
     ) -> impl Iterator<Item = &QuestionSummary> {
         let questions = self.list.get(host).map(|h| h.questions.values());
-        questions.into_iter().flatten().filter(move |q| {
-            q.session_id == session_id && q.agent_id.is_none() && q.state == "pending"
-        })
+        questions
+            .into_iter()
+            .flatten()
+            .filter(move |q| q.pending_from_main_session(session_id))
     }
 }
 

@@ -839,7 +839,7 @@ impl ChatView {
             && self
                 .selected
                 .as_ref()
-                .is_some_and(|s| s.host == host && s.session_id == listed.session_id)
+                .is_some_and(|s| s.host == host && listed.pending_from_main_session(&s.session_id))
             && same_request(&panel.form.request, request)
         {
             panel.inbox = *inbox;
@@ -2521,13 +2521,26 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn an_inbox_question_cannot_inherit_a_different_live_sessions_draft(cx: &mut TestAppContext) {
+    fn another_sessions_or_child_agents_question_cannot_inherit_a_live_draft(
+        cx: &mut TestAppContext,
+    ) {
+        for (session, agent) in [("other", None), ("s1", Some("worker"))] {
+            assert_inbox_question_starts_blank(cx, session, agent);
+        }
+    }
+
+    fn assert_inbox_question_starts_blank(
+        cx: &mut TestAppContext,
+        session: &str,
+        agent: Option<&str>,
+    ) {
         let (window, chat) = open_chat(cx);
+        let id = format!("{session}:listed");
         let questions = json!([{"question":"Notes?"}]);
         chat.update(cx, |chat, cx| {
             chat.main.apply(&json!({"type":"extension_ui_request", "id":"q", "method":"questions", "toolCallId":"call-1", "questions":questions}));
             chat.hosts.receive(0, json!({"type":"question_updated", "revision":10, "question":{
-                "questionId":"other:q", "sessionId":"other", "toolCallId":"call-1", "state":"pending", "review":"none", "questions":questions}}));
+                "questionId":id, "sessionId":session, "agentId":agent, "toolCallId":"call-1", "state":"pending", "review":"escalated", "questions":questions}}));
             cx.notify();
         });
         draw(cx, window);
@@ -2542,7 +2555,7 @@ mod tests {
         draw(cx, window);
         chat.read_with(cx, |chat, cx| {
             let panel = chat.questions.as_ref().unwrap();
-            assert_eq!(panel.form.request.id, "other:q");
+            assert_eq!(panel.form.request.id, id);
             assert_eq!(panel.inputs[0].read(cx).value(), "");
         });
     }
