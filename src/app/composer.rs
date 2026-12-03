@@ -1,6 +1,7 @@
 //! Above the composer: slash-command suggestions and the pending steering and
 //! follow-up queue. Alt+Enter queues a follow-up, as in the TUI.
 
+use std::path::PathBuf;
 use std::process::Command;
 use std::thread;
 
@@ -19,7 +20,7 @@ use crate::theme::tokens;
 #[derive(Default)]
 pub(super) struct Draft {
     text: String,
-    pub(super) files: Vec<std::path::PathBuf>,
+    pub(super) files: Vec<PathBuf>,
     pub(super) uploads: Uploads,
 }
 
@@ -131,7 +132,7 @@ impl ChatView {
 
     pub(super) fn restore_submission(&mut self, message: super::attach::WaitingSend) {
         self.restore_to_composer(message.typed);
-        self.attachments.splice(0..0, message.files);
+        self.attachments = merge_attachments(message.files, std::mem::take(&mut self.attachments));
     }
 
     fn confirm_submission(&mut self, ix: usize) {
@@ -235,9 +236,9 @@ impl ChatView {
         let mut files = Vec::new();
         for waiting in self.waiting.drain(..) {
             texts.push(waiting.typed);
-            files.extend(waiting.files);
+            files = merge_attachments(files, waiting.files);
         }
-        self.attachments.splice(0..0, files);
+        self.attachments = merge_attachments(files, std::mem::take(&mut self.attachments));
         texts.push(self.input.read(cx).value().to_string());
         texts.retain(|t| !t.is_empty());
         let current = Draft {
@@ -659,6 +660,19 @@ fn history_step(len: usize, browsing: Option<usize>, older: bool) -> Option<Opti
     }
 }
 
+/// Keep the first occurrence of a file when combining two attachment lists.
+fn merge_attachments(mut first: Vec<PathBuf>, second: Vec<PathBuf>) -> Vec<PathBuf> {
+    if first.is_empty() {
+        return second;
+    }
+    for file in second {
+        if !first.contains(&file) {
+            first.push(file);
+        }
+    }
+    first
+}
+
 /// Keep the old session's draft and take the new one's. Unowned input goes
 /// to the session that opens, after any draft it already has.
 fn switch_draft(
@@ -683,7 +697,7 @@ fn switch_draft(
         }
         saved.text.push_str(&current.text);
     }
-    saved.files.extend(current.files);
+    saved.files = merge_attachments(saved.files, current.files);
     saved.uploads.extend(current.uploads);
     saved
 }

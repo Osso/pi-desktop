@@ -568,6 +568,33 @@ fn a_local_attachment_never_substitutes_a_different_filename(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn restoring_a_rejected_message_keeps_each_attachment_once(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let first = PathBuf::from("overview.txt");
+    let shared = PathBuf::from("notes.txt");
+    let last = PathBuf::from("appendix.txt");
+    draw(cx, window);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.hosts.list[0].local = true;
+        chat.agents
+            .load(&[json!({"id":"reader", "lifecycle":"running"})]);
+        chat.select_agent(Some("reader".into()), cx);
+        chat.attach_files(&[first.clone(), shared.clone()], cx);
+        chat.hosts.take_outbox(0);
+    });
+    submit_text(cx, window, &chat, "Review");
+    chat.update(cx, |chat, cx| {
+        let request = chat.hosts.take_outbox(0).pop().unwrap();
+        assert_eq!(request["command"]["type"], "steer_agent");
+        chat.select_main(cx);
+        chat.attach_files(&[last.clone(), shared.clone()], cx);
+        chat.apply_rpc(json!({"type":"response", "command":"steer_agent", "id":request["command"]["id"], "success":false,"error":"agent stopped"}), cx);
+        assert_eq!(chat.attachments, [first, shared, last]);
+    });
+}
+
+#[gpui_kit::test]
 fn a_childs_acknowledgement_keeps_another_childs_upload_of_the_same_file(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     let file = Path::new("notes.txt");
