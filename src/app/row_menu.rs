@@ -28,7 +28,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
-use super::agents::{close_agent_command, set_agent_thinking_command};
+use super::agents::close_agent_command;
 use super::composer_card::level_title;
 use super::move_session::move_targets;
 use crate::agents::Agent;
@@ -99,7 +99,7 @@ pub(super) fn agent_actions(attached: bool, agent: &Agent) -> Vec<RowAction> {
     if !attached || !agent.is_active() {
         return Vec::new();
     }
-    if agent.agent_type == "background" {
+    if !agent.can_set_effort() {
         return vec![RowAction::Close];
     }
     vec![
@@ -544,7 +544,7 @@ impl ChatView {
     fn set_row_thinking(&mut self, target: &RowTarget, level: &str, cx: &mut Context<Self>) {
         match target {
             RowTarget::Session { .. } => self.set_thinking_level(level, cx),
-            RowTarget::Agent { id } => self.send(set_agent_thinking_command(id, level), cx),
+            RowTarget::Agent { id } => self.set_child_effort(id, level, cx),
         }
     }
 
@@ -863,6 +863,9 @@ mod tests {
             let sent = chat.hosts.take_outbox(0);
             assert_eq!(sent.len(), 1);
             assert_eq!(sent[0]["command"]["params"], json!({"agentId":"child-2", "thinkingLevel":"low"}));
+            chat.agents.update(&json!({"id":"child-2", "agentType":"implement", "lifecycle":"completed", "revision":2}));
+            (low.pick)(chat, window, cx);
+            assert!(chat.hosts.take_outbox(0).is_empty(), "an open submenu cannot change a finished agent");
         })).unwrap();
     }
 

@@ -201,6 +201,13 @@ impl ChatView {
         true
     }
 
+    /// Recheck the child when a menu item is picked; the menu can outlive it.
+    pub(super) fn set_child_effort(&mut self, id: &str, level: &str, cx: &mut Context<Self>) {
+        if self.agents.get(id).is_some_and(Agent::can_set_effort) {
+            self.send(set_agent_thinking_command(id, level), cx);
+        }
+    }
+
     /// The shown child agent, if it is one.
     pub(super) fn shown_agent(&self) -> Option<&Agent> {
         self.agents.get(&self.child.as_ref()?.id)

@@ -436,7 +436,7 @@ impl ChatView {
         let child = self.child.as_ref().map(|c| c.id.clone());
         let (current, levels, tip) = if child.is_some() {
             let agent = self.shown_agent()?;
-            if !agent.is_active() || agent.agent_type == "background" {
+            if !agent.can_set_effort() {
                 return None;
             }
             (
@@ -513,7 +513,7 @@ impl ChatView {
             return;
         }
         match child {
-            Some(id) => self.send(super::agents::set_agent_thinking_command(id, level), cx),
+            Some(id) => self.set_child_effort(id, level, cx),
             None => self.set_thinking_level(level, cx),
         }
     }
@@ -618,28 +618,39 @@ mod tests {
         use crate::app::tests::{draw, open_chat};
         use gpui_kit::VisualTestContext;
         use serde_json::json;
-        let (window, chat) = open_chat(cx);
-        chat.update(cx, |chat, cx| {
+        for completed in [false, true] {
+            let (window, chat) = open_chat(cx);
+            chat.update(cx, |chat, cx| {
             chat.links.clear();
             chat.agents.load(&[json!({"id":"child-1", "agentType":"implement", "lifecycle":"running", "model":{"providerId":"proxy", "modelId":"astra", "thinkingLevel":"high"}})]);
             chat.select_agent(Some("child-1".into()), cx);
             chat.hosts.take_outbox(0);
         });
-        draw(cx, window);
-        let mut visual = VisualTestContext::from_window(window, cx);
-        let trigger = visual
-            .debug_bounds("composer-effort-High")
-            .expect("child effort beside model");
-        visual.simulate_click(trigger.center(), Default::default());
-        draw(&mut visual, window);
-        visual.simulate_keystrokes("down enter");
-        let sent = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
-        let commands: Vec<_> = sent.iter().map(|f| &f["command"]).collect();
-        assert_eq!(commands.len(), 1, "{commands:?}");
-        assert_eq!(commands[0]["type"], "call_tool");
-        assert_eq!(commands[0]["toolName"], "set_agent_model");
-        assert_eq!(commands[0]["params"]["agentId"], "child-1");
-        assert_eq!(commands[0]["params"]["thinkingLevel"], "off");
+            draw(cx, window);
+            let mut visual = VisualTestContext::from_window(window, cx);
+            let trigger = visual
+                .debug_bounds("composer-effort-High")
+                .expect("child effort beside model");
+            visual.simulate_click(trigger.center(), Default::default());
+            draw(&mut visual, window);
+            if completed {
+                chat.update(&mut visual, |chat, _| {
+                chat.agents.update(&json!({"id":"child-1", "agentType":"implement", "lifecycle":"completed", "revision":2}));
+            });
+            }
+            visual.simulate_keystrokes("down enter");
+            let sent = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
+            let commands: Vec<_> = sent.iter().map(|f| &f["command"]).collect();
+            if completed {
+                assert!(commands.is_empty(), "finished child: {commands:?}");
+                continue;
+            }
+            assert_eq!(commands.len(), 1, "{commands:?}");
+            assert_eq!(commands[0]["type"], "call_tool");
+            assert_eq!(commands[0]["toolName"], "set_agent_model");
+            assert_eq!(commands[0]["params"]["agentId"], "child-1");
+            assert_eq!(commands[0]["params"]["thinkingLevel"], "off");
+        }
     }
 
     #[test]

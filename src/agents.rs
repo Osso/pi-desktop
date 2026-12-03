@@ -57,6 +57,11 @@ impl Agent {
         })
     }
 
+    /// Only a live model-backed agent accepts effort changes.
+    pub fn can_set_effort(&self) -> bool {
+        self.is_active() && self.agent_type != "background"
+    }
+
     /// The agent can still take a steering message.
     pub fn is_active(&self) -> bool {
         !matches!(self.lifecycle.as_str(), "completed" | "failed" | "aborted")
