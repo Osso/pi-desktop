@@ -135,23 +135,7 @@ impl Footer {
                 true
             }
             (Some("response"), _, Some("get_state")) => {
-                let data = &event["data"];
-                let model = &data["model"];
-                self.model = model["id"].as_str().map(str::to_owned);
-                self.provider = model["provider"].as_str().map(str::to_owned);
-                self.fast_mode_supported = self.model.is_some() && model_supports_fast_mode(model);
-                // A late attach gets the statuses set before it here; setStatus updates them.
-                if let Some(statuses) = data["extensionStatuses"].as_object() {
-                    self.statuses = statuses
-                        .iter()
-                        .filter_map(|(key, text)| Some((key.clone(), sanitize(text.as_str()?))))
-                        .filter(|(_, text)| !text.is_empty())
-                        .collect();
-                }
-                self.thinking = data["thinkingLevel"].as_str().map(str::to_owned);
-                self.session_file = data["sessionFile"].as_str().map(str::to_owned);
-                self.thinking_levels = thinking_levels(model);
-                self.auto_compaction = data["autoCompactionEnabled"].as_bool();
+                self.apply_session_state(&event["data"]);
                 true
             }
             // `/effort` and other extension changes of the thinking level.
@@ -169,6 +153,26 @@ impl Footer {
                 true
             }
             _ => false,
+        }
+    }
+
+    fn apply_session_state(&mut self, data: &Value) {
+        let model = &data["model"];
+        self.model = model["id"].as_str().map(str::to_owned);
+        self.provider = model["provider"].as_str().map(str::to_owned);
+        self.fast_mode_supported = self.model.is_some() && model_supports_fast_mode(model);
+        self.thinking_levels = thinking_levels(model);
+        self.thinking = data["thinkingLevel"].as_str().map(str::to_owned);
+        self.session_file = data["sessionFile"].as_str().map(str::to_owned);
+        self.auto_compaction = data["autoCompactionEnabled"].as_bool();
+
+        // Preserve live statuses when the snapshot does not include them.
+        if let Some(statuses) = data["extensionStatuses"].as_object() {
+            self.statuses = statuses
+                .iter()
+                .filter_map(|(key, text)| Some((key.clone(), sanitize(text.as_str()?))))
+                .filter(|(_, text)| !text.is_empty())
+                .collect();
         }
     }
 
