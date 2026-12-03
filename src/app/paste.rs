@@ -134,12 +134,16 @@ impl ChatView {
 }
 
 /// The message `text` with the attachment paths on their own lines after it.
-pub(super) fn with_attachments(text: &str, paths: &[String]) -> String {
-    std::iter::once(text.to_owned())
-        .filter(|t| !t.is_empty())
-        .chain(paths.iter().cloned())
-        .collect::<Vec<_>>()
-        .join("\n")
+fn with_attachments(text: &str, paths: &[String]) -> String {
+    if text.is_empty() {
+        return paths.join("\n");
+    }
+    let mut message = text.to_owned();
+    for path in paths {
+        message.push('\n');
+        message.push_str(path);
+    }
+    message
 }
 
 #[cfg(test)]
@@ -165,12 +169,15 @@ mod tests {
 
     #[test]
     fn attachments_follow_the_message_text() {
-        let images = ["/tmp/a.png".to_owned(), "/tmp/b.png".to_owned()];
+        let images = ["/tmp/café chart.png".to_owned(), "/tmp/b.png".to_owned()];
         assert_eq!(
-            with_attachments("look", &images),
-            "look\n/tmp/a.png\n/tmp/b.png"
+            with_attachments("Review:\n  both charts", &images),
+            "Review:\n  both charts\n/tmp/café chart.png\n/tmp/b.png"
         );
-        assert_eq!(with_attachments("", &images[..1]), "/tmp/a.png");
+        assert_eq!(
+            with_attachments("", &images),
+            "/tmp/café chart.png\n/tmp/b.png"
+        );
         assert_eq!(with_attachments("hi", &[]), "hi");
     }
 
