@@ -94,6 +94,16 @@ impl ToolRow {
     }
 }
 
+fn find_tool_row<'a>(rows: &'a mut [Row], id: &str) -> Option<(usize, &'a mut ToolRow)> {
+    rows.iter_mut()
+        .enumerate()
+        .rev()
+        .find_map(|(ix, row)| match row {
+            Row::Tool(tool) if tool.id == id => Some((ix, tool.as_mut())),
+            _ => None,
+        })
+}
+
 fn result_status(failed: bool) -> ToolStatus {
     match failed {
         true => ToolStatus::Error,
@@ -339,19 +349,34 @@ impl Transcript {
     }
 
     /// Fill shell row `id` from a `BashResult` or a `bashExecution` message.
-    fn finish_shell(&mut self, id: &str, result: &Value) -> Vec<Splice> {
-        let failed = result["cancelled"] == true
-            || result["exitCode"].as_i64().is_some_and(|code| code != 0);
-        let status = result_status(failed);
-        let output = serde_json::json!({
-            "content": str_field(result, "output"),
-            "details": {
-                "exitCode": result["exitCode"],
-                "truncated": result["truncated"],
-                "fullOutputPath": result["fullOutputPath"],
-            },
-        });
-        self.record_result(id, "bash", status, Some(&output), (None, None))
+    fn finish_shell(&mut self, id: &str, result: Result<&Value, &str>) -> Vec<Splice> {
+        let Some((ix, tool)) = find_tool_row(&mut self.rows, id) else {
+            return Vec::new();
+        };
+        let (output, status, details) = match result {
+            Ok(result) => {
+                let failed = result["cancelled"] == true
+                    || result["exitCode"].as_i64().is_some_and(|code| code != 0);
+                let details = serde_json::json!({
+                    "exitCode": result["exitCode"], "truncated": result["truncated"],
+                    "fullOutputPath": result["fullOutputPath"],
+                });
+                (str_field(result, "output"), result_status(failed), details)
+            }
+            // An RPC failure has a reason, not a process exit code.
+            Err(reason) => (
+                reason,
+                ToolStatus::Error,
+                serde_json::json!({"exitCode": null}),
+            ),
+        };
+        tool.output = output.to_owned();
+        tool.status = status;
+        tool.details = details;
+        vec![Splice {
+            range: ix..ix + 1,
+            count: 1,
+        }]
     }
 
     /// A new `[Supervisor]` line; earlier lines lose their countdown, as
@@ -638,7 +663,7 @@ impl Transcript {
             "toolResult" => Vec::new(),
             "bashExecution" if end => {
                 let (id, splices) = self.start_shell(str_field(message, "command"));
-                self.finish_shell(&id, message);
+                self.finish_shell(&id, Ok(message));
                 splices
             }
             "custom" if end && message["display"].as_bool() == Some(true) => {
@@ -790,15 +815,7 @@ impl Transcript {
         result: Option<&Value>,
         (started_at, finished_at): Timing,
     ) -> Vec<Splice> {
-        let row = self
-            .rows
-            .iter_mut()
-            .enumerate()
-            .rev()
-            .find_map(|(index, row)| match row {
-                Row::Tool(tool) if tool.id == id => Some((index, tool)),
-                _ => None,
-            });
+        let row = find_tool_row(&mut self.rows, id);
         let is_read = row
             .as_ref()
             .map_or(name == "read", |(_, tool)| tool.name == "read");
@@ -841,18 +858,12 @@ impl Transcript {
             self.attach_positions = None;
         }
         if command == "bash" && id.starts_with("shell-") {
-            if failed {
-                // An RPC failure has a reason, not a process exit code.
-                let error = serde_json::json!({"content": str_field(event, "error"), "details": {"exitCode": null}});
-                return self.record_result(
-                    id,
-                    "bash",
-                    ToolStatus::Error,
-                    Some(&error),
-                    (None, None),
-                );
-            }
-            return self.finish_shell(id, &event["data"]);
+            let result = if failed {
+                Err(str_field(event, "error"))
+            } else {
+                Ok(&event["data"])
+            };
+            return self.finish_shell(id, result);
         }
         let data = &event["data"];
         match command {
@@ -1395,6 +1406,29 @@ mod tests {
             ("bash", "calc.py")
         );
         assert_eq!(tools[0].status, ToolStatus::Done);
+    }
+
+    #[test]
+    fn shell_replies_in_reverse_order_update_only_their_own_cards() {
+        let mut t = Transcript::default();
+        let (first, _) = t.start_shell("first");
+        let (second, _) = t.start_shell("second");
+        t.apply(
+            &json!({"type":"response","command":"bash","id":second,"success":true,
+            "data":{"output":"stopped","exitCode":143,"cancelled":true}}),
+        );
+        assert_eq!(tool_rows(&t)[0].status, ToolStatus::Running);
+        t.apply(&json!({"type":"response","command":"bash","id":first,"success":false,"error":"Session closed"}));
+        let tools = tool_rows(&t);
+        assert_eq!(
+            crate::worklog::bash_result(tools[0]),
+            ("Session closed", None)
+        );
+        assert_eq!(
+            crate::worklog::bash_result(tools[1]),
+            ("stopped", Some(143))
+        );
+        assert!(tools.iter().all(|tool| tool.status == ToolStatus::Error));
     }
 
     #[test]
