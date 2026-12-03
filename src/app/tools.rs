@@ -313,30 +313,17 @@ fn render_write(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
 
 fn render_questions(tool: &ToolRow, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let answers = &tool.details["answers"];
-    let cancelled = tool.details["cancelled"] == true;
     let questions = tool.args["questions"]
         .as_array()
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
-    let waiting = matches!(tool.status, ToolStatus::Pending | ToolStatus::Running);
-    let by = match tool.details["answeredBy"].as_str() {
-        Some("supervisor") => " (Supervisor)",
-        _ => "",
-    };
     detail_box(cx)
         .font_family(theme.font_family.clone())
         .text_xs()
         .line_height(rpx(18.))
         .children(questions.iter().enumerate().map(|(ix, q)| {
             let question = q["question"].as_str().unwrap_or_default();
-            let answer = answers[question].as_str();
-            let (answer, color) = match answer {
-                Some(answer) => (format!("→ {answer}{by}"), theme.foreground),
-                None if waiting => ("Waiting for an answer".to_owned(), tokens::awaiting_input()),
-                None if cancelled => ("Cancelled".to_owned(), tokens::muted_text(cx)),
-                None => ("No answer".to_owned(), tokens::muted_text(cx)),
-            };
+            let (answer, color) = question_answer_line(tool, question, cx);
             v_flex()
                 .px_2()
                 .py_1p5()
@@ -359,6 +346,29 @@ fn render_questions(tool: &ToolRow, cx: &App) -> AnyElement {
                 .child(div().text_color(color).child(answer))
         }))
         .into_any_element()
+}
+
+fn question_answer_line(tool: &ToolRow, question: &str, cx: &App) -> (String, Hsla) {
+    if let Some(answer) = tool.details["answers"][question].as_str() {
+        let by = if tool.details["answeredBy"] == "supervisor" {
+            " (Supervisor)"
+        } else {
+            ""
+        };
+        return (format!("→ {answer}{by}"), cx.theme().foreground);
+    }
+    if tool.details["queued"] == true {
+        return ("Queued".into(), tokens::awaiting_input());
+    }
+    if matches!(tool.status, ToolStatus::Pending | ToolStatus::Running) {
+        return ("Waiting for an answer".into(), tokens::awaiting_input());
+    }
+    let label = if tool.details["cancelled"] == true {
+        "Cancelled"
+    } else {
+        "No answer"
+    };
+    (label.into(), tokens::muted_text(cx))
 }
 
 fn render_spawn(tool: &ToolRow, cx: &App) -> AnyElement {
@@ -421,6 +431,26 @@ fn render_generic(tool: &ToolRow, cx: &App) -> AnyElement {
 mod tests {
     use super::{bash_truncation_note, head, tail};
     use serde_json::json;
+
+    #[gpui_kit::test]
+    fn completed_nonblocking_question_card_reports_the_queue_receipt(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let mut tool = super::ToolRow {
+            status: super::ToolStatus::Done,
+            details: json!({"blocking":false,"queued":true,"answers":{},"cancelled":false}),
+            ..Default::default()
+        };
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let label = |tool: &super::ToolRow| super::question_answer_line(tool, "Build?", cx).0;
+            assert_eq!(label(&tool), "Queued");
+            tool.details = json!({"answers":{"Build?":"Release"},"answeredBy":"supervisor"});
+            assert_eq!(label(&tool), "→ Release (Supervisor)");
+            tool.details = json!({"cancelled":true});
+            assert_eq!(label(&tool), "Cancelled");
+        });
+    }
 
     #[test]
     fn bash_truncation_note_uses_only_the_counts_pi_reports() {
