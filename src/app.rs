@@ -1953,6 +1953,34 @@ mod tests {
             .unwrap();
     }
 
+    /// Press at `at` on the drawn frame, apply `change`, then release in the
+    /// same update: no repaint between them, as when the release arrives
+    /// before the next frame. (Test mode redraws a dirty window after every
+    /// update, so a change in a separate update never leaves a stale frame.)
+    pub(super) fn click_before_repaint(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        chat: &Entity<ChatView>,
+        at: gpui_kit::Point<gpui_kit::Pixels>,
+        change: impl FnOnce(&mut ChatView, &mut gpui_kit::Context<ChatView>),
+    ) {
+        let button = gpui_kit::MouseButton::Left;
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        visual.simulate_mouse_down(at, button, Default::default());
+        visual
+            .update_window(window, |_, window, cx| {
+                chat.update(cx, change);
+                let up = gpui_kit::MouseUpEvent {
+                    position: at,
+                    button,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                };
+                window.dispatch_event(gpui_kit::PlatformInput::MouseUp(up), cx);
+            })
+            .unwrap();
+    }
+
     #[gpui_kit::test]
     fn local_server_setup_failure_leaves_remote_chat_usable(cx: &mut TestAppContext) {
         let (window, chat) = open_chat(cx);
@@ -2475,24 +2503,10 @@ mod tests {
             .debug_bounds(Box::leak(format!("work-entry-{last}").into_boxed_str()))
             .expect("last tool row shown")
             .center();
-        visual.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
-        // The change and the mouse-up in one update: no repaint between them,
-        // as when the release arrives before the next frame.
-        visual
-            .update_window(window, |_, window, cx| {
-                chat.update(cx, |chat, cx| {
-                    chat.open_agent_transcript(Some("child-x".into()), cx)
-                });
-                let up = gpui_kit::MouseUpEvent {
-                    position: at,
-                    button: gpui_kit::MouseButton::Left,
-                    modifiers: Default::default(),
-                    click_count: 1,
-                };
-                window.dispatch_event(gpui_kit::PlatformInput::MouseUp(up), cx);
-            })
-            .unwrap();
-        chat.read_with(&visual, |chat, _| {
+        click_before_repaint(cx, window, &chat, at, |chat, cx| {
+            chat.open_agent_transcript(Some("child-x".into()), cx)
+        });
+        chat.read_with(cx, |chat, _| {
             assert!(chat.shown().rows().is_empty());
             assert!(!chat.expanded.contains("bash-3"));
         });
