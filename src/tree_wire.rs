@@ -95,17 +95,24 @@ mod tests {
         assert_eq!(response["id"], "tree-user-only");
         let data = &response["data"];
         assert_eq!(data["branchSummarySkipPrompt"], true);
-        let (rows, current) = with_tree(&data["tree"], |nodes| {
-            tree_items(nodes, data["leafId"].as_str(), true)
+        with_tree(&data["tree"], |nodes| {
+            for rollback in [false, true] {
+                let (rows, current) = tree_items(nodes, data["leafId"].as_str(), rollback);
+                assert_eq!(rows.len(), 3530);
+                let selected = &rows[current.unwrap()];
+                assert_eq!(selected.label, "user: prompt 3529");
+                if rollback {
+                    assert_eq!(
+                        selected.command,
+                        serde_json::json!({"type":"navigate_tree","entryId":"3529"})
+                    );
+                } else {
+                    assert_eq!(selected.detail, "current position");
+                    assert_eq!(selected.command, Value::Null);
+                }
+            }
         })
         .unwrap();
-        assert_eq!(rows.len(), 3530);
-        let selected = &rows[current.unwrap()];
-        assert_eq!(selected.label, "user: prompt 3529");
-        assert_eq!(
-            selected.command,
-            serde_json::json!({"type":"navigate_tree","entryId":"3529"})
-        );
     }
 
     #[test]

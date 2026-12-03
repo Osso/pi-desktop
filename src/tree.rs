@@ -85,7 +85,7 @@ pub fn tree_items(
 ) -> (Vec<PickerItem>, Option<usize>) {
     let mut items = Vec::new();
     let mut current = None;
-    let on_path = leaf_path(tree, leaf_id);
+    let rollback_path = user_only.then(|| leaf_path(tree, leaf_id));
     // An assistant entry is visited before its tool results, which are its descendants.
     let mut calls = ToolCalls::new();
     // (node, own gutter, gutter for its descendants); children are pushed in
@@ -98,16 +98,15 @@ pub fn tree_items(
     while let Some((node, gutter, inner)) = stack.pop() {
         let entry = &node["entry"];
         let id = entry["id"].as_str().unwrap_or_default();
-        let is_leaf = leaf_id == Some(id);
+        let is_leaf = !user_only && leaf_id == Some(id);
         if !user_only {
             record_tool_calls(&mut calls, entry);
         }
         let shown = !user_only
             || entry["type"] == "compaction"
             || (entry["type"] == "message" && entry["message"]["role"] == "user");
-        let is_leaf = is_leaf && !user_only;
         if shown && let Some(text) = entry_text(entry, is_leaf, &calls) {
-            if is_leaf || (user_only && on_path.contains(id)) {
+            if is_leaf || rollback_path.as_ref().is_some_and(|path| path.contains(id)) {
                 current = Some(items.len());
             }
             items.push(PickerItem {
