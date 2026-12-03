@@ -412,9 +412,19 @@ impl ChatView {
         }
     }
 
-    /// The typed text changed: reset the highlight, list the directory
-    /// being completed when it is another one.
     fn path_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = self.new_session_page_mut() else {
+            return;
+        };
+        let value = page.path.read(cx).value();
+        page.highlight = (!is_path(value.trim_start())).then_some(DirectoryHighlight::First);
+        page.error = None;
+        self.sync_directory_listing(cx);
+        cx.notify();
+    }
+
+    /// The directory depends on both the input and the selected machine's reported home.
+    pub(super) fn sync_directory_listing(&mut self, cx: &mut Context<Self>) {
         let Some(page) = self.new_session_page() else {
             return;
         };
@@ -428,13 +438,10 @@ impl ChatView {
         let Some(page) = self.new_session_page_mut() else {
             return;
         };
-        page.highlight = (!is_path(typed)).then_some(DirectoryHighlight::First);
-        page.error = None;
         let current = page.listing.as_ref().map(|l| (l.host, &l.dir));
         if current != wanted.as_ref().map(|(ix, dir)| (*ix, dir)) {
             page.listing = wanted.map(|(host, dir)| Listing::new(host, dir, local, cx));
         }
-        cx.notify();
     }
 
     /// Whether the page still completes `dir` on machine `ix`.
@@ -895,6 +902,42 @@ mod tests {
         })
         .unwrap();
         assert!(!visible(cx), "remove the old connection error");
+    }
+
+    #[gpui_kit::test]
+    fn a_reported_home_lists_an_already_typed_tilde_path(cx: &mut TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.hosts = hub_with_this_computer();
+                chat.open_new_session_page(Some(0), window, cx);
+            });
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_input(window, "~/Projects/");
+        chat.update(cx, |chat, cx| {
+            let update = json!({"type": "machine_updated", "machine": {
+                "hostId":"agent-server", "status":"online", "home":"/home/ana"
+            }});
+            for event in chat.hosts.receive(0, update) {
+                chat.on_hub_event(0, event, cx);
+            }
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.background_executor
+            .advance_clock(super::REMOTE_LISTING_DELAY);
+        cx.run_until_parked();
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let paths: Vec<_> = frames
+            .iter()
+            .filter(|f| f["type"] == "list_directory")
+            .map(|f| f["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(paths, ["/home/ana/Projects/"]);
     }
 
     #[gpui_kit::test]

@@ -192,7 +192,10 @@ impl ChatView {
         match event {
             Event::HubOnline => self.links[account].retries = 0,
             Event::Rejected(reason) => self.connection_lost(account, reason, cx),
-            Event::Changed => self.open_requested_session(cx),
+            Event::Changed => {
+                self.sync_directory_listing(cx);
+                self.open_requested_session(cx);
+            }
             Event::Failed(text) => self.notice(text, true, cx),
             Event::Host(ix, event) => self.on_host_event(ix, event, cx),
         }
