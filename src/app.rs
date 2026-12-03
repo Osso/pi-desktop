@@ -2937,6 +2937,36 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn external_editor_return_keeps_session_search_focused(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        cx.update(super::picker::bind_keys);
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        let (editor, result) = futures::channel::oneshot::channel();
+        visual.update(|window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.receive_editor_result(chat.draft_owner.clone().unwrap(), result, window, cx);
+            })
+        });
+        visual.simulate_keystrokes("ctrl-l");
+        draw(&mut visual, window);
+        visual.simulate_keystrokes("a");
+        editor.send(Ok("Edited draft".into())).unwrap();
+        visual.run_until_parked();
+        visual.simulate_keystrokes("b");
+        chat.read_with(&visual, |chat, cx| {
+            assert_eq!(chat.sessions_view().unwrap().filter.read(cx).value(), "ab");
+            assert_eq!(chat.input.read(cx).value(), "Edited draft");
+        });
+        visual.simulate_keystrokes("escape");
+        draw(&mut visual, window);
+        visual.simulate_keystrokes("x");
+        chat.read_with(&visual, |chat, cx| {
+            assert_eq!(chat.input.read(cx).value(), "Edited draftx")
+        });
+    }
+
+    #[gpui_kit::test]
     fn editor_return_after_switch_preserves_both_session_drafts(cx: &mut TestAppContext) {
         let (window, chat) = open_chat(cx);
         draw(cx, window);

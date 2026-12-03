@@ -374,13 +374,8 @@ impl ChatView {
             if let Err(error) = handle.update(cx, |_, window, cx| {
                 view.update(cx, |this, cx| match result {
                     Ok(text) if this.draft_owner.as_ref() == Some(&owner) => {
-                        let selected = this.selected.as_ref() == Some(&owner);
-                        this.input.update(cx, |input, cx| {
-                            set_value_at_end(input, text, window, cx);
-                            if selected {
-                                input.focus(window, cx);
-                            }
-                        });
+                        this.input
+                            .update(cx, |input, cx| set_value_at_end(input, text, window, cx));
                     }
                     Ok(text) => this.drafts.entry(owner).or_default().text = text,
                     Err(error) => this.notice(error, true, cx),
