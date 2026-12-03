@@ -1328,3 +1328,38 @@ fn a_rejected_async_prompt_is_editable_again(cx: &mut TestAppContext) {
             .is_empty()
     );
 }
+
+/// A completion waiting for its search belongs to the session it was typed
+/// in: switching sessions drops it, and the text stays in that session's draft.
+#[gpui_kit::test]
+fn a_session_switch_drops_a_waiting_file_completion(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    fixture_file(dir.path(), "report.txt");
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].local = true;
+        chat.hosts.list[0].sessions[0].cwd = dir.path().display().to_string();
+        let second = json!({"sessionId": "s2", "cwd": dir.path().display().to_string(),
+            "status": "running", "owner": "server", "runtimeInstanceId": "r2"});
+        chat.hosts.list[0]
+            .sessions
+            .push(SessionSummary::from_value(&second).unwrap());
+    });
+    draw(cx, window);
+    submit_text(cx, window, &chat, "Review @rep");
+    switch_session_and_render(cx, window, &chat, "s2", "r2");
+    cx.run_until_parked();
+    draw(cx, window);
+    chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), ""));
+    let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert!(
+        sent.iter().all(|f| f["command"]["type"] != "prompt"),
+        "{sent:?}"
+    );
+    switch_session_and_render(cx, window, &chat, "s1", "r1");
+    cx.run_until_parked();
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "Review @rep")
+    });
+}
