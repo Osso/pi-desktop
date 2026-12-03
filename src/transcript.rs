@@ -564,10 +564,10 @@ impl Transcript {
             }
         }
         if statuses.peek().is_some() {
-            inserts.insert(
-                self.rows.len(),
-                statuses.map(|status| status.row()).collect(),
-            );
+            inserts
+                .entry(self.rows.len())
+                .or_default()
+                .extend(statuses.map(|status| status.row()));
         }
         for (index, row) in self.rows.iter().enumerate() {
             if matches!(row, Row::Supervisor { .. }) {
@@ -1766,6 +1766,29 @@ mod tests {
                 "[Supervisor] Done.",
                 "third"
             ]
+        );
+    }
+
+    #[test]
+    fn attach_keeps_statuses_on_both_sides_of_a_hidden_final_message() {
+        let mut t = Transcript::default();
+        t.load_attach_history(&json!({"messages": [
+            {"role": "user", "content": "build", "timestamp": 1000},
+            {"role": "custom", "display": false, "timestamp": 3000}
+        ]}));
+        let entry = |id: &str, ms: i64| json!({"id": id, "type": "custom", "customType": "supervisor-status", "timestamp": ms, "data": {"message": id}});
+        let changes = t.apply_attach_statuses(&json!({"success": true, "data": {"entries": [entry("Waiting", 2000), entry("Done", 4000)]}}));
+        assert!(
+            matches!(t.rows(), [Row::User(text, _), Row::Supervisor { message: first, .. }, Row::Supervisor { message: last, .. }] if text == "build" && first == "Waiting" && last == "Done"),
+            "{:?}",
+            t.rows()
+        );
+        assert_eq!(
+            changes,
+            [Splice {
+                range: 1..1,
+                count: 2
+            }]
         );
     }
 
