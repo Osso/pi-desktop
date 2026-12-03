@@ -256,7 +256,8 @@ pub fn timing_tooltip(start: Option<u64>, finish: Option<u64>) -> Option<impl Fn
 pub fn format_elapsed(ms: u64) -> String {
     let secs = ms / 1000;
     match secs {
-        0..60 => format!("{:.1}s", ms as f64 / 1000.0),
+        // Truncated tenths: 59.95s must not read 60.0s.
+        0..60 => format!("{secs}.{}s", ms % 1000 / 100),
         60..3600 => format!("{}m {}s", secs / 60, secs % 60),
         _ => format!("{}h {}m", secs / 3600, secs % 3600 / 60),
     }
@@ -654,6 +655,10 @@ mod tests {
         bash.finished_at = None;
         assert_eq!(meta(&bash, 64_000), [("1m 3s".to_owned(), Tone::Muted)]);
         assert_eq!(format_elapsed(7_260_000), "2h 1m");
+        assert_eq!(format_elapsed(400), "0.4s");
+        assert_eq!(format_elapsed(12_500), "12.5s");
+        assert_eq!(format_elapsed(59_999), "59.9s");
+        assert_eq!(format_elapsed(60_000), "1m 0s");
     }
 
     #[test]
