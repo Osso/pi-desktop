@@ -592,10 +592,11 @@ impl ChatView {
 
     fn load_attach_agents(&mut self, agents: Value, cx: &mut Context<Self>) {
         if agents["agents"].is_array() {
-            self.apply_rpc(
-                json!({"type": "response", "command": "get_agents", "success": true, "data": agents}),
-                cx,
-            );
+            let mut response =
+                json!({"type": "response", "command": "get_agents", "success": true});
+            // Move the list into the response; json! would serialize the whole list again.
+            response["data"] = agents;
+            self.apply_rpc(response, cx);
         } else {
             self.send(json!({"type": "get_agents"}), cx);
         }
