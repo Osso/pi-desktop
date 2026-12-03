@@ -88,15 +88,7 @@ pub fn tree_items(
     let rollback_path = user_only.then(|| leaf_path(tree, leaf_id));
     // An assistant entry is visited before its tool results, which are its descendants.
     let mut calls = ToolCalls::new();
-    // (node, own gutter, gutter for its descendants); children are pushed in
-    // reverse so the first is visited first.
-    let mut stack: Vec<(&Value, String, String)> = tree
-        .iter()
-        .rev()
-        .map(|node| (node, String::new(), String::new()))
-        .collect();
-    while let Some((node, gutter, inner)) = stack.pop() {
-        let entry = &node["entry"];
+    for (entry, gutter) in entries_with_gutters(tree) {
         let id = entry["id"].as_str().unwrap_or_default();
         let is_leaf = !user_only && leaf_id == Some(id);
         if !user_only {
@@ -123,22 +115,39 @@ pub fn tree_items(
                 },
             });
         }
+    }
+    (items, current)
+}
+
+/// Visit entries in display order. Push siblings in reverse so the first is popped first.
+fn entries_with_gutters(tree: &[Value]) -> impl Iterator<Item = (&Value, String)> {
+    let mut stack: Vec<_> = tree
+        .iter()
+        .rev()
+        .map(|node| (node, String::new(), String::new()))
+        .collect();
+    std::iter::from_fn(move || {
+        let (node, gutter, inner) = stack.pop()?;
         let children = node["children"]
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let branches = children.len() > 1;
-        let last = children.len().saturating_sub(1);
-        stack.extend(children.iter().enumerate().rev().map(|(ix, child)| {
-            let (own, below) = match (branches, ix == last) {
-                (false, _) => (inner.clone(), inner.clone()),
-                (true, false) => (format!("{inner}├─ "), format!("{inner}│  ")),
-                (true, true) => (format!("{inner}└─ "), format!("{inner}   ")),
-            };
-            (child, own, below)
-        }));
-    }
-    (items, current)
+        match children {
+            [] => {}
+            [child] => stack.push((child, inner.clone(), inner)),
+            siblings => {
+                for (index, child) in siblings.iter().enumerate().rev() {
+                    let (branch, below) = if index + 1 == siblings.len() {
+                        ("└─ ", "   ")
+                    } else {
+                        ("├─ ", "│  ")
+                    };
+                    stack.push((child, format!("{inner}{branch}"), format!("{inner}{below}")));
+                }
+            }
+        }
+        Some((&node["entry"], gutter))
+    })
 }
 
 /// The full tree uses the original tool calls to label their result rows.
@@ -370,6 +379,32 @@ mod tests {
         );
         assert_eq!(prompt_entry(&tree, Some("abandoned"), &key), None);
         assert_eq!(prompt_entry(&tree, Some("unknown"), &key), None);
+    }
+
+    #[test]
+    fn nested_branches_keep_the_outer_guide_until_the_last_sibling() {
+        let prompt = |id: &str, children| node(message(id, "user", json!(id)), children);
+        let tree = [prompt(
+            "root",
+            vec![
+                prompt("first", vec![prompt("a", vec![]), prompt("b", vec![])]),
+                prompt("last", vec![prompt("c", vec![])]),
+            ],
+        )];
+        let (rows, current) = tree_items(&tree, Some("b"), false);
+        let labels: Vec<_> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "user: root",
+                "├─ user: first",
+                "│  ├─ user: a",
+                "│  └─ user: b",
+                "└─ user: last",
+                "   user: c"
+            ]
+        );
+        assert_eq!(current, Some(3));
     }
 
     #[test]
