@@ -287,7 +287,9 @@ pub fn git_branch(dir: &Path) -> Option<String> {
     let git_dir = if dot_git.is_file() {
         // A worktree: `.git` holds `gitdir: <path>`.
         let link = std::fs::read_to_string(&dot_git).ok()?;
-        let target = link.trim().strip_prefix("gitdir:")?.trim();
+        let target = link
+            .strip_prefix("gitdir: ")?
+            .trim_end_matches(['\r', '\n']);
         dot_git.parent()?.join(target)
     } else {
         dot_git
@@ -431,6 +433,30 @@ mod tests {
 
         assert_eq!(git_branch(&main.join("src")).as_deref(), Some("master"));
         assert_eq!(git_branch(&wt).as_deref(), Some("detached"));
+    }
+
+    #[test]
+    fn git_branch_preserves_spaces_in_a_separate_git_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let work = root.path().join("checkout");
+        let metadata = root.path().join("metadata ");
+        let init = std::process::Command::new("git")
+            .args([
+                "init",
+                "--quiet",
+                "--initial-branch=topic",
+                "--separate-git-dir",
+            ])
+            .arg(&metadata)
+            .arg(&work)
+            .output()
+            .unwrap();
+        assert!(
+            init.status.success(),
+            "{}",
+            String::from_utf8_lossy(&init.stderr)
+        );
+        assert_eq!(git_branch(&work).as_deref(), Some("topic"));
     }
 
     #[test]
