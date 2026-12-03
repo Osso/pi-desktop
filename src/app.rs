@@ -834,6 +834,12 @@ impl ChatView {
         // The same request by another route (after a reattach, the server's
         // list): keep what was typed, and answer it by the new route.
         if let (Some(panel), Some((inbox, request))) = (self.questions.as_mut(), &wanted)
+            && let Some((host, listed_id)) = panel.listing_on_route_change(*inbox, request)
+            && let Some(listed) = self.hosts.question(host, listed_id)
+            && self
+                .selected
+                .as_ref()
+                .is_some_and(|s| s.host == host && s.session_id == listed.session_id)
             && same_request(&panel.form.request, request)
         {
             panel.inbox = *inbox;
@@ -1381,6 +1387,21 @@ struct QuestionsPanel {
     /// The option Up/Down highlights and Enter picks: (question, option).
     cursor: Option<(usize, usize)>,
     _subscriptions: Vec<Subscription>,
+}
+
+impl QuestionsPanel {
+    /// Only a switch between a live dialog and a listed question can transfer a draft.
+    fn listing_on_route_change<'a>(
+        &'a self,
+        inbox: Option<usize>,
+        request: &'a crate::questions::QuestionsRequest,
+    ) -> Option<(usize, &'a str)> {
+        match (self.inbox, inbox) {
+            (None, Some(host)) => Some((host, &request.id)),
+            (Some(host), None) => Some((host, &self.form.request.id)),
+            _ => None,
+        }
+    }
 }
 
 /// Whether `a` and `b` are one `ask_questions` request: the same call, or
@@ -2467,6 +2488,62 @@ mod tests {
                     .iter()
                     .any(|f| f["type"] == "answer_question")
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn cycling_between_listed_questions_does_not_copy_an_answer_to_another_session(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            for (revision, session) in [(10, "build"), (11, "release")] {
+                chat.hosts.receive(0, json!({"type":"question_updated", "revision":revision, "question":{
+                    "questionId":format!("{session}:q"), "sessionId":session, "toolCallId":"call-1", "createdAt":revision, "state":"pending", "review":"none", "questions":[{"question":"Notes?"}]}}));
+            }
+            chat.open_next_question(cx);
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "d r a f t");
+        let displayed = |cx: &TestAppContext| {
+            chat.read_with(cx, |chat, cx| {
+                let panel = chat.questions.as_ref().unwrap();
+                (
+                    panel.form.request.id.clone(),
+                    panel.inputs[0].read(cx).value().to_string(),
+                )
+            })
+        };
+        assert_eq!(displayed(cx), ("build:q".into(), "draft".into()));
+        chat.update(cx, |chat, cx| chat.open_next_question(cx));
+        draw(cx, window);
+        assert_eq!(displayed(cx), ("release:q".into(), String::new()));
+    }
+
+    #[gpui_kit::test]
+    fn an_inbox_question_cannot_inherit_a_different_live_sessions_draft(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        let questions = json!([{"question":"Notes?"}]);
+        chat.update(cx, |chat, cx| {
+            chat.main.apply(&json!({"type":"extension_ui_request", "id":"q", "method":"questions", "toolCallId":"call-1", "questions":questions}));
+            chat.hosts.receive(0, json!({"type":"question_updated", "revision":10, "question":{
+                "questionId":"other:q", "sessionId":"other", "toolCallId":"call-1", "state":"pending", "review":"none", "questions":questions}}));
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "x");
+        chat.read_with(cx, |chat, cx| {
+            assert_eq!(
+                chat.questions.as_ref().unwrap().inputs[0].read(cx).value(),
+                "x"
+            )
+        });
+        chat.update(cx, |chat, cx| chat.open_next_question(cx));
+        draw(cx, window);
+        chat.read_with(cx, |chat, cx| {
+            let panel = chat.questions.as_ref().unwrap();
+            assert_eq!(panel.form.request.id, "other:q");
+            assert_eq!(panel.inputs[0].read(cx).value(), "");
         });
     }
 
