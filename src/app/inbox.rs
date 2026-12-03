@@ -48,19 +48,23 @@ impl ChatView {
         let empty = items.is_empty();
         let rows: Vec<AnyElement> = items
             .into_iter()
-            .enumerate()
-            .map(|(n, item)| {
+            .map(|item| {
                 let theme = cx.theme();
-                let open = self.inbox_open() == Some(&(item.host, item.question_id.clone()));
+                let open = self
+                    .inbox_open()
+                    .is_some_and(|(host, id)| *host == item.host && *id == item.question_id);
                 let unavailable =
                     matches!(item.state, InboxState::Offline | InboxState::Unavailable);
                 let source = match &item.agent_id {
                     Some(agent) => format!("{} · {} · {agent}", item.host_id, item.session),
                     None => format!("{} · {}", item.host_id, item.session),
                 };
-                let (host, question_id) = (item.host, item.question_id.clone());
+                let (host, question_id) = (item.host, item.question_id);
                 h_flex()
-                    .id(("inbox", n))
+                    .id(SharedString::from(format!(
+                        "inbox-question-{host}-{question_id}"
+                    )))
+                    .debug_selector(|| format!("inbox-question-{host}-{question_id}"))
                     .w_full()
                     .px_2()
                     .py_1()
@@ -205,6 +209,47 @@ fn next_question(
 #[cfg(test)]
 mod tests {
     use super::next_question;
+
+    #[gpui_kit::test]
+    fn an_inbox_refresh_cannot_redirect_a_click_to_a_different_question(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        let update = |id: &str, revision: usize, time: &str| json!({"type":"question_updated", "revision":revision, "question":{"questionId":id, "sessionId":"other", "createdAt":time, "state":"pending", "review":"none", "questions":[{"question":id}]}});
+        chat.update(cx, |chat, cx| {
+            chat.hosts
+                .receive(0, update("original", 10, "2026-12-01T10:01:00Z"));
+            chat.view = super::View::Inbox { open: None };
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        let at = visual
+            .debug_bounds("inbox-question-0-original")
+            .expect("original row")
+            .center();
+        visual.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
+        chat.update(&mut visual, |chat, cx| {
+            chat.hosts
+                .receive(0, update("replacement", 11, "2026-12-01T10:00:00Z"));
+            cx.notify();
+        });
+        draw(&mut visual, window);
+        assert!(
+            visual
+                .debug_bounds("inbox-question-0-replacement")
+                .unwrap()
+                .contains(&at)
+        );
+        visual.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Default::default());
+        chat.read_with(&visual, |chat, _| assert_eq!(chat.inbox_open(), None));
+        visual.simulate_click(at, Default::default());
+        chat.read_with(&visual, |chat, _| {
+            assert_eq!(chat.inbox_open(), Some(&(0, "replacement".into())))
+        });
+    }
 
     #[test]
     fn ctrl_i_walks_the_inbox_and_wraps() {
