@@ -233,21 +233,24 @@ pub fn elapsed_ms(tool: &ToolRow, now_ms: u64) -> Option<u64> {
     Some(end.saturating_sub(start))
 }
 
-/// When the call started and finished, local time: the duration's tooltip.
-pub fn timing_tooltip(tool: &ToolRow) -> Option<String> {
-    let stamp = |ms: u64| {
-        let at = chrono::DateTime::from_timestamp_millis(i64::try_from(ms).ok()?)?;
-        Some(
-            at.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M:%S")
-                .to_string(),
-        )
-    };
-    let lines: Vec<String> = [("Started", tool.started_at), ("Finished", tool.finished_at)]
-        .into_iter()
-        .filter_map(|(label, ms)| Some(format!("{label} {}", stamp(ms?)?)))
-        .collect();
-    (!lines.is_empty()).then(|| lines.join("\n"))
+/// Validate timestamps on redraw; format local time only when the tooltip opens.
+pub fn timing_tooltip(start: Option<u64>, finish: Option<u64>) -> Option<impl Fn() -> String> {
+    let stamp = |ms: u64| chrono::DateTime::from_timestamp_millis(i64::try_from(ms).ok()?);
+    let start = start.and_then(stamp);
+    let finish = finish.and_then(stamp);
+    if start.is_none() && finish.is_none() {
+        return None;
+    }
+    Some(move || {
+        [("Started", start), ("Finished", finish)]
+            .into_iter()
+            .filter_map(|(label, stamp)| {
+                let local = stamp?.with_timezone(&chrono::Local);
+                Some(format!("{label} {}", local.format("%Y-%m-%d %H:%M:%S")))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
 }
 
 /// `0.4s`, `12.5s`, `3m 5s`, `1h 2m`.
@@ -416,10 +419,14 @@ mod tests {
         Row::Tool(Box::new(tool(name, json!({}), ToolStatus::Done)))
     }
 
+    fn tooltip_text(tool: &ToolRow) -> Option<String> {
+        timing_tooltip(tool.started_at, tool.finished_at).map(|format| format())
+    }
+
     #[test]
     fn the_duration_tooltip_gives_local_start_and_finish() {
         let mut tool = ToolRow::default();
-        assert_eq!(timing_tooltip(&tool), None);
+        assert_eq!(tooltip_text(&tool), None);
         tool.started_at = Some(1_795_804_221_000);
         tool.finished_at = Some(1_795_804_225_500);
         let local = |ms: i64| {
@@ -430,7 +437,7 @@ mod tests {
                 .to_string()
         };
         assert_eq!(
-            timing_tooltip(&tool).as_deref(),
+            tooltip_text(&tool).as_deref(),
             Some(
                 format!(
                     "Started {}\nFinished {}",
@@ -440,6 +447,11 @@ mod tests {
                 .as_str()
             )
         );
+        tool.started_at = None;
+        assert_eq!(
+            tooltip_text(&tool),
+            Some(format!("Finished {}", local(1_795_804_225_500)))
+        );
     }
 
     #[test]
@@ -448,11 +460,11 @@ mod tests {
             started_at: Some(1_795_804_221_000),
             ..Default::default()
         };
-        let start_only = timing_tooltip(&tool).expect("valid start time");
+        let start_only = tooltip_text(&tool).expect("valid start time");
         tool.finished_at = Some(u64::MAX);
-        assert_eq!(timing_tooltip(&tool), Some(start_only));
+        assert_eq!(tooltip_text(&tool), Some(start_only));
         tool.started_at = None;
-        assert_eq!(timing_tooltip(&tool), None);
+        assert_eq!(tooltip_text(&tool), None);
     }
 
     #[test]

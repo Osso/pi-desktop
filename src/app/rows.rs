@@ -593,7 +593,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
         _ => theme.foreground.opacity(0.92),
     };
     let timing = match row {
-        Row::Tool(t) => worklog::timing_tooltip(t),
+        Row::Tool(t) => worklog::timing_tooltip(t.started_at, t.finished_at),
         _ => None,
     };
     let is_command = matches!(row, Row::Tool(t) if t.name == "bash");
@@ -648,7 +648,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
                 .gap_1p5()
                 .text_size(rems(0.8125))
                 .when_some(timing, |el, timing| {
-                    el.tooltip(move |window, cx| Tooltip::new(timing.clone()).build(window, cx))
+                    el.tooltip(move |window, cx| Tooltip::new(timing()).build(window, cx))
                 })
                 .children(meta.into_iter().map(|(text, tone)| {
                     let color = match tone {
