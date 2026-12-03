@@ -234,25 +234,23 @@ fn message_text(message: &Value, is_leaf: bool, calls: &ToolCalls) -> Option<Str
         "assistant" => {
             assistant_reply_text(message, is_leaf).map(|text| format!("assistant: {text}"))
         }
-        "toolResult" => {
-            let call = message["toolCallId"].as_str().and_then(|id| calls.get(id));
-            Some(match call {
-                Some(call) => {
-                    let name = call["name"].as_str().unwrap_or("tool");
-                    format!(
-                        "[{name}: {}]",
-                        one_line(&tool_summary(name, &call["arguments"]))
-                    )
-                }
-                None => format!("[{}]", message["toolName"].as_str().unwrap_or("tool")),
-            })
-        }
+        "toolResult" => Some(tool_result_label(message, calls)),
         "bashExecution" => Some(format!(
             "[bash]: {}",
             one_line(message["command"].as_str().unwrap_or_default())
         )),
         role => Some(format!("[{role}]")),
     }
+}
+
+fn tool_result_label(message: &Value, calls: &ToolCalls) -> String {
+    let call = message["toolCallId"].as_str().and_then(|id| calls.get(id));
+    let Some(call) = call else {
+        return format!("[{}]", message["toolName"].as_str().unwrap_or("tool"));
+    };
+    let name = call["name"].as_str().unwrap_or("tool");
+    let summary = tool_summary(name, &call["arguments"]);
+    format!("[{name}: {}]", one_line(&summary))
 }
 
 fn assistant_reply_text(message: &Value, is_leaf: bool) -> Option<String> {
