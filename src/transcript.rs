@@ -841,11 +841,18 @@ impl Transcript {
             self.attach_positions = None;
         }
         if command == "bash" && id.starts_with("shell-") {
-            let result = match failed {
-                true => serde_json::json!({"output": str_field(event, "error"), "exitCode": -1}),
-                false => event["data"].clone(),
-            };
-            return self.finish_shell(id, &result);
+            if failed {
+                // An RPC failure has a reason, not a process exit code.
+                let error = serde_json::json!({"content": str_field(event, "error"), "details": {"exitCode": null}});
+                return self.record_result(
+                    id,
+                    "bash",
+                    ToolStatus::Error,
+                    Some(&error),
+                    (None, None),
+                );
+            }
+            return self.finish_shell(id, &event["data"]);
         }
         let data = &event["data"];
         match command {
@@ -1376,6 +1383,7 @@ mod tests {
         );
         assert_eq!(tools[0].summary, "git status --short");
         assert_eq!(tools[1].status, ToolStatus::Error);
+        assert_eq!(crate::worklog::bash_result(tools[1]).1, Some(1));
 
         t.load_messages(&[
             json!({"role": "bashExecution", "command": "ls", "output": "calc.py", "exitCode": 0}),

@@ -2773,11 +2773,19 @@ mod tests {
         use crate::transcript::{Row, ToolStatus};
         let (_, chat) = submit_with_hub_down(cx, "!ls");
         chat.read_with(cx, |chat, _| {
-            let status = chat.main.rows().iter().find_map(|row| match row {
-                Row::Tool(tool) if tool.name == "bash" => Some(tool.status),
-                _ => None,
-            });
-            assert_eq!(status, Some(ToolStatus::Error));
+            let shell = chat
+                .main
+                .rows()
+                .iter()
+                .find_map(|row| match row {
+                    Row::Tool(tool) if tool.name == "bash" => Some(tool),
+                    _ => None,
+                })
+                .expect("shell card");
+            assert_eq!(shell.status, ToolStatus::Error);
+            let (reason, exit_code) = crate::worklog::bash_result(shell);
+            assert!(reason.contains("ssh: connection reset"), "{reason}");
+            assert_eq!(exit_code, None, "no process exit code was reported");
         });
     }
 
