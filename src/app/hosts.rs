@@ -232,12 +232,13 @@ impl ChatView {
                 read_only,
                 dialogs,
                 history,
+                agents,
             } => {
                 if self.is_open(ix, &session_id) {
                     // Dialogs sent before this attachment, e.g. while another
                     // session was open or the link was down.
                     self.main.restore_dialogs(&dialogs);
-                    self.session_attached(read_only, &history, cx);
+                    self.session_attached(read_only, &history, agents, cx);
                 }
             }
             HostEvent::AttachmentEnded { session_id } => self.attachment_ended(ix, &session_id, cx),
@@ -552,7 +553,13 @@ impl ChatView {
     }
 
     /// Paint the snapshot before the hub's buffered live events.
-    fn session_attached(&mut self, read_only: bool, history: &Value, cx: &mut Context<Self>) {
+    fn session_attached(
+        &mut self,
+        read_only: bool,
+        history: &Value,
+        agents: Value,
+        cx: &mut Context<Self>,
+    ) {
         self.select_main(cx);
         self.collapse_thinking();
         self.focus_after_navigation = self.loading;
@@ -566,7 +573,10 @@ impl ChatView {
                 received.elapsed()
             );
         }
-        self.refresh_session_metadata(cx);
+        self.load_attach_agents(agents, cx);
+        // The server reads get_state before the history sequence watermark.
+        // State changes in that gap may not be replayed, so refresh it live.
+        self.refresh_footer(cx);
         self.send(json!({"type": "get_commands"}), cx);
         if read_only {
             self.notice(
@@ -577,6 +587,17 @@ impl ChatView {
         }
         if let Some(command) = self.pending_command.take() {
             self.send(command, cx);
+        }
+    }
+
+    fn load_attach_agents(&mut self, agents: Value, cx: &mut Context<Self>) {
+        if agents["agents"].is_array() {
+            self.apply_rpc(
+                json!({"type": "response", "command": "get_agents", "success": true, "data": agents}),
+                cx,
+            );
+        } else {
+            self.send(json!({"type": "get_agents"}), cx);
         }
     }
 

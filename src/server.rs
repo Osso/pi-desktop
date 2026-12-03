@@ -251,6 +251,8 @@ pub enum HostEvent {
         dialogs: Vec<Value>,
         /// The snapshot's `get_messages` data, including tool start times.
         history: Value,
+        /// The snapshot's `get_agents` data, null if omitted.
+        agents: Value,
     },
     /// The attached session's worker stopped or the session went away.
     AttachmentEnded { session_id: String },
@@ -1109,6 +1111,7 @@ impl Host {
                 session_id,
                 read_only,
                 history: data["snapshot"]["get_messages"].take(),
+                agents: data["snapshot"]["get_agents"].take(),
                 dialogs: match data["snapshot"]["pending_dialogs"].take() {
                     Value::Array(dialogs) => dialogs,
                     _ => Vec::new(),
@@ -2406,6 +2409,7 @@ mod tests {
                         read_only: false,
                         dialogs: Vec::new(),
                         history: Value::Null,
+                        agents: Value::Null,
                     }
                 )
             ]
@@ -2661,6 +2665,7 @@ mod tests {
                         read_only: false,
                         dialogs: vec![dialog],
                         history: Value::Null,
+                        agents: Value::Null,
                     },
                 ]
             )
@@ -2715,6 +2720,7 @@ mod tests {
                         read_only: true,
                         dialogs: Vec::new(),
                         history: Value::Null,
+                        agents: Value::Null,
                     },
                     HostEvent::Rpc(json!({"type": "agent_start"})),
                 ]
@@ -4235,6 +4241,7 @@ mod tests {
                 read_only: false,
                 dialogs: Vec::new(),
                 history: Value::Null,
+                agents: Value::Null,
             },
         );
         assert!(
