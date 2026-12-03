@@ -748,22 +748,21 @@ impl Host {
                 None => Err("No session is open".to_owned()),
             };
         };
-        let (session_id, runtime) = (
-            attached.session_id.clone(),
-            attached.runtime_instance_id.clone(),
-        );
         if command.get("id").is_none() {
             self.next_rpc += 1;
             command["id"] = json!(format!("rpc-{}", self.next_rpc));
         }
+        let envelope = json!({
+            "type": "session_rpc",
+            "sessionId": attached.session_id,
+            "runtimeInstanceId": attached.runtime_instance_id,
+            "command": command,
+        });
         let pending = Pending::Rpc {
-            session_id: session_id.clone(),
-            command: command.clone(),
+            session_id: attached.session_id.clone(),
+            command,
         };
-        self.request(
-            json!({"type": "session_rpc", "sessionId": session_id, "runtimeInstanceId": runtime, "command": command}),
-            pending,
-        );
+        self.request(envelope, pending);
         Ok(())
     }
 
