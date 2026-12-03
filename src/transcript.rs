@@ -61,7 +61,7 @@ pub struct ToolRow {
     pub name: String,
     pub summary: String,
     /// What the call was asked to do, shown when its card is expanded.
-    pub input: ToolInput,
+    pub input: Option<String>,
     pub output: String,
     pub images: Vec<std::sync::Arc<gpui_kit::Image>>,
     pub status: ToolStatus,
@@ -72,16 +72,6 @@ pub struct ToolRow {
     /// Execution start and end in Unix ms; history only knows the end.
     pub started_at: Option<u64>,
     pub finished_at: Option<u64>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum ToolInput {
-    #[default]
-    None,
-    /// Code, a command, file content or the arguments as JSON, in monospace.
-    Code(String),
-    /// The diff of an `edit` result (pi's numbered `+`/`-` lines).
-    Diff(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,9 +88,6 @@ impl ToolRow {
         self.status = result.status;
         self.output.clone_from(&result.output);
         self.images.clone_from(&result.images);
-        if let Some(diff) = result.details["diff"].as_str() {
-            self.input = ToolInput::Diff(diff.to_owned());
-        }
         self.details = result.details.clone();
         self.started_at = result.started_at;
         self.finished_at = result.finished_at;
@@ -343,7 +330,7 @@ impl Transcript {
             id: id.clone(),
             name: "bash".to_owned(),
             summary: tool_summary("bash", &args),
-            input: ToolInput::Code(command.to_owned()),
+            input: Some(command.to_owned()),
             status: ToolStatus::Running,
             args,
             ..Default::default()
@@ -1123,19 +1110,19 @@ fn clipped_summary(mut chars: impl Iterator<Item = char>) -> String {
 /// written file, or the arguments as JSON. Calls whose header already says
 /// everything (read, ls, grep, find) have none; `edit` gets its diff with
 /// the result.
-fn tool_input(name: &str, args: &Value) -> ToolInput {
+fn tool_input(name: &str, args: &Value) -> Option<String> {
     let code = match name {
-        "read" | "ls" | "grep" | "find" | "edit" => return ToolInput::None,
+        "read" | "ls" | "grep" | "find" | "edit" => return None,
         "bash" => args["command"].as_str(),
         "write" => args["content"].as_str(),
         _ => args["code"].as_str(),
     };
     match code {
-        Some(code) => ToolInput::Code(code.to_owned()),
+        Some(code) => Some(code.to_owned()),
         None if args.as_object().is_some_and(|fields| !fields.is_empty()) => {
-            ToolInput::Code(serde_json::to_string_pretty(args).unwrap_or_default())
+            Some(serde_json::to_string_pretty(args).unwrap_or_default())
         }
-        None => ToolInput::None,
+        None => None,
     }
 }
 
@@ -1199,14 +1186,14 @@ mod tests {
         let tools = tool_rows(&t);
         assert_eq!(tools[0].summary, "r = cli.pytest('-v') print(r)");
         assert_eq!(
-            tools[0].input,
-            ToolInput::Code("\nr = cli.pytest('-v')\nprint(r)".into())
+            tools[0].input.as_deref(),
+            Some("\nr = cli.pytest('-v')\nprint(r)")
         );
-        assert_eq!(tools[1].input, ToolInput::Diff(diff.into()));
+        assert_eq!(tools[1].details["diff"], diff);
         assert_eq!(tools[2].summary, "calc.py");
         assert_eq!(
-            tools[2].input,
-            ToolInput::Code("def add(a, b):\n    return a + b\n".into())
+            tools[2].input.as_deref(),
+            Some("def add(a, b):\n    return a + b\n")
         );
         assert_eq!(tools[3].summary, "Fix calc");
         let ask = json!({"blocking": true, "questions": [{"question": "Favourite colour?"}, {"question": "Size?"}]});
@@ -1215,13 +1202,32 @@ mod tests {
             "Favourite colour? · Size?"
         );
         assert_eq!(
-            tools[3].input,
-            ToolInput::Code("{\n  \"action\": \"set\",\n  \"objective\": \"Fix calc\"\n}".into())
+            tools[3].input.as_deref(),
+            Some("{\n  \"action\": \"set\",\n  \"objective\": \"Fix calc\"\n}")
         );
     }
 
     #[test]
-    fn streamed_edit_result_replaces_the_input_with_its_diff() {
+    fn a_result_with_a_diff_keeps_the_code_on_a_generic_tool_card() {
+        let mut t = Transcript::default();
+        let code = "print('show changes')";
+        let call =
+            json!({"type":"toolCall", "id":"p1", "name":"pyrun_eval", "arguments":{"code":code}});
+        feed(
+            &mut t,
+            &[
+                json!({"type":"message_end", "message":assistant(json!([call]))}),
+                json!({"type":"tool_execution_end", "toolCallId":"p1", "isError":false,
+                "result":{"content":[{"type":"text", "text":"updated"}], "details":{"diff":"-1 old\n+1 new"}}}),
+            ],
+        );
+        let tool = tool_rows(&t)[0];
+        assert_eq!(tool.input.as_deref(), Some(code));
+        assert_eq!(tool.output, "updated");
+    }
+
+    #[test]
+    fn streamed_edit_result_shows_the_applied_diff() {
         let mut t = Transcript::default();
         let call =
             json!({"type": "toolCall", "id": "e1", "name": "edit", "arguments": {"path": "a.rs"}});
@@ -1233,7 +1239,9 @@ mod tests {
                        "result": {"content": [{"type": "text", "text": "ok"}], "details": {"diff": "-1 a\n+1 b"}}}),
             ],
         );
-        assert_eq!(tool_rows(&t)[0].input, ToolInput::Diff("-1 a\n+1 b".into()));
+        let lines = crate::worklog::edit_lines(tool_rows(&t)[0]);
+        assert_eq!(crate::diff::stats(&lines), (1, 1));
+        assert_eq!((&*lines[0].text, &*lines[1].text), ("a", "b"));
         assert_eq!(tool_rows(&t)[0].status, ToolStatus::Done);
     }
 
@@ -1393,7 +1401,7 @@ mod tests {
             id: "call_1".into(),
             name: "bash".into(),
             summary: "ls -la".into(),
-            input: ToolInput::Code("ls -la".into()),
+            input: Some("ls -la".into()),
             output: "total 4".into(),
             status: ToolStatus::Running,
             args: json!({"command": "ls -la"}),
@@ -1533,7 +1541,7 @@ mod tests {
                 id: "c9".into(),
                 name: "read".into(),
                 summary: "/etc/hosts".into(),
-                input: ToolInput::None,
+                input: None,
                 output: "no such file".into(),
                 images: vec![],
                 status: ToolStatus::Error,

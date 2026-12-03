@@ -16,7 +16,7 @@ use super::rows::RowContext;
 use super::rpx;
 use crate::diff;
 use crate::theme::tokens;
-use crate::transcript::{ToolInput, ToolRow, ToolStatus};
+use crate::transcript::{ToolRow, ToolStatus};
 use crate::worklog;
 
 /// Output lines a running command shows (the TUI's `BASH_PREVIEW_LINES`).
@@ -391,10 +391,7 @@ fn render_spawn(tool: &ToolRow, cx: &App) -> AnyElement {
 /// The full input (`code` such as pyrun's, else the arguments as JSON), then the output.
 fn render_generic(tool: &ToolRow, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let input = match &tool.input {
-        ToolInput::Code(code) => code.as_str(),
-        ToolInput::None | ToolInput::Diff(_) => "",
-    };
+    let input = tool.input.as_deref().unwrap_or_default();
     detail_box(cx)
         .when(!input.is_empty(), |el| {
             el.child(block(
