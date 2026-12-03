@@ -867,7 +867,18 @@ mod tests {
         draw(&mut visual, window);
         assert!(visual.debug_bounds("composer-fast-off").is_some());
         chat.update(&mut visual, |chat, cx| {
-            chat.select_agent(Some("helper".into()), cx)
+            let owner = chat.selected.clone().unwrap();
+            chat.select_agent(Some("helper".into()), cx);
+            chat.hosts.take_outbox(0);
+            chat.apply_composer_fast_mode(&owner, "ultra", cx);
+            assert!(chat.hosts.take_outbox(0).is_empty());
+        });
+        draw(&mut visual, window);
+        assert!(visual.debug_bounds("composer-fast-off").is_none());
+        chat.update(&mut visual, |chat, cx| {
+            chat.select_main(cx);
+            chat.commands.load(&[]);
+            cx.notify();
         });
         draw(&mut visual, window);
         assert!(visual.debug_bounds("composer-fast-off").is_none());
