@@ -801,6 +801,40 @@ mod tests {
     }
 
     #[test]
+    fn drafts_with_the_same_session_id_on_different_hosts_stay_separate() {
+        let mut drafts = std::collections::HashMap::new();
+        let session = |host| {
+            Some(super::Selected {
+                host,
+                session_id: "shared-session".into(),
+            })
+        };
+        let draft = |text: &str, file: &str| super::Draft {
+            text: text.into(),
+            files: vec![file.into()],
+            ..Default::default()
+        };
+        let first_visit = switch_draft(
+            &mut drafts,
+            session(0),
+            session(1),
+            draft("Hub notes", "hub.txt"),
+        );
+        assert!(first_visit.text.is_empty() && first_visit.files.is_empty());
+        let hub = switch_draft(
+            &mut drafts,
+            session(1),
+            session(0),
+            draft("Laptop notes", "laptop.txt"),
+        );
+        assert_eq!(hub.text, "Hub notes");
+        assert_eq!(hub.files, [std::path::PathBuf::from("hub.txt")]);
+        let laptop = switch_draft(&mut drafts, session(0), session(1), hub);
+        assert_eq!(laptop.text, "Laptop notes");
+        assert_eq!(laptop.files, [std::path::PathBuf::from("laptop.txt")]);
+    }
+
+    #[test]
     fn up_and_down_walk_prompt_history_and_return_to_an_empty_composer() {
         assert_eq!(history_step(3, None, true), Some(Some(2)));
         assert_eq!(history_step(3, Some(2), true), Some(Some(1)));
