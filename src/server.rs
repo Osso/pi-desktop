@@ -1100,12 +1100,13 @@ impl Host {
     }
 
     fn on_session_updated(&mut self, message: &Value) -> Vec<HostEvent> {
-        if !is_newer(&mut self.sessions_revision, message) {
-            return Vec::new();
-        }
         let Some(session) = SessionSummary::from_value(&message["session"]) else {
+            log::warn!("{}: session_updated without a session id", self.host_id);
             return Vec::new();
         };
+        if !accept_revision(&mut self.sessions_revision, message) {
+            return Vec::new();
+        }
         self.upsert_session(session);
         let mut events = vec![HostEvent::Changed];
         events.extend(self.check_attachment());
@@ -1113,10 +1114,13 @@ impl Host {
     }
 
     fn on_session_removed(&mut self, message: &Value) -> Vec<HostEvent> {
-        if !is_newer(&mut self.sessions_revision, message) {
+        let Some(session_id) = message["sessionId"].as_str() else {
+            log::warn!("{}: session_removed without a session id", self.host_id);
+            return Vec::new();
+        };
+        if !accept_revision(&mut self.sessions_revision, message) {
             return Vec::new();
         }
-        let session_id = message["sessionId"].as_str().unwrap_or_default();
         self.sessions.retain(|s| s.session_id != session_id);
         let mut events = vec![HostEvent::Changed];
         events.extend(self.check_attachment());
@@ -1124,16 +1128,18 @@ impl Host {
     }
 
     fn on_question_updated(&mut self, message: &Value) -> Vec<HostEvent> {
-        if !is_newer(&mut self.questions_revision, message) {
+        let Some(question) = QuestionSummary::from_value(&message["question"]) else {
+            log::warn!(
+                "{}: question_updated without a valid question",
+                self.host_id
+            );
+            return Vec::new();
+        };
+        if !accept_revision(&mut self.questions_revision, message) {
             return Vec::new();
         }
-        match QuestionSummary::from_value(&message["question"]) {
-            Some(question) => {
-                self.upsert_question(question);
-                vec![HostEvent::Changed]
-            }
-            None => Vec::new(),
-        }
+        self.upsert_question(question);
+        vec![HostEvent::Changed]
     }
 
     fn on_resync(&mut self, message: &Value) -> Vec<HostEvent> {
@@ -1215,7 +1221,7 @@ impl Host {
 }
 
 /// Apply an event's revision: false when it is not newer than the snapshot.
-fn is_newer(current: &mut Option<u64>, message: &Value) -> bool {
+fn accept_revision(current: &mut Option<u64>, message: &Value) -> bool {
     match (message["revision"].as_u64(), *current) {
         (Some(revision), Some(seen)) if revision <= seen => false,
         (Some(revision), _) => {
@@ -2823,6 +2829,51 @@ mod tests {
                 ),
                 (&json!("session_rpc"), &json!("get_state"), &Value::Null),
             ]
+        );
+    }
+
+    #[test]
+    fn incomplete_session_events_do_not_hide_valid_updates_at_the_same_revision() {
+        for incomplete in [
+            json!({"type":"session_updated", "revision":6, "session":{"cwd":"/bad"}}),
+            json!({"type":"session_removed", "revision":6}),
+        ] {
+            let mut hosts = hub(json!({}), vec![], vec![]);
+            let aso = ix(&hosts, "aso");
+            hosts.receive(0, on("aso", incomplete));
+            hosts.receive(0, on("aso", json!({"type":"session_updated", "revision":6, "session":session("s1", "/project", None)})));
+            assert_eq!(
+                hosts.list[aso].session("s1").map(|s| s.cwd.as_str()),
+                Some("/project")
+            );
+        }
+    }
+
+    #[test]
+    fn an_incomplete_question_does_not_hide_a_valid_question_at_the_same_revision() {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        hosts.receive(
+            0,
+            on(
+                "aso",
+                json!({"type":"question_updated", "revision":4, "question":{"questionId":"q1"}}),
+            ),
+        );
+        let request = question("q1", "s1", "none", "2026-11-26T10:00:00Z");
+        hosts.receive(
+            0,
+            on(
+                "aso",
+                json!({"type":"question_updated", "revision":4, "question":request}),
+            ),
+        );
+        let inbox = hosts.inbox();
+        assert_eq!(
+            inbox
+                .iter()
+                .map(|row| row.question_id.as_str())
+                .collect::<Vec<_>>(),
+            ["q1"]
         );
     }
 
