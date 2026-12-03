@@ -688,6 +688,21 @@ impl ChatView {
     }
 }
 
+fn is_picker_response(command: &str) -> bool {
+    [
+        "get_available_models",
+        "set_model",
+        "cycle_model",
+        "cycle_thinking_level",
+        "clear_queue",
+        "get_tree",
+        "navigate_tree",
+        "abort_branch_summary",
+        "get_state",
+    ]
+    .contains(&command)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::app::tests::{draw, open_chat};
@@ -1083,19 +1098,4 @@ mod tests {
             "selected row {selected:?} must be inside list bounds {list:?}"
         );
     }
-}
-
-fn is_picker_response(command: &str) -> bool {
-    [
-        "get_available_models",
-        "set_model",
-        "cycle_model",
-        "cycle_thinking_level",
-        "clear_queue",
-        "get_tree",
-        "navigate_tree",
-        "abort_branch_summary",
-        "get_state",
-    ]
-    .contains(&command)
 }
