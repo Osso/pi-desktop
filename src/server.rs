@@ -1252,6 +1252,10 @@ fn accept_revision(current: &mut Option<u64>, message: &Value) -> bool {
     }
 }
 
+fn parse_host_id(tag: &Value) -> Option<&str> {
+    tag.as_str().filter(|id| !id.is_empty())
+}
+
 fn parse_list<T>(value: &Value, parse: impl Fn(&Value) -> Option<T>) -> Vec<T> {
     value
         .as_array()
@@ -1646,7 +1650,7 @@ impl Hosts {
     fn route(&mut self, account: usize, value: &Value) -> Option<usize> {
         let acc = &self.accounts[account];
         if let Some(tag) = value.get("hostId") {
-            let Some(host_id) = tag.as_str().filter(|id| !id.is_empty()) else {
+            let Some(host_id) = parse_host_id(tag) else {
                 log::warn!("{}: invalid hostId in hub message", acc.hub);
                 return None;
             };
@@ -1797,7 +1801,7 @@ impl Hosts {
             acc.status = Status::Offline(reason.clone());
             return vec![Event::Rejected(reason)];
         }
-        let Some(host_id) = data["hostId"].as_str() else {
+        let Some(host_id) = parse_host_id(&data["hostId"]) else {
             let reason = "hello without a hostId".to_owned();
             acc.status = Status::Offline(reason.clone());
             return vec![Event::Rejected(reason)];
@@ -1831,7 +1835,7 @@ impl Hosts {
     /// Apply one `{hostId, status, lastSeenAt, home?, load?}` of `list_machines` or
     /// `machine_updated`.
     fn apply_machine(&mut self, account: usize, machine: &Value) -> Vec<Event> {
-        let Some(host_id) = machine["hostId"].as_str() else {
+        let Some(host_id) = parse_host_id(&machine["hostId"]) else {
             log::warn!(
                 "{}: machine without a hostId: {machine}",
                 self.accounts[account].hub
@@ -3948,6 +3952,29 @@ mod tests {
                 "aso has no folder /src/p-wt: it adds the worktree on branch feature to /src/p (cloned from git@github.com:o/p.git when missing).",
             ]
         );
+    }
+
+    #[test]
+    fn an_empty_hub_id_cannot_start_inventory_requests() {
+        let mut hosts = Hosts::new("agent-server", "aso");
+        hosts.connected(0);
+        let hello = sent(&mut hosts).remove(0);
+        let events = hosts.receive(
+            0,
+            ok(&hello["id"], "hello", json!({"version":1,"hostId":""})),
+        );
+        assert_eq!(events, [Event::Rejected("hello without a hostId".into())]);
+        assert!(sent(&mut hosts).is_empty());
+    }
+
+    #[test]
+    fn an_empty_machine_id_does_not_create_a_sidebar_host() {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        hosts.receive(
+            0,
+            json!({"type":"machine_updated","machine":{"hostId":"","status":"online"}}),
+        );
+        assert!(hosts.list.iter().all(|host| !host.host_id.is_empty()));
     }
 
     #[test]
