@@ -1,5 +1,7 @@
 //! Child agents of the pi session, from `get_agents` and `agent_updated`.
 
+use std::collections::HashMap;
+
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -143,9 +145,17 @@ impl Agents {
             .or_else(|| active.nth(usize::try_from(slot).ok()?.checked_sub(1)?))
     }
 
-    /// Replace the list with a `get_agents` response's `data.agents`.
+    /// Replace membership and order, but keep updates newer than the list reply.
     pub fn load(&mut self, snapshots: &[Value]) {
-        self.list = snapshots.iter().filter_map(Agent::from_snapshot).collect();
+        let previous: HashMap<_, _> = self.list.iter().map(|a| (a.id.as_str(), a)).collect();
+        self.list = snapshots
+            .iter()
+            .filter_map(Agent::from_snapshot)
+            .map(|agent| match previous.get(agent.id.as_str()) {
+                Some(&old) if old.revision > agent.revision => old.clone(),
+                _ => agent,
+            })
+            .collect();
         self.loaded = true;
     }
 
@@ -237,6 +247,48 @@ mod tests {
         );
         assert_eq!(agents.get("agent_2").unwrap().name, "agent_2-name");
         assert_eq!(agents.get("agent_2").unwrap().model, None);
+    }
+
+    #[test]
+    fn refreshing_the_list_preserves_newer_child_state_but_replaces_membership() {
+        let mut agents = Agents::default();
+        let old = snapshot(
+            "worker",
+            4,
+            "running",
+            json!({"model":{"thinkingLevel":"low"}}),
+        );
+        let done = snapshot(
+            "worker",
+            5,
+            "completed",
+            json!({"model":{"thinkingLevel":"high"}}),
+        );
+        agents.load(&[old.clone(), snapshot("removed", 1, "running", json!({}))]);
+        agents.update(&done);
+        agents.load(&[snapshot("added", 1, "running", json!({})), old]);
+
+        assert_eq!(
+            agents
+                .visible(None)
+                .map(|agent| agent.id.as_str())
+                .collect::<Vec<_>>(),
+            ["added"]
+        );
+        let worker = agents.get("worker").unwrap();
+        assert_eq!(worker.thinking_level.as_deref(), Some("high"));
+        assert!(!worker.can_set_effort());
+        assert!(agents.get("removed").is_none());
+
+        agents.load(&[snapshot(
+            "worker",
+            6,
+            "running",
+            json!({"model":{"thinkingLevel":"medium"}}),
+        )]);
+        let worker = agents.get("worker").unwrap();
+        assert!(worker.can_set_effort());
+        assert_eq!(worker.thinking_level.as_deref(), Some("medium"));
     }
 
     #[test]
