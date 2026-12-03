@@ -92,6 +92,12 @@ impl ToolRow {
         self.output.clone_from(&result.output);
         self.images.clone_from(&result.images);
         self.details = result.details.clone();
+        if self.details["queued"] == true
+            && self.details["requestId"].as_str() == Some(&self.id)
+            && let Some(answers) = &result.queued_answers
+        {
+            self.details["answers"] = answers.clone();
+        }
         self.started_at = result.started_at;
         self.finished_at = result.finished_at;
     }
@@ -120,6 +126,8 @@ struct ToolResult {
     images: Vec<std::sync::Arc<gpui_kit::Image>>,
     status: ToolStatus,
     details: Value,
+    /// A subsequent inbox answer; a repeated queue receipt must not erase it.
+    queued_answers: Option<Value>,
     started_at: Option<u64>,
     finished_at: Option<u64>,
 }
@@ -696,9 +704,13 @@ impl Transcript {
         let extension = message["inputSource"].as_str() == Some("extension");
         // A machine event in the mailbox (a job finished, a Supervisor reply)
         // reads as a status line, not as a message from the user.
+        let mut splices = Vec::new();
         let text = if extension && let Some((sender, body)) = parse_mailbox_message(&text) {
             if let Some(line) = mailbox_event_line(body) {
                 return self.push_notice(line, false);
+            }
+            if sender == "main" {
+                splices.extend(self.apply_queued_answer(body));
             }
             format!("From {sender}:\n{}", body.trim_end())
         } else {
@@ -716,10 +728,27 @@ impl Transcript {
         self.rows.extend(
             content_images(&message["content"]).map(|image| Row::UserImage(image, key.clone())),
         );
-        vec![Splice {
+        splices.push(Splice {
             range: start..start,
             count: self.rows.len() - start,
-        }]
+        });
+        splices
+    }
+
+    fn apply_queued_answer(&mut self, body: &str) -> Option<Splice> {
+        let id = crate::questions::queued_answer_request_id(body)?;
+        let (index, tool) = find_tool_row(&mut self.rows, id)?;
+        if tool.name != "ask_questions" || tool.args["blocking"] != false {
+            return None;
+        }
+        let answers = crate::questions::parse_queued_answers(body, id, &tool.args["questions"])?;
+        let result = self.results.entry(id.to_owned()).or_default();
+        result.queued_answers = Some(Value::Object(answers));
+        tool.show_result(result);
+        Some(Splice {
+            range: index..index + 1,
+            count: 1,
+        })
     }
 
     fn on_assistant(&mut self, message: &Value, end: bool) -> Vec<Splice> {

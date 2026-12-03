@@ -343,7 +343,12 @@ fn render_questions(tool: &ToolRow, cx: &App) -> AnyElement {
                         .text_color(theme.foreground.opacity(0.9))
                         .child(question.to_owned()),
                 )
-                .child(div().text_color(color).child(answer))
+                .child(
+                    div()
+                        .debug_selector(move || format!("question-answer-{ix}"))
+                        .text_color(color)
+                        .child(answer),
+                )
         }))
         .into_any_element()
 }
@@ -450,6 +455,83 @@ mod tests {
             tool.details = json!({"cancelled":true});
             assert_eq!(label(&tool), "Cancelled");
         });
+    }
+
+    #[gpui_kit::test]
+    fn expanded_question_shows_the_matching_inbox_reply_live_and_after_restore(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use crate::transcript::Row;
+        use gpui_kit::VisualTestContext;
+        let question = "How should I handle that session?";
+        let answer =
+            "Preserve all four (Recommended) (Supervisor: Do not proceed without all four.)";
+        let call = |id| {
+            json!({"role":"assistant","content":[{"type":"toolCall","name":"ask_questions","id":id,
+            "arguments":{"blocking":false,"questions":[{"question":question}]}}]})
+        };
+        let receipt = |id| {
+            json!({"role":"toolResult","toolCallId":id,"toolName":"ask_questions","content":[],
+            "details":{"queued":true,"requestId":id,"answers":{}}})
+        };
+        let reply = |sender, source, id| {
+            json!({"role":"user","inputSource":source,"content":[{"type":"text","text":format!(
+            "From:\n- agent: {sender}\n\nMessage:\nSupervisor answered questions (request {id}):\n- {question} → {answer}")}]})
+        };
+        let mut messages = vec![
+            call("r1"),
+            receipt("r1"),
+            call("r2"),
+            receipt("r2"),
+            reply("main", "interactive", "r1"),
+            reply("child", "extension", "r1"),
+        ];
+        let delivered = reply("main", "extension", "r2");
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            for msg in &messages {
+                chat.apply_rpc(json!({"type":"message_end","message":msg}), cx);
+            }
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let at = visual
+            .debug_bounds("work-entry-1")
+            .expect("second question")
+            .center();
+        visual.simulate_click(at, Default::default());
+        let labels = |cx: &mut VisualTestContext| {
+            chat.read_with(cx, |chat, cx| {
+                chat.main
+                    .rows()
+                    .iter()
+                    .filter_map(|r| match r {
+                        Row::Tool(t) => Some(super::question_answer_line(t, question, cx).0),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        draw(&mut visual, window);
+        assert!(visual.debug_bounds("question-answer-0").is_some());
+        assert_eq!(labels(&mut visual), ["Queued", "Queued"]);
+        messages.push(delivered.clone());
+        let expected = ["Queued".to_owned(), format!("→ {answer}")];
+        for event in [
+            json!({"type":"message_start","message":delivered}),
+            json!({"type":"message_end","message":delivered}),
+            json!({"type":"response","command":"get_messages","success":true,"data":{"messages":messages}}),
+        ] {
+            chat.update(&mut visual, |chat, cx| {
+                chat.apply_rpc(event, cx);
+                cx.notify();
+            });
+            draw(&mut visual, window);
+            assert!(visual.debug_bounds("question-answer-0").is_some());
+            assert_eq!(labels(&mut visual), expected);
+        }
     }
 
     #[test]
