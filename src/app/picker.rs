@@ -111,7 +111,7 @@ impl ChatView {
             Some(PickerState::Open(panel)) => &panel.picker,
             None => return Vec::new(),
         };
-        picker.filtered().map(|i| i.label.clone()).collect()
+        picker.filtered().map(|(_, i)| i.label.clone()).collect()
     }
 
     /// Run session/model commands handled by this picker.
@@ -597,9 +597,11 @@ impl ChatView {
         // Tree gutters line up only in a monospace font.
         let mono = matches!(panel.picker.kind, PickerKind::Tree { .. });
         let count = format!("{} of {}", filtered.len().min(selected + 1), filtered.len());
-        let rows = filtered.enumerate().map(|(ix, item)| {
+        let panel_id = panel.filter.entity_id();
+        let row_namespace = SharedString::from(format!("picker-row-{panel_id}"));
+        let rows = filtered.enumerate().map(|(ix, (item_index, item))| {
             div()
-                .id(("picker-row", ix))
+                .id(ElementId::named_usize(row_namespace.clone(), item_index))
                 .debug_selector(|| format!("picker-row-{ix}"))
                 .px_2()
                 .py_1p5()
@@ -613,10 +615,12 @@ impl ChatView {
                     el.hover(|el| el.bg(theme.accent.opacity(0.5)))
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if let Some(PickerState::Open(panel)) = this.picker.as_mut() {
-                        panel.picker.select(ix);
+                    if let Some(PickerState::Open(panel)) = this.picker.as_mut()
+                        && panel.filter.entity_id() == panel_id
+                        && panel.picker.select_displayed(ix, item_index)
+                    {
+                        this.choose_picked(window, cx);
                     }
-                    this.choose_picked(window, cx);
                 }))
                 .child(
                     div()
@@ -907,6 +911,43 @@ mod tests {
                 );
             });
         });
+    }
+
+    #[gpui_kit::test]
+    fn filtering_during_a_model_click_does_not_switch_to_the_replacement(cx: &mut TestAppContext) {
+        for repaint in [false, true] {
+            let (window, chat) = open_many_model_picker(cx);
+            let mut visual = VisualTestContext::from_window(window, cx);
+            visual.simulate_keystrokes("down");
+            let at = visual
+                .debug_bounds("picker-row-0")
+                .expect("first model visible")
+                .center();
+            visual.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
+            chat.update(&mut visual, |chat, cx| {
+                let Some(super::PickerState::Open(panel)) = &mut chat.picker else {
+                    panic!("open picker")
+                };
+                panel.picker.set_query("choice-1");
+                if repaint {
+                    cx.notify();
+                }
+            });
+            if repaint {
+                draw(&mut visual, window);
+            }
+            visual.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Default::default());
+            chat.update(&mut visual, |chat, _| {
+                let sent = chat.hosts.take_outbox(0);
+                assert!(
+                    !sent
+                        .iter()
+                        .any(|frame| frame["command"]["type"] == "set_model"),
+                    "{sent:?}"
+                );
+                assert!(matches!(chat.picker, Some(super::PickerState::Open(_))));
+            });
+        }
     }
 
     #[gpui_kit::test]

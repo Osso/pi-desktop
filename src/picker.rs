@@ -82,8 +82,8 @@ impl Picker {
     }
 
     /// Entries whose label or detail contain every word of the query, ignoring case.
-    pub fn filtered(&self) -> impl ExactSizeIterator<Item = &PickerItem> {
-        self.matches.iter().map(|&ix| &self.items[ix])
+    pub fn filtered(&self) -> impl ExactSizeIterator<Item = (usize, &PickerItem)> {
+        self.matches.iter().map(|&ix| (ix, &self.items[ix]))
     }
 
     pub fn query(&self) -> &str {
@@ -127,11 +127,13 @@ impl Picker {
         };
     }
 
-    /// Select the `ix`th filtered entry (a click), if it exists.
-    pub fn select(&mut self, ix: usize) {
-        if ix < self.matches.len() {
-            self.selected = ix;
+    /// Accept a click only if the displayed item is still at its filtered position.
+    pub fn select_displayed(&mut self, position: usize, item: usize) -> bool {
+        if self.matches.get(position) != Some(&item) {
+            return false;
         }
+        self.selected = position;
+        true
     }
 
     pub fn chosen(&self) -> Option<&PickerItem> {
@@ -270,7 +272,7 @@ mod tests {
         assert_eq!(picker.chosen().unwrap().label, "openai-codex/gpt-6");
 
         picker.set_query("PROXY gpt");
-        let labels: Vec<_> = picker.filtered().map(|i| i.label.as_str()).collect();
+        let labels: Vec<_> = picker.filtered().map(|(_, i)| i.label.as_str()).collect();
         assert_eq!(labels, ["proxy/gpt-6-astra"]);
         assert_eq!(
             picker.chosen().unwrap().command,
@@ -285,7 +287,7 @@ mod tests {
         picker.set_query("nothing matches");
         assert_eq!(picker.chosen(), None);
         picker.set_query("proxy");
-        picker.select(1);
+        assert!(picker.select_displayed(1, 2));
         assert_eq!(picker.chosen().unwrap().label, "proxy/gpt-6-astra");
         picker.set_query("");
         assert_eq!(picker.chosen().unwrap().label, "proxy/claude-opus-5");
