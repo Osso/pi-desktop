@@ -236,7 +236,7 @@ pub fn elapsed_ms(tool: &ToolRow, now_ms: u64) -> Option<u64> {
 /// When the call started and finished, local time: the duration's tooltip.
 pub fn timing_tooltip(tool: &ToolRow) -> Option<String> {
     let stamp = |ms: u64| {
-        let at = chrono::DateTime::from_timestamp_millis(ms as i64)?;
+        let at = chrono::DateTime::from_timestamp_millis(i64::try_from(ms).ok()?)?;
         Some(
             at.with_timezone(&chrono::Local)
                 .format("%Y-%m-%d %H:%M:%S")
@@ -431,6 +431,19 @@ mod tests {
                 .as_str()
             )
         );
+    }
+
+    #[test]
+    fn an_out_of_range_finish_does_not_hide_a_valid_start_or_invent_a_date() {
+        let mut tool = ToolRow {
+            started_at: Some(1_795_804_221_000),
+            ..Default::default()
+        };
+        let start_only = timing_tooltip(&tool).expect("valid start time");
+        tool.finished_at = Some(u64::MAX);
+        assert_eq!(timing_tooltip(&tool), Some(start_only));
+        tool.started_at = None;
+        assert_eq!(timing_tooltip(&tool), None);
     }
 
     #[test]
