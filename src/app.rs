@@ -184,6 +184,22 @@ pub struct ChatView {
     _subscriptions: Vec<Subscription>,
 }
 
+/// Refresh only rows that display elapsed tool time or a review countdown.
+fn timer_row_updates(rows: &[Row]) -> Vec<Splice> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, row)| match row {
+            Row::Tool(tool) => tool.status == ToolStatus::Running,
+            Row::Supervisor { review_at, .. } => review_at.is_some(),
+            _ => false,
+        })
+        .map(|(ix, _)| Splice {
+            range: ix..ix + 1,
+            count: 1,
+        })
+        .collect()
+}
+
 impl ChatView {
     /// `open`: a machine and session id to open once the machine lists it.
     pub fn new(
@@ -356,7 +372,8 @@ impl ChatView {
                     .await;
                 let alive = this.update(cx, |this, cx| {
                     if this.run_started.is_some() || this.has_review_countdown() {
-                        this.refresh_running_tools(cx);
+                        let splices = timer_row_updates(this.shown().rows());
+                        this.refresh_rows(splices, cx);
                         cx.notify();
                     } else if this.links.iter().any(|link| link.retry_at.is_some()) {
                         // The hub error counts down to the next attempt.
@@ -382,30 +399,6 @@ impl ChatView {
                 }
             )
         })
-    }
-
-    /// Re-render the shown transcript's running tool calls and review countdown.
-    fn refresh_running_tools(&mut self, cx: &mut Context<Self>) {
-        let running: Vec<usize> = self
-            .shown()
-            .rows()
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| match row {
-                Row::Tool(t) => t.status == ToolStatus::Running,
-                Row::Supervisor { review_at, .. } => review_at.is_some(),
-                _ => false,
-            })
-            .map(|(ix, _)| ix)
-            .collect();
-        let splices = running
-            .into_iter()
-            .map(|ix| Splice {
-                range: ix..ix + 1,
-                count: 1,
-            })
-            .collect();
-        self.refresh_rows(splices, cx);
     }
 
     /// Apply an RPC event or response of the open session.
@@ -1775,6 +1768,42 @@ mod tests {
 
     fn ok(id: &Value, command: &str, data: Value) -> Value {
         json!({"type": "response", "id": id, "command": command, "success": true, "data": data})
+    }
+
+    #[test]
+    fn timer_refreshes_only_rows_with_changing_times() {
+        use crate::transcript::{Row, Splice, ToolRow, ToolStatus};
+        let tool = |status| {
+            Row::Tool(Box::new(ToolRow {
+                status,
+                ..Default::default()
+            }))
+        };
+        let review = |review_at| Row::Supervisor {
+            key: "review".into(),
+            message: "Waiting".into(),
+            review_at,
+        };
+        let rows = [
+            tool(ToolStatus::Done),
+            review(Some(60)),
+            Row::Text("Ready".into()),
+            tool(ToolStatus::Running),
+            review(None),
+        ];
+        assert_eq!(
+            super::timer_row_updates(&rows),
+            [
+                Splice {
+                    range: 1..2,
+                    count: 1
+                },
+                Splice {
+                    range: 3..4,
+                    count: 1
+                }
+            ]
+        );
     }
 
     fn startup_requests(cx: &mut TestAppContext, status: &str, sessions_first: bool) -> Vec<Value> {
