@@ -71,7 +71,7 @@ const HANDLED: &[&str] = &[
 
 /// What a typed built-in does.
 #[derive(Debug, PartialEq)]
-pub(super) enum Builtin {
+enum Builtin {
     Send(Value),
     Session,
     /// `/session-id`: copy the open session's id.
@@ -98,11 +98,8 @@ fn trust_decision(args: &str) -> Option<bool> {
     }
 }
 
-/// The built-in `text` invokes, if it is one of these commands.
-pub(super) fn parse_builtin(text: &str) -> Option<Builtin> {
-    let rest = text.strip_prefix('/')?;
-    let (name, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
-    let args = args.trim();
+/// The action for a recognized TUI built-in.
+fn builtin_action(name: &str, args: &str) -> Option<Builtin> {
     match (name, args) {
         ("compact", "") => send(json!({"type": "compact"})),
         ("compact", _) => send(json!({"type": "compact", "customInstructions": args})),
@@ -242,9 +239,15 @@ fn trust_text(data: &Value) -> String {
 }
 
 impl ChatView {
-    /// Run a TUI built-in typed in the composer; false for other text.
-    pub(super) fn run_tui_builtin(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        let Some(builtin) = parse_builtin(text) else {
+    /// Handle a local slash command. Other text stays on the prompt path.
+    pub(super) fn run_builtin(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let Some((name, args)) = crate::commands::parse_builtin(text) else {
+            return false;
+        };
+        if self.run_picker_command(name, args, cx) {
+            return true;
+        }
+        let Some(builtin) = builtin_action(name, args) else {
             return false;
         };
         match builtin {
@@ -352,8 +355,13 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests {
-    use super::{Builtin, extension_list, model_list, parse_builtin, tool_list, trust_text};
+    use super::{Builtin, builtin_action, extension_list, model_list, tool_list, trust_text};
     use serde_json::json;
+
+    fn parse_builtin(text: &str) -> Option<Builtin> {
+        let (name, args) = crate::commands::parse_builtin(text)?;
+        builtin_action(name, args)
+    }
 
     fn sends(text: &str) -> serde_json::Value {
         match parse_builtin(text) {

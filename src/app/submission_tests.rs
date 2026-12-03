@@ -50,6 +50,24 @@ fn typing_a_command_prefix_then_down_and_tab_completes_the_highlighted_command(
 }
 
 #[gpui_kit::test]
+fn submitting_slash_commands_keeps_local_arguments_and_extension_prompts(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| chat.links.clear());
+    draw(cx, window);
+    submit_text(cx, window, &chat, "/name\t Release  notes");
+    submit_text(cx, window, &chat, "/summarize\t Release  notes");
+    chat.update(cx, |chat, _| {
+        let frames = chat.hosts.take_outbox(0);
+        let commands: Vec<_> = frames.iter().map(|f| &f["command"]).collect();
+        assert_eq!(commands.len(), 2);
+        assert_eq!(commands[0]["type"], "set_session_name");
+        assert_eq!(commands[0]["name"], "Release  notes");
+        assert_eq!(commands[1]["type"], "prompt");
+        assert_eq!(commands[1]["message"], "/summarize\t Release  notes");
+    });
+}
+
+#[gpui_kit::test]
 fn tab_completes_the_local_session_id_command_and_enter_copies_the_id(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     draw(cx, window);

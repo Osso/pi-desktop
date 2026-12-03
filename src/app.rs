@@ -636,9 +636,7 @@ impl ChatView {
             return;
         }
         self.clear_submitted_draft(window, cx);
-        if self.attachments.is_empty()
-            && (self.run_builtin(&typed, cx) || self.run_tui_builtin(&typed, cx))
-        {
+        if self.attachments.is_empty() && self.run_builtin(&typed, cx) {
             return;
         }
         if self.child.is_none()

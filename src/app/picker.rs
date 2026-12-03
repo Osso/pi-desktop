@@ -20,7 +20,6 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::{ChatView, rpx};
-use crate::commands::parse_builtin;
 use crate::picker::{
     Listed, Picker, PickerItem, PickerKind, SessionScope, model_items, session_items,
 };
@@ -115,10 +114,12 @@ impl ChatView {
     }
 
     /// Run session/model commands handled by this picker.
-    pub(super) fn run_builtin(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        let Some((command, argument)) = parse_builtin(text) else {
-            return false;
-        };
+    pub(super) fn run_picker_command(
+        &mut self,
+        command: &str,
+        argument: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
         match command {
             "model" => self.request_composer_model_picker(argument, cx),
             "resume" => self.request_session_picker(argument),
