@@ -65,7 +65,7 @@ pub struct ToolRow {
     pub id: String,
     pub name: String,
     pub summary: String,
-    /// What the call was asked to do, shown when its card is expanded.
+    /// Expanded input for the generic card. Dedicated cards read `args` directly.
     pub input: Option<String>,
     pub output: SharedString,
     pub images: Vec<std::sync::Arc<gpui_kit::Image>>,
@@ -353,7 +353,6 @@ impl Transcript {
             id: id.clone(),
             name: "bash".to_owned(),
             summary: tool_summary("bash", &args),
-            input: Some(command.to_owned()),
             status: ToolStatus::Running,
             args,
             ..Default::default()
@@ -809,7 +808,7 @@ impl Transcript {
             id: str_field(block, "id").to_owned(),
             name: name.to_owned(),
             summary: tool_summary(name, args),
-            input: tool_input(name, args),
+            input: generic_tool_input(name, args),
             args: args.clone(),
             ..Default::default()
         };
@@ -1106,18 +1105,24 @@ fn clipped_summary(mut chars: impl Iterator<Item = char>) -> String {
     summary
 }
 
-/// The full input of a call, as the TUI shows it: the command or code, the
-/// written file, or the arguments as JSON. Calls whose header already says
-/// everything (read, ls, grep, find) have none; `edit` gets its diff with
-/// the result.
-fn tool_input(name: &str, args: &Value) -> Option<String> {
-    let code = match name {
-        "read" | "ls" | "grep" | "find" | "edit" => return None,
-        "bash" => args["command"].as_str(),
-        "write" => args["content"].as_str(),
-        _ => args["code"].as_str(),
-    };
-    match code {
+/// Prepare generic card text only for tools that show it. `ls`, `grep` and
+/// `find` show their arguments in the header instead.
+fn generic_tool_input(name: &str, args: &Value) -> Option<String> {
+    if matches!(
+        name,
+        "bash"
+            | "read"
+            | "edit"
+            | "write"
+            | "ask_questions"
+            | "spawn_agent"
+            | "ls"
+            | "grep"
+            | "find"
+    ) {
+        return None;
+    }
+    match args["code"].as_str() {
         Some(code) => Some(code.to_owned()),
         None if args.as_object().is_some_and(|fields| !fields.is_empty()) => {
             Some(serde_json::to_string_pretty(args).unwrap_or_default())

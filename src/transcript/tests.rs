@@ -73,7 +73,7 @@ fn tool_cards_carry_code_diff_and_arguments() {
     assert_eq!(tools[1].details["diff"], diff);
     assert_eq!(tools[2].summary, "calc.py");
     assert_eq!(
-        tools[2].input.as_deref(),
+        tools[2].args["content"].as_str(),
         Some("def add(a, b):\n    return a + b\n")
     );
     assert_eq!(tools[3].summary, "Fix calc");
@@ -425,7 +425,6 @@ fn streaming_turn_with_tool_call_builds_rows_in_order() {
         id: "call_1".into(),
         name: "bash".into(),
         summary: "ls -la".into(),
-        input: Some("ls -la".into()),
         output: "total 4".into(),
         status: ToolStatus::Running,
         args: json!({"command": "ls -la"}),
