@@ -637,8 +637,14 @@ fn run_external_editor(
     if !status.success() {
         return Err(format!("External editor exited with {status}"));
     }
-    std::fs::read_to_string(path)
-        .map_err(|error| format!("Could not read editor file {}: {error}", path.display()))
+    let mut text = std::fs::read_to_string(path)
+        .map_err(|error| format!("Could not read editor file {}: {error}", path.display()))?;
+    // Editors end the file with a newline; the TUI drops one, so the caret
+    // stays on the last line of text.
+    if text.ends_with('\n') {
+        text.pop();
+    }
+    Ok(text)
 }
 
 /// One Up (`older`) or Down step through `len` earlier prompts from

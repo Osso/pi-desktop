@@ -37,6 +37,24 @@ fn external_editor_draft_is_private_and_removed_on_close() {
 }
 
 #[test]
+fn external_editor_text_drops_one_final_newline_like_the_tui() {
+    let file = super::write_external_editor_file("draft").unwrap();
+    let edit =
+        |script: &str| super::run_external_editor("sh", vec!["-c".into(), script.into()], &file);
+    assert_eq!(
+        edit("printf 'first\\nsecond\\n' > \"$0\"").unwrap(),
+        "first\nsecond"
+    );
+    assert_eq!(
+        edit("printf 'keep a blank line\\n\\n' > \"$0\"").unwrap(),
+        "keep a blank line\n"
+    );
+    assert_eq!(edit("printf 'no newline' > \"$0\"").unwrap(), "no newline");
+    assert!(edit("exit 3").unwrap_err().contains("exit status: 3"));
+    file.close().unwrap();
+}
+
+#[test]
 fn drafts_stay_with_their_session() {
     let mut drafts = std::collections::HashMap::new();
     let id = |s: &str| {
