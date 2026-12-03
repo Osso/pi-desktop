@@ -124,7 +124,14 @@ impl SessionSummary {
 
     /// A server worker runs it: it can be attached and stopped.
     pub fn is_live(&self) -> bool {
-        self.owner == Owner::Server && self.runtime_instance_id.is_some()
+        self.server_runtime_id().is_some()
+    }
+
+    fn server_runtime_id(&self) -> Option<&str> {
+        match self.owner {
+            Owner::Server => self.runtime_instance_id.as_deref(),
+            Owner::External => None,
+        }
     }
 
     /// A TUI process runs it: it cannot be opened here.
@@ -613,8 +620,7 @@ impl Host {
         self.require_online()?;
         let runtime = self
             .session(session_id)
-            .filter(|s| s.is_live())
-            .and_then(|s| s.runtime_instance_id.clone())
+            .and_then(SessionSummary::server_runtime_id)
             .ok_or_else(|| "This session has no running server worker".to_owned())?;
         self.request(
             json!({"type": "stop_session", "sessionId": session_id, "runtimeInstanceId": runtime}),
@@ -1194,8 +1200,7 @@ impl Host {
         };
         let runtime = self
             .session(&attached.session_id)
-            .filter(|s| s.is_live())
-            .and_then(|s| s.runtime_instance_id.clone());
+            .and_then(SessionSummary::server_runtime_id);
         match runtime {
             Some(runtime) if runtime == attached.runtime_instance_id => Vec::new(),
             Some(_) => {
@@ -3004,6 +3009,35 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["q1"]
         );
+    }
+
+    #[test]
+    fn stop_targets_only_the_listed_server_worker() {
+        let mut terminal = session("terminal", "/p", Some("external-runtime"));
+        terminal["owner"] = json!("external");
+        let mut hosts = hub(
+            json!({}),
+            vec![
+                on("aso", terminal),
+                on("aso", session("saved", "/p", None)),
+                on("aso", session("live", "/p", Some("worker-2"))),
+            ],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        for id in ["terminal", "saved"] {
+            assert!(hosts.stop_session(aso, id).is_err());
+        }
+        assert!(sent(&mut hosts).is_empty());
+        hosts.stop_session(aso, "live").unwrap();
+        let frames = sent(&mut hosts);
+        let [stop] = frames.as_slice() else {
+            panic!("expected one stop request: {frames:?}")
+        };
+        assert_eq!(stop["type"], "stop_session");
+        assert_eq!(stop["hostId"], "aso");
+        assert_eq!(stop["sessionId"], "live");
+        assert_eq!(stop["runtimeInstanceId"], "worker-2");
     }
 
     #[test]
