@@ -1518,12 +1518,6 @@ impl Render for ChatView {
         self.swap_draft(window, cx);
         self.apply_composer_restore(window, cx);
         let questions = self.render_questions(window.viewport_size().height * 0.6, cx);
-        let dialog = self.render_dialog(cx);
-        let picker = self.render_picker(cx);
-        let goal = self.render_goal_and_mission(cx);
-        let agent_details = self.render_agent_details(cx);
-        let widgets_above = self.render_widgets(crate::workflows::WidgetPlacement::AboveEditor, cx);
-        let widgets_below = self.render_widgets(crate::workflows::WidgetPlacement::BelowEditor, cx);
         // The composer belongs to a session: none open, or an inbox question
         // shown, has no prompt box. The root then keeps the keyboard shortcuts.
         let inbox_shown = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
@@ -1568,11 +1562,6 @@ impl Render for ChatView {
             .is_shown(window.viewport_size().width)
             .then(|| self.render_sidebar(window, cx));
         let diff_panel = self.diff.open.then(|| self.render_diff_panel(cx));
-        let working = self
-            .child
-            .is_none()
-            .then(|| self.render_working(cx))
-            .flatten();
         // The inbox and the sessions list take the full height: under them
         // only the form of the inbox question being answered.
         let body_view = self.body_view();
@@ -1580,20 +1569,23 @@ impl Render for ChatView {
         let bottom = if body_view {
             bottom.children(questions)
         } else {
+            use crate::workflows::WidgetPlacement;
             let bottom = bottom
-                .children(working.map(rows::column))
+                .when(self.child.is_none(), |el| {
+                    el.children(self.render_working(cx).map(rows::column))
+                })
                 .children(self.render_settings(cx))
                 .children(questions)
-                .children(dialog)
-                .children(picker)
-                .children(widgets_above)
+                .children(self.render_dialog(cx))
+                .children(self.render_picker(cx))
+                .children(self.render_widgets(WidgetPlacement::AboveEditor, cx))
                 .children(self.render_above_composer(cx))
                 .children(self.render_worker_stopped(cx));
             match show_composer && !self.worker_stopped {
                 true => bottom.child(self.render_composer(window, cx)),
                 false => bottom,
             }
-            .children(widgets_below)
+            .children(self.render_widgets(WidgetPlacement::BelowEditor, cx))
         };
         v_flex()
             .relative()
@@ -1659,7 +1651,7 @@ impl Render for ChatView {
                                 Self::bind_sessions_actions(column, cx)
                             })
                             .child(self.render_header(sessions_search, cx))
-                            .children(agent_details.filter(|_| !body_view))
+                            .when(!body_view, |el| el.children(self.render_agent_details(cx)))
                             .child(transcript)
                             // The inbox and the sessions list take the whole body;
                             // only an inbox question's form shows under them.
@@ -1673,13 +1665,15 @@ impl Render for ChatView {
                             })
                             // Goal and mission under the prompt box, then the
                             // footer: both belong to the main body, not the sidebar.
-                            .children(goal.filter(|_| !body_view).map(|goal| {
-                                div()
-                                    .px_5()
-                                    .pb_2()
-                                    .child(rows::column_of(composer_card::COMPOSER_WIDTH, goal))
-                            }))
-                            .children(self.render_footer(cx).filter(|_| !body_view)),
+                            .when(!body_view, |el| {
+                                el.children(self.render_goal_and_mission(cx).map(|goal| {
+                                    div()
+                                        .px_5()
+                                        .pb_2()
+                                        .child(rows::column_of(composer_card::COMPOSER_WIDTH, goal))
+                                }))
+                                .children(self.render_footer(cx))
+                            }),
                     )
                     .children(diff_panel),
             )
