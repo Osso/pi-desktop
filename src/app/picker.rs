@@ -311,7 +311,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         match command {
-            "get_available_models" => self.open_model_picker(event, data),
+            "get_available_models" => self.open_model_picker(event, data, cx),
             "get_tree" => self.open_tree_picker(event, data, cx),
             "navigate_tree" => self.handle_tree_navigation(data, cx),
             "clear_queue" => self.restore_to_composer(super::composer::queued_text(data)),
@@ -320,11 +320,15 @@ impl ChatView {
         }
     }
 
-    fn open_model_picker(&mut self, event: &Value, data: &Value) {
-        let models = data["models"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+    fn open_model_picker(&mut self, event: &Value, data: &Value, cx: &mut Context<Self>) {
+        let Some(models) = data["models"].as_array() else {
+            self.notice(
+                "get_available_models returned no models array".into(),
+                true,
+                cx,
+            );
+            return;
+        };
         // A sidebar agent row's Select model: the picked model goes to that agent.
         let agent_request = event["id"]
             .as_str()
@@ -694,8 +698,8 @@ mod tests {
         let models: Vec<_> = (0..16)
             .map(|ix| json!({"provider": "test", "id": format!("choice-{ix}"), "name": ""}))
             .collect();
-        chat.update(cx, |chat, _| {
-            chat.open_model_picker(&json!({}), &json!({"models": models}));
+        chat.update(cx, |chat, cx| {
+            chat.open_model_picker(&json!({}), &json!({"models": models}), cx);
         });
         draw(cx, window);
         (window, chat)
@@ -770,6 +774,21 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn missing_models_do_not_replace_a_filtered_picker(cx: &mut TestAppContext) {
+        let (window, chat) = open_many_model_picker(cx);
+        cx.simulate_input(window, "choice-12");
+        chat.update(cx, |chat, cx| {
+            let reply = |data| json!({"type":"response", "command":"get_available_models", "success":true, "data":data});
+            assert_eq!(chat.picker_labels(), ["test/choice-12"]);
+            chat.apply_rpc(reply(json!({})), cx);
+            assert_eq!(chat.picker_labels(), ["test/choice-12"]);
+            assert!(chat.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:true } if text.contains("get_available_models"))));
+            chat.apply_rpc(reply(json!({"models":[]})), cx);
+            assert!(chat.picker_labels().is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
     fn typing_extends_a_prefilled_model_query(cx: &mut TestAppContext) {
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
@@ -779,6 +798,7 @@ mod tests {
                     {"provider":"local","id":"café1"}, {"provider":"local","id":"café2"},
                     {"provider":"local","id":"alternate2"}
                 ]}),
+                cx,
             );
             cx.notify();
         });
@@ -953,7 +973,7 @@ mod tests {
     #[gpui_kit::test]
     fn model_pickers_keep_the_current_provider_for_a_shared_model_id(cx: &mut TestAppContext) {
         let (_, chat) = open_chat(cx);
-        chat.update(cx, |chat, _| {
+        chat.update(cx, |chat, cx| {
             chat.footer.apply(
                 &json!({"type":"response", "command":"get_state", "success":true,
                 "data":{"model":{"provider":"second", "id":"shared"}}}),
@@ -967,7 +987,7 @@ mod tests {
                 ("main-models", "second/shared"),
                 ("agent-models:agent_7", "third/shared"),
             ] {
-                chat.open_model_picker(&json!({"id":request}), &data);
+                chat.open_model_picker(&json!({"id":request}), &data, cx);
                 let Some(super::PickerState::Pending(picker)) = &chat.picker else {
                     panic!("expected model picker")
                 };
