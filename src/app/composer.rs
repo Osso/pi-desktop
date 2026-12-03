@@ -181,12 +181,12 @@ impl ChatView {
             }
             (Some("response"), Some("get_commands")) if event["success"] == true => {
                 let commands = event["data"]["commands"].as_array().map(Vec::as_slice);
-                self.commands.load(commands.unwrap_or_default());
-                if self.suggestion != 0 {
-                    let text = self.input.read(cx).value();
-                    let count = self.commands.suggestions(text.trim_start()).len();
-                    self.suggestion = self.suggestion.min(count.saturating_sub(1));
-                }
+                let text = self.input.read(cx).value();
+                self.suggestion = self.commands.reload_selection(
+                    commands.unwrap_or_default(),
+                    text.trim_start(),
+                    self.suggestion,
+                );
                 true
             }
             _ => false,
@@ -424,7 +424,7 @@ impl ChatView {
         let text = self.input.read(cx).value();
         let completed = self
             .commands
-            .complete(text.trim_start(), self.suggestion)
+            .complete(text.trim_start(), self.suggestion.unwrap_or(0))
             .or_else(|| {
                 let (start, query) = file_query(&text)?;
                 let cwd = self.local_cwd()?;
@@ -441,7 +441,7 @@ impl ChatView {
     fn insert_completion(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.input
             .update(cx, |input, cx| set_value_at_end(input, text, window, cx));
-        self.suggestion = 0;
+        self.suggestion = None;
     }
 
     /// While slash-command suggestions show in the focused prompt box:
@@ -470,14 +470,11 @@ impl ChatView {
         if count == 0 {
             return false;
         }
+        let highlighted = self.suggestion.unwrap_or(0).min(count - 1);
         match key {
-            "down" => self.suggestion = (self.suggestion + 1) % count,
-            "up" => self.suggestion = (self.suggestion + count - 1) % count,
-            _ => self.insert_completion(
-                matches[self.suggestion.min(count - 1)].completion(),
-                window,
-                cx,
-            ),
+            "down" => self.suggestion = Some((highlighted + 1) % count),
+            "up" => self.suggestion = Some((highlighted + count - 1) % count),
+            _ => self.insert_completion(matches[highlighted].completion(), window, cx),
         }
         cx.notify();
         true
@@ -515,7 +512,10 @@ impl ChatView {
                     .iter()
                     .map(|t| ("follow-up", t.as_str())),
             );
-        let highlighted = self.suggestion.min(suggestions.len().saturating_sub(1));
+        let highlighted = self
+            .suggestion
+            .unwrap_or(0)
+            .min(suggestions.len().saturating_sub(1));
         let lines: Vec<AnyElement> = suggestions
             .iter()
             .enumerate()

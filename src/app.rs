@@ -103,8 +103,8 @@ pub struct ChatView {
     /// A session is opening: set until its history arrives or it fails.
     loading: bool,
     attach_started: Option<std::time::Instant>,
-    /// The highlighted slash-command suggestion (Up/Down), 0 when the text changes.
-    suggestion: usize,
+    /// The suggestion chosen with Up/Down. None highlights the first match as the user types.
+    suggestion: Option<usize>,
     /// Distinguishes status requests from successive attachments of a session.
     attach_status_request: u64,
     /// The open session's worker stopped: a Resume button replaces the composer.
@@ -250,7 +250,7 @@ impl ChatView {
                     InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
                     // Re-render the command suggestions.
                     InputEvent::Change => {
-                        this.suggestion = 0;
+                        this.suggestion = None;
                         cx.notify()
                     }
                     _ => {}
@@ -284,7 +284,7 @@ impl ChatView {
             view: View::Transcript,
             loading: false,
             attach_started: None,
-            suggestion: 0,
+            suggestion: None,
             attach_status_request: 0,
             worker_stopped: false,
             footer: Footer::default(),

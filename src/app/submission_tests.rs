@@ -129,21 +129,46 @@ fn switching_sessions_clears_old_extension_command_suggestions(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn tab_uses_the_visible_highlight_after_the_command_list_shrinks(cx: &mut TestAppContext) {
+fn tab_keeps_the_highlighted_command_on_refresh_and_clamps_when_it_disappears(
+    cx: &mut TestAppContext,
+) {
     let (window, chat) = open_chat(cx);
     let refresh = |cx: &mut TestAppContext, names: &[&str]| {
         let commands: Vec<_> = names.iter().map(|name| json!({"name": name})).collect();
         chat.update(cx, |chat, cx| chat.apply_rpc(json!({"type": "response", "command": "get_commands", "success": true, "data": {"commands": commands}}), cx));
         draw(cx, window);
     };
-    refresh(cx, &["report-daily", "report-monthly", "report-weekly"]);
-    cx.simulate_input(window, "/rep");
-    cx.simulate_keystrokes(window, "down down");
-    refresh(cx, &["report-daily", "report-monthly"]);
-    cx.simulate_keystrokes(window, "tab");
-    chat.read_with(cx, |chat, cx| {
-        assert_eq!(chat.input.read(cx).value(), "/report-monthly ")
-    });
+    let inserted = &[
+        "report-annual",
+        "report-daily",
+        "report-monthly",
+        "report-weekly",
+    ][..];
+    for (keys, updated, expected) in [
+        (Some("down down"), inserted, "/report-weekly "),
+        (Some("down up"), inserted, "/report-daily "),
+        (None, inserted, "/report-annual "),
+        (
+            Some("down down"),
+            &["report-daily", "report-monthly"][..],
+            "/report-monthly ",
+        ),
+    ] {
+        refresh(cx, &["report-daily", "report-monthly", "report-weekly"]);
+        cx.simulate_input(window, "/rep");
+        if let Some(keys) = keys {
+            cx.simulate_keystrokes(window, keys);
+        }
+        refresh(cx, updated);
+        cx.simulate_keystrokes(window, "tab");
+        chat.read_with(cx, |chat, cx| {
+            assert_eq!(chat.input.read(cx).value(), expected)
+        });
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| chat.clear_submitted_draft(window, cx))
+        })
+        .unwrap();
+    }
 }
 
 #[gpui_kit::test]

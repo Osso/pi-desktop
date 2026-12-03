@@ -89,6 +89,26 @@ impl Commands {
         self.list.dedup_by(|a, b| a.name == b.name);
     }
 
+    /// Keep a keyboard selection by name if it is still visible, otherwise keep the nearest row.
+    pub fn reload_selection(
+        &mut self,
+        commands: &[Value],
+        text: &str,
+        selected: Option<usize>,
+    ) -> Option<usize> {
+        let name = selected.and_then(|ix| self.suggestions(text).get(ix).map(|c| c.name.clone()));
+        self.load(commands);
+        let old_row = selected?;
+        let matches = self.suggestions(text);
+        let last = matches.len().checked_sub(1)?;
+        Some(
+            matches
+                .iter()
+                .position(|c| Some(c.name.as_str()) == name.as_deref())
+                .unwrap_or(old_row.min(last)),
+        )
+    }
+
     /// Commands for a composer text `/partial` (no space yet): name prefix
     /// matches first, then names containing it.
     pub fn suggestions(&self, text: &str) -> Vec<&Command> {
