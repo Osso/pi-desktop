@@ -890,14 +890,13 @@ impl Host {
                 ]
             }
             Pending::Attach { session_id, .. } => self.on_attached(session_id, data),
-            Pending::Rpc { session_id, .. } => match &data["response"] {
-                response @ Value::Object(_)
-                    if self.open_session_id() == Some(session_id.as_str()) =>
-                {
-                    vec![HostEvent::Rpc(response.clone())]
+            Pending::Rpc { session_id, .. } => {
+                if self.open_session_id() == Some(&session_id) && data["response"].is_object() {
+                    vec![HostEvent::Rpc(data["response"].take())]
+                } else {
+                    Vec::new()
                 }
-                _ => Vec::new(),
-            },
+            }
             Pending::Answer { question_id } => {
                 self.answering.remove(&question_id);
                 if let Some(question) = QuestionSummary::from_value(&data["question"]) {
@@ -2377,7 +2376,7 @@ mod tests {
             )
         );
         let inner = json!({"type": "response", "id": "agent-messages:a1", "command": "get_agent_messages",
-            "success": true, "data": {"messages": []}});
+            "success": true, "data": {"messages": [{"role":"assistant", "content":[{"type":"text", "text":"café\nsecond line"}]}]}});
         let events = hosts.receive(
             0,
             on(
