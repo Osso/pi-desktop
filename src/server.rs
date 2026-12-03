@@ -208,7 +208,9 @@ pub enum Event {
     HubOnline,
     /// The hub refused the handshake; drop the connection.
     Rejected(String),
-    /// The machines changed.
+    /// The hub returned its full machine list.
+    MachinesListed,
+    /// The hub's state changed.
     Changed,
     /// A hub command failed; the text is for a notice.
     Failed(String),
@@ -1673,7 +1675,7 @@ impl Hosts {
                 for machine in data["machines"].as_array().into_iter().flatten() {
                     events.extend(self.apply_machine(account, machine));
                 }
-                events.push(Event::Changed);
+                events.push(Event::MachinesListed);
                 events
             }
             Pending::ListSessions => {

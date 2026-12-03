@@ -1767,6 +1767,33 @@ mod tests {
         json!({"type": "response", "id": id, "command": command, "success": true, "data": data})
     }
 
+    #[gpui_kit::test]
+    fn startup_session_waits_for_the_hubs_machine_list(cx: &mut TestAppContext) {
+        let (_, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.selected = None;
+            chat.links.clear();
+            chat.open_on_start = Some(("build".into(), "s2".into()));
+            chat.hosts = Hosts::new("hub", "local");
+            chat.hosts.connected(0);
+            let hello = chat.hosts.take_outbox(0).remove(0);
+            chat.hosts.receive(0, ok(&hello["id"], "hello", json!({"version":1,"hostId":"hub"})));
+            let lists = chat.hosts.take_outbox(0);
+            let machine = json!({"hostId":"build","status":"online"});
+            let session = json!({"hostId":"build", "sessionId":"s2", "cwd":"/build", "status":"running", "owner":"server", "attachment":"rpc", "runtimeInstanceId":"r2"});
+            for message in [
+                json!({"type":"machine_updated", "machine":{"hostId":"hub","status":"online"}}),
+                ok(&lists[0]["id"], "list_machines", json!({"machines":[machine]})),
+                ok(&lists[1]["id"], "list_sessions", json!({"sessions":[session]})),
+            ] {
+                for event in chat.hosts.receive(0, message) { chat.on_hub_event(0, event, cx); }
+            }
+            let frames = chat.hosts.take_outbox(0);
+            let attach = frames.iter().find(|f| f["type"] == "attach_session").expect("attach requested at startup");
+            assert_eq!((&attach["hostId"], &attach["sessionId"]), (&json!("build"), &json!("s2")));
+        });
+    }
+
     /// The hub agent-server online, its running session s1 attached.
     fn attached_hub() -> Hosts {
         let mut hosts = Hosts::new("agent-server", "elsewhere");

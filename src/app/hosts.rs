@@ -193,9 +193,10 @@ impl ChatView {
         match event {
             Event::HubOnline => self.links[account].retries = 0,
             Event::Rejected(reason) => self.connection_lost(account, reason, cx),
-            Event::Changed => {
+            Event::Changed | Event::MachinesListed => {
                 self.sync_directory_listing(cx);
-                self.open_requested_session(cx);
+                let own_machines_listed = account == 0 && matches!(event, Event::MachinesListed);
+                self.open_requested_session(own_machines_listed, cx);
             }
             Event::Failed(text) => self.notice(text, true, cx),
             Event::Host(ix, event) => self.on_host_event(ix, event, cx),
@@ -236,7 +237,7 @@ impl ChatView {
                 self.reopen_running_again(ix, cx);
                 self.continue_after_stop(ix, cx);
                 self.close_vanished_session(ix, cx);
-                self.open_requested_session(cx);
+                self.open_requested_session(false, cx);
             }
             HostEvent::Attached {
                 session_id,
@@ -632,7 +633,7 @@ impl ChatView {
     }
 
     /// `--session <machine>:<id>`: open it once its machine lists it.
-    fn open_requested_session(&mut self, cx: &mut Context<Self>) {
+    fn open_requested_session(&mut self, own_machines_listed: bool, cx: &mut Context<Self>) {
         let Some((machine, session_id)) = self.open_on_start.clone() else {
             return;
         };
@@ -640,8 +641,7 @@ impl ChatView {
         let position =
             (self.hosts.list.iter()).position(|h| h.account == 0 && h.host_id == machine);
         let Some(ix) = position else {
-            // The hub reports all its machines at once, after hello.
-            if self.hosts.accounts[0].is_online() && !self.hosts.list.is_empty() {
+            if own_machines_listed {
                 self.open_on_start = None;
                 self.notice(format!("The hub has no machine named {machine}"), true, cx);
             }
