@@ -945,11 +945,12 @@ fn split_mailbox_message(text: &str) -> Option<(&str, &str)> {
 /// A mailbox message whose body is a JSON runtime event, as one readable line.
 fn mailbox_event_line(body: &str) -> Option<String> {
     let event: Value = serde_json::from_str(body.trim()).ok()?;
+    let required = |key: &str| event[key].as_str().filter(|text| !text.trim().is_empty());
     let short = |id: &str| id.get(..8).unwrap_or(id).to_owned();
     match str_field(&event, "type") {
         "multi_agent_terminal" => {
-            let agent = short(str_field(&event, "agentId"));
-            Some(match str_field(&event, "eventKind") {
+            let agent = short(required("agentId")?);
+            Some(match required("eventKind")? {
                 "detached_job_completed" => format!("Background job {agent} finished"),
                 "detached_job_failed" => format!("Background job {agent} failed"),
                 kind => format!("Agent {agent}: {}", kind.replace('_', " ")),
@@ -963,8 +964,8 @@ fn mailbox_event_line(body: &str) -> Option<String> {
             Some(format!(
                 "{} answered {} {}",
                 answered,
-                str_field(&event, "requestKind").replace('_', " "),
-                short(str_field(&event, "requestId"))
+                required("requestKind")?.replace('_', " "),
+                short(required("requestId")?)
             ))
         }
         _ => None,

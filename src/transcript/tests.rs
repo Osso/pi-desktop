@@ -135,6 +135,24 @@ fn extension_text_quoting_job_json_is_not_a_mailbox_status() {
 }
 
 #[test]
+fn incomplete_mailbox_events_keep_the_sender_and_original_json() {
+    for body in [
+        r#"{"type":"multi_agent_terminal","eventKind":"detached_job_completed"}"#,
+        r#"{"type":"multi_agent_terminal","agentId":"worker","eventKind":""}"#,
+        r#"{"type":"supervisor_response","requestKind":"question","requestId":null}"#,
+        r#"{"type":"supervisor_response","requestId":"q7","requestKind":"  "}"#,
+    ] {
+        let mut transcript = Transcript::default();
+        transcript.load_messages(&[json!({"role":"user", "inputSource":"extension",
+            "content":format!("From:\n- agent: worker\n\nMessage:\n{body}")})]);
+        assert_eq!(
+            transcript.rows(),
+            &[Row::Incoming(format!("From worker:\n{body}"))]
+        );
+    }
+}
+
+#[test]
 fn mailbox_runtime_events_read_as_status_lines() {
     let mut t = Transcript::default();
     let mailbox = |body: &str| {
