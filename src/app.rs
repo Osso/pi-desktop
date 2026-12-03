@@ -1550,7 +1550,7 @@ impl Render for ChatView {
             && !self.new_session_shown()
             && self.picker.is_none()
             && !self.image_viewer.is_open()
-            && !self.root_focus.contains_focused(window, cx)
+            && (self.inbox_list_only() || !self.root_focus.contains_focused(window, cx))
         {
             self.root_focus.focus(window, cx);
         }
@@ -2376,7 +2376,14 @@ mod tests {
             visual.debug_bounds("question-text-0").is_none(),
             "no Inbox item is selected"
         );
-        visual.simulate_keystrokes("ctrl-enter escape");
+        visual.simulate_keystrokes("ctrl-enter");
+        chat.read_with(&visual, |chat, _| {
+            assert!(
+                chat.main.active_questions().is_some(),
+                "a hidden answer must not be submitted"
+            )
+        });
+        visual.simulate_keystrokes("escape");
         draw(&mut visual, window);
         assert!(
             visual.debug_bounds("question-text-0").is_some(),
