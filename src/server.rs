@@ -958,48 +958,11 @@ impl Host {
             Pending::Attach {
                 session_id,
                 observe,
-            } => {
-                let wanted = self.attaching.as_ref().map(|(id, _)| id) == Some(&session_id);
-                if !wanted {
-                    return Vec::new();
-                }
-                if code == "controller_busy" && !observe {
-                    // Another client controls it: watch instead.
-                    self.request_attach(&session_id, true);
-                    return Vec::new();
-                }
-                self.attaching = None;
-                if code == "not_running" {
-                    // Its worker ended while the link was down: it resumes on a click.
-                    return vec![HostEvent::AttachmentEnded { session_id }];
-                }
-                vec![HostEvent::Failed(format!(
-                    "Could not open the session: {text}"
-                ))]
-            }
+            } => self.attach_failed(session_id, observe, code, &text),
             Pending::Rpc {
                 session_id,
                 command,
-            } => {
-                if self.open_session_id() != Some(session_id.as_str()) {
-                    return Vec::new();
-                }
-                if code == "not_attached" {
-                    // The hub dropped the attachment (it or the machine
-                    // restarted): attach again (once) and resend.
-                    self.reattach();
-                    self.outbox.push((session_id, command));
-                    return Vec::new();
-                }
-                // The shape of an RPC failure, so the usual handlers report it.
-                vec![HostEvent::Rpc(json!({
-                    "type": "response",
-                    "id": command["id"],
-                    "command": command["type"],
-                    "success": false,
-                    "error": text,
-                }))]
-            }
+            } => self.rpc_failed(session_id, command, code, text),
             Pending::Answer { question_id } => {
                 self.answering.remove(&question_id);
                 if matches!(code, "already_resolved" | "not_found") {
@@ -1049,6 +1012,59 @@ impl Host {
             | Pending::Hello
             | Pending::ListMachines => vec![HostEvent::Failed(format!("{machine}: {text}"))],
         }
+    }
+
+    fn attach_failed(
+        &mut self,
+        session_id: String,
+        observe: bool,
+        code: &str,
+        text: &str,
+    ) -> Vec<HostEvent> {
+        let wanted = self.attaching.as_ref().map(|(id, _)| id) == Some(&session_id);
+        if !wanted {
+            return Vec::new();
+        }
+        if code == "controller_busy" && !observe {
+            // Another client controls it: watch instead.
+            self.request_attach(&session_id, true);
+            return Vec::new();
+        }
+        self.attaching = None;
+        if code == "not_running" {
+            // Its worker ended while the link was down: it resumes on a click.
+            return vec![HostEvent::AttachmentEnded { session_id }];
+        }
+        vec![HostEvent::Failed(format!(
+            "Could not open the session: {text}"
+        ))]
+    }
+
+    fn rpc_failed(
+        &mut self,
+        session_id: String,
+        command: Value,
+        code: &str,
+        text: String,
+    ) -> Vec<HostEvent> {
+        if self.open_session_id() != Some(session_id.as_str()) {
+            return Vec::new();
+        }
+        if code == "not_attached" {
+            // The hub dropped the attachment (it or the machine
+            // restarted): attach again (once) and resend.
+            self.reattach();
+            self.outbox.push((session_id, command));
+            return Vec::new();
+        }
+        // The shape of an RPC failure, so the usual handlers report it.
+        vec![HostEvent::Rpc(json!({
+            "type": "response",
+            "id": command["id"],
+            "command": command["type"],
+            "success": false,
+            "error": text,
+        }))]
     }
 
     fn on_attached(&mut self, session_id: String, data: &mut Value) -> Vec<HostEvent> {
