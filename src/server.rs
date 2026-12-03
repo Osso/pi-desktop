@@ -1847,6 +1847,12 @@ impl Hosts {
         items
     }
 
+    /// One visible inbox row, keyed by the machine that stores the question.
+    pub fn inbox_question(&self, host: usize, id: &str) -> Option<InboxItem> {
+        let question = self.question(host, id).filter(|q| q.is_for_user())?;
+        Some(self.inbox_item(host, question, self.store_offline(self.list[host].account)))
+    }
+
     fn inbox_item(&self, ix: usize, q: &QuestionSummary, store_offline: bool) -> InboxItem {
         let host = &self.list[ix];
         let escalated = q.review == "escalated";
@@ -3124,6 +3130,7 @@ mod tests {
             None
         );
         // The inbox still leaves out the one the Supervisor reviews.
+        assert_eq!(hosts.inbox_question(aso, "s1:first"), None);
         let inbox: Vec<_> = hosts.inbox().into_iter().map(|q| q.question_id).collect();
         assert_eq!(inbox, ["q-other", "s1:late"]);
     }
@@ -3146,6 +3153,13 @@ mod tests {
         );
         // The answer still goes to the machine that stores the question.
         assert_eq!(hosts.list[item.host].host_id, "agent-server");
+        assert_eq!(hosts.inbox_question(item.host, "q1").as_ref(), Some(item));
+        let other = hosts
+            .list
+            .iter()
+            .position(|host| host.host_id == "aso")
+            .unwrap();
+        assert_eq!(hosts.inbox_question(other, "q1"), None);
     }
 
     #[test]

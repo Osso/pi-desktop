@@ -175,12 +175,7 @@ impl ChatView {
 
     /// "From <machine> · <session>" above an inbox question's form.
     pub(super) fn inbox_source(&self, host: usize, question_id: &str) -> String {
-        let item = self
-            .hosts
-            .inbox()
-            .into_iter()
-            .find(|i| i.host == host && i.question_id == question_id);
-        let Some(item) = item else {
+        let Some(item) = self.hosts.inbox_question(host, question_id) else {
             return String::new();
         };
         let note = match item.state {
