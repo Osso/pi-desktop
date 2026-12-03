@@ -17,19 +17,16 @@ pub struct CustomMessage {
 /// The card for a custom message of type `custom_type` with text `text`.
 pub fn custom_message(custom_type: &str, text: &str) -> CustomMessage {
     let text = strip_instruction_tags(text);
-    let text = strip_bracket_prefix(&text);
-    if let Some((summary, body)) = supervisor_request(text) {
-        return CustomMessage {
-            label: label(custom_type),
-            summary,
-            body,
-        };
-    }
-    let (summary, body) = text.split_once('\n').unwrap_or((text, ""));
+    let label = label(custom_type);
+    let text = strip_repeated_label(&text, &label);
+    let (summary, body) = supervisor_request(text).unwrap_or_else(|| {
+        let (summary, body) = text.split_once('\n').unwrap_or((text, ""));
+        (summary.trim().to_owned(), body.trim().to_owned())
+    });
     CustomMessage {
-        label: label(custom_type),
-        summary: summary.trim().to_owned(),
-        body: body.trim().to_owned(),
+        label,
+        summary,
+        body,
     }
 }
 
@@ -53,12 +50,12 @@ fn strip_instruction_tags(text: &str) -> String {
 }
 
 /// A leading `[Supervisor request]` repeats the card's label.
-fn strip_bracket_prefix(text: &str) -> &str {
+fn strip_repeated_label<'a>(text: &'a str, label: &str) -> &'a str {
     match text
         .strip_prefix('[')
         .and_then(|rest| rest.split_once("] "))
     {
-        Some((tag, rest)) if !tag.contains('\n') => rest.trim_start(),
+        Some((tag, rest)) if tag.eq_ignore_ascii_case(label) => rest.trim_start(),
         _ => text,
     }
 }
@@ -104,6 +101,19 @@ mod tests {
                 body: "Ask with ask_questions.".into(),
             }
         );
+    }
+
+    #[test]
+    fn only_a_repeated_card_label_is_removed_from_the_summary() {
+        for (text, expected) in [
+            ("[Loop] check CI", "check CI"),
+            ("[FAILED] check CI", "[FAILED] check CI"),
+            ("[x] checked CI", "[x] checked CI"),
+        ] {
+            let message = custom_message("loop", text);
+            assert_eq!(message.label, "Loop");
+            assert_eq!(message.summary, expected);
+        }
     }
 
     #[test]
