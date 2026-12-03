@@ -1981,10 +1981,19 @@ mod tests {
                 ]
             );
             let sent = chat.hosts.take_outbox(0);
-            assert!(
-                !sent
-                    .iter()
-                    .any(|frame| frame["command"]["type"] == "get_messages")
+            let commands: Vec<_> = sent
+                .iter()
+                .map(|frame| frame["command"]["type"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                commands,
+                [
+                    "get_entries",
+                    "get_agents",
+                    "get_state",
+                    "get_session_stats",
+                    "get_commands"
+                ]
             );
             sent.into_iter()
                 .find(|frame| frame["command"]["type"] == "get_entries")
@@ -2042,6 +2051,159 @@ mod tests {
                     .iter()
                     .any(|frame| frame["command"]["type"] == "get_messages")
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn attach_loads_agents_before_buffered_updates_and_refreshes_state(cx: &mut TestAppContext) {
+        let (_, chat) = open_chat(cx);
+        let attach = chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.leave_session(cx);
+            chat.open_session(0, "s1", cx);
+            chat.hosts
+                .take_outbox(0)
+                .into_iter()
+                .find(|frame| frame["type"] == "attach_session")
+                .unwrap()
+        });
+        let receive = |frame, cx: &mut TestAppContext| {
+            chat.update(cx, |chat, cx| {
+                for event in chat.hosts.receive(0, frame) {
+                    chat.on_hub_event(0, event, cx);
+                }
+            });
+        };
+        let agent = |id, revision, lifecycle| {
+            json!({"id": id, "displayName": id,
+            "agentType": "explore", "lifecycle": lifecycle, "revision": revision})
+        };
+        let live = |sequence, event| {
+            json!({"type": "session_event", "sessionId": "s1",
+            "runtimeInstanceId": "r1", "sequence": sequence, "event": event})
+        };
+        receive(
+            live(
+                5,
+                json!({"type": "agent_updated", "agent": agent("covered", 1, "running")}),
+            ),
+            cx,
+        );
+        receive(
+            live(
+                6,
+                json!({"type": "agent_updated", "agent": agent("helper", 2, "completed")}),
+            ),
+            cx,
+        );
+        receive(live(7, json!({"type": "agent_start"})), cx);
+        receive(
+            ok(
+                &attach["id"],
+                "attach_session",
+                json!({"mode": "control",
+                "runtimeInstanceId": "r1", "firstSequence": 6, "snapshot": {
+                    "get_messages": {"messages": []},
+                    "get_agents": {"agents": [agent("helper", 1, "running")]},
+                    "get_state": {"isStreaming": false, "model": {"id": "old-model"}}
+                }}),
+            ),
+            cx,
+        );
+        let state = chat.update(cx, |chat, _| {
+            assert!(chat.agents.is_loaded());
+            assert!(chat.agents.get("helper").unwrap().is_active());
+            assert!(chat.main.is_running());
+            assert!(
+                chat.footer.model_label().is_none(),
+                "the pre-watermark state is not current"
+            );
+            let frames = chat.hosts.take_outbox(0);
+            let commands: Vec<_> = frames
+                .iter()
+                .map(|frame| frame["command"]["type"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                commands,
+                [
+                    "get_entries",
+                    "get_state",
+                    "get_session_stats",
+                    "get_commands"
+                ]
+            );
+            frames
+                .into_iter()
+                .find(|frame| frame["command"]["type"] == "get_state")
+                .unwrap()
+        });
+        cx.run_until_parked();
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_secs(3));
+        cx.run_until_parked();
+        let response = ok(
+            &state["command"]["id"],
+            "get_state",
+            json!({"isStreaming": true,
+            "model": {"id": "current-model"}, "thinkingLevel": "high"}),
+        );
+        receive(
+            ok(&state["id"], "session_rpc", json!({"response": response})),
+            cx,
+        );
+        chat.update(cx, |chat, cx| {
+            assert!(!chat.agents.get("helper").unwrap().is_active());
+            assert!(chat.agents.get("covered").is_none());
+            assert!(chat.main.is_running());
+            assert_eq!(chat.footer.model_label().as_deref(), Some("current-model"));
+            assert_eq!(chat.footer.thinking(), Some("high"));
+            chat.refresh_session_metadata(cx);
+            let frames = chat.hosts.take_outbox(0);
+            let commands: Vec<_> = frames
+                .iter()
+                .map(|frame| frame["command"]["type"].as_str().unwrap())
+                .collect();
+            assert_eq!(commands, ["get_agents", "get_state", "get_session_stats"]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn attach_requests_agents_only_when_the_snapshot_list_is_unavailable(cx: &mut TestAppContext) {
+        let (_, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            for (agents, loaded) in [
+                (json!({"agents": []}), true),
+                (json!({"agents": null}), false),
+            ] {
+                chat.leave_session(cx);
+                chat.open_session(0, "s1", cx);
+                let attach = chat
+                    .hosts
+                    .take_outbox(0)
+                    .into_iter()
+                    .find(|frame| frame["type"] == "attach_session")
+                    .unwrap();
+                let reply = ok(
+                    &attach["id"],
+                    "attach_session",
+                    json!({"mode": "control",
+                    "runtimeInstanceId": "r1", "firstSequence": 0, "snapshot": {
+                        "get_messages": {"messages": []}, "get_agents": agents
+                    }}),
+                );
+                for event in chat.hosts.receive(0, reply) {
+                    chat.on_hub_event(0, event, cx);
+                }
+                assert_eq!(chat.agents.is_loaded(), loaded);
+                assert!(chat.agents.list().is_empty());
+                let frames = chat.hosts.take_outbox(0);
+                let requests = frames
+                    .iter()
+                    .filter(|frame| frame["command"]["type"] == "get_agents")
+                    .count();
+                assert_eq!(requests, usize::from(!loaded));
+            }
         });
     }
 

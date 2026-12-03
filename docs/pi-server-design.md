@@ -144,6 +144,8 @@ Generic response `{type:"response",id,command,success:true,data}` or `{type:"res
 
 `list_sessions` and `list_questions` act as snapshot + subscription on the same connection (or registration at hello), with revision cursor for each collection. Subscribe before returning snapshot, buffer newer changes until snapshot is sent. A worker attach must synchronize initial state (`get_state`, `get_messages`, `get_agents`, relevant footer/status and outstanding extension dialogs) and buffer newer events until the initial state has been taken. Use worker sequence watermarks to drop events represented in the snapshot; add a worker snapshot/barrier if required so ongoing streaming text is neither duplicated nor omitted. Keep pending non-question extension UI dialogs until their response/dismiss; a generic RPC dialog is not an inbox question. Non-question interactive requests may require immediate client attention; the daemon never fabricates UI answers. `ask_questions` answers from the structured inbox and existing dialog responses both use the same origin resolution path. On reconnect, rebuild from snapshots, not an unbounded event journal.
 
+Desktop consumes `get_messages` and `get_agents` from the attach snapshot before applying buffered events. If the agent list is missing or invalid, desktop requests it separately. Desktop still requests `get_state`: Pi Rust collects it before the history watermark, so state changes between those two reads may be excluded from the buffered events.
+
 ### Desktop behavior and acceptance
 
 1. Replace `Pi::spawn` responsibility with `HostConnection` handles; one local socket or SSH connector per configured machine. Closing these handles closes only transport. Maintain host online/offline/unknown status.

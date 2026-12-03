@@ -570,6 +570,7 @@ mod tests {
                 read_only: false,
                 dialogs: Vec::new(),
                 history: Value::Null,
+                agents: Value::Null,
             }
         )));
     }
