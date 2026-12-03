@@ -206,6 +206,17 @@ fn shortcut_numbers(running: &[(usize, &SessionSummary)], hosts: &[Host]) -> Vec
         .collect()
 }
 
+/// Group numbered rows by host index without restarting the shortcut sequence.
+fn numbered_machine_rows(hosts: &[Host]) -> Vec<Vec<(&SessionSummary, Option<usize>)>> {
+    let running = running_sessions(hosts);
+    let numbers = shortcut_numbers(&running, hosts);
+    let mut machines = vec![Vec::new(); hosts.len()];
+    for ((host, session), number) in running.into_iter().zip(numbers) {
+        machines[host].push((session, number));
+    }
+    machines
+}
+
 /// Which running session a shortcut opens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum RunningTarget {
@@ -357,11 +368,11 @@ impl ChatView {
     }
 
     pub(super) fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let running = running_sessions(&self.hosts.list);
+        let running = numbered_machine_rows(&self.hosts.list);
         let previous = self.sidebar.shown_block.take();
         let machines: Vec<AnyElement> = crate::server::shown_order(&self.hosts.list)
             .into_iter()
-            .map(|ix| self.render_machine(ix, &running, cx))
+            .map(|ix| self.render_machine(ix, &running[ix], cx))
             .collect();
         if needs_reveal(
             previous.as_ref(),
@@ -535,13 +546,11 @@ impl ChatView {
         )
     }
 
-    /// A machine and its running sessions, always open; `running` is every
-    /// machine's running sessions in sidebar order, so a row's place is its
-    /// Ctrl+<number>.
+    /// A machine and its running sessions, with their sidebar shortcuts.
     fn render_machine(
         &self,
         ix: usize,
-        running: &[(usize, &SessionSummary)],
+        running: &[(&SessionSummary, Option<usize>)],
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let host = &self.hosts.list[ix];
@@ -611,13 +620,9 @@ impl ChatView {
                         })),
                 )
             });
-        // Rows carry their Ctrl+<number> shortcut.
-        let numbers = shortcut_numbers(running, &self.hosts.list);
         let mut rows: Vec<AnyElement> = running
             .iter()
-            .zip(numbers)
-            .filter(|((host, _), _)| *host == ix)
-            .flat_map(|((_, session), number)| {
+            .flat_map(|(session, number)| {
                 let label = match number {
                     Some(n) => format!("{n}  {}", session.label()),
                     None => session.label(),
@@ -1205,6 +1210,15 @@ mod tests {
             .map(|(ix, s)| (ix, s.session_id.as_str()))
             .collect();
         assert_eq!(running, [(1, "a-old"), (0, "l-new")]);
+        let rows = super::numbered_machine_rows(&hosts);
+        let labels = |ix: usize| {
+            rows[ix]
+                .iter()
+                .map(|(s, n)| (s.session_id.as_str(), *n))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels(1), [("a-old", Some(1))]);
+        assert_eq!(labels(0), [("l-new", Some(2))]);
     }
 
     #[test]
