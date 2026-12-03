@@ -389,12 +389,10 @@ impl ChatView {
                 this.enter_queues = !this.enter_queues;
                 cx.notify();
             }));
-        let shows_agent = self.shown_agent().map(|a| a.is_active());
-        let stop = running && !has_content && shows_agent.is_none();
-        let enabled = match shows_agent {
-            Some(active) => active && has_content,
-            None => has_content,
-        };
+        let main_view = self.child.is_none();
+        let stop = main_view && running && !has_content;
+        let enabled =
+            has_content && (main_view || self.shown_agent().is_some_and(|a| a.is_active()));
         let primary = self.render_primary(stop, enabled, running, cx);
         h_flex()
             .px_3()
@@ -412,9 +410,7 @@ impl ChatView {
                     .when_some(thinking, |el, thinking| {
                         el.child(Self::separator(cx)).child(thinking)
                     })
-                    .when(shows_agent.is_none(), |el| {
-                        el.child(Self::separator(cx)).child(mode)
-                    }),
+                    .when(main_view, |el| el.child(Self::separator(cx)).child(mode)),
             )
             .child(
                 h_flex()
@@ -534,12 +530,14 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
+        let id = if stop {
+            "composer-stop"
+        } else {
+            "composer-send"
+        };
         let base = div()
-            .id(if stop {
-                "composer-stop"
-            } else {
-                "composer-send"
-            })
+            .id(id)
+            .debug_selector(move || id.into())
             .size(rpx(32.))
             .flex_none()
             .flex()
@@ -611,6 +609,35 @@ mod tests {
             "No model"
         );
         assert_eq!(toolbar_model_label(false, None, None), "No model");
+    }
+
+    #[gpui_kit::test]
+    fn a_child_missing_from_the_agent_list_cannot_show_the_parent_stop_button(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use gpui_kit::VisualTestContext;
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.main.set_running(true);
+            chat.agents.load(&[json!({"id":"child-1", "agentType":"implement", "lifecycle":"running"})]);
+            chat.select_agent(Some("child-1".into()), cx);
+            chat.apply_rpc(json!({"type":"response", "command":"get_agents", "success":true, "data":{"agents":[]}}), cx);
+            chat.hosts.take_outbox(0);
+        });
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        if let Some(stop) = visual.debug_bounds("composer-stop") {
+            visual.simulate_click(stop.center(), Default::default());
+        }
+        let frames = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
+        assert!(frames.is_empty(), "child view sent {frames:?}");
+        assert!(visual.debug_bounds("composer-stop").is_none());
+        chat.update(&mut visual, |chat, cx| chat.select_main(cx));
+        draw(&mut visual, window);
+        assert!(visual.debug_bounds("composer-stop").is_some());
     }
 
     #[gpui_kit::test]
