@@ -272,18 +272,23 @@ pub fn bash_result(tool: &ToolRow) -> (&str, Option<i64>) {
     }
     match tool.status {
         ToolStatus::Done => (output, Some(0)),
-        ToolStatus::Error => {
-            let (body, status) = output.rsplit_once("\n\n").unwrap_or(("", output));
-            match status
-                .strip_prefix("Command exited with code ")
-                .and_then(|code| code.parse().ok())
-            {
-                Some(code) => (body, Some(code)),
-                None => (output, None),
-            }
-        }
+        ToolStatus::Error => match appended_exit_status(output) {
+            Some((body, code)) => (body, Some(code)),
+            None => (output, None),
+        },
         _ => (output, None),
     }
+}
+
+fn appended_exit_status(output: &str) -> Option<(&str, i64)> {
+    let (prefix, code) = output.rsplit_once("Command exited with code ")?;
+    let body = match prefix {
+        "" => "",
+        _ => prefix
+            .strip_suffix("\n\n")
+            .or_else(|| prefix.strip_suffix("\r\n\r\n"))?,
+    };
+    Some((body, code.parse().ok()?))
 }
 
 /// How a [`meta`] item is colored.
@@ -597,8 +602,15 @@ mod tests {
         bash.status = ToolStatus::Error;
         bash.output = format!("{log}\n\nCommand aborted");
         assert_eq!(bash_result(&bash), (bash.output.as_str(), None));
-        bash.output = format!("{log}\n\nCommand exited with code 3");
-        assert_eq!(bash_result(&bash), (log, Some(3)));
+        for newline in ["\n", "\r\n"] {
+            let body = log.replace('\n', newline);
+            bash.output = format!("{body}{newline}{newline}Command exited with code 3");
+            assert_eq!(bash_result(&bash), (body.as_str(), Some(3)));
+            bash.output = format!("{body}{newline}Command exited with code 3");
+            assert_eq!(bash_result(&bash), (bash.output.as_str(), None));
+        }
+        bash.output = "Command exited with code 3".into();
+        assert_eq!(bash_result(&bash), ("", Some(3)));
         bash.details = json!({"exitCode": 2});
         assert_eq!(bash_result(&bash), (bash.output.as_str(), Some(2)));
     }
