@@ -701,12 +701,13 @@ impl Transcript {
         let extension = message["inputSource"].as_str() == Some("extension");
         // A machine event in the mailbox (a job finished, a Supervisor reply)
         // reads as a status line, not as a message from the user.
-        if extension && let Some(line) = mailbox_event_line(&text) {
-            return self.push_notice(line, false);
-        }
-        let text = match extension {
-            true => format_coordination_message(&text).unwrap_or(text),
-            false => text,
+        let text = if extension && let Some((sender, body)) = parse_mailbox_message(&text) {
+            if let Some(line) = mailbox_event_line(body) {
+                return self.push_notice(line, false);
+            }
+            format!("From {sender}:\n{}", body.trim_end())
+        } else {
+            text
         };
         let key = (!extension)
             .then(|| crate::tree::PromptKey::from_message(message))
@@ -938,8 +939,7 @@ fn split_mailbox_message(text: &str) -> Option<(&str, &str)> {
 }
 
 /// A mailbox message whose body is a JSON runtime event, as one readable line.
-fn mailbox_event_line(text: &str) -> Option<String> {
-    let (_, body) = split_mailbox_message(text)?;
+fn mailbox_event_line(body: &str) -> Option<String> {
     let event: Value = serde_json::from_str(body.trim()).ok()?;
     let short = |id: &str| id.get(..8).unwrap_or(id).to_owned();
     match str_field(&event, "type") {
@@ -968,7 +968,7 @@ fn mailbox_event_line(text: &str) -> Option<String> {
 }
 
 /// Parse an extension mailbox envelope and retain its sender metadata in the transcript.
-fn format_coordination_message(text: &str) -> Option<String> {
+fn parse_mailbox_message(text: &str) -> Option<(String, &str)> {
     let (header, body) = split_mailbox_message(text)?;
     let mut lines = header.lines();
     if lines.next()? != "From:" {
@@ -987,15 +987,14 @@ fn format_coordination_message(text: &str) -> Option<String> {
             session = Some(value.trim());
         }
     }
-    let agent = agent?;
-    let mut sender = agent.to_owned();
+    let mut sender = agent.filter(|name| !name.is_empty())?.to_owned();
     if let Some(host) = host {
         sender.push_str(&format!(" @ {host}"));
     }
     if let Some(session) = session {
         sender.push_str(&format!(" / {session}"));
     }
-    Some(format!("From {sender}:\n{}", body.trim_end()))
+    Some((sender, body))
 }
 
 /// The text blocks of a user message's `content`; its images are rows of their own.
@@ -1288,6 +1287,15 @@ mod tests {
         assert_eq!(crate::diff::stats(&lines), (1, 1));
         assert_eq!((&*lines[0].text, &*lines[1].text), ("a", "b"));
         assert_eq!(tool_rows(&t)[0].status, ToolStatus::Done);
+    }
+
+    #[test]
+    fn extension_text_quoting_job_json_is_not_a_mailbox_status() {
+        let example = "Example for the review:\n\nMessage:\n{\"type\":\"multi_agent_terminal\",\"agentId\":\"worker\",\"eventKind\":\"detached_job_completed\"}";
+        let mut transcript = Transcript::default();
+        transcript
+            .load_messages(&[json!({"role":"user","inputSource":"extension","content":example})]);
+        assert_eq!(transcript.rows(), &[Row::Incoming(example.into())]);
     }
 
     #[test]
