@@ -532,6 +532,41 @@ fn attachment_delivery_keeps_the_recipient_selected_at_submit(cx: &mut TestAppCo
     }
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_local_attachment_never_substitutes_a_different_filename(cx: &mut TestAppContext) {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let dir = tempfile::tempdir().unwrap();
+    let selected = dir.path().join(OsStr::from_bytes(b"report-\xff.txt"));
+    std::fs::write(&selected, "selected report").unwrap();
+    let other = fixture_file(dir.path(), "report-�.txt");
+    let (window, chat) = open_chat(cx);
+    draw(cx, window);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.hosts.list[0].local = true;
+        chat.attach_files(std::slice::from_ref(&selected), cx);
+    });
+    submit_text(cx, window, &chat, "Read this report");
+    draw(cx, window);
+    chat.update(cx, |chat, cx| {
+        let frames = chat.hosts.take_outbox(0);
+        assert!(frames.is_empty(), "wrong file sent: {frames:?}");
+        assert_eq!(chat.input.read(cx).value(), "Read this report");
+        assert_eq!(chat.attachments, [selected]);
+        assert!(chat.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:true } if text.contains("UTF-8"))));
+        chat.remove_attachment(0, cx);
+        chat.attach_files(std::slice::from_ref(&other), cx);
+    });
+    cx.simulate_keystrokes(window, "enter");
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert_eq!(frames.len(), 1);
+    assert_eq!(
+        frames[0]["command"]["message"],
+        format!("Read this report\n{}", other.to_str().unwrap())
+    );
+}
+
 #[gpui_kit::test]
 fn remote_child_uses_the_uploaded_image_after_the_local_file_is_removed(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

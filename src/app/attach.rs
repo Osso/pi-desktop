@@ -129,7 +129,11 @@ pub(super) fn message_paths(
     uploads: &Uploads,
 ) -> Result<Vec<String>, String> {
     let Some(host) = host else {
-        return Ok(files.iter().map(|p| p.display().to_string()).collect());
+        return files.iter().map(|path| {
+            path.to_str().map(str::to_owned).ok_or_else(|| {
+                format!("Cannot send the local attachment {path:?}: the path is not valid UTF-8. Rename the file and attach it again.")
+            })
+        }).collect();
     };
     files
         .iter()
