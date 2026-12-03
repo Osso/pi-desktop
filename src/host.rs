@@ -90,20 +90,46 @@ const STDERR_TAIL_LINES: usize = 5;
 /// Copy stderr to ours with `prefix` and return its last lines once it closes.
 fn forward_stderr(stderr: impl Read, prefix: &str, out: &mut impl Write) -> VecDeque<String> {
     let mut tail = VecDeque::with_capacity(STDERR_TAIL_LINES);
-    for line in BufReader::new(stderr).lines() {
-        let line = match line {
-            Ok(line) => line,
-            Err(err) => format!("read stderr: {err}"),
-        };
-        if let Err(err) = writeln!(out, "{prefix}{line}") {
-            log::warn!("forward server stderr: {err}");
+    let mut reader = BufReader::new(stderr);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) => break,
+            Ok(_) => {
+                let line = buf
+                    .strip_suffix(b"\r\n")
+                    .or_else(|| buf.strip_suffix(b"\n"))
+                    .unwrap_or(&buf);
+                forward_stderr_line(
+                    String::from_utf8_lossy(line).into_owned(),
+                    prefix,
+                    out,
+                    &mut tail,
+                );
+            }
+            Err(err) => {
+                forward_stderr_line(format!("read stderr: {err}"), prefix, out, &mut tail);
+                break;
+            }
         }
-        if tail.len() == STDERR_TAIL_LINES {
-            tail.pop_front();
-        }
-        tail.push_back(line);
     }
     tail
+}
+
+fn forward_stderr_line(
+    line: String,
+    prefix: &str,
+    out: &mut impl Write,
+    tail: &mut VecDeque<String>,
+) {
+    if let Err(err) = writeln!(out, "{prefix}{line}") {
+        log::warn!("forward server stderr: {err}");
+    }
+    if tail.len() == STDERR_TAIL_LINES {
+        tail.pop_front();
+    }
+    tail.push_back(line);
 }
 
 /// Split on LF only: pi's JSON strings may contain U+2028/U+2029.
@@ -186,6 +212,46 @@ mod tests {
         assert_eq!(hosts.accounts[0].status, Status::Offline(reason.clone()));
         assert!(reason.contains("No such file or directory"));
         drop(conn);
+    }
+
+    #[test]
+    fn stderr_read_failure_ends_forwarding_with_one_offline_diagnostic() {
+        struct FailedPipe(u8);
+        impl Read for FailedPipe {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 == 0 {
+                    return Ok(0);
+                }
+                self.0 -= 1;
+                Err(std::io::Error::other("stderr pipe failed"))
+            }
+        }
+        let stderr = b"connecting\n".as_slice().chain(FailedPipe(2));
+        let mut forwarded = Vec::new();
+        let tail = forward_stderr(stderr, "[hub] ", &mut forwarded);
+        assert_eq!(
+            Vec::from(tail),
+            ["connecting", "read stderr: stderr pipe failed"]
+        );
+        assert_eq!(
+            forwarded,
+            b"[hub] connecting\n[hub] read stderr: stderr pipe failed\n"
+        );
+    }
+
+    #[test]
+    fn stderr_keeps_readable_text_around_invalid_utf8() {
+        let mut forwarded = Vec::new();
+        let tail = forward_stderr(
+            b"path: \xff.txt\r\nclosed".as_slice(),
+            "[hub] ",
+            &mut forwarded,
+        );
+        assert_eq!(Vec::from(tail), ["path: �.txt", "closed"]);
+        assert_eq!(
+            String::from_utf8(forwarded).unwrap(),
+            "[hub] path: �.txt\n[hub] closed\n"
+        );
     }
 
     #[test]
