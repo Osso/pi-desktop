@@ -877,7 +877,19 @@ mod tests {
         assert!(visual.debug_bounds("composer-fast-off").is_none());
         chat.update(&mut visual, |chat, cx| {
             chat.select_main(cx);
-            chat.commands.load(&[]);
+            chat.apply_rpc(
+                json!({"type":"response", "command":"get_commands", "success":true, "data":{}}),
+                cx,
+            );
+            cx.notify();
+        });
+        draw(&mut visual, window);
+        assert!(
+            visual.debug_bounds("composer-fast-off").is_some(),
+            "a missing command list must not hide Fast"
+        );
+        chat.update(&mut visual, |chat, cx| {
+            chat.apply_rpc(json!({"type":"response", "command":"get_commands", "success":true, "data":{"commands":[]}}), cx);
             cx.notify();
         });
         draw(&mut visual, window);
