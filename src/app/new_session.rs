@@ -1242,6 +1242,43 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_failed_start_keeps_the_directory_and_accepts_one_retry(cx: &mut TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.open_new_session_page(Some(0), window, cx);
+            })
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_input(window, "/work/retry");
+        let starts = |cx: &mut TestAppContext| {
+            chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+                .into_iter()
+                .filter(|f| f["type"] == "start_session")
+                .collect::<Vec<_>>()
+        };
+        cx.simulate_keystrokes(window, "enter enter");
+        let [first]: [Value; 1] = starts(cx)
+            .try_into()
+            .expect("one start request before the reply");
+        assert_eq!(first["cwd"], "/work/retry");
+        chat.update(cx, |chat, cx| {
+            let reply = json!({"type":"response", "command":"start_session", "id":first["id"], "success":false, "error":{"code":"not_found","message":"No such directory"}});
+            for event in chat.hosts.receive(0, reply) { chat.on_hub_event(0, event, cx); }
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        assert!(visual.debug_bounds("new-session-note-Could not start a session on agent-server: No such directory (not_found)").is_some());
+        cx.simulate_keystrokes(window, "enter");
+        let [retry]: [Value; 1] = starts(cx).try_into().expect("one retry request");
+        assert_eq!(retry["cwd"], "/work/retry");
+        assert_ne!(retry["id"], first["id"]);
+    }
+
+    #[gpui_kit::test]
     fn enter_completes_a_highlighted_path_before_starting_the_session(cx: &mut TestAppContext) {
         use crate::app::tests::{draw, open_chat};
         let (window, chat) = open_chat(cx);
