@@ -68,6 +68,42 @@ fn tab_uses_the_visible_highlight_after_the_command_list_shrinks(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn refreshing_commands_during_a_click_cannot_insert_the_replacement(cx: &mut TestAppContext) {
+    for repaint in [false, true] {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, _| {
+            chat.commands.load(&[
+                json!({"name":"report-weekly"}),
+                json!({"name":"report-yearly"}),
+            ])
+        });
+        draw(cx, window);
+        cx.simulate_input(window, "/rep");
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let at = visual
+            .debug_bounds("command-suggestion-report-weekly")
+            .unwrap()
+            .center();
+        visual.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
+        chat.update(&mut visual, |chat, cx| {
+            chat.apply_rpc(json!({"type":"response", "command":"get_commands", "success":true, "data":{"commands":[{"name":"report-daily"},{"name":"report-weekly"}]}}),cx);
+            if repaint { cx.notify(); }
+        });
+        if repaint {
+            draw(&mut visual, window);
+        }
+        visual.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Default::default());
+        chat.read_with(&visual, |chat, cx| {
+            assert_eq!(
+                chat.input.read(cx).value(),
+                if repaint { "/rep" } else { "/report-weekly " }
+            )
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn enter_sends_a_prompt_after_completing_its_final_file_token(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     fixture_file(dir.path(), "report.txt");

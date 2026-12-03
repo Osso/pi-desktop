@@ -481,9 +481,13 @@ impl ChatView {
     }
 
     /// A click on a suggestion: complete it.
-    fn pick_suggestion(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.suggestion = ix;
-        self.complete_command(window, cx);
+    fn pick_suggestion(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value();
+        let matches = self.commands.suggestions(text.trim_start());
+        if let Some(ix) = matches.iter().position(|command| command.name == name) {
+            self.suggestion = ix;
+            self.complete_command(window, cx);
+        }
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
@@ -510,69 +514,70 @@ impl ChatView {
                     .map(|t| ("follow-up", t.as_str())),
             );
         let highlighted = self.suggestion.min(suggestions.len().saturating_sub(1));
-        let lines: Vec<AnyElement> =
-            suggestions
-                .iter()
-                .enumerate()
-                .map(|(ix, c)| {
-                    h_flex()
-                        .id(("suggestion", ix))
-                        .gap_3()
-                        .px_1()
-                        .rounded_sm()
-                        .cursor_pointer()
-                        // The highlight color, as the sidebar's open entries.
-                        .map(|el| match ix == highlighted {
-                            true => el.bg(theme.primary).hover(|el| el.bg(theme.primary_hover)),
-                            false => el.hover(|el| el.bg(theme.accent)),
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.pick_suggestion(ix, window, cx)
-                        }))
-                        .child(
-                            div()
-                                .flex_none()
-                                .font_family(theme.mono_font_family.clone())
-                                .text_color(match ix == highlighted {
-                                    true => theme.primary_foreground,
-                                    false => theme.foreground,
-                                })
-                                .child(format!("/{}", c.name)),
-                        )
-                        .child(
-                            div()
-                                .text_color(match ix == highlighted {
-                                    true => theme.primary_foreground.opacity(0.8),
-                                    false => tokens::muted_text(cx),
-                                })
-                                .truncate()
-                                .child(c.description.clone()),
-                        )
-                        .into_any_element()
-                })
-                .chain(queued.map(|(kind, text)| {
-                    h_flex()
-                        .gap_1()
-                        .text_color(tokens::muted_text(cx))
-                        .child(div().truncate().child(format!(
-                            "{kind}: {}",
-                            text.lines().next().unwrap_or_default()
-                        )))
-                        .into_any_element()
-                }))
-                .chain(file_suggestions.iter().map(|path| {
-                    h_flex()
-                        .gap_3()
-                        .child(
-                            div()
-                                .font_family(theme.mono_font_family.clone())
-                                .text_color(theme.foreground)
-                                .child(format!("@{path}")),
-                        )
-                        .child(div().text_color(tokens::muted_text(cx)).child("file"))
-                        .into_any_element()
-                }))
-                .collect();
+        let lines: Vec<AnyElement> = suggestions
+            .iter()
+            .enumerate()
+            .map(|(ix, c)| {
+                let name = c.name.clone();
+                h_flex()
+                    .id(SharedString::from(format!("command-suggestion-{name}")))
+                    .debug_selector(|| format!("command-suggestion-{}", c.name))
+                    .gap_3()
+                    .px_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    // The highlight color, as the sidebar's open entries.
+                    .map(|el| match ix == highlighted {
+                        true => el.bg(theme.primary).hover(|el| el.bg(theme.primary_hover)),
+                        false => el.hover(|el| el.bg(theme.accent)),
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.pick_suggestion(&name, window, cx)
+                    }))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_family(theme.mono_font_family.clone())
+                            .text_color(match ix == highlighted {
+                                true => theme.primary_foreground,
+                                false => theme.foreground,
+                            })
+                            .child(format!("/{}", c.name)),
+                    )
+                    .child(
+                        div()
+                            .text_color(match ix == highlighted {
+                                true => theme.primary_foreground.opacity(0.8),
+                                false => tokens::muted_text(cx),
+                            })
+                            .truncate()
+                            .child(c.description.clone()),
+                    )
+                    .into_any_element()
+            })
+            .chain(queued.map(|(kind, text)| {
+                h_flex()
+                    .gap_1()
+                    .text_color(tokens::muted_text(cx))
+                    .child(div().truncate().child(format!(
+                        "{kind}: {}",
+                        text.lines().next().unwrap_or_default()
+                    )))
+                    .into_any_element()
+            }))
+            .chain(file_suggestions.iter().map(|path| {
+                h_flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .font_family(theme.mono_font_family.clone())
+                            .text_color(theme.foreground)
+                            .child(format!("@{path}")),
+                    )
+                    .child(div().text_color(tokens::muted_text(cx)).child("file"))
+                    .into_any_element()
+            }))
+            .collect();
         if lines.is_empty() {
             return None;
         }
