@@ -467,8 +467,7 @@ impl Transcript {
                     "Retry {}/{} in {}s: {}",
                     event["attempt"],
                     event["maxAttempts"],
-                    std::time::Duration::from_millis(event["delayMs"].as_u64().unwrap_or(0))
-                        .as_secs_f64(),
+                    event["delayMs"].as_f64().unwrap_or_default().max(0.0) / 1000.0,
                     str_field(event, "errorMessage")
                 ),
                 true,
@@ -2022,7 +2021,12 @@ mod tests {
 
     #[test]
     fn retry_notices_show_the_announced_delay_without_truncating_seconds() {
-        for (delay_ms, expected) in [(750, "0.75s"), (1250, "1.25s"), (2000, "2s")] {
+        for (delay_ms, expected) in [
+            (json!(750), "0.75s"),
+            (json!(750.0), "0.75s"),
+            (json!(1250.5), "1.2505s"),
+            (json!(2000), "2s"),
+        ] {
             let mut transcript = Transcript::default();
             transcript.apply(
                 &json!({"type":"auto_retry_start", "attempt":1, "maxAttempts":3,
