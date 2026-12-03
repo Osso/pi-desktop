@@ -82,6 +82,13 @@ pub struct SessionSummary {
     pub supervisor: bool,
 }
 
+/// A start reply identifies the worker to attach to. Later updates for the
+/// same transcript can carry the transcript's ID instead.
+enum SessionIdSource {
+    Listed,
+    StartReply,
+}
+
 impl SessionSummary {
     pub fn from_value(value: &Value) -> Option<Self> {
         let text = |key: &str| {
@@ -847,7 +854,7 @@ impl Host {
             Pending::Start => match SessionSummary::from_value(&data["session"]) {
                 Some(session) => {
                     let session_id = session.session_id.clone();
-                    self.upsert_session(session);
+                    self.upsert_session(session, SessionIdSource::StartReply);
                     vec![HostEvent::Changed, HostEvent::Started { session_id }]
                 }
                 None => vec![HostEvent::StartFailed(
@@ -857,7 +864,7 @@ impl Host {
             Pending::Stop => {
                 let mut events = vec![HostEvent::Changed];
                 if let Some(session) = SessionSummary::from_value(&data["session"]) {
-                    self.upsert_session(session);
+                    self.upsert_session(session, SessionIdSource::Listed);
                     events.extend(self.check_attachment());
                 }
                 events
@@ -884,7 +891,7 @@ impl Host {
             Pending::Unarchive { session_id, open } => {
                 self.archived.retain(|s| s.session_id != session_id);
                 if let Some(session) = SessionSummary::from_value(&data["session"]) {
-                    self.upsert_session(session);
+                    self.upsert_session(session, SessionIdSource::Listed);
                 }
                 vec![
                     HostEvent::Changed,
@@ -1056,7 +1063,7 @@ impl Host {
             .map(|(_, early)| early)
             .unwrap_or_default();
         if let Some(session) = SessionSummary::from_value(&data["session"]) {
-            self.upsert_session(session);
+            self.upsert_session(session, SessionIdSource::Listed);
         }
         let read_only = data["mode"] == "observe";
         self.attached = Some(Attachment {
@@ -1129,7 +1136,7 @@ impl Host {
         if !accept_revision(&mut self.sessions_revision, message) {
             return Vec::new();
         }
-        self.upsert_session(session);
+        self.upsert_session(session, SessionIdSource::Listed);
         let mut events = vec![HostEvent::Changed];
         events.extend(self.check_attachment());
         events
@@ -1211,7 +1218,7 @@ impl Host {
         }
     }
 
-    fn upsert_session(&mut self, session: SessionSummary) {
+    fn upsert_session(&mut self, mut session: SessionSummary, id_source: SessionIdSource) {
         let existing = self.sessions.iter_mut().find(|existing| {
             existing.session_id == session.session_id
                 || matches!(
@@ -1221,9 +1228,10 @@ impl Host {
         });
         match existing {
             Some(existing) => {
-                let session_id = existing.session_id.clone();
+                if matches!(id_source, SessionIdSource::Listed) {
+                    session.session_id = std::mem::take(&mut existing.session_id);
+                }
                 *existing = session;
-                existing.session_id = session_id;
             }
             None => self.sessions.push(session),
         }
@@ -3047,41 +3055,50 @@ mod tests {
 
     #[test]
     fn start_response_and_update_for_the_same_transcript_keep_one_sidebar_session() {
-        let mut hosts = hub(json!({}), vec![], vec![]);
-        let aso = ix(&hosts, "aso");
-        hosts.start_session(aso, "/p", None).unwrap();
-        let start = sent(&mut hosts).remove(0);
-        assert_eq!(
-            (&start["type"], &start["hostId"]),
-            (&json!("start_session"), &json!("aso"))
-        );
-        let mut response_session = session("reserved-id", "/p", Some("runtime"));
-        response_session["sessionPath"] = json!("/sessions/actual.jsonl");
-        let events = hosts.receive(
-            0,
-            ok(
+        let summary = |id| {
+            let mut row = session(id, "/p", Some("runtime"));
+            row["sessionPath"] = json!("/sessions/actual.jsonl");
+            row
+        };
+        for update_first in [false, true] {
+            let mut hosts = hub(json!({}), vec![], vec![]);
+            let aso = ix(&hosts, "aso");
+            hosts.start_session(aso, "/p", None).unwrap();
+            let start = sent(&mut hosts).remove(0);
+            assert_eq!(
+                (&start["type"], &start["hostId"]),
+                (&json!("start_session"), &json!("aso"))
+            );
+            let reply = ok(
                 &start["id"],
                 "start_session",
-                json!({"session": response_session}),
-            ),
-        );
-        assert!(events.contains(&Event::Host(
-            aso,
-            HostEvent::Started {
-                session_id: "reserved-id".into()
-            }
-        )));
-        let mut event_session = session("actual-id", "/p", Some("runtime"));
-        event_session["sessionPath"] = json!("/sessions/actual.jsonl");
-        hosts.receive(
-            0,
-            on(
+                json!({"session":summary("reserved-id")}),
+            );
+            let update = on(
                 "aso",
-                json!({"type": "session_updated", "revision": 1, "session": event_session}),
-            ),
-        );
-        assert_eq!(hosts.list[aso].sessions.len(), 1);
-        assert_eq!(hosts.list[aso].sessions[0].session_id, "reserved-id");
+                json!({"type":"session_updated", "revision":1, "session":summary("actual-id")}),
+            );
+            let frames = if update_first {
+                [update, reply]
+            } else {
+                [reply, update]
+            };
+            let events: Vec<_> = frames
+                .into_iter()
+                .flat_map(|frame| hosts.receive(0, frame))
+                .collect();
+            assert!(events.contains(&Event::Host(
+                aso,
+                HostEvent::Started {
+                    session_id: "reserved-id".into()
+                }
+            )));
+            assert_eq!(hosts.list[aso].sessions.len(), 1);
+            assert_eq!(
+                hosts.list[aso].sessions[0].session_id, "reserved-id",
+                "update_first={update_first}"
+            );
+        }
     }
 
     #[test]
