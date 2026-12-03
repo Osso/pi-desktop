@@ -213,9 +213,7 @@ impl ChatView {
         if text.is_empty() {
             return;
         }
-        let Some(owner) = self.selected.clone() else {
-            return;
-        };
+        let owner = self.selected.clone();
         let pending = self.composer_restores.entry(owner).or_default();
         if !pending.is_empty() {
             pending.push_str("\n\n");
@@ -256,11 +254,7 @@ impl ChatView {
     }
 
     pub(super) fn apply_composer_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = self
-            .draft_owner
-            .as_ref()
-            .and_then(|owner| self.composer_restores.remove(owner))
-        else {
+        let Some(text) = self.composer_restores.remove(&self.draft_owner) else {
             return;
         };
         let current = self.input.read(cx).value().to_string();

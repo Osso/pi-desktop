@@ -115,8 +115,8 @@ pub struct ChatView {
     /// Slash commands for completion.
     commands: Commands,
     queue: composer::Queue,
-    /// Returned text to prepend the next time its session's composer renders.
-    composer_restores: std::collections::HashMap<hosts::Selected, String>,
+    /// Returned text to prepend when its draft renders (`None`: no session selected).
+    composer_restores: std::collections::HashMap<Option<hosts::Selected>, String>,
     /// The first Esc of a double Esc (the rollback picker).
     last_escape: Option<std::time::Instant>,
     rollback: message_rollback::RollbackRequest,

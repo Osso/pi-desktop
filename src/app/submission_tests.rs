@@ -1104,6 +1104,30 @@ fn an_unqueueable_session_start_keeps_the_first_prompt_editable(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn a_restore_without_selection_waits_for_its_draft(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    draw(cx, window);
+    cx.simulate_input(window, "session draft");
+    chat.update(cx, |chat, cx| chat.leave_session(cx));
+    draw(cx, window);
+
+    chat.update(cx, |chat, cx| {
+        chat.restore_to_composer("new session draft".into());
+        chat.open_session(0, "s1", cx);
+    });
+    draw(cx, window);
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "session draft");
+    });
+
+    chat.update(cx, |chat, cx| chat.leave_session(cx));
+    draw(cx, window);
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "new session draft");
+    });
+}
+
+#[gpui_kit::test]
 fn a_rejected_async_prompt_is_editable_again(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| chat.links.clear());
