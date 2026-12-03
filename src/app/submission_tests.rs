@@ -1057,7 +1057,7 @@ fn switching_sessions_restores_only_their_own_text_and_attachments(cx: &mut Test
     assert!(!pending_is_visible(cx, window));
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "B draft");
-        assert_eq!(chat.attachments, [other.clone()]);
+        assert_eq!(chat.attachments, std::slice::from_ref(&other));
         assert!(matches!(chat.upload_state(&other), Some(UploadState::Copied(path)) if path == "/fixture/b-copy.txt"));
         assert!(chat.upload_state(&copied).is_none());
         assert!(chat.upload_state(&copying).is_none());
