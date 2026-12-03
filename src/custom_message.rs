@@ -70,7 +70,9 @@ fn strip_repeated_label<'a>(text: &'a str, label: &str) -> &'a str {
 /// A Supervisor request: instructions for the model, then `Request:` and a
 /// JSON object. The summary is its kind and objective; the body, the request.
 fn supervisor_request(text: &str) -> Option<(String, String)> {
-    let (_, json) = text.split_once("\nRequest:\n")?;
+    let (_, json) = text
+        .split_once("\nRequest:\n")
+        .or_else(|| text.split_once("\nRequest:\r\n"))?;
     let request: Value = serde_json::from_str(json.trim()).ok()?;
     let kind = request["kind"].as_str()?.replace('_', " ");
     let summary = match request["payload"]["objective"].as_str() {
@@ -87,11 +89,19 @@ mod tests {
 
     #[test]
     fn a_supervisor_request_shows_its_kind_and_objective_with_the_request_below() {
-        let text = "[Supervisor request] Call supervisor_response with kind complete. Policy: see prompt.\nRequest:\n{\"kind\": \"goal_idle_review\", \"payload\": {\"objective\": \"Improve GC\"}}";
-        let message = custom_message("supervisor_request", text);
-        assert_eq!(message.label, "Supervisor request");
-        assert_eq!(message.summary, "goal idle review · Improve GC");
-        assert!(message.body.contains("\"kind\": \"goal_idle_review\""));
+        let request =
+            serde_json::json!({"kind": "goal_idle_review", "payload": {"objective": "Improve GC"}});
+        for newline in ["\n", "\r\n"] {
+            let text =
+                format!("[Supervisor request] Review the goal.{newline}Request:{newline}{request}");
+            let message = custom_message("supervisor_request", &text);
+            assert_eq!(message.label, "Supervisor request");
+            assert_eq!(message.summary, "goal idle review · Improve GC");
+            assert_eq!(
+                serde_json::from_str::<Value>(&message.body).unwrap(),
+                request
+            );
+        }
     }
 
     #[test]
