@@ -155,6 +155,10 @@ fn builtin_action(name: &str, args: &str) -> Option<Builtin> {
         ("continue", _) => send(json!({"type": "continue"})),
         ("reload", _) => send(json!({"type": "reload"})),
         ("hotkeys", _) => Some(Builtin::Notice(hotkeys_text(), false)),
+        ("agents", _) => Some(Builtin::Notice(
+            "Agents are listed in the sidebar: click one or press Alt+1–9 to show it, Alt+0 for the main session".into(),
+            false,
+        )),
         ("session", _) => Some(Builtin::Session),
         ("quit", _) => Some(Builtin::Quit),
         ("login" | "logout", _) => Some(Builtin::Notice(
@@ -449,6 +453,26 @@ mod tests {
         // Extension commands and plain text are not built-ins.
         assert_eq!(parse_builtin("/goal fix it"), None);
         assert_eq!(parse_builtin("compact"), None);
+    }
+
+    #[gpui_kit::test]
+    fn agents_points_to_the_sidebar_instead_of_prompting_the_model(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, _| {
+            chat.links.clear();
+            chat.hosts.take_outbox(0);
+        });
+        draw(cx, window);
+        cx.simulate_input(window, "/agents");
+        cx.simulate_keystrokes(window, "enter");
+        chat.update(cx, |chat, _| {
+            assert!(chat.hosts.take_outbox(0).is_empty());
+            assert!(chat.main.rows().iter().any(|row| matches!(row,
+                crate::transcript::Row::Notice { text, error: false } if text.starts_with("Agents are listed in the sidebar"))));
+        });
     }
 
     #[test]
