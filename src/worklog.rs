@@ -402,6 +402,8 @@ pub fn edited_files(rows: &[Row]) -> Vec<EditedFile> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use serde_json::json;
 
@@ -416,7 +418,7 @@ mod tests {
     }
 
     fn tool_row(name: &str) -> Row {
-        Row::Tool(Box::new(tool(name, json!({}), ToolStatus::Done)))
+        Row::Tool(Arc::new(tool(name, json!({}), ToolStatus::Done)))
     }
 
     fn tooltip_text(tool: &ToolRow) -> Option<String> {
@@ -649,11 +651,11 @@ mod tests {
         );
         let failed = tool("edit", json!({"path": "/w/c.rs"}), ToolStatus::Error);
         let rows = vec![
-            Row::Tool(Box::new(edit.clone())),
-            Row::Tool(Box::new(write)),
-            Row::Tool(Box::new(failed)),
-            Row::Tool(Box::new(edit)),
-            Row::Tool(Box::new(rewrite)),
+            Row::Tool(Arc::new(edit.clone())),
+            Row::Tool(Arc::new(write)),
+            Row::Tool(Arc::new(failed)),
+            Row::Tool(Arc::new(edit)),
+            Row::Tool(Arc::new(rewrite)),
         ];
         let files = edited_files(&rows);
         let summary: Vec<(&str, Vec<usize>, (usize, usize))> = files
