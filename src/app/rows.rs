@@ -45,6 +45,11 @@ impl ChatView {
     /// Expand or collapse `key` (a tool call, thinking block or work group)
     /// and re-measure the rows it shows in.
     fn toggle_expanded(&mut self, rows: Range<usize>, key: &str, cx: &mut Context<Self>) {
+        // A click on the last frame can land after the shown transcript
+        // shrank (another agent, a reset): its rows are gone.
+        if rows.end > self.shown().rows().len() {
+            return;
+        }
         if !self.expanded.remove(key) {
             self.expanded.insert(key.to_owned());
         }
@@ -600,6 +605,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
     let asking = matches!(row, Row::Tool(t) if t.name == "ask_questions");
     let line = h_flex()
         .id(("work-entry", ix))
+        .debug_selector(move || format!("work-entry-{ix}"))
         .gap_2()
         .px_1()
         .py(rpx(2.))
