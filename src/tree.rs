@@ -224,10 +224,10 @@ fn entry_text(entry: &Value, is_leaf: bool, calls: &ToolCalls) -> Option<String>
 }
 
 fn message_text(message: &Value, is_leaf: bool, calls: &ToolCalls) -> Option<String> {
-    let text = content_text(&message["content"]);
     match message["role"].as_str().unwrap_or_default() {
-        "user" => Some(format!("user: {text}")),
+        "user" => Some(format!("user: {}", content_text(&message["content"]))),
         "assistant" => {
+            let text = content_text(&message["content"]);
             let stop = message["stopReason"].as_str().unwrap_or_default();
             let failed = !matches!(stop, "" | "stop" | "toolUse");
             if text.is_empty() && !failed && !is_leaf {
@@ -326,7 +326,7 @@ mod tests {
             json!([{"type": "toolCall", "id": "c1", "name": "bash", "arguments": {"command": "cargo\n test"}}]),
         );
         let tool_result = json!({"type": "message", "id": "t1",
-            "message": {"role": "toolResult", "toolCallId": "c1", "toolName": "bash", "content": []}});
+            "message": {"role": "toolResult", "toolCallId": "c1", "toolName": "bash", "content": [{"type": "text", "text": "build output\n".repeat(8192)}]}});
         // No stopReason and no text: hidden, as in the TUI.
         let empty =
             json!({"type": "message", "id": "e1", "message": {"role": "assistant", "content": []}});
@@ -377,6 +377,10 @@ mod tests {
                 "└─ [branch summary]: Tried X",
                 "   user: retry",
             ]
+        );
+        assert_eq!(
+            items[1].command,
+            json!({"type": "navigate_tree", "entryId": "t1"})
         );
         assert_eq!(current, Some(4));
         assert_eq!(items[4].command, Value::Null);
