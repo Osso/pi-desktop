@@ -1835,15 +1835,22 @@ impl Hosts {
             );
             return Vec::new();
         };
+        let online = match machine["status"].as_str() {
+            Some("online") => true,
+            Some("offline") => false,
+            _ => {
+                log::warn!(
+                    "{}: invalid machine status for {host_id}",
+                    self.accounts[account].hub
+                );
+                return Vec::new();
+            }
+        };
         let ix = self.host_index(account, host_id);
-        let acc = &self.accounts[account];
-        let hub = acc.hub_host_id.as_deref().unwrap_or(&acc.hub);
-        let reason = format!("not linked to the hub {hub}");
         let host = &mut self.list[ix];
         host.last_seen_at = unix_seconds_of(&machine["lastSeenAt"]);
         host.home = machine["home"].as_str().map(str::to_owned);
         host.load = Load::from_value(&machine["load"]);
-        let online = machine["status"] == "online";
         match (online, &host.status) {
             (true, Status::Online) | (false, Status::Offline(_)) => Vec::new(),
             (true, previous) => {
@@ -1859,7 +1866,9 @@ impl Hosts {
             }
             (false, _) => {
                 let attached = host.reset_link();
-                host.status = Status::Offline(reason);
+                let acc = &self.accounts[account];
+                let hub = acc.hub_host_id.as_deref().unwrap_or(&acc.hub);
+                host.status = Status::Offline(format!("not linked to the hub {hub}"));
                 vec![Event::Host(ix, HostEvent::Offline { attached })]
             }
         }
@@ -3009,6 +3018,32 @@ mod tests {
         );
         assert_eq!(hosts.list[aso].sessions.len(), 1);
         assert_eq!(hosts.list[aso].sessions[0].session_id, "reserved-id");
+    }
+
+    #[test]
+    fn invalid_machine_status_does_not_disconnect_an_attached_session() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", Some("r1")))],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        attach(&mut hosts, aso, "s1", "r1");
+        for machine in [
+            json!({"hostId":"aso"}),
+            json!({"hostId":"aso", "status":"unrecognized"}),
+        ] {
+            hosts.receive(0, json!({"type":"machine_updated", "machine":machine}));
+            assert!(hosts.list[aso].is_online());
+            assert_eq!(
+                hosts.list[aso].attachment().map(|a| a.session_id.as_str()),
+                Some("s1")
+            );
+        }
+        hosts.session_rpc(aso, json!({"type":"get_state"})).unwrap();
+        let commands = sent(&mut hosts);
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0]["runtimeInstanceId"], "r1");
     }
 
     #[test]
