@@ -611,16 +611,12 @@ impl ChatView {
         if matches!(changed.as_slice(), [range] if range.start == 0 && range.end == rows.len()) {
             return;
         }
-        let widened = changed
-            .into_iter()
-            .map(|range| crate::worklog::affected_range(rows, range))
-            .filter(|range| !range.is_empty())
-            .map(|range| Splice {
-                count: range.len(),
-                range,
-            })
-            .collect();
-        self.refresh_rows(widened, cx);
+        for range in changed {
+            let affected = crate::worklog::affected_range(rows, range);
+            if !affected.is_empty() {
+                self.refresh_row_layout(affected.clone(), affected.len(), cx);
+            }
+        }
     }
 
     fn refresh_rows(&mut self, splices: Vec<Splice>, cx: &mut Context<Self>) {
@@ -647,11 +643,20 @@ impl ChatView {
                 });
             }
             self.markdown.splice(range.start..range.start, new);
-            self.row_heights.forget_changed(&range, count);
-            self.scroller.update(cx, |scroller, cx| {
-                scroll::update_list_rows(scroller, range, count, cx)
-            });
+            self.refresh_row_layout(range, count, cx);
         }
+    }
+
+    fn refresh_row_layout(
+        &self,
+        range: std::ops::Range<usize>,
+        count: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.row_heights.forget_changed(&range, count);
+        self.scroller.update(cx, |scroller, cx| {
+            scroll::update_list_rows(scroller, range, count, cx)
+        });
     }
 
     fn composer_recipient_available(&self) -> bool {
