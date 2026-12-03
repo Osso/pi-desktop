@@ -324,8 +324,11 @@ fn decode_read_response(response: &Value, format: ImageFormat) -> Result<(Vec<u8
     let content = result["content"]
         .as_array()
         .ok_or_else(|| anyhow!("the session did not return image content"))?;
+    if let Some(image) = content.iter().find(|block| block["type"] == "image") {
+        return decode_image_block(image);
+    }
     if format == ImageFormat::Svg {
-        // Pi's read tool returns SVG as text, subject to its text size limit.
+        // With no image block, Pi can return SVG markup subject to its text size limit.
         if result["details"]["truncation"]["truncated"] == true {
             bail!("the SVG exceeds the session's read limit");
         }
@@ -333,11 +336,7 @@ fn decode_read_response(response: &Value, format: ImageFormat) -> Result<(Vec<u8
             return Ok((text.as_bytes().to_vec(), format));
         }
     }
-    let image = content
-        .iter()
-        .find(|block| block["type"] == "image")
-        .ok_or_else(|| anyhow!("the session did not return an image"))?;
-    decode_image_block(image)
+    bail!("the session did not return an image")
 }
 
 fn decode_image_block(image: &Value) -> Result<(Vec<u8>, ImageFormat)> {
@@ -703,6 +702,25 @@ mod tests {
     }
 
     #[test]
+    fn remote_text_svg_accepts_complete_markup_and_rejects_truncated_markup() {
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+        let mut response =
+            json!({"success":true,"data":{"result":{"content":[{"type":"text","text":svg}]}}});
+        let format = gpui_kit::ImageFormat::Svg;
+        assert_eq!(
+            super::decode_read_response(&response, format).unwrap(),
+            (svg.as_bytes().to_vec(), format)
+        );
+        response["data"]["result"]["details"] = json!({"truncation":{"truncated":true}});
+        assert_eq!(
+            super::decode_read_response(&response, format)
+                .unwrap_err()
+                .to_string(),
+            "the SVG exceeds the session's read limit"
+        );
+    }
+
+    #[test]
     fn web_image_fetch_keeps_the_query_string() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let url = format!(
@@ -841,7 +859,8 @@ mod tests {
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, _| chat.links.clear());
         draw(cx, window);
-        invoke_message_link(cx, window, &chat, "~/remote.png");
+        // The name suggests SVG, but the remote read returns PNG bytes and a text note.
+        invoke_message_link(cx, window, &chat, "~/remote.svg");
         chat.update(cx, |chat, cx| {
             let requests = chat.hosts.take_outbox(0);
             assert_eq!(requests.len(), 1);
@@ -850,7 +869,7 @@ mod tests {
             assert_eq!(request["sessionId"], "s1");
             let command = &request["command"];
             assert_eq!(command["toolName"], "read");
-            assert_eq!(command["params"]["path"], "~/remote.png");
+            assert_eq!(command["params"]["path"], "~/remote.svg");
             let content = json!([{"type": "text", "text": "Read image file [image/png]"},
                 {"type": "image", "mimeType": "image/png", "data": PNG}]);
             let tool_response = json!({"type": "response", "id": command["id"], "command": "call_tool",
