@@ -145,11 +145,11 @@ pub fn listing_dir(typed: &str, home: Option<&str>) -> Option<String> {
 /// complete its last component (hidden ones only once that starts with
 /// `.`). Other text offers the projects whose path, as shown, contains every
 /// word, ignoring case.
-pub fn suggestions(
+pub fn suggestions<L: AsRef<[String]>>(
     typed: &str,
     home: Option<&str>,
     projects: &[String],
-    list_dir: impl Fn(&str) -> Option<Vec<String>>,
+    list_dir: impl Fn(&str) -> Option<L>,
 ) -> Vec<String> {
     let typed = typed.trim_start();
     if is_path(typed) {
@@ -181,11 +181,11 @@ fn projects_with_words(typed: &str, home: Option<&str>, projects: &[String]) -> 
 
 /// For a typed path: the projects under it, then the listed subdirectories
 /// that complete its last component.
-fn path_suggestions(
+fn path_suggestions<L: AsRef<[String]>>(
     typed: &str,
     home: Option<&str>,
     projects: &[String],
-    list_dir: impl Fn(&str) -> Option<Vec<String>>,
+    list_dir: impl Fn(&str) -> Option<L>,
 ) -> Vec<String> {
     let Some(expanded) = expand_home(typed, home) else {
         return Vec::new();
@@ -209,9 +209,12 @@ fn path_suggestions(
         "~" => "",
         _ => &expanded[dir.len()..],
     };
-    let mut names: Vec<String> = list_dir(&dir)
-        .unwrap_or_default()
-        .into_iter()
+    let Some(listed) = list_dir(&dir) else {
+        return found;
+    };
+    let mut names: Vec<_> = listed
+        .as_ref()
+        .iter()
         .filter(|name| name.starts_with(prefix))
         .filter(|name| prefix.starts_with('.') || !name.starts_with('.'))
         .collect();
@@ -360,12 +363,12 @@ mod tests {
         ]
         .map(str::to_owned);
         assert_eq!(
-            suggestions("~", HOME, &projects, |_| None),
+            suggestions("~", HOME, &projects, |_| None::<&[String]>),
             ["/home/osso", "/home/osso/My Project"]
         );
         // An explicitly typed partial directory name still matches both.
         assert_eq!(
-            suggestions("/home/oss", HOME, &projects, |_| None),
+            suggestions("/home/oss", HOME, &projects, |_| None::<&[String]>),
             projects
         );
     }
@@ -392,15 +395,8 @@ mod tests {
     #[test]
     fn another_machines_listing_completes_tilde_from_its_reported_home() {
         // `/Users/ana` on a Mac behind the hub, as `list_directory` gave it.
-        let remote = |dir: &str| match dir {
-            "/Users/ana/" => Some(vec![
-                "Projects".to_owned(),
-                "projects-old".to_owned(),
-                "Public".to_owned(),
-                ".ssh".to_owned(),
-            ]),
-            _ => None,
-        };
+        let names = ["Public", "projects-old", ".ssh", "Projects"].map(str::to_owned);
+        let remote = |dir: &str| (dir == "/Users/ana/").then_some(names.as_slice());
         let none: [String; 0] = [];
         let home = Some("/Users/ana");
         // The typed prefix is case-sensitive, as paths are; order ignores case.
@@ -470,7 +466,7 @@ mod tests {
         assert!(suggestions("~", None, &projects, fake_dirs).is_empty());
         // Full paths still match the machine's projects.
         assert_eq!(
-            suggestions("/home/osso/", None, &projects, |_| None),
+            suggestions("/home/osso/", None, &projects, |_| None::<&[String]>),
             ["/home/osso/app"]
         );
     }

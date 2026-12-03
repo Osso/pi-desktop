@@ -491,7 +491,7 @@ impl ChatView {
             page.listing
                 .as_ref()
                 .filter(|listing| listing.host == ix && listing.dir == dir)
-                .map(|listing| listing.names.clone())
+                .map(|listing| listing.names.as_slice())
         };
         let projects = self.machine_projects(ix, home.as_deref());
         let found = suggestions(&typed, home.as_deref(), &projects, listed);
