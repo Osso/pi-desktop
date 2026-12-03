@@ -291,6 +291,57 @@ mod tests {
         assert!(visual.debug_bounds("question-text-0").is_some());
     }
 
+    #[gpui_kit::test]
+    fn an_offline_question_keeps_its_draft_until_the_user_retries(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use serde_json::json;
+
+        let (window, chat) = open_chat(cx);
+        let machine = |status| json!({"type":"machine_updated","machine":{"hostId":"laptop","status":status}});
+        chat.update(cx, |chat, cx| {
+            chat.links.clear(); // Inspect commands queued for the hub.
+            chat.hosts.receive(0, machine("online"));
+            chat.hosts.receive(0, json!({"type":"question_updated","hostId":"laptop","revision":10,
+                "question":{"questionId":"q","sessionId":"build","state":"pending","review":"none","questions":[{"question":"Target?"}]}}));
+            chat.open_next_question(cx);
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "l i n u");
+        chat.update(cx, |chat, cx| {
+            chat.hosts.receive(0, machine("offline"));
+            chat.hosts.take_outbox(0);
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-enter");
+        draw(cx, window);
+        chat.update(cx, |chat, cx| {
+            assert!(
+                chat.inbox_open().is_some(),
+                "a rejected submission must keep the form open"
+            );
+            assert!(chat.hosts.take_outbox(0).is_empty());
+            chat.hosts.receive(0, machine("online"));
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "x ctrl-enter");
+        chat.update(cx, |chat, _| {
+            let frames = chat.hosts.take_outbox(0);
+            let answers: Vec<_> = frames
+                .iter()
+                .filter(|f| f["type"] == "answer_question")
+                .collect();
+            assert_eq!(answers.len(), 1);
+            assert_eq!(answers[0]["questionId"], "q");
+            assert_eq!(answers[0]["hostId"], "laptop");
+            assert_eq!(answers[0]["answers"], json!({"Target?":"linux"}));
+            assert!(chat.inbox_open().is_none());
+        });
+    }
+
     #[test]
     fn ctrl_i_walks_the_inbox_and_wraps() {
         let items = vec![(0, "a".to_owned()), (1, "b".to_owned())];

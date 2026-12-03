@@ -987,48 +987,43 @@ impl ChatView {
     /// Send the answers (once complete) or a cancellation for the active request.
     fn finish_questions(&mut self, answered: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.read_question_inputs(cx);
-        if answered
-            && !self
-                .questions
-                .as_ref()
-                .is_some_and(|p| p.form.is_complete())
-        {
-            return;
-        }
-        let Some(panel) = self.questions.take() else {
+        let Some(panel) = self.questions.as_ref() else {
             return;
         };
-        self.input.update(cx, |input, cx| input.focus(window, cx));
+        if answered && !panel.form.is_complete() {
+            return;
+        }
         if let Some(host) = panel.inbox {
             // An inbox question: the answer goes to its machine; closing
             // the form leaves it open there.
+            let id = &panel.form.request.id;
+            if answered && let Err(error) = self.hosts.answer(host, id, panel.form.answers()) {
+                self.notice(error, true, cx);
+                return;
+            }
+            self.closed_questions.insert(id.clone());
             if let View::Inbox { open } = &mut self.view {
                 *open = None;
             }
-            self.closed_questions.insert(panel.form.request.id.clone());
             if answered {
-                let id = &panel.form.request.id;
-                match self.hosts.answer(host, id, panel.form.answers()) {
-                    Ok(()) => self.flush(cx),
-                    Err(error) => self.notice(error, true, cx),
-                }
+                self.flush(cx);
             }
-            cx.notify();
-            return;
-        }
-        let response = if answered {
-            panel.form.response()
         } else {
-            panel.form.cancel_response()
-        };
-        self.main.close_questions(&panel.form.request.id);
-        // The server lists this dialog as `<session>:<dialog id>` until it
-        // sees the answer: do not offer it again from that list.
-        if let Some(selected) = &self.selected {
-            self.closed_questions
-                .insert(format!("{}:{}", selected.session_id, panel.form.request.id));
+            let response = if answered {
+                panel.form.response()
+            } else {
+                panel.form.cancel_response()
+            };
+            self.main.close_questions(&panel.form.request.id);
+            // The server lists the live dialog until it receives the response.
+            if let Some(selected) = &self.selected {
+                self.closed_questions
+                    .insert(format!("{}:{}", selected.session_id, panel.form.request.id));
+            }
+            self.send(response, cx);
         }
-        self.send(response, cx);
+        self.questions = None;
+        self.input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
     }
 
