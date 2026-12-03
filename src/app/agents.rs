@@ -14,8 +14,8 @@ use crate::transcript::{Splice, Transcript};
 pub(super) struct ChildView {
     pub id: String,
     pub transcript: Transcript,
-    /// A `get_agent_messages` request is in flight.
-    loading: bool,
+    /// The `get_agent_messages` request whose response this view can accept.
+    pending_request: Option<String>,
     /// The agent changed while loading; reload when the response arrives.
     stale: bool,
 }
@@ -100,10 +100,13 @@ impl ChatView {
         let Some(child) = self.child.as_mut() else {
             return;
         };
-        if event["id"].as_str() != Some(messages_request_id(&child.id).as_str()) {
+        let Some(pending) = child.pending_request.as_deref() else {
+            return;
+        };
+        if event["id"].as_str() != Some(pending) {
             return;
         }
-        child.loading = false;
+        child.pending_request = None;
         let reload = std::mem::take(&mut child.stale);
         if event["success"].as_bool() == Some(true) {
             let messages = event["data"]["messages"].as_array().map(Vec::as_slice);
@@ -122,14 +125,16 @@ impl ChatView {
         let Some(child) = self.child.as_mut() else {
             return;
         };
-        if child.loading {
+        if child.pending_request.is_some() {
             child.stale = true;
             return;
         }
-        child.loading = true;
+        self.child_request_sequence += 1;
+        let id = format!("agent-messages:{}", self.child_request_sequence);
+        child.pending_request = Some(id.clone());
         let command = json!({
             "type": "get_agent_messages",
-            "id": messages_request_id(&child.id),
+            "id": id,
             "agentId": child.id,
         });
         self.send(command, cx);
@@ -149,7 +154,7 @@ impl ChatView {
         self.child = id.map(|id| ChildView {
             id,
             transcript: Transcript::default(),
-            loading: false,
+            pending_request: None,
             stale: false,
         });
         let shown = Splice {
@@ -247,10 +252,6 @@ pub(super) fn clear_session_agents(agents: &mut Agents, queued: &mut Vec<Value>)
     queued.clear();
 }
 
-fn messages_request_id(agent_id: &str) -> String {
-    format!("agent-messages:{agent_id}")
-}
-
 /// The frame for `text` typed while child agent `agent_id` is shown: the
 /// TUI's path, which pi records in the child as user input.
 pub(super) fn steer_agent_command(agent_id: &str, text: String) -> Value {
@@ -337,6 +338,27 @@ mod tests {
             &mut queued,
             Some("agent_1")
         ));
+    }
+
+    #[gpui_kit::test]
+    fn reopening_a_child_ignores_the_transcript_from_its_previous_visit(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (_, chat) = crate::app::tests::open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let open_child = |chat: &mut super::ChatView, cx: &mut gpui_kit::Context<super::ChatView>| {
+                chat.select_agent(Some("helper".into()), cx);
+                chat.hosts.take_outbox(0).into_iter().find(|f| f["command"]["type"] == "get_agent_messages").unwrap()["command"]["id"].clone()
+            };
+            let first = open_child(chat, cx);
+            chat.select_main(cx);
+            let second = open_child(chat, cx);
+            for (id, text) in [(second, "current"), (first, "outdated")] {
+                chat.apply_rpc(json!({"type":"response","command":"get_agent_messages","id":id,"success":true,"data":{"messages":[{"role":"assistant","content":[{"type":"text","text":text}]}]}}), cx);
+            }
+            assert_eq!(chat.shown().rows(), [crate::transcript::Row::Text("current".into())]);
+        });
     }
 
     #[gpui_kit::test]
