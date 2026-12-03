@@ -175,18 +175,6 @@ fn read_subdirs(dir: &str) -> Vec<String> {
         .collect()
 }
 
-/// `value` in the input, with the caret after it (`set_value` leaves it at the start).
-fn set_path(
-    input: &mut InputState,
-    value: String,
-    window: &mut Window,
-    cx: &mut Context<InputState>,
-) {
-    let end = value.len();
-    input.set_value(value, window, cx);
-    input.set_selected_range(end..end, cx);
-}
-
 impl ChatView {
     fn new_session_page(&self) -> Option<&NewSessionPage> {
         match &self.view {
@@ -563,7 +551,7 @@ impl ChatView {
         };
         // A click on a suggestion takes the focus: give it back, so Enter creates.
         page.path.update(cx, |input, cx| {
-            set_path(input, shown, window, cx);
+            input.set_value(shown, window, cx);
             input.focus(window, cx);
         });
         self.path_changed(cx);
@@ -1021,7 +1009,7 @@ mod tests {
                 sessions[0].cwd = "/work/first".into();
                 let mut second = sessions[0].clone();
                 second.session_id = "s2".into();
-                second.cwd = "/work/second folder".into();
+                second.cwd = "/work/café folder".into();
                 sessions.push(second);
                 chat.open_new_session_page(Some(0), window, cx);
             })
@@ -1029,10 +1017,11 @@ mod tests {
         .unwrap();
         draw(cx, window);
         cx.simulate_keystrokes(window, "w o r k down tab");
+        cx.simulate_keystrokes(window, "s r c");
         chat.update(cx, |chat, cx| {
             assert_eq!(
                 chat.new_session_page().unwrap().path.read(cx).value(),
-                "/work/second folder/"
+                "/work/café folder/src"
             );
             assert!(
                 !chat
