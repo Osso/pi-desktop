@@ -349,15 +349,8 @@ pub struct EditedFile {
     pub path: String,
     /// Each successful edit or write: its row and its diff lines.
     pub changes: Vec<(usize, Vec<DiffLine>)>,
-}
-
-impl EditedFile {
-    pub fn stats(&self) -> (usize, usize) {
-        self.changes
-            .iter()
-            .map(|(_, lines)| diff::stats(lines))
-            .fold((0, 0), |(a, r), (a2, r2)| (a + a2, r + r2))
-    }
+    pub added: usize,
+    pub removed: usize,
 }
 
 /// Files changed by successful `edit` and `write` calls, in order of first change.
@@ -369,9 +362,17 @@ pub fn edited_files(rows: &[Row]) -> Vec<EditedFile> {
         if tool.status != ToolStatus::Done {
             continue;
         }
-        let lines = match tool.name.as_str() {
-            "edit" => edit_lines(tool),
-            "write" => diff::added_lines(str_field(&tool.args, "content")),
+        let (lines, (added, removed)) = match tool.name.as_str() {
+            "edit" => {
+                let lines = edit_lines(tool);
+                let counts = diff::stats(&lines);
+                (lines, counts)
+            }
+            "write" => {
+                let lines = diff::added_lines(str_field(&tool.args, "content"));
+                let count = lines.len();
+                (lines, (count, 0))
+            }
             _ => continue,
         };
         let path = str_field(&tool.args, "path");
@@ -380,10 +381,15 @@ pub fn edited_files(rows: &[Row]) -> Vec<EditedFile> {
             files.push(EditedFile {
                 path: path.to_owned(),
                 changes: Vec::new(),
+                added: 0,
+                removed: 0,
             });
             index
         });
-        files[file_ix].changes.push((ix, lines));
+        let file = &mut files[file_ix];
+        file.added += added;
+        file.removed += removed;
+        file.changes.push((ix, lines));
     }
     files
 }
@@ -621,12 +627,18 @@ mod tests {
             json!({"path": "/w/b.rs", "content": "1\n2\n3"}),
             ToolStatus::Done,
         );
+        let rewrite = tool(
+            "write",
+            json!({"path": "/w/z.rs", "content": "done\n"}),
+            ToolStatus::Done,
+        );
         let failed = tool("edit", json!({"path": "/w/c.rs"}), ToolStatus::Error);
         let rows = vec![
             Row::Tool(Box::new(edit.clone())),
             Row::Tool(Box::new(write)),
             Row::Tool(Box::new(failed)),
             Row::Tool(Box::new(edit)),
+            Row::Tool(Box::new(rewrite)),
         ];
         let files = edited_files(&rows);
         let summary: Vec<(&str, Vec<usize>, (usize, usize))> = files
@@ -635,14 +647,14 @@ mod tests {
                 (
                     f.path.as_str(),
                     f.changes.iter().map(|c| c.0).collect(),
-                    f.stats(),
+                    (f.added, f.removed),
                 )
             })
             .collect();
         assert_eq!(
             summary,
             [
-                ("/w/z.rs", vec![0, 3], (4, 2)),
+                ("/w/z.rs", vec![0, 3, 4], (5, 2)),
                 ("/w/b.rs", vec![1], (3, 0))
             ]
         );

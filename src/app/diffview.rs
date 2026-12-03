@@ -285,7 +285,7 @@ impl ChatView {
             chip(
                 SharedString::from(format!("diff-chip:{path}")),
                 name,
-                Some(file.stats()),
+                Some((file.added, file.removed)),
                 selected.as_deref() == Some(path.as_str()),
                 cx,
             )
@@ -397,7 +397,6 @@ impl ChatView {
         let theme = cx.theme();
         let collapsed = self.diff.collapsed.contains(&file.path);
         let (dir, name) = split_path(&worklog::relative_path(&file.path, cwd));
-        let (added, removed) = file.stats();
         let path = file.path.clone();
         let edits = file.changes.len();
         v_flex()
@@ -458,13 +457,13 @@ impl ChatView {
                         div()
                             .text_xs()
                             .text_color(theme.success_foreground)
-                            .child(format!("+{added}")),
+                            .child(format!("+{}", file.added)),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(theme.danger_foreground)
-                            .child(format!("−{removed}")),
+                            .child(format!("−{}", file.removed)),
                     ),
             )
             .when(!collapsed, |el| {
