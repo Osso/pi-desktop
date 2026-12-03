@@ -231,22 +231,21 @@ fn message_at(message: &Value) -> Option<i64> {
 }
 
 fn visible_statuses(statuses: &[Status], first_at: Option<i64>) -> Vec<Status> {
+    let Some(latest) = statuses.last() else {
+        return Vec::new();
+    };
     let mut groups = status_groups(statuses);
-    // Lines before the first kept message were compacted away. With no
-    // kept messages, retain just the latest group.
-    match first_at {
-        Some(first) => groups.retain(|status| status.at >= Some(first)),
-        None => groups = groups.pop().into_iter().collect(),
-    }
-    if let Some((latest, earlier)) = groups.split_last_mut() {
-        for status in earlier {
-            status.review_at = None;
-        }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
-        if latest.review_at.is_some_and(|at| at <= now) {
-            latest.review_at = None;
+    // Position follows the first entry, but the countdown follows the last update.
+    groups.retain(|group| match first_at {
+        Some(first) => group.at >= Some(first),
+        None => group.key == latest.key,
+    });
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    for group in &mut groups {
+        if group.key != latest.key || group.review_at.is_some_and(|at| at <= now) {
+            group.review_at = None;
         }
     }
     groups
@@ -1768,6 +1767,33 @@ mod tests {
                 "[Supervisor] Done.",
                 "third"
             ]
+        );
+    }
+
+    #[test]
+    fn reopening_keeps_the_countdown_on_the_most_recently_updated_group() {
+        let mut t = Transcript::default();
+        let messages = [json!({"role": "user", "content": "start", "timestamp": 1000})];
+        t.load_messages(&messages);
+        let review = "2099-01-01T00:00:00Z";
+        for (id, group, message, ms) in [
+            ("a1", "a", "First", 2000),
+            ("b1", "b", "Second", 3000),
+            ("a2", "a", "Updated", 4000),
+        ] {
+            t.apply(&json!({"type": "entry_appended", "entry": {"type": "custom", "customType": "supervisor-status", "id": id, "timestamp": ms, "data": {"displayId": group, "message": message, "reviewAt": review}}}));
+        }
+        let live = t.rows().to_vec();
+        assert!(
+            matches!(&live[1..], [Row::Supervisor { message: a, review_at: Some(_), .. }, Row::Supervisor { message: b, review_at: None, .. }] if a == "Updated" && b == "Second")
+        );
+        t.load_messages(&messages);
+        assert_eq!(t.rows(), live);
+        t.load_messages(&[]);
+        assert_eq!(
+            t.rows(),
+            &live[1..2],
+            "with no kept messages, retain only the latest update"
         );
     }
 
