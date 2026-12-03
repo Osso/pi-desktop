@@ -78,20 +78,46 @@ mod tests {
     use crate::host::{Incoming, decode_line};
     use crate::tree::tree_items;
 
-    #[test]
-    fn rollback_decodes_a_3530_entry_rpc_receipt_and_targets_the_last_prompt() {
-        let mut wire = String::from(
-            r#"{"type":"response","id":"c297","command":"session_rpc","data":{"response":{"type":"response","success":true,"command":"get_tree","id":"tree-user-only","data":{"leafId":"3529","branchSummarySkipPrompt":true,"tree":["#,
+    fn deep_tree_reply() -> String {
+        let mut reply = String::from(
+            r#"{"type":"response","success":true,"command":"get_tree","id":"tree-user-only","data":{"leafId":"3529","branchSummarySkipPrompt":true,"tree":["#,
         );
         for id in 0..3530 {
-            wire.push_str(&format!(r#"{{"entry":{{"type":"message","id":"{id}","message":{{"role":"user","content":"prompt {id}"}}}},"children":["#));
+            reply.push_str(&format!(r#"{{"entry":{{"type":"message","id":"{id}","message":{{"role":"user","content":"prompt {id}"}}}},"children":["#));
         }
-        wire.push_str(&"]}".repeat(3530));
-        wire.push_str("]}}}}\n");
+        reply.push_str(&"]}".repeat(3530));
+        reply.push_str("]}}");
+        reply
+    }
+
+    #[test]
+    fn rollback_decodes_a_3530_entry_rpc_receipt_and_targets_the_last_prompt() {
+        let reply = deep_tree_reply();
+        let wire = format!(
+            r#"{{"type":"response","id":"c297","command":"session_rpc","data":{{"response":{reply}}}}}"#
+        );
         let Some(Incoming::Event(frame)) = decode_line(wire.as_bytes()) else {
             panic!("deep receipt was discarded");
         };
-        let response = &frame["data"]["response"];
+        assert_last_prompt(&frame["data"]["response"]);
+    }
+
+    #[test]
+    fn replayed_deep_tree_keeps_its_session_identity_sequence_and_last_prompt() {
+        let reply = deep_tree_reply();
+        let wire = format!(
+            r#"{{"type":"session_event","sessionId":"s1","runtimeInstanceId":"r2","sequence":17,"event":{reply}}}"#
+        );
+        let Some(Incoming::Event(frame)) = decode_line(wire.as_bytes()) else {
+            panic!("deep session event was discarded");
+        };
+        assert_eq!(frame["sessionId"], "s1");
+        assert_eq!(frame["runtimeInstanceId"], "r2");
+        assert_eq!(frame["sequence"], 17);
+        assert_last_prompt(&frame["event"]);
+    }
+
+    fn assert_last_prompt(response: &Value) {
         assert_eq!(response["id"], "tree-user-only");
         let data = &response["data"];
         assert_eq!(data["branchSummarySkipPrompt"], true);
