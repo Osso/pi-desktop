@@ -849,55 +849,10 @@ impl ChatView {
         let closed = self.questions.is_some();
         let picker_closed =
             self.picker.is_none() && !self.new_session_shown() && !self.inbox_list_only();
-        self.questions = wanted.map(|(inbox, request)| {
-            let inputs: Vec<_> = request
-                .questions
-                .iter()
-                .map(|q| {
-                    let placeholder = if q.options.is_empty() {
-                        "Answer"
-                    } else {
-                        "Other"
-                    };
-                    // Shift+Enter adds a line; Enter stays the form's key.
-                    cx.new(|cx| {
-                        TextareaState::new(window, cx)
-                            .auto_grow(1, 8)
-                            .submit_on_enter(true)
-                            .placeholder(placeholder)
-                    })
-                })
-                .collect();
-            let subscriptions = inputs
-                .iter()
-                .map(|input| {
-                    cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| {
-                        if let InputEvent::PressEnter {
-                            secondary: true, ..
-                        } = event
-                        {
-                            this.finish_questions(true, window, cx);
-                        }
-                        cx.notify();
-                    })
-                })
-                .collect();
-            // An open picker or the New session page keeps the keyboard.
-            if let Some(first) = inputs.first().filter(|_| picker_closed) {
-                first.update(cx, |input, cx| input.focus(window, cx));
-            }
-            QuestionsPanel {
-                form: QuestionsForm::new(request),
-                focus: cx.focus_handle(),
-                inbox,
-                inputs,
-                cursor: None,
-                _subscriptions: subscriptions,
-            }
-        });
-        // Not when a page (the sessions list, Settings) replaced the transcript: it keeps the keyboard.
+        self.questions = wanted
+            .map(|(inbox, request)| QuestionsPanel::new(inbox, request, picker_closed, window, cx));
+        // Pages that replace the transcript keep the keyboard when the form closes.
         if closed && self.questions.is_none() && picker_closed && !self.body_view() {
-            // pi dismissed the questions: give the keyboard back to the composer.
             self.input.update(cx, |input, cx| input.focus(window, cx));
         }
     }
@@ -1390,6 +1345,58 @@ struct QuestionsPanel {
 }
 
 impl QuestionsPanel {
+    fn new(
+        inbox: Option<usize>,
+        request: crate::questions::QuestionsRequest,
+        focus_first: bool,
+        window: &mut Window,
+        cx: &mut Context<ChatView>,
+    ) -> Self {
+        let inputs: Vec<_> = request
+            .questions
+            .iter()
+            .map(|q| {
+                let placeholder = if q.options.is_empty() {
+                    "Answer"
+                } else {
+                    "Other"
+                };
+                // Shift+Enter adds a line; Enter stays the form's key.
+                cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .auto_grow(1, 8)
+                        .submit_on_enter(true)
+                        .placeholder(placeholder)
+                })
+            })
+            .collect();
+        let subscriptions = inputs
+            .iter()
+            .map(|input| {
+                cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter {
+                        secondary: true, ..
+                    } = event
+                    {
+                        this.finish_questions(true, window, cx);
+                    }
+                    cx.notify();
+                })
+            })
+            .collect();
+        if let Some(first) = inputs.first().filter(|_| focus_first) {
+            first.update(cx, |input, cx| input.focus(window, cx));
+        }
+        QuestionsPanel {
+            form: QuestionsForm::new(request),
+            focus: cx.focus_handle(),
+            inbox,
+            inputs,
+            cursor: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
     /// Only a switch between a live dialog and a listed question can transfer a draft.
     fn listing_on_route_change<'a>(
         &'a self,
