@@ -292,6 +292,41 @@ fn enter_sends_a_prompt_after_completing_its_final_file_token(cx: &mut TestAppCo
     assert_eq!(prompts[0]["command"]["message"], "Review:\n  @report.txt");
 }
 
+/// Tab pressed while the `@file` search runs completes the token when the
+/// search ends, and sends nothing.
+#[gpui_kit::test]
+fn tab_during_a_running_file_search_completes_when_it_ends(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    fixture_file(dir.path(), "report.txt");
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].local = true;
+        chat.hosts.list[0].sessions[0].cwd = dir.path().display().to_string();
+        chat.hosts.take_outbox(0);
+    });
+    draw(cx, window);
+    // Text and Tab in one update: the walk has not ended when Tab is handled.
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.input
+                .update(cx, |input, cx| input.set_value("see @rep", window, cx));
+            chat.complete_command(false, window, cx);
+            assert_eq!(chat.input.read(cx).value(), "see @rep");
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "see @report.txt ")
+    });
+    let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert!(
+        sent.iter().all(|f| f["command"]["type"] != "prompt"),
+        "{sent:?}"
+    );
+}
+
 /// Enter pressed while the `@file` search runs completes or sends only the
 /// text it was pressed on.
 #[gpui_kit::test]
