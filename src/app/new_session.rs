@@ -115,7 +115,7 @@ pub(super) struct NewSessionPage {
     path: Entity<InputState>,
     /// The highlighted suggestion: the first while filtering projects, none
     /// while a path is typed until ↑/↓.
-    highlight: Option<usize>,
+    highlight: Option<DirectoryHighlight>,
     listing: Option<Listing>,
     /// Why the last Create did not start a session.
     error: Option<String>,
@@ -126,11 +126,21 @@ pub(super) struct NewSessionPage {
     _subscriptions: Vec<Subscription>,
 }
 
+enum DirectoryHighlight {
+    First,
+    Chosen { index: usize, path: String },
+}
+
 impl NewSessionPage {
-    /// An inventory refresh can remove the old highlighted index.
-    fn highlighted_index(&self, count: usize) -> Option<usize> {
-        let last = count.checked_sub(1)?;
-        self.highlight.map(|index| index.min(last))
+    fn highlighted_index(&self, found: &[String]) -> Option<usize> {
+        let last = found.len().checked_sub(1)?;
+        Some(match self.highlight.as_ref()? {
+            DirectoryHighlight::First => 0,
+            DirectoryHighlight::Chosen { index, path } => found
+                .iter()
+                .position(|p| p == path)
+                .unwrap_or((*index).min(last)),
+        })
     }
 }
 
@@ -292,7 +302,7 @@ impl ChatView {
             machines,
             choices,
             path,
-            highlight: Some(0),
+            highlight: Some(DirectoryHighlight::First),
             listing: None,
             error: None,
             start: Start::Idle,
@@ -418,7 +428,7 @@ impl ChatView {
         let Some(page) = self.new_session_page_mut() else {
             return;
         };
-        page.highlight = (!is_path(typed)).then_some(0);
+        page.highlight = (!is_path(typed)).then_some(DirectoryHighlight::First);
         page.error = None;
         let current = page.listing.as_ref().map(|l| (l.host, &l.dir));
         if current != wanted.as_ref().map(|(ix, dir)| (*ix, dir)) {
@@ -497,19 +507,24 @@ impl ChatView {
         if m.control || m.alt || m.platform || m.shift || self.new_session_starting() {
             return false;
         }
-        let count = self.new_session_suggestions(cx).0.len();
+        let found = self.new_session_suggestions(cx).0;
         let Some(page) = self.new_session_page_mut() else {
             return false;
         };
-        let current = page.highlighted_index(count);
-        page.highlight = if down {
-            count
+        let current = page.highlighted_index(&found);
+        let next = if down {
+            found
+                .len()
                 .checked_sub(1)
                 .map(|last| current.map_or(0, |ix| (ix + 1).min(last)))
         } else {
             current.map(|ix| ix.saturating_sub(1))
         };
-        if let Some(ix) = page.highlight {
+        page.highlight = next.map(|index| DirectoryHighlight::Chosen {
+            index,
+            path: found[index].clone(),
+        });
+        if let Some(ix) = next {
             page.scroll.scroll_to_item(ix);
         }
         cx.notify();
@@ -525,7 +540,7 @@ impl ChatView {
         let Some(page) = self.new_session_page() else {
             return;
         };
-        let ix = page.highlighted_index(found.len()).unwrap_or(0);
+        let ix = page.highlighted_index(&found).unwrap_or(0);
         let Some(path) = found.get(ix) else {
             return;
         };
@@ -582,7 +597,7 @@ impl ChatView {
             self.set_new_session_error(error, cx);
             return;
         };
-        let typed = match page.highlighted_index(found.len()) {
+        let typed = match page.highlighted_index(&found) {
             Some(ix) => found[ix].clone(),
             None => page.path.read(cx).value().to_string(),
         };
@@ -644,7 +659,7 @@ impl ChatView {
                 .text_color(muted)
                 .child(text)
         };
-        let highlight = page.highlighted_index(found.len());
+        let highlight = page.highlighted_index(&found);
         let host = page.host;
         let rows = found.iter().enumerate().map(|(ix, path)| {
             let shown = contract_home(path, home.as_deref());
@@ -958,6 +973,44 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn enter_starts_the_keyboard_selected_project_after_a_refresh_reorders_it(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.hosts.list[0].sessions = ["/work/one", "/work/two"]
+                    .into_iter()
+                    .map(|cwd| {
+                        crate::server::SessionSummary::from_value(
+                            &json!({"sessionId":cwd, "cwd":cwd}),
+                        )
+                        .unwrap()
+                    })
+                    .collect();
+                chat.open_new_session_page(Some(0), window, cx);
+            })
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "w o r k down");
+        chat.update(cx, |chat, cx| {
+            chat.hosts.list[0].sessions.reverse();
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "enter");
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let start = frames
+            .iter()
+            .find(|f| f["type"] == "start_session")
+            .unwrap();
+        assert_eq!(start["cwd"], "/work/two");
+    }
+
+    #[gpui_kit::test]
     fn enter_uses_the_visible_project_after_suggestions_shrink(cx: &mut TestAppContext) {
         let (window, chat) = crate::app::tests::open_chat(cx);
         cx.update_window(window, |_, window, cx| {
@@ -981,7 +1034,6 @@ mod tests {
         crate::app::tests::draw(cx, window);
         cx.simulate_keystrokes(window, "w o r k down down");
         chat.update(cx, |chat, cx| {
-            assert_eq!(chat.new_session_page().unwrap().highlight, Some(2));
             chat.hosts.list[0].sessions.pop();
             cx.notify();
         });
