@@ -805,42 +805,52 @@ mod tests {
         }
     }
 
-    /// A Send click that lands after another session attached sends nothing
-    /// there; the text goes back to the draft of the session it was typed in.
+    /// A send (Enter or the Send button) that lands after another session
+    /// attached but before the composer was redrawn sends nothing there; the
+    /// text goes back to the draft of the session it was typed in.
     #[gpui_kit::test]
-    fn a_send_click_drawn_for_another_session_keeps_the_text_with_it(
+    fn a_send_before_the_switch_is_redrawn_keeps_the_text_with_its_session(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         use crate::app::tests::{draw, open_chat};
-        use gpui_kit::{MouseButton, VisualTestContext};
+        use gpui_kit::VisualTestContext;
         use serde_json::json;
+        fn attach(
+            chat: &mut super::ChatView,
+            id: &str,
+            runtime: &str,
+            cx: &mut gpui_kit::Context<super::ChatView>,
+        ) {
+            chat.open_session(0, id, cx);
+            let attach = chat
+                .hosts
+                .take_outbox(0)
+                .into_iter()
+                .find(|f| f["type"] == "attach_session")
+                .unwrap();
+            let response = json!({"type":"response", "id":attach["id"], "command":"attach_session", "success":true,
+                "data":{"mode":"control", "runtimeInstanceId":runtime, "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}}});
+            for event in chat.hosts.receive(0, response) {
+                chat.on_hub_event(0, event, cx);
+            }
+        }
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
             chat.links.clear();
             let second = json!({"sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"});
             chat.hosts.list[0].sessions.push(crate::server::SessionSummary::from_value(&second).unwrap());
-            chat.hosts.take_outbox(0);
             cx.notify();
         });
         draw(cx, window);
         cx.simulate_input(window, "for s1 only");
         draw(cx, window);
         let mut visual = VisualTestContext::from_window(window, cx);
-        let at = visual
-            .debug_bounds("composer-send")
-            .expect("Send shown")
-            .center();
-        visual.simulate_mouse_down(at, MouseButton::Left, Default::default());
-        chat.update(&mut visual, |chat, cx| {
-            chat.open_session(0, "s2", cx);
-            let attach = chat.hosts.take_outbox(0).into_iter().find(|f| f["type"] == "attach_session").unwrap();
-            let response = json!({"type":"response", "id":attach["id"], "command":"attach_session", "success":true,
-                "data":{"mode":"control", "runtimeInstanceId":"r2", "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}}});
-            for event in chat.hosts.receive(0, response) {
-                chat.on_hub_event(0, event, cx);
-            }
+        chat.update_in(&mut visual, |chat, window, cx| {
+            attach(chat, "s2", "r2", cx);
+            chat.hosts.take_outbox(0);
+            chat.submit(window, cx);
         });
-        visual.simulate_mouse_up(at, MouseButton::Left, Default::default());
+        visual.run_until_parked();
         draw(&mut visual, window);
         chat.update(&mut visual, |chat, cx| {
             let sent = chat.hosts.take_outbox(0);
@@ -849,13 +859,7 @@ mod tests {
                 "{sent:?}"
             );
             assert_eq!(chat.input.read(cx).value(), "");
-            chat.open_session(0, "s1", cx);
-            let attach = chat.hosts.take_outbox(0).into_iter().find(|f| f["type"] == "attach_session").unwrap();
-            let response = json!({"type":"response", "id":attach["id"], "command":"attach_session", "success":true,
-                "data":{"mode":"control", "runtimeInstanceId":"r1", "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}}});
-            for event in chat.hosts.receive(0, response) {
-                chat.on_hub_event(0, event, cx);
-            }
+            attach(chat, "s1", "r1", cx);
             cx.notify();
         });
         draw(&mut visual, window);
