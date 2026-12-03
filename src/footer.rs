@@ -257,25 +257,26 @@ fn thinking_levels(model: &Value) -> Vec<String> {
         .collect()
 }
 
-/// One line, no control characters or ANSI styling.
-fn sanitize(text: &str) -> String {
-    let mut plain = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' {
-            // Skip a CSI sequence: ESC [ parameters final-letter.
-            for c in chars.by_ref() {
-                if c.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-        } else if c.is_control() {
-            plain.push(' ');
-        } else {
-            plain.push(c);
-        }
+struct StatusText(String);
+
+impl anstyle_parse::Perform for StatusText {
+    fn print(&mut self, c: char) {
+        self.0.push(if c.is_control() { ' ' } else { c });
     }
-    plain.split_whitespace().collect::<Vec<_>>().join(" ")
+
+    fn execute(&mut self, _: u8) {
+        self.0.push(' ');
+    }
+}
+
+/// Keep the printable label, not terminal styling or hyperlink targets.
+fn sanitize(text: &str) -> String {
+    let mut plain = StatusText(String::with_capacity(text.len()));
+    let mut parser: anstyle_parse::Parser = Default::default();
+    for byte in text.bytes() {
+        parser.advance(&mut plain, byte);
+    }
+    plain.0.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The git branch checked out in `dir` or a parent; "detached" for a detached HEAD.
@@ -335,6 +336,19 @@ mod tests {
             Some("https://evil.test/a/b/pull/1 open ✓ 1 ○ 0 ✗ 0"),
         ));
         assert_eq!(footer.pull_request(), None);
+    }
+
+    #[test]
+    fn linked_extension_status_shows_its_label_without_the_terminal_controls() {
+        let linked = "CI: \x1b]8;;https://example.test/build/7\x1b\\café\x1b]8;;\x1b\\\n ready";
+        for event in [
+            json!({"type":"response", "command":"get_state", "success":true, "data":{"extensionStatuses":{"ci":linked}}}),
+            status("ci", Some(&linked.replace("\x1b\\", "\x07"))),
+        ] {
+            let mut footer = Footer::default();
+            footer.apply(&event);
+            assert_eq!(footer.status_line().as_deref(), Some("CI: café ready"));
+        }
     }
 
     #[test]

@@ -10,6 +10,8 @@ default = ["fast"]
 fast = ["gpui-kit/gpui-fast"]
 
 [dependencies]
+# Keep only printable text from terminal-formatted extension statuses (already used by env_logger).
+anstyle-parse = "1"
 anyhow = "1.0.105"
 # Decodes Claude thinking signatures to show public narration as text.
 base64 = "0.22"
