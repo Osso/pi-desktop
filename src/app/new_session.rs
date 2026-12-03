@@ -222,6 +222,7 @@ impl ChatView {
             true => std::env::var("HOME").ok(),
             false => host.home.clone(),
         }
+        .filter(|home| !home.is_empty())
     }
 
     /// Machine `ix`'s projects: `~/claude` on this computer (the default),
@@ -813,7 +814,7 @@ impl ChatView {
 /// Why `~/…` cannot start a session on `machine`.
 fn unknown_home(machine: &str) -> String {
     format!(
-        "{machine}'s home directory is unknown: its pi server is too old to report it. Type the full path, or ~ alone to start in its home."
+        "The home directory for {machine} is unknown. Type the full path, or ~ alone to start in its home."
     )
 }
 
@@ -906,6 +907,41 @@ mod tests {
         })
         .unwrap();
         assert!(!visible(cx), "remove the old connection error");
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_reported_home_does_not_start_a_session_under_root(cx: &mut TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.hosts = hub_with_this_computer();
+                chat.hosts.receive(
+                    0,
+                    json!({"type":"machine_updated", "machine":{
+                        "hostId":"agent-server", "status":"online", "home":""
+                    }}),
+                );
+                chat.open_new_session_page(Some(0), window, cx);
+            });
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_input(window, "~/project");
+        cx.simulate_keystrokes(window, "enter");
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert!(
+            !frames.iter().any(|f| f["type"] == "start_session"),
+            "{frames:?}"
+        );
+        draw(cx, window);
+        let note = "new-session-note-The home directory for agent-server is unknown. Type the full path, or ~ alone to start in its home.";
+        assert!(
+            gpui_kit::VisualTestContext::from_window(window, cx)
+                .debug_bounds(note)
+                .is_some()
+        );
     }
 
     #[gpui_kit::test]
