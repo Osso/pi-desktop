@@ -89,6 +89,12 @@ impl ToolRow {
         self.output.clone_from(&result.output);
         self.images.clone_from(&result.images);
         self.details = result.details.clone();
+        if self.details["queued"] == true
+            && self.details["requestId"].as_str() == Some(&self.id)
+            && let Some(answers) = &result.queued_answers
+        {
+            self.details["answers"] = answers.clone();
+        }
         self.started_at = result.started_at;
         self.finished_at = result.finished_at;
     }
@@ -117,6 +123,8 @@ struct ToolResult {
     images: Vec<std::sync::Arc<gpui_kit::Image>>,
     status: ToolStatus,
     details: Value,
+    /// A subsequent inbox answer; a repeated queue receipt must not erase it.
+    queued_answers: Option<Value>,
     started_at: Option<u64>,
     finished_at: Option<u64>,
 }
@@ -704,9 +712,14 @@ impl Transcript {
         if extension && let Some(line) = mailbox_event_line(&text) {
             return self.push_notice(line, false);
         }
-        let text = match extension {
-            true => format_coordination_message(&text).unwrap_or(text),
-            false => text,
+        let mut splices = Vec::new();
+        let text = if extension && let Some((sender, body)) = parse_mailbox_message(&text) {
+            if sender == "main" {
+                splices.extend(self.apply_queued_answer(body));
+            }
+            format!("From {sender}:\n{}", body.trim_end())
+        } else {
+            text
         };
         let key = (!extension)
             .then(|| crate::tree::PromptKey::from_message(message))
@@ -720,10 +733,27 @@ impl Transcript {
         self.rows.extend(
             content_images(&message["content"]).map(|image| Row::UserImage(image, key.clone())),
         );
-        vec![Splice {
+        splices.push(Splice {
             range: start..start,
             count: self.rows.len() - start,
-        }]
+        });
+        splices
+    }
+
+    fn apply_queued_answer(&mut self, body: &str) -> Option<Splice> {
+        let id = crate::questions::queued_answer_request_id(body)?;
+        let (index, tool) = find_tool_row(&mut self.rows, id)?;
+        if tool.name != "ask_questions" || tool.args["blocking"] != false {
+            return None;
+        }
+        let answers = crate::questions::parse_queued_answers(body, id, &tool.args["questions"])?;
+        let result = self.results.entry(id.to_owned()).or_default();
+        result.queued_answers = Some(Value::Object(answers));
+        tool.show_result(result);
+        Some(Splice {
+            range: index..index + 1,
+            count: 1,
+        })
     }
 
     fn on_assistant(&mut self, message: &Value, end: bool) -> Vec<Splice> {
@@ -952,7 +982,7 @@ fn mailbox_event_line(text: &str) -> Option<String> {
 }
 
 /// Parse an extension mailbox envelope and retain its sender metadata in the transcript.
-fn format_coordination_message(text: &str) -> Option<String> {
+fn parse_mailbox_message(text: &str) -> Option<(String, &str)> {
     let (header, body) = text.split_once("\n\nMessage:\n")?;
     let mut lines = header.lines();
     if lines.next()? != "From:" {
@@ -979,7 +1009,7 @@ fn format_coordination_message(text: &str) -> Option<String> {
     if let Some(session) = session {
         sender.push_str(&format!(" / {session}"));
     }
-    Some(format!("From {sender}:\n{}", body.trim_end()))
+    Some((sender, body))
 }
 
 /// The text blocks of a user message's `content`; its images are rows of their own.

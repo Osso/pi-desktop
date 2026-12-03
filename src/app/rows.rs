@@ -600,6 +600,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
     let asking = matches!(row, Row::Tool(t) if t.name == "ask_questions");
     let line = h_flex()
         .id(("work-entry", ix))
+        .debug_selector(move || format!("work-entry-{ix}"))
         .gap_2()
         .px_1()
         .py(rpx(2.))
