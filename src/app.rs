@@ -409,7 +409,7 @@ impl ChatView {
     }
 
     /// Apply an RPC event or response of the open session.
-    fn apply_rpc(&mut self, event: Value, cx: &mut Context<Self>) {
+    fn apply_rpc(&mut self, mut event: Value, cx: &mut Context<Self>) {
         self.on_submission_response(&event);
         match event["type"].as_str() {
             Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
@@ -438,7 +438,7 @@ impl ChatView {
         if self.image_viewer.receive_rpc(&event)
             || self.on_workflow_event(&event, cx)
             || self.on_footer_event(&event, cx)
-            || self.on_agent_event(&event, cx)
+            || self.on_agent_event(&mut event, cx)
             || self.on_picker_event(&event, cx)
             || self.on_builtin_response(&event, cx)
             || self.on_composer_event(&event, cx)

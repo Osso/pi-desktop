@@ -22,10 +22,10 @@ pub(super) struct ChildView {
 
 impl ChatView {
     /// Handle agent events and agent command responses; false for anything else.
-    pub(super) fn on_agent_event(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
+    pub(super) fn on_agent_event(&mut self, event: &mut Value, cx: &mut Context<Self>) -> bool {
         match event["type"].as_str() {
             Some("agent_updated") => {
-                self.queue_agent_update(event["agent"].clone(), cx);
+                self.queue_agent_update(event["agent"].take(), cx);
                 true
             }
             Some("response") => self.on_agent_response(event, cx),
@@ -445,10 +445,11 @@ mod tests {
         tick(cx);
         chat.update(cx, |chat, cx| {
             chat.reset_session_view(cx);
-            chat.apply_rpc(
-                json!({"type":"agent_updated", "agent":snapshot("new", 1)}),
-                cx,
-            );
+            let mut agent = snapshot("new", 1);
+            agent["model"] = json!({"modelId":"child-model", "thinkingLevel":"high"});
+            agent["currentActivity"] =
+                json!({"phase":"tool", "toolName":"read", "detail":"café.md"});
+            chat.apply_rpc(json!({"type":"agent_updated", "agent":agent}), cx);
         });
         tick(cx);
         chat.read_with(cx, |chat, _| {
@@ -466,7 +467,10 @@ mod tests {
                     .map(|a| a.id.as_str())
                     .collect::<Vec<_>>(),
                 ["new"]
-            )
+            );
+            let agent = chat.agents.get("new").unwrap();
+            assert_eq!(agent.thinking_level.as_deref(), Some("high"));
+            assert_eq!(agent.activity, "read: café.md");
         });
     }
 
