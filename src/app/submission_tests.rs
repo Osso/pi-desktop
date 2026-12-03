@@ -489,6 +489,49 @@ fn fixture_file(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
+#[gpui_kit::test]
+fn attachment_delivery_keeps_the_recipient_selected_at_submit(cx: &mut TestAppContext) {
+    for (from, to) in [(Some("a"), Some("b")), (Some("a"), None), (None, Some("b"))] {
+        let (window, chat) = open_chat(cx);
+        let file = Path::new("notes.txt");
+        let owner = chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.agents.load(&[
+                json!({"id":"a","lifecycle":"running"}),
+                json!({"id":"b","lifecycle":"running"}),
+            ]);
+            chat.select_agent(from.map(str::to_owned), cx);
+            simulate_upload(chat, file, UploadState::Copying("/remote/notes.txt".into()));
+            chat.selected.clone()
+        });
+        draw(cx, window);
+        submit_text(cx, window, &chat, "Review");
+        chat.update(cx, |chat, cx| {
+            chat.select_agent(to.map(str::to_owned), cx);
+            let before = chat.hosts.take_outbox(0);
+            assert!(
+                before
+                    .iter()
+                    .all(|f| f["command"]["type"] == "get_agent_messages")
+            );
+            chat.finish_upload(owner.as_ref(), file, "/remote/notes.txt".into(), Ok(()), cx);
+            let sent = chat.hosts.take_outbox(0);
+            assert_eq!(sent.len(), 1);
+            let command = &sent[0]["command"];
+            assert_eq!(command["agentId"].as_str(), from);
+            assert_eq!(
+                command["type"],
+                if from.is_some() {
+                    "steer_agent"
+                } else {
+                    "prompt"
+                }
+            );
+            assert_eq!(command["message"], "Review\n/remote/notes.txt");
+        });
+    }
+}
+
 /// Supply an upload at the transfer boundary without launching ssh or scp.
 fn simulate_upload(chat: &mut super::ChatView, path: &Path, state: UploadState) {
     chat.attachments.push(path.to_owned());

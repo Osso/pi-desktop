@@ -121,16 +121,13 @@ impl ChatView {
             .and_then(|(text, images)| {
                 self.next_submission += 1;
                 let id = format!("composer-{}", self.next_submission);
-                self.send_prompt(&id, text.clone(), images, message.follow_up, cx)?;
+                self.send_prompt(&id, text.clone(), images, &message, cx)?;
                 Ok((id, text))
             });
         match sent {
-            Ok((id, text)) => self.sending.push(super::composer::Submission {
-                id,
-                text,
-                message,
-                agent: self.child.as_ref().map(|c| c.id.clone()),
-            }),
+            Ok((id, text)) => self
+                .sending
+                .push(super::composer::Submission { id, text, message }),
             Err(error) => {
                 self.notice(error, true, cx);
                 self.restore_submission(message);

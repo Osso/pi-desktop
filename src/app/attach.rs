@@ -91,6 +91,8 @@ fn copy_to_host(host: &str, local: &Path, remote: &str) -> Result<()> {
 /// A message sent while its attachments still copied to the session's
 /// machine: it waits, shown as sending, and goes once they all have.
 pub(super) struct WaitingSend {
+    /// Recipient when submitted, independent of the transcript shown after a copy.
+    pub agent: Option<String>,
     pub typed: String,
     pub files: Vec<PathBuf>,
     /// A follow-up (Alt+Enter, or Enter queuing during a turn), else a prompt or steer.
@@ -346,6 +348,7 @@ mod tests {
 
     fn message(typed: &str, files: &[&str]) -> WaitingSend {
         WaitingSend {
+            agent: None,
             typed: typed.into(),
             files: files.iter().map(PathBuf::from).collect(),
             follow_up: false,

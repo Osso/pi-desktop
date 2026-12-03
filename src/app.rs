@@ -673,6 +673,7 @@ impl ChatView {
         let files = std::mem::take(&mut self.attachments);
         self.submit_message(
             attach::WaitingSend {
+                agent: self.child.as_ref().map(|c| c.id.clone()),
                 typed,
                 files,
                 follow_up: false,
@@ -683,27 +684,31 @@ impl ChatView {
 
     /// Send the message `typed`, as `text` with the attachment paths and
     /// `images`: a follow-up, else a prompt (pi steers when a turn runs) or
-    /// a steer of the shown child agent. Err: why it could not be sent.
+    /// a steer of the child selected at submission. Err: why it could not be sent.
     fn send_prompt(
         &mut self,
         id: &str,
         text: String,
         images: Vec<Value>,
-        follow_up: bool,
+        message: &attach::WaitingSend,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let behavior = if follow_up { "followUp" } else { "steer" };
-        let mut command = match &self.child {
-            Some(agent) => agents::steer_agent_command(&agent.id, text),
+        let behavior = if message.follow_up {
+            "followUp"
+        } else {
+            "steer"
+        };
+        let mut command = match message.agent.as_deref() {
+            Some(id) => agents::steer_agent_command(id, text),
             None => paste::prompt_command(text, images, behavior),
         };
         command["id"] = json!(id);
-        if !follow_up && self.selected.is_none() {
+        if !message.follow_up && self.selected.is_none() {
             self.start_with_command(command, cx);
             return Ok(());
         }
         self.queue_rpc(command, cx)?;
-        if !follow_up && self.child.is_none() && self.main.is_running() {
+        if !message.follow_up && message.agent.is_none() && self.main.is_running() {
             // A steer waits for the running tool call; move that call to a
             // background job so the agent reads the steer now.
             self.send(json!({"type": "detach_running_tool"}), cx);

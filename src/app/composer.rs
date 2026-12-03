@@ -100,7 +100,6 @@ pub(super) struct Submission {
     pub id: String,
     pub text: String,
     pub message: super::attach::WaitingSend,
-    pub agent: Option<String>,
 }
 
 /// Text to show in the composer, including for a file-only message.
@@ -121,7 +120,7 @@ impl ChatView {
         let agent = self.child.as_ref().map(|child| &child.id);
         self.sending
             .iter()
-            .filter(move |s| s.agent.as_ref() == agent)
+            .filter(move |s| s.message.agent.as_ref() == agent)
             .map(|s| &s.message)
             .chain(&self.waiting)
     }
@@ -144,7 +143,7 @@ impl ChatView {
     /// Transcript echoes have no queue; queue updates must match the requested delivery mode.
     pub(super) fn confirm_echo(&mut self, text: &str, follow_up: Option<bool>) {
         if let Some(ix) = self.sending.iter().position(|s| {
-            s.agent.is_none()
+            s.message.agent.is_none()
                 && s.text == text
                 && follow_up.is_none_or(|mode| mode == s.message.follow_up)
         }) {
@@ -308,6 +307,7 @@ impl ChatView {
         let files = std::mem::take(&mut self.attachments);
         self.submit_message(
             super::attach::WaitingSend {
+                agent: None,
                 typed,
                 files,
                 follow_up: true,
