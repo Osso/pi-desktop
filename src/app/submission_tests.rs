@@ -50,6 +50,20 @@ fn typing_a_command_prefix_then_down_and_tab_completes_the_highlighted_command(
 }
 
 #[gpui_kit::test]
+fn tab_completes_the_local_session_id_command_and_enter_copies_the_id(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    draw(cx, window);
+    cx.simulate_input(window, "/session-i");
+    cx.simulate_keystrokes(window, "tab");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "/session-id ")
+    });
+    cx.simulate_keystrokes(window, "enter");
+    let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("s1"));
+}
+
+#[gpui_kit::test]
 fn tab_uses_the_visible_highlight_after_the_command_list_shrinks(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     let refresh = |cx: &mut TestAppContext, names: &[&str]| {
