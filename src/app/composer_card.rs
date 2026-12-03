@@ -6,7 +6,7 @@
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
-    IndentInline, MoveDown, MovePageDown, MovePageUp, MoveUp, Paste, Textarea,
+    Enter, IndentInline, MoveDown, MovePageDown, MovePageUp, MoveUp, Paste, Textarea,
 };
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
@@ -188,6 +188,11 @@ impl ChatView {
             // Ctrl+V reaches the composer as the input's Paste action; a clipboard image becomes an attachment.
             .on_action(cx.listener(|this, _: &ExternalEditor, window, cx| {
                 this.open_external_editor(window, cx);
+            }))
+            .capture_action(cx.listener(|this, enter: &Enter, _, cx| {
+                if !enter.shift && !this.composer_recipient_available() {
+                    cx.stop_propagation();
+                }
             }))
             .capture_action(cx.listener(|this, _: &Paste, _, cx| {
                 if this.paste_image(cx) {
@@ -661,6 +666,7 @@ mod tests {
             draw(cx, window);
             cx.simulate_input(window, "Check the report");
             chat.update(cx, |chat, cx| {
+                assert_eq!(chat.input.read(cx).value(), "Check the report", "draft before Enter");
                 chat.apply_rpc(json!({"type":"response", "command":"get_agents", "success":true, "data":{"agents":finished_list}}), cx);
             });
             cx.simulate_keystrokes(window, "enter");
