@@ -626,6 +626,7 @@ impl ChatView {
             .rounded_full()
             .text_color(gpui_kit::white());
         if stop {
+            let owner = self.selected.clone();
             return base
                 .bg(tokens::stop())
                 .cursor_pointer()
@@ -633,7 +634,13 @@ impl ChatView {
                 .tooltip(|window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new("Stop (Esc)").build(window, cx)
                 })
-                .on_click(cx.listener(|this, _, _, cx| this.abort(cx)))
+                // A click that lands before the repaint stops only the turn
+                // the button was drawn for, never another session's.
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.selected == owner && this.child.is_none() && this.main.is_running() {
+                        this.abort(cx);
+                    }
+                }))
                 .child(Icon::new(Lucide::Square).size(rpx(14.)))
                 .into_any_element();
         }
@@ -751,6 +758,51 @@ mod tests {
             chat.apply_rpc(json!({"type":"agent_settled"}), cx);
             assert!(chat.run_started.is_none());
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_stop_click_drawn_for_another_session_or_turn_aborts_nothing(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use gpui_kit::{MouseButton, VisualTestContext};
+        use serde_json::json;
+        type Change = fn(&mut super::ChatView, &mut gpui_kit::Context<super::ChatView>);
+        let changes: [Option<Change>; 3] = [
+            None,
+            Some(|chat, cx| chat.apply_rpc(json!({"type":"agent_settled"}), cx)),
+            Some(|chat, cx| {
+                chat.open_session(0, "s2", cx);
+                chat.main.set_running(true);
+            }),
+        ];
+        for change in changes {
+            let (window, chat) = open_chat(cx);
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                let second = json!({"sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"});
+                chat.hosts.list[0].sessions.push(crate::server::SessionSummary::from_value(&second).unwrap());
+                chat.main.set_running(true);
+                chat.hosts.take_outbox(0);
+                cx.notify();
+            });
+            draw(cx, window);
+            let mut visual = VisualTestContext::from_window(window, cx);
+            let at = visual
+                .debug_bounds("composer-stop")
+                .expect("Stop shown")
+                .center();
+            visual.simulate_mouse_down(at, MouseButton::Left, Default::default());
+            if let Some(change) = change {
+                chat.update(&mut visual, change);
+            }
+            visual.simulate_mouse_up(at, MouseButton::Left, Default::default());
+            let aborted = chat
+                .update(&mut visual, |chat, _| chat.hosts.take_outbox(0))
+                .iter()
+                .any(|frame| frame["command"]["type"] == "abort");
+            assert_eq!(aborted, change.is_none());
+        }
     }
 
     #[gpui_kit::test]
