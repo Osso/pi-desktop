@@ -31,15 +31,46 @@ const ROW_GAP: f32 = 12.;
 /// Radius of a work group card (`rounded-xl`).
 const GROUP_RADIUS: f32 = 14.;
 
+/// Some expansion keys identify a row position; tool cards use their call ID.
+fn indexed_expansion(key: &str) -> Option<(&str, usize)> {
+    let (kind, index) = key.split_once(':')?;
+    match kind {
+        "thinking" | "group" | "custom" | "incoming" => Some((kind, index.parse().ok()?)),
+        _ => None,
+    }
+}
+
 impl ChatView {
     /// Expansion keys hold row indices: forget them when other rows are shown.
     pub(super) fn collapse_thinking(&mut self) {
-        self.expanded.retain(|key| {
-            !key.starts_with("thinking:")
-                && !key.starts_with("group:")
-                && !key.starts_with("custom:")
-                && !key.starts_with("incoming:")
-        });
+        self.expanded.retain(|key| indexed_expansion(key).is_none());
+    }
+
+    /// Late attach status edits only replace Supervisor rows, never an expanded row.
+    pub(super) fn shift_expanded_rows(&mut self, splices: &[Splice]) {
+        if self.expanded.is_empty() || splices.iter().all(|s| s.count == s.range.len()) {
+            return;
+        }
+        self.expanded = self
+            .expanded
+            .drain()
+            .map(|key| {
+                let Some((kind, original)) = indexed_expansion(&key) else {
+                    return key;
+                };
+                let mut index = original;
+                for splice in splices {
+                    if index >= splice.range.end {
+                        index = index - splice.range.len() + splice.count;
+                    }
+                }
+                if index == original {
+                    key
+                } else {
+                    format!("{kind}:{index}")
+                }
+            })
+            .collect();
     }
 
     /// Expand or collapse `key` (a tool call, thinking block or work group)

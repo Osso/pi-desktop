@@ -476,7 +476,11 @@ impl ChatView {
             .and_then(|id| id.strip_prefix(hosts::ATTACH_STATUS_PREFIX));
         let splices = match attach_request {
             Some(id) if id.parse::<u64>() == Ok(self.attach_status_request) => {
-                self.main.apply_attach_statuses(event)
+                let splices = self.main.apply_attach_statuses(event);
+                if self.child.is_none() {
+                    self.shift_expanded_rows(&splices);
+                }
+                splices
             }
             Some(_) => return,
             // A tree reload needs new history after it gets the status entries.
@@ -3551,6 +3555,45 @@ mod tests {
                 );
             });
         }
+    }
+
+    #[gpui_kit::test]
+    fn late_status_keeps_the_clicked_mailbox_message_expanded(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        let message = |name: &str, timestamp: i64| {
+            json!({"role": "user", "inputSource": "extension",
+            "content": format!("From:\n- agent: main\n\nMessage:\n{name}"), "timestamp": timestamp})
+        };
+        chat.update(cx, |chat, cx| {
+            let splices = chat.main.load_attach_history(&json!({"messages": [
+                message("First", 1000), message("Second", 3000), message("Third", 4000)
+            ]}));
+            chat.show_loaded_history(splices, cx);
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+        let second = cx.debug_bounds("incoming-1").unwrap();
+        cx.simulate_click(second.center(), Default::default());
+        cx.run_until_parked();
+        draw(&mut cx, window);
+        assert!(cx.debug_bounds("incoming-collapse-1").is_some());
+        chat.update(&mut cx, |chat, cx| {
+            chat.apply_rpc(json!({"type":"response", "command":"get_entries", "success":true,
+                "id": format!("{}{}", super::hosts::ATTACH_STATUS_PREFIX, chat.attach_status_request),
+                "data":{"entries":[{"type":"custom", "customType":"supervisor-status", "id":"s", "timestamp":2000,
+                    "data":{"message":"Checking"}}]}}), cx);
+            cx.notify();
+        });
+        draw(&mut cx, window);
+        assert!(
+            cx.debug_bounds("incoming-collapse-2").is_some(),
+            "Second moved to row 2 but must stay expanded"
+        );
+        assert!(
+            cx.debug_bounds("incoming-3").is_some(),
+            "Third must stay collapsed"
+        );
     }
 
     /// 2026-12-01: a long answer relayed from another session showed whole.
