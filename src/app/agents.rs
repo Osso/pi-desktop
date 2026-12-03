@@ -82,8 +82,11 @@ impl ChatView {
             return true;
         }
         if command == "get_agents" {
-            let agents = event["data"]["agents"].as_array().map(Vec::as_slice);
-            self.agents.load(agents.unwrap_or_default());
+            let Some(agents) = event["data"]["agents"].as_array() else {
+                self.notice("get_agents returned no agents array".into(), true, cx);
+                return true;
+            };
+            self.agents.load(agents);
             if let Some(id) = pending_agent {
                 match self.agents.get(&id) {
                     Some(_) => self.select_agent(Some(id), cx),
@@ -108,13 +111,18 @@ impl ChatView {
         }
         child.pending_request = None;
         let reload = std::mem::take(&mut child.stale);
-        if event["success"].as_bool() == Some(true) {
-            let messages = event["data"]["messages"].as_array().map(Vec::as_slice);
-            let splices = child.transcript.load_messages(messages.unwrap_or_default());
-            self.sync_rows(splices, cx);
-        } else {
+        if event["success"] != true {
             let error = event["error"].as_str().unwrap_or("unknown error");
             self.notice(format!("get_agent_messages failed: {error}"), true, cx);
+        } else if let Some(messages) = event["data"]["messages"].as_array() {
+            let splices = child.transcript.load_messages(messages);
+            self.sync_rows(splices, cx);
+        } else {
+            self.notice(
+                "get_agent_messages returned no messages array".into(),
+                true,
+                cx,
+            );
         }
         if reload {
             self.refresh_child(cx);
@@ -456,6 +464,34 @@ mod tests {
                 chat.apply_rpc(json!({"type":"response","command":"get_agent_messages","id":id,"success":true,"data":{"messages":[{"role":"assistant","content":[{"type":"text","text":text}]}]}}), cx);
             }
             assert_eq!(chat.shown().rows(), [crate::transcript::Row::Text("current".into())]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn malformed_refreshes_preserve_the_child_list_and_transcript(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::transcript::Row;
+        let (_, chat) = crate::app::tests::open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let list = |agents| json!({"type":"response", "command":"get_agents", "success":true, "data":agents});
+            chat.apply_rpc(list(json!({"agents":[snapshot("helper", 1)]})), cx);
+            chat.apply_rpc(list(json!({})), cx);
+            assert!(chat.agents.get("helper").is_some());
+            assert!(matches!(chat.shown().rows().last(), Some(Row::Notice { error: true, .. })));
+            chat.select_agent(Some("helper".into()), cx);
+            for data in [json!({"messages":[{"role":"assistant", "content":"draft report"}]}), json!({"messages":{}}), json!({"messages":[]})] {
+                let id = chat.hosts.take_outbox(0).into_iter().find(|f| f["command"]["type"] == "get_agent_messages").unwrap()["command"]["id"].clone();
+                chat.apply_rpc(json!({"type":"response", "command":"get_agent_messages", "id":id, "success":true, "data":data}), cx);
+                if data["messages"].is_object() {
+                    assert!(matches!(chat.shown().rows(), [Row::Text(text), Row::Notice { error:true, .. }] if text == "draft report"));
+                }
+                if data["messages"] != json!([]) { chat.refresh_child(cx); }
+            }
+            assert!(chat.shown().rows().is_empty());
+            chat.apply_rpc(list(json!({"agents":[]})), cx);
+            assert!(chat.agents.list().is_empty());
         });
     }
 
