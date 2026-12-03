@@ -593,6 +593,24 @@ fn dialogs_open_at_attach_replace_the_queue() {
 }
 
 #[test]
+fn compaction_failure_notices_show_the_reason_with_one_prefix() {
+    for reason in [
+        "provider unavailable",
+        "Compaction failed: provider unavailable",
+    ] {
+        let mut transcript = Transcript::default();
+        transcript.apply(&json!({"type":"compaction_end", "reason":"manual", "aborted":false, "errorMessage":reason}));
+        assert_eq!(
+            transcript.rows(),
+            &[Row::Notice {
+                text: "Compaction failed: provider unavailable".into(),
+                error: true
+            }]
+        );
+    }
+}
+
+#[test]
 fn a_branch_summary_shows_its_text_and_a_compaction_starts_collapsed() {
     let mut t = Transcript::default();
     feed(

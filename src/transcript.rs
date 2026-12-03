@@ -875,7 +875,9 @@ impl Transcript {
 
     fn on_compaction_end(&mut self, event: &Value) -> Vec<Splice> {
         if let Some(error) = event["errorMessage"].as_str() {
-            return self.push_notice(format!("Compaction failed: {error}"), true);
+            const PREFIX: &str = "Compaction failed: ";
+            let reason = error.strip_prefix(PREFIX).unwrap_or(error);
+            return self.push_notice(format!("{PREFIX}{reason}"), true);
         }
         if event["aborted"].as_bool() == Some(true) {
             return self.push_notice("Compaction aborted", true);
