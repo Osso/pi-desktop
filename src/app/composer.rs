@@ -121,9 +121,9 @@ impl ChatView {
         let agent = self.child.as_ref().map(|child| &child.id);
         self.sending
             .iter()
-            .filter(move |s| s.message.agent.as_ref() == agent)
             .map(|s| &s.message)
             .chain(&self.waiting)
+            .filter(move |message| message.agent.as_ref() == agent)
     }
 
     pub(super) fn composer_pending(&self) -> bool {

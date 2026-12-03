@@ -506,8 +506,17 @@ fn attachment_delivery_keeps_the_recipient_selected_at_submit(cx: &mut TestAppCo
         });
         draw(cx, window);
         submit_text(cx, window, &chat, "Review");
+        draw(cx, window);
+        assert!(pending_is_visible(cx, window));
+        chat.update(cx, |chat, cx| chat.select_agent(to.map(str::to_owned), cx));
+        draw(cx, window);
+        assert!(
+            !pending_is_visible(cx, window),
+            "another transcript shows the pending upload"
+        );
+        cx.simulate_keystrokes(window, "n o t e");
         chat.update(cx, |chat, cx| {
-            chat.select_agent(to.map(str::to_owned), cx);
+            assert_eq!(chat.input.read(cx).value(), "note");
             let before = chat.hosts.take_outbox(0);
             assert!(
                 before
@@ -529,6 +538,16 @@ fn attachment_delivery_keeps_the_recipient_selected_at_submit(cx: &mut TestAppCo
             );
             assert_eq!(command["message"], "Review\n/remote/notes.txt");
         });
+        draw(cx, window);
+        assert!(!pending_is_visible(cx, window));
+        chat.update(cx, |chat, cx| {
+            chat.select_agent(from.map(str::to_owned), cx)
+        });
+        draw(cx, window);
+        assert!(
+            pending_is_visible(cx, window),
+            "the recipient still awaits acknowledgement"
+        );
     }
 }
 
