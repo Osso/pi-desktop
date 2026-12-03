@@ -104,29 +104,38 @@ impl QuestionsForm {
         self.other[question] = text.trim().to_owned();
     }
 
-    fn answer(&self, index: usize) -> Option<String> {
-        let question = &self.request.questions[index];
-        let other = Some(self.other[index].clone()).filter(|t| !t.is_empty());
-        if !question.multi_select {
-            return other.or_else(|| self.selected[index].first().cloned());
-        }
-        let mut parts: Vec<String> = question
+    fn selected_labels(&self, index: usize) -> impl Iterator<Item = &str> {
+        self.request.questions[index]
             .options
             .iter()
-            .filter(|o| self.is_selected(index, &o.label))
-            .map(|o| o.label.clone())
-            .collect();
-        parts.extend(other);
+            .filter(move |option| self.is_selected(index, &option.label))
+            .map(|option| option.label.as_str())
+    }
+
+    fn answer(&self, index: usize) -> Option<String> {
+        let question = &self.request.questions[index];
+        let other = Some(self.other[index].as_str()).filter(|t| !t.is_empty());
+        if !question.multi_select {
+            return other
+                .map(str::to_owned)
+                .or_else(|| self.selected[index].first().cloned());
+        }
+        let parts: Vec<_> = self.selected_labels(index).chain(other).collect();
         (!parts.is_empty()).then(|| parts.join(", "))
     }
 
     pub fn is_answered(&self, question: usize) -> bool {
-        self.answer(question).is_some()
+        !self.other[question].is_empty()
+            || if self.request.questions[question].multi_select {
+                self.selected_labels(question).next().is_some()
+            } else {
+                !self.selected[question].is_empty()
+            }
     }
 
     /// Every question has an answer.
     pub fn is_complete(&self) -> bool {
-        (0..self.request.questions.len()).all(|i| self.answer(i).is_some())
+        (0..self.request.questions.len()).all(|i| self.is_answered(i))
     }
 
     /// Answers by exact question text, as `ask_questions` and the server's
@@ -220,6 +229,21 @@ mod tests {
                 "answers": {"Runner?": "jest", "Targets?": "linux, win, bsd", "Name?": "pi-desktop"}
             })
         );
+    }
+
+    #[test]
+    fn a_complete_form_becomes_incomplete_when_its_last_choice_or_text_is_cleared() {
+        let mut form = QuestionsForm::new(request());
+        form.choose(0, "vitest");
+        form.choose(1, "linux");
+        form.set_other(2, "Desktop");
+        assert!(form.is_complete());
+        form.choose(1, "linux");
+        assert!(!form.is_complete());
+        form.set_other(1, "bsd");
+        assert!(form.is_complete());
+        form.set_other(2, " \t ");
+        assert!(!form.is_complete());
     }
 
     #[test]
