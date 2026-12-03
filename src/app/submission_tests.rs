@@ -496,7 +496,7 @@ fn simulate_upload(chat: &mut super::ChatView, path: &Path, state: UploadState) 
     chat.uploads.insert(path.to_owned(), Upload { host, state });
 }
 
-fn switch_session_and_render(
+pub(super) fn switch_session_and_render(
     cx: &mut TestAppContext,
     window: gpui_kit::AnyWindowHandle,
     chat: &gpui_kit::Entity<super::ChatView>,

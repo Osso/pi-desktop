@@ -526,6 +526,7 @@ impl ChatView {
     ) {
         match action {
             RowAction::Rename => self.open_rename_dialog(host, session_id, window, cx),
+            RowAction::SelectModel | RowAction::Stop if !self.is_open(host, &session_id) => (),
             RowAction::SelectModel => self.request_model_picker("", cx),
             RowAction::Stop => self.abort(cx),
             RowAction::Restart => self.stop_then(host, session_id, AfterStop::Restart, cx),
@@ -543,7 +544,11 @@ impl ChatView {
 
     fn set_row_thinking(&mut self, target: &RowTarget, level: &str, cx: &mut Context<Self>) {
         match target {
-            RowTarget::Session { .. } => self.set_thinking_level(level, cx),
+            RowTarget::Session { host, session_id } => {
+                if self.is_open(*host, session_id) {
+                    self.set_thinking_level(level, cx);
+                }
+            }
             RowTarget::Agent { id } => self.set_child_effort(id, level, cx),
         }
     }
@@ -841,6 +846,37 @@ mod tests {
         );
         fs::write(&settings, r#"{"server":{"allowRemoteExecution":true}}"#).unwrap();
         assert!(item_for(session(1)).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn an_old_session_menu_cannot_change_or_stop_the_new_session(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::{submission_tests::switch_session_and_render, tests::open_chat};
+        use gpui_kit::AppContext as _;
+        let (window, chat) = open_chat(cx);
+        let target = RowTarget::Session {
+            host: 0,
+            session_id: "s1".into(),
+        };
+        let effort = chat.update(cx, |chat, _| {
+            chat.links.clear();
+            chat.footer.apply(&json!({"type":"response", "command":"get_state", "success":true, "data":{"model":{"id":"parent", "reasoning":true}, "thinkingLevel":"low"}}));
+            chat.hosts.list[0].sessions.push(SessionSummary::from_value(&json!({"sessionId":"s2", "cwd":"/work", "owner":"server", "runtimeInstanceId":"r2"})).unwrap());
+            chat.thinking_items(&target).into_iter().find(|item| item.title == "High").unwrap()
+        });
+        switch_session_and_render(cx, window, &chat, "s2", "r2");
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.main.set_running(true);
+                (effort.pick)(chat, window, cx);
+                chat.run_row_action(&target, SelectModel, window, cx);
+                chat.run_row_action(&target, Stop, window, cx);
+                let frames = chat.hosts.take_outbox(0);
+                assert!(frames.is_empty(), "commands from the old menu: {frames:?}");
+            })
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
