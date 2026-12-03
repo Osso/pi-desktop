@@ -189,19 +189,13 @@ pub fn summary_items(entry_id: &str) -> Vec<PickerItem> {
         detail: String::new(),
         command,
     };
-    let navigate = json!({"type": "navigate_tree", "entryId": entry_id});
-    let with = |key: &str, value: Value| {
-        let mut command = navigate.clone();
-        command[key] = value;
-        command
-    };
+    let navigate = |summarize: bool| json!({"type": "navigate_tree", "entryId": entry_id, "summarize": summarize});
+    let mut custom = navigate(true);
+    custom["customInstructions"] = json!("");
     vec![
-        item("No summary", with("summarize", json!(false))),
-        item("Summarize", with("summarize", json!(true))),
-        item(
-            "Summarize with custom prompt",
-            json!({"type": "navigate_tree", "entryId": entry_id, "summarize": true, "customInstructions": ""}),
-        ),
+        item("No summary", navigate(false)),
+        item("Summarize", navigate(true)),
+        item("Summarize with custom prompt", custom),
     ]
 }
 
