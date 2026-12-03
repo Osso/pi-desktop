@@ -7,6 +7,8 @@
 //! none; it reads a `cwd` of exactly `~` as its own home, so a bare `~`
 //! still starts there.
 
+use std::borrow::Cow;
+
 /// Suggestions shown at once.
 pub const MAX_SUGGESTIONS: usize = 50;
 
@@ -35,19 +37,16 @@ fn trim_home(home: &str) -> &str {
 /// `path` with a leading `~` or `~/` replaced by `home`; other paths as they
 /// are. Without a known home only a bare `~` is kept (pi server reads it
 /// as its home); `~/…` then gives `None`.
-pub fn expand_home(path: &str, home: Option<&str>) -> Option<String> {
+pub fn expand_home<'a>(path: &'a str, home: Option<&'a str>) -> Option<Cow<'a, str>> {
     let rest = match path.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => rest,
-        _ => return Some(path.to_owned()),
+        _ => return Some(Cow::Borrowed(path)),
     };
     match home.map(trim_home) {
-        Some("/") => Some(if rest.is_empty() {
-            "/".into()
-        } else {
-            rest.into()
-        }),
-        Some(home) => Some(format!("{home}{rest}")),
-        None if rest.is_empty() => Some("~".to_owned()),
+        Some(home) if rest.is_empty() => Some(Cow::Borrowed(home)),
+        Some("/") => Some(Cow::Borrowed(rest)),
+        Some(home) => Some(Cow::Owned(format!("{home}{rest}"))),
+        None if rest.is_empty() => Some(Cow::Borrowed(path)),
         None => None,
     }
 }
@@ -81,10 +80,10 @@ pub fn cwd_to_start(typed: &str, home: Option<&str>) -> Result<String, CwdError>
         return Err(CwdError::Empty);
     }
     let expanded = expand_home(typed, home).ok_or(CwdError::UnknownHome)?;
-    Ok(match expanded.trim_end_matches('/') {
-        "" => "/".to_owned(),
-        trimmed => trimmed.to_owned(),
-    })
+    let mut cwd = expanded.into_owned();
+    let end = cwd.trim_end_matches('/').len();
+    cwd.truncate(end.max(1)); // Keep the root slash.
+    Ok(cwd)
 }
 
 /// The page's Create: idle, or waiting for machine `.0` to start the
@@ -127,6 +126,10 @@ pub fn listing_dir(typed: &str, home: Option<&str>) -> Option<String> {
         return None;
     }
     let expanded = expand_home(typed, home)?;
+    listing_dir_for_path(typed, &expanded)
+}
+
+fn listing_dir_for_path(typed: &str, expanded: &str) -> Option<String> {
     if expanded == "~" {
         return None;
     }
@@ -193,8 +196,8 @@ fn path_suggestions<L: AsRef<[String]>>(
     let mut found: Vec<String> = projects
         .iter()
         .filter(|project| match typed {
-            "~" => std::path::Path::new(project).starts_with(&expanded),
-            _ => project.starts_with(&expanded),
+            "~" => std::path::Path::new(project).starts_with(expanded.as_ref()),
+            _ => project.starts_with(expanded.as_ref()),
         })
         .take(MAX_SUGGESTIONS)
         .cloned()
@@ -202,7 +205,7 @@ fn path_suggestions<L: AsRef<[String]>>(
     if found.len() == MAX_SUGGESTIONS {
         return found;
     }
-    let Some(dir) = listing_dir(typed, home) else {
+    let Some(dir) = listing_dir_for_path(typed, &expanded) else {
         return found;
     };
     let prefix = match typed {
@@ -301,6 +304,9 @@ mod tests {
         );
         assert_eq!(cwd_to_start("~/", HOME).as_deref(), Ok("/home/osso"));
         assert_eq!(cwd_to_start("/", HOME).as_deref(), Ok("/"));
+        assert_eq!(cwd_to_start("///", HOME).as_deref(), Ok("/"));
+        assert_eq!(cwd_to_start("~", Some("/")).as_deref(), Ok("/"));
+        assert_eq!(cwd_to_start("~/café///", Some("/")).as_deref(), Ok("/café"));
         assert_eq!(cwd_to_start("   ", HOME), Err(CwdError::Empty));
     }
 
