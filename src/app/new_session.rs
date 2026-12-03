@@ -210,8 +210,10 @@ impl ChatView {
         (self.hosts.list.iter()).position(|h| h.account == 0 && h.host_id == hub)
     }
 
-    fn online_machines(&self) -> Vec<bool> {
-        self.hosts.list.iter().map(Host::is_online).collect()
+    fn default_new_session_host(&self, clicked: Option<usize>) -> Option<usize> {
+        default_machine(clicked, self.local_host(), self.hub_index(), |ix| {
+            self.hosts.list.get(ix).is_some_and(Host::is_online)
+        })
     }
 
     /// Machine `ix`'s home directory: this computer's `HOME`, else the one
@@ -259,12 +261,7 @@ impl ChatView {
             }
             return;
         }
-        let host = default_machine(
-            clicked,
-            self.local_host(),
-            self.hub_index(),
-            &self.online_machines(),
-        );
+        let host = self.default_new_session_host(clicked);
         let choices = machine_choices(&self.hosts);
         // The select counts rows in shown order, not machine indices.
         let selected = host
@@ -388,14 +385,9 @@ impl ChatView {
         if choices == page.choices {
             return;
         }
-        let host = page.host.or_else(|| {
-            default_machine(
-                page.clicked,
-                self.local_host(),
-                self.hub_index(),
-                &self.online_machines(),
-            )
-        });
+        let host = page
+            .host
+            .or_else(|| self.default_new_session_host(page.clicked));
         let Some(page) = self.new_session_page_mut() else {
             return;
         };
