@@ -773,6 +773,17 @@ mod tests {
             Some(|chat, cx| chat.apply_rpc(json!({"type":"agent_settled"}), cx)),
             Some(|chat, cx| {
                 chat.open_session(0, "s2", cx);
+                let attach = chat
+                    .hosts
+                    .take_outbox(0)
+                    .into_iter()
+                    .find(|f| f["type"] == "attach_session")
+                    .unwrap();
+                let response = json!({"type":"response", "id":attach["id"], "command":"attach_session", "success":true,
+                    "data":{"mode":"control", "runtimeInstanceId":"r2", "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}}});
+                for event in chat.hosts.receive(0, response) {
+                    chat.on_hub_event(0, event, cx);
+                }
                 chat.main.set_running(true);
             }),
         ];
