@@ -391,8 +391,7 @@ impl ChatView {
             }));
         let main_view = self.child.is_none();
         let stop = main_view && running && !has_content;
-        let enabled =
-            has_content && (main_view || self.shown_agent().is_some_and(|a| a.is_active()));
+        let enabled = has_content && self.composer_recipient_available();
         let primary = self.render_primary(stop, enabled, running, cx);
         h_flex()
             .px_3()
@@ -638,6 +637,39 @@ mod tests {
         chat.update(&mut visual, |chat, cx| chat.select_main(cx));
         draw(&mut visual, window);
         assert!(visual.debug_bounds("composer-stop").is_some());
+    }
+
+    #[gpui_kit::test]
+    fn enter_keeps_the_draft_when_the_selected_child_can_no_longer_receive_it(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use serde_json::json;
+        for finished_list in [
+            json!([]),
+            json!([{"id":"helper", "agentType":"implement", "lifecycle":"completed"}]),
+        ] {
+            let (window, chat) = open_chat(cx);
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.agents.load(&[
+                    json!({"id":"helper", "lifecycle":"running", "agentType":"implement"}),
+                ]);
+                chat.select_agent(Some("helper".into()), cx);
+                chat.hosts.take_outbox(0);
+            });
+            draw(cx, window);
+            cx.simulate_input(window, "Check the report");
+            chat.update(cx, |chat, cx| {
+                chat.apply_rpc(json!({"type":"response", "command":"get_agents", "success":true, "data":{"agents":finished_list}}), cx);
+            });
+            cx.simulate_keystrokes(window, "enter");
+            chat.update(cx, |chat, cx| {
+                let sent = chat.hosts.take_outbox(0);
+                assert!(sent.is_empty(), "unexpected commands: {sent:?}");
+                assert_eq!(chat.input.read(cx).value(), "Check the report");
+            });
+        }
     }
 
     #[gpui_kit::test]

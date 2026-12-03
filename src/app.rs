@@ -643,8 +643,12 @@ impl ChatView {
         }
     }
 
+    fn composer_recipient_available(&self) -> bool {
+        self.child.is_none() || self.shown_agent().is_some_and(|agent| agent.is_active())
+    }
+
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.composer_pending() {
+        if self.composer_pending() || !self.composer_recipient_available() {
             return;
         }
         let typed = self.input.read(cx).value().trim().to_owned();
