@@ -146,9 +146,8 @@ pub struct ChatView {
     /// Submitted messages stay in the composer until pi displays or rejects them.
     sending: Vec<composer::Submission>,
     next_submission: u64,
-    /// Server questions of the open session whose form the user closed
-    /// (Esc): they stay in the Inbox but do not reopen in the session.
-    closed_questions: std::collections::HashSet<String>,
+    /// Dismissed question IDs by storage machine. They remain in the Inbox.
+    closed_questions: std::collections::HashMap<usize, std::collections::HashSet<String>>,
     /// pi's `working_status` message (e.g. a Supervisor wait), shown in
     /// place of "Working".
     working_message: Option<String>,
@@ -789,7 +788,7 @@ impl ChatView {
                 // Asked before this client attached: answer it through the server.
                 None => self.selected.as_ref().and_then(|s| {
                     self.hosts
-                        .session_question(s.host, &s.session_id, &self.closed_questions)
+                        .session_question(s.host, &s.session_id, self.closed_questions.get(&s.host))
                         .map(|q| (Some(s.host), &q.request))
                 }),
             },
@@ -808,10 +807,12 @@ impl ChatView {
         let listed =
             self.hosts
                 .session_question_of_call(selected.host, &selected.session_id, tool_call_id);
-        let Some(id) = listed.map(|q| q.id().to_owned()) else {
+        let Some(question) = listed else {
             return false;
         };
-        self.closed_questions.remove(&id);
+        if let Some(closed) = self.closed_questions.get_mut(&selected.host) {
+            closed.remove(question.id());
+        }
         true
     }
 
@@ -1001,7 +1002,10 @@ impl ChatView {
                 self.notice(error, true, cx);
                 return;
             }
-            self.closed_questions.insert(id.clone());
+            self.closed_questions
+                .entry(host)
+                .or_default()
+                .insert(id.clone());
             if let View::Inbox { open } = &mut self.view {
                 *open = None;
             }
@@ -1018,6 +1022,8 @@ impl ChatView {
             // The server lists the live dialog until it receives the response.
             if let Some(selected) = &self.selected {
                 self.closed_questions
+                    .entry(selected.host)
+                    .or_default()
                     .insert(format!("{}:{}", selected.session_id, panel.form.request.id));
             }
             self.send(response, cx);

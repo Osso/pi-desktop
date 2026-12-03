@@ -1955,10 +1955,10 @@ impl Hosts {
         &self,
         host: usize,
         session_id: &str,
-        dismissed: &HashSet<String>,
+        dismissed: Option<&HashSet<String>>,
     ) -> Option<&QuestionSummary> {
         self.session_questions(host, session_id)
-            .filter(|q| !dismissed.contains(q.id()))
+            .filter(|q| !dismissed.is_some_and(|ids| ids.contains(q.id())))
             .min_by_key(|q| q.created_at_ms)
     }
 
@@ -3124,7 +3124,7 @@ mod tests {
         );
         assert_eq!(
             hosts
-                .session_question(items[0].host, "s1", &HashSet::new())
+                .session_question(items[0].host, "s1", None)
                 .unwrap()
                 .id(),
             "z-earlier"
@@ -3172,15 +3172,11 @@ mod tests {
         );
         let aso = hosts.list.iter().position(|h| h.host_id == "aso").unwrap();
         assert_eq!(
-            hosts
-                .session_question(aso, "s1", &HashSet::new())
-                .map(|q| q.id()),
+            hosts.session_question(aso, "s1", None).map(|q| q.id()),
             Some("s1:first")
         );
         assert_eq!(
-            hosts
-                .session_question(aso, "s3", &HashSet::new())
-                .map(|q| q.id()),
+            hosts.session_question(aso, "s3", None).map(|q| q.id()),
             None
         );
         // The transcript's "Asking" row finds its call's question.

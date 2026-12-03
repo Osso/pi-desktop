@@ -292,6 +292,46 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn dismissing_a_question_on_one_machine_keeps_the_other_machines_form_open(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use gpui_kit::AppContext as _;
+        use serde_json::json;
+
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            for (host, created) in [("laptop", 100), ("agent-server", 200)] {
+                chat.hosts.receive(0, json!({
+                    "type":"question_updated", "hostId":host, "revision":10,
+                    "question":{"questionId":"s1:q", "sessionId":"s1", "state":"pending",
+                                "review":"none", "createdAt":created, "questions":[{"question":host}]}
+                }));
+            }
+            chat.open_next_question(cx);
+        });
+        let question = |cx: &gpui_kit::TestAppContext| {
+            chat.read_with(cx, |chat, _| {
+                chat.questions
+                    .as_ref()
+                    .map(|p| p.form.request.questions[0].question.clone())
+            })
+        };
+        draw(cx, window);
+        assert_eq!(question(cx).as_deref(), Some("laptop"));
+        // Invoke the Inbox form's Close action. Escape in the Inbox navigates back.
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| chat.finish_questions(false, window, cx));
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "escape"); // Return to the hub session.
+        draw(cx, window);
+        assert_eq!(question(cx).as_deref(), Some("agent-server"));
+        chat.read_with(cx, |chat, _| assert_eq!(chat.hosts.inbox_count(), 2));
+    }
+
+    #[gpui_kit::test]
     fn an_offline_question_keeps_its_draft_until_the_user_retries(
         cx: &mut gpui_kit::TestAppContext,
     ) {
