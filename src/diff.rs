@@ -36,59 +36,61 @@ impl DiffLine {
     }
 }
 
-/// Parse a pi display diff; both line numbers are filled in for context lines.
-pub fn parse_display_diff(diff: &str) -> Vec<DiffLine> {
-    // New line number minus old one, from the changes above the current line.
-    let mut delta: isize = 0;
-    let mut lines = Vec::new();
-    for raw in diff.lines() {
+/// Decode the marker, line number and borrowed text. Gaps have no line number.
+fn display_lines(diff: &str) -> impl Iterator<Item = (LineKind, Option<usize>, &str)> {
+    diff.lines().filter_map(|raw| {
         let mut chars = raw.chars();
-        let Some(marker) = chars.next() else {
-            continue;
-        };
+        let marker = chars.next()?;
         let rest = chars.as_str().trim_start();
         if rest == "..." {
-            lines.push(DiffLine::gap());
-            continue;
+            return Some((LineKind::Gap, None, ""));
         }
         let digits = rest
             .find(|c: char| !c.is_ascii_digit())
             .unwrap_or(rest.len());
-        let Ok(number) = rest[..digits].parse::<usize>() else {
-            continue;
-        };
+        let number = rest[..digits].parse().ok()?;
         // One space separates the number from the text.
         let text = rest[digits..].strip_prefix(' ').unwrap_or(&rest[digits..]);
-        let text = text.replace('\t', "    ");
-        let line = match marker {
-            '+' => {
-                delta += 1;
-                DiffLine {
-                    kind: LineKind::Added,
-                    old: None,
-                    new: Some(number),
-                    text,
-                }
-            }
-            '-' => {
-                delta -= 1;
-                DiffLine {
-                    kind: LineKind::Removed,
-                    old: Some(number),
-                    new: None,
-                    text,
-                }
-            }
-            _ => DiffLine {
-                kind: LineKind::Context,
-                old: Some(number),
-                new: number.checked_add_signed(delta),
-                text,
-            },
+        let kind = match marker {
+            '+' => LineKind::Added,
+            '-' => LineKind::Removed,
+            _ => LineKind::Context,
         };
-        lines.push(line);
-    }
-    lines
+        Some((kind, Some(number), text))
+    })
+}
+
+/// Count the changes without building display rows or expanding tabs.
+pub fn display_stats(diff: &str) -> (usize, usize) {
+    count_changes(display_lines(diff).map(|(kind, _, _)| kind))
+}
+
+/// Parse a pi display diff; both line numbers are filled in for context lines.
+pub fn parse_display_diff(diff: &str) -> Vec<DiffLine> {
+    // New line number minus old one, from the changes above the current line.
+    let mut delta: isize = 0;
+    display_lines(diff)
+        .map(|(kind, number, text)| {
+            let (old, new) = match kind {
+                LineKind::Added => {
+                    delta += 1;
+                    (None, number)
+                }
+                LineKind::Removed => {
+                    delta -= 1;
+                    (number, None)
+                }
+                LineKind::Context => (number, number.and_then(|n| n.checked_add_signed(delta))),
+                LineKind::Gap => (None, None),
+            };
+            DiffLine {
+                kind,
+                old,
+                new,
+                text: text.replace('\t', "    "),
+            }
+        })
+        .collect()
 }
 
 /// The edit tool's arguments as a diff, before pi has applied them: each
@@ -159,13 +161,15 @@ pub fn added_preview(content: &str, limit: usize) -> (Vec<DiffLine>, usize) {
 
 /// Added and removed line counts.
 pub fn stats(lines: &[DiffLine]) -> (usize, usize) {
-    lines
-        .iter()
-        .fold((0, 0), |(added, removed), line| match line.kind {
-            LineKind::Added => (added + 1, removed),
-            LineKind::Removed => (added, removed + 1),
-            _ => (added, removed),
-        })
+    count_changes(lines.iter().map(|line| line.kind))
+}
+
+fn count_changes(kinds: impl Iterator<Item = LineKind>) -> (usize, usize) {
+    kinds.fold((0, 0), |(added, removed), kind| match kind {
+        LineKind::Added => (added + 1, removed),
+        LineKind::Removed => (added, removed + 1),
+        _ => (added, removed),
+    })
 }
 
 /// One row of a side-by-side diff: the original line left, the new one right.
@@ -256,6 +260,13 @@ mod tests {
             ]
         );
         assert_eq!(stats(&lines), (2, 2));
+    }
+
+    #[test]
+    fn display_counts_exclude_gaps_and_invalid_numbered_lines() {
+        let diff = "+  1 \tnew\r\n- 10 old\n   ...\n-not numbered\n+999999999999999999999999999 out of range\n+  2 ...\n 11 unchanged";
+        assert_eq!(display_stats(diff), (2, 1));
+        assert_eq!(stats(&parse_display_diff(diff)), (2, 1));
     }
 
     #[test]

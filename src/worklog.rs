@@ -316,7 +316,10 @@ pub fn meta(tool: &ToolRow, now_ms: u64) -> Vec<(String, Tone)> {
             elapsed().chain(exit).collect()
         }
         "edit" => {
-            let (added, removed) = diff::stats(&edit_lines(tool));
+            let (added, removed) = match tool.details["diff"].as_str() {
+                Some(display) => diff::display_stats(display),
+                None => diff::stats(&diff::diff_from_edit_args(&tool.args)),
+            };
             vec![
                 (format!("+{added}"), Tone::Added),
                 (format!("−{removed}"), Tone::Removed),
