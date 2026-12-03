@@ -717,6 +717,11 @@ impl ChatView {
             .child(
                 v_flex()
                     .gap_1()
+                    .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        if this.on_new_session_key(&event.keystroke, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
                     .child(label("Project"))
                     .child(Input::new(&page.path).small().disabled(starting)),
             )
@@ -784,11 +789,6 @@ impl ChatView {
                         this.complete_path(window, cx)
                     }),
                 )
-                .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if this.on_new_session_key(&event.keystroke, cx) {
-                        cx.stop_propagation();
-                    }
-                }))
                 .child(super::rows::column(form).flex_1().min_h_0())
                 .into_any_element(),
         )
@@ -1045,6 +1045,47 @@ mod tests {
             .find(|frame| frame["type"] == "start_session")
             .expect("start requested");
         assert_eq!(start["cwd"], "/work/two");
+    }
+
+    #[gpui_kit::test]
+    fn down_on_the_machine_selector_does_not_select_another_project(cx: &mut TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                let sessions = &mut chat.hosts.list[0].sessions;
+                sessions[0].cwd = "/work/one".into();
+                let mut second = sessions[0].clone();
+                second.session_id = "second".into();
+                second.cwd = "/work/two".into();
+                sessions.push(second);
+                chat.open_new_session_page(Some(0), window, cx);
+            });
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_input(window, "work");
+        cx.update_window(window, |_, window, cx| {
+            let machines = chat.read(cx).new_session_page().unwrap().machines.clone();
+            machines.update(cx, |select, cx| select.focus(window, cx));
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "down");
+        cx.update_window(window, |_, window, cx| {
+            let path = chat.read(cx).new_session_page().unwrap().path.clone();
+            path.update(cx, |input, cx| input.focus(window, cx));
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "enter");
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let start = frames
+            .iter()
+            .find(|f| f["type"] == "start_session")
+            .unwrap();
+        assert_eq!(start["cwd"], "/work/one");
     }
 
     #[gpui_kit::test]
