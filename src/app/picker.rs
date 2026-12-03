@@ -434,7 +434,7 @@ impl ChatView {
             PickerKind::TreeInstructions => "Instructions for the summary",
             _ => "Filter",
         };
-        let query = picker.query().to_owned();
+        let query = picker.query();
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         if !query.is_empty() {
             filter.update(cx, |input, cx| input.set_value(query, window, cx));
@@ -444,9 +444,8 @@ impl ChatView {
             window,
             |this, input, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    let query = input.read(cx).value().to_string();
                     if let Some(PickerState::Open(panel)) = this.picker.as_mut() {
-                        panel.picker.set_query(&query);
+                        panel.picker.set_query(&input.read(cx).value());
                         panel.scroll.scroll_to_item(0);
                     }
                     cx.notify();
@@ -478,11 +477,13 @@ impl ChatView {
             return;
         };
         let kind = panel.picker.kind;
-        let query = panel.picker.query().trim().to_owned();
-        let chosen = panel.picker.chosen().map(|item| item.command.clone());
-        let Some(mut command) = chosen else {
+        let Some(item) = panel.picker.chosen() else {
             return;
         };
+        let mut command = item.command.clone();
+        if kind == PickerKind::TreeInstructions {
+            command["customInstructions"] = json!(panel.picker.query().trim());
+        }
         self.close_picker(window, cx);
         match kind {
             PickerKind::TreeSummary if command.get("customInstructions").is_some() => {
@@ -494,17 +495,15 @@ impl ChatView {
                 let picker = Picker::new(PickerKind::TreeInstructions, vec![item], None);
                 self.open_picker(picker, window, cx);
             }
-            PickerKind::TreeInstructions => {
-                command["customInstructions"] = json!(query);
-                self.navigate_tree(command, cx);
-            }
             _ if command.is_null() => self.notice("Already at this point".into(), false, cx),
             PickerKind::Tree { summary_prompt } => {
                 if let Some(id) = command["entryId"].as_str() {
                     self.choose_tree_target(id, summary_prompt, cx);
                 }
             }
-            PickerKind::TreeSummary => self.navigate_tree(command, cx),
+            PickerKind::TreeSummary | PickerKind::TreeInstructions => {
+                self.navigate_tree(command, cx)
+            }
             PickerKind::Session(_) => {
                 let host = command["host"].as_u64().unwrap_or_default() as usize;
                 let session_id = command["sessionId"].as_str().unwrap_or_default();
@@ -747,6 +746,47 @@ mod tests {
                 "only the connection error should be shown"
             );
             assert!(*notices[0].1 && notices[0].0.contains("connection reset"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn custom_tree_instructions_are_sent_with_the_selected_branch(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.choose_tree_target("branch-2", true, cx);
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "down down enter");
+        draw(cx, window);
+        cx.simulate_input(window, "  explain the café test  ");
+        cx.simulate_keystrokes(window, "enter");
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert_eq!(frames.len(), 1);
+        let command = &frames[0]["command"];
+        assert_eq!(command["type"], "navigate_tree");
+        assert_eq!(command["entryId"], "branch-2");
+        assert_eq!(command["summarize"], true);
+        assert_eq!(command["customInstructions"], "explain the café test");
+    }
+
+    #[gpui_kit::test]
+    fn typing_extends_a_prefilled_model_query(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.open_model_picker(
+                &json!({"id":"models-query:café"}),
+                &json!({"models":[
+                    {"provider":"local","id":"café1"}, {"provider":"local","id":"café2"},
+                    {"provider":"local","id":"alternate2"}
+                ]}),
+            );
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "2");
+        chat.read_with(cx, |chat, _| {
+            assert_eq!(chat.picker_labels(), ["local/café2"])
         });
     }
 
