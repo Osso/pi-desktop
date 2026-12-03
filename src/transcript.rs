@@ -462,16 +462,7 @@ impl Transcript {
                 self.set_tool_result(event, status, Some(&event["result"]))
             }
             "response" => self.on_response(event),
-            "auto_retry_start" => self.push_notice(
-                format!(
-                    "Retry {}/{} in {}s: {}",
-                    event["attempt"],
-                    event["maxAttempts"],
-                    event["delayMs"].as_f64().unwrap_or_default().max(0.0) / 1000.0,
-                    str_field(event, "errorMessage")
-                ),
-                true,
-            ),
+            "auto_retry_start" => self.push_notice(retry_start_notice(event), true),
             "auto_retry_end" if event["success"].as_bool() == Some(false) => self.push_notice(
                 format!("Retries failed: {}", str_field(event, "finalError")),
                 true,
@@ -916,6 +907,16 @@ impl Transcript {
             _ => Vec::new(),
         }
     }
+}
+
+fn retry_start_notice(event: &Value) -> String {
+    let delay_ms = event["delayMs"].as_f64().unwrap_or_default().max(0.0);
+    let seconds = delay_ms / 1000.0;
+    let error = str_field(event, "errorMessage");
+    format!(
+        "Retry {}/{} in {seconds}s: {error}",
+        event["attempt"], event["maxAttempts"]
+    )
 }
 
 /// `value[key]` as a string; empty when it is not one.
@@ -2040,6 +2041,21 @@ mod tests {
                 }]
             );
         }
+    }
+
+    #[test]
+    fn retry_completion_only_reports_a_failure() {
+        let mut transcript = Transcript::default();
+        transcript.apply(&json!({"type":"auto_retry_end", "success":true, "attempt":1}));
+        assert!(transcript.rows().is_empty());
+        transcript.apply(&json!({"type":"auto_retry_end", "success":false, "attempt":3, "finalError":"provider unavailable"}));
+        assert_eq!(
+            transcript.rows(),
+            &[Row::Notice {
+                text: "Retries failed: provider unavailable".into(),
+                error: true
+            }]
+        );
     }
 
     #[test]
