@@ -645,48 +645,49 @@ impl Transcript {
         match str_field(message, "role") {
             "assistant" => self.on_assistant(message, end),
             "user" => self.on_user_message(message, end),
-            "toolResult" if end => {
-                let status = result_status(message["isError"] == true);
-                let id = str_field(message, "toolCallId");
-                let timing = (
-                    self.tool_starts.get(id).copied(),
-                    message["timestamp"].as_u64(),
-                );
-                self.record_result(
-                    id,
-                    str_field(message, "toolName"),
-                    status,
-                    Some(message),
-                    timing,
-                )
-            }
-            "toolResult" => Vec::new(),
-            "bashExecution" if end => {
+            _ if !end => Vec::new(),
+            "toolResult" => self.on_tool_result_message(message),
+            "bashExecution" => {
                 let (id, splices) = self.start_shell(str_field(message, "command"));
                 self.finish_shell(&id, Ok(message));
                 splices
             }
-            "custom" if end && message["display"].as_bool() == Some(true) => {
+            "custom" if message["display"].as_bool() == Some(true) => {
                 let card = crate::custom_message::custom_message(
                     str_field(message, "customType"),
                     &content_text(&message["content"]),
                 );
                 self.push_row(Row::Custom(Box::new(card)))
             }
-            "branchSummary" if end => self.push_notice(
+            "branchSummary" => self.push_notice(
                 format!("[branch summary] {}", str_field(message, "summary")),
                 false,
             ),
             // Collapsed, as in the TUI: its token counts, the summary once expanded.
-            "compactionSummary" if end => self.push_row(Row::Custom(Box::new(CustomMessage {
+            "compactionSummary" => self.push_row(Row::Custom(Box::new(CustomMessage {
                 label: "[compaction]".into(),
                 summary: compaction_line(message),
                 body: str_field(message, "summary").trim().to_owned(),
             }))),
-            "" | "bashExecution" | "custom" | "branchSummary" | "compactionSummary" => Vec::new(),
-            other if end => self.push_notice(format!("[{other} message]"), false),
-            _ => Vec::new(),
+            "" | "custom" => Vec::new(),
+            other => self.push_notice(format!("[{other} message]"), false),
         }
+    }
+
+    fn on_tool_result_message(&mut self, message: &Value) -> Vec<Splice> {
+        let status = result_status(message["isError"] == true);
+        let id = str_field(message, "toolCallId");
+        let timing = (
+            self.tool_starts.get(id).copied(),
+            message["timestamp"].as_u64(),
+        );
+        self.record_result(
+            id,
+            str_field(message, "toolName"),
+            status,
+            Some(message),
+            timing,
+        )
     }
 
     fn on_user_message(&mut self, message: &Value, end: bool) -> Vec<Splice> {
@@ -1990,8 +1991,22 @@ mod tests {
     #[test]
     fn displayed_custom_messages_show_as_labelled_cards() {
         let mut t = Transcript::default();
-        let custom = |display: bool| json!({"type": "message_end", "message": {"role": "custom", "customType": "loop", "content": "check CI", "display": display}});
-        feed(&mut t, &[custom(true), custom(false)]);
+        let custom = |event, content, display| json!({"type": event, "message": {"role": "custom", "customType": "loop", "content": content, "display": display}});
+        feed(
+            &mut t,
+            &[
+                custom("message_start", "", true),
+                custom("message_update", "check", true),
+            ],
+        );
+        assert!(t.rows().is_empty());
+        feed(
+            &mut t,
+            &[
+                custom("message_end", "check CI", true),
+                custom("message_end", "hidden", false),
+            ],
+        );
         assert_eq!(
             t.rows(),
             &[Row::Custom(Box::new(
