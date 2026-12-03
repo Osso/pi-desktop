@@ -566,6 +566,9 @@ impl Transcript {
             return self.on_response(event);
         }
         let mut fetched = parse_status_entries(&event["data"]);
+        if fetched.is_empty() && self.statuses.is_empty() {
+            return Vec::new();
+        }
         let fetched_ids: HashSet<_> = fetched.iter().map(|status| status.id.as_str()).collect();
         self.statuses
             .retain(|status| status.id.is_empty() || !fetched_ids.contains(status.id.as_str()));

@@ -874,6 +874,25 @@ fn supervisor_history_uses_milliseconds_for_order_and_the_compaction_boundary() 
 }
 
 #[test]
+fn empty_attach_status_reply_still_places_a_live_status_in_history() {
+    let mut t = Transcript::default();
+    t.load_attach_history(&json!({"messages": [
+        {"role": "user", "content": "first", "timestamp": 1000},
+        {"role": "user", "content": "second", "timestamp": 3000}
+    ]}));
+    t.apply(
+        &json!({"type": "entry_appended", "entry": {"type": "custom",
+        "customType": "supervisor-status", "id": "live", "timestamp": 2000,
+        "data": {"message": "checking"}}}),
+    );
+    t.apply_attach_statuses(&json!({"success": true, "data": {"entries": []}}));
+    assert!(
+        matches!(t.rows(), [Row::User(first, _), Row::Supervisor { message, .. }, Row::User(second, _)]
+        if first == "first" && message == "checking" && second == "second")
+    );
+}
+
+#[test]
 fn attach_keeps_statuses_on_both_sides_of_a_hidden_final_message() {
     let mut t = Transcript::default();
     t.load_attach_history(&json!({"messages": [
