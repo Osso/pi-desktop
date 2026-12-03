@@ -532,6 +532,32 @@ fn attachment_delivery_keeps_the_recipient_selected_at_submit(cx: &mut TestAppCo
     }
 }
 
+#[gpui_kit::test]
+fn remote_child_uses_the_uploaded_image_after_the_local_file_is_removed(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = fixture_file(dir.path(), "chart.png");
+    let remote = "/remote/chart.png";
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.agents
+            .load(&[json!({"id":"reader", "lifecycle":"running"})]);
+        chat.select_agent(Some("reader".into()), cx);
+        simulate_upload(chat, &file, UploadState::Copied(remote.into()));
+        chat.hosts.take_outbox(0);
+    });
+    std::fs::remove_file(file).unwrap();
+    draw(cx, window);
+    submit_text(cx, window, &chat, "Read the chart");
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert_eq!(frames.len(), 1);
+    let command = &frames[0]["command"];
+    assert_eq!(command["type"], "steer_agent");
+    assert_eq!(command["agentId"], "reader");
+    assert_eq!(command["message"], "Read the chart\n/remote/chart.png");
+    assert!(command.get("images").is_none());
+}
+
 /// Supply an upload at the transfer boundary without launching ssh or scp.
 fn simulate_upload(chat: &mut super::ChatView, path: &Path, state: UploadState) {
     chat.attachments.push(path.to_owned());

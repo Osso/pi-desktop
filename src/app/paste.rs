@@ -99,31 +99,28 @@ impl ChatView {
             .map(|h| h.host_id.clone())
     }
 
-    /// `typed` with the paths of `files` after it (their copies for another
-    /// machine), and for another machine the images as content.
-    fn message_with(&self, typed: &str, files: &[PathBuf]) -> Result<(String, Vec<Value>), String> {
+    /// All recipients get attachment paths. Only remote main-session prompts need image bytes.
+    fn prepare_message(&self, message: &WaitingSend) -> Result<(String, Vec<Value>), String> {
         let host = self.other_machine();
-        let paths = attach::message_paths(files, host.as_deref(), &self.uploads)?;
-        let images = if host.is_some() {
-            image_contents(files)?
+        let paths = attach::message_paths(&message.files, host.as_deref(), &self.uploads)?;
+        let images = if host.is_some() && message.agent.is_none() {
+            image_contents(&message.files)?
         } else {
             Vec::new()
         };
-        Ok((with_attachments(typed, &paths), images))
+        Ok((with_attachments(&message.typed, &paths), images))
     }
 
     /// Send `message`, whose copies have ended. When it cannot be sent (a
     /// copy failed, the hub is unreachable), a notice says why and the text
     /// and the files go back to the composer.
     pub(super) fn send_message(&mut self, message: WaitingSend, cx: &mut Context<Self>) {
-        let sent = self
-            .message_with(&message.typed, &message.files)
-            .and_then(|(text, images)| {
-                self.next_submission += 1;
-                let id = format!("composer-{}", self.next_submission);
-                self.send_prompt(&id, text.clone(), images, &message, cx)?;
-                Ok((id, text))
-            });
+        let sent = self.prepare_message(&message).and_then(|(text, images)| {
+            self.next_submission += 1;
+            let id = format!("composer-{}", self.next_submission);
+            self.send_prompt(&id, text.clone(), images, &message, cx)?;
+            Ok((id, text))
+        });
         match sent {
             Ok((id, text)) => self
                 .sending
