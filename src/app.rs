@@ -1825,9 +1825,11 @@ mod tests {
 
     #[test]
     fn timer_refreshes_only_rows_with_changing_times() {
+        use std::sync::Arc;
+
         use crate::transcript::{Row, Splice, ToolRow, ToolStatus};
         let tool = |status| {
-            Row::Tool(Box::new(ToolRow {
+            Row::Tool(Arc::new(ToolRow {
                 status,
                 ..Default::default()
             }))

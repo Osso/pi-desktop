@@ -438,7 +438,7 @@ fn streaming_turn_with_tool_call_builds_rows_in_order() {
             Row::User("list files".into(), None),
             Row::Thinking("Need ls".into()),
             Row::Text("Let me look.".into()),
-            Row::Tool(Box::new(running_tool.clone())),
+            Row::Tool(Arc::new(running_tool.clone())),
         ]
     );
 
@@ -470,7 +470,7 @@ fn streaming_turn_with_tool_call_builds_rows_in_order() {
     assert!(!t.is_running());
     assert_eq!(
         t.rows()[3],
-        Row::Tool(Box::new(ToolRow {
+        Row::Tool(Arc::new(ToolRow {
             output: "total 4\nsrc".into(),
             status: ToolStatus::Done,
             details: json!({"fullOutputPath": "/tmp/out"}),
@@ -561,7 +561,7 @@ fn load_messages_pairs_tool_results_from_history() {
     assert_eq!(t.rows()[0], Row::User("read it".into(), None));
     assert_eq!(
         t.rows()[1],
-        Row::Tool(Box::new(ToolRow {
+        Row::Tool(Arc::new(ToolRow {
             id: "c9".into(),
             name: "read".into(),
             summary: "/etc/hosts".into(),

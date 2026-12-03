@@ -9,6 +9,7 @@ mod mailbox;
 use mailbox::{mailbox_event_line, parse_mailbox_message};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Range;
+use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use serde_json::Value;
@@ -32,8 +33,8 @@ pub enum Row {
     ),
     Text(String),
     Thinking(String),
-    /// Boxed: a tool row is far larger than the other rows.
-    Tool(Box<ToolRow>),
+    /// Render snapshots share the card until a live update changes it.
+    Tool(Arc<ToolRow>),
     Notice {
         text: String,
         error: bool,
@@ -109,7 +110,7 @@ fn find_tool_row<'a>(rows: &'a mut [Row], id: &str) -> Option<(usize, &'a mut To
         .enumerate()
         .rev()
         .find_map(|(ix, row)| match row {
-            Row::Tool(tool) if tool.id == id => Some((ix, tool.as_mut())),
+            Row::Tool(tool) if tool.id == id => Some((ix, Arc::make_mut(tool))),
             _ => None,
         })
 }
@@ -348,7 +349,7 @@ impl Transcript {
         self.shells += 1;
         let id = format!("shell-{}", self.shells);
         let args = serde_json::json!({ "command": command });
-        let splices = self.push_row(Row::Tool(Box::new(ToolRow {
+        let splices = self.push_row(Row::Tool(Arc::new(ToolRow {
             id: id.clone(),
             name: "bash".to_owned(),
             summary: tool_summary("bash", &args),
@@ -796,7 +797,7 @@ impl Transcript {
                 let thinking = str_field(block, "thinking").trim();
                 (!thinking.is_empty()).then(|| Row::Thinking(thinking.to_owned()))
             }
-            "toolCall" => Some(Row::Tool(Box::new(self.tool_row(block)))),
+            "toolCall" => Some(Row::Tool(Arc::new(self.tool_row(block)))),
             _ => None,
         }
     }
