@@ -2151,10 +2151,19 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_dismissed_questions_form_cannot_send_before_repaint(cx: &mut TestAppContext) {
+    fn a_dismissed_questions_form_cannot_answer_cancel_or_abort_before_repaint(
+        cx: &mut TestAppContext,
+    ) {
+        for key in ["ctrl-enter", "escape"] {
+            check_withdrawn_question_key(cx, key);
+        }
+    }
+
+    fn check_withdrawn_question_key(cx: &mut TestAppContext, key: &str) {
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
             chat.links.clear();
+            chat.main.apply(&json!({"type":"agent_start"}));
             for id in ["first", "second"] {
                 chat.main.apply(&json!({"type":"extension_ui_request", "method":"questions", "id":id, "questions":[{"question":id}]}));
             }
@@ -2167,12 +2176,14 @@ mod tests {
             chat.main
                 .apply(&json!({"type":"extension_ui_dismiss", "id":"first"}));
         });
-        cx.simulate_keystrokes(window, "ctrl-enter");
+        cx.simulate_keystrokes(window, key);
         let sent = |cx: &mut TestAppContext| chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
-        assert!(
-            sent(cx).is_empty(),
-            "a withdrawn request must not send an answer"
-        );
+        let frames = sent(cx);
+        assert!(frames.is_empty(), "{key} sent {frames:?} after dismissal");
+        chat.read_with(cx, |chat, _| {
+            assert!(chat.main.is_running());
+            assert_eq!(chat.main.active_questions().unwrap().id, "second");
+        });
         draw(cx, window);
         cx.simulate_input(window, "new answer");
         cx.simulate_keystrokes(window, "ctrl-enter");
