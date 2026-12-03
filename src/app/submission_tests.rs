@@ -540,6 +540,30 @@ fn a_recalled_prompt_in_another_session_cannot_clear_a_matching_draft(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn restoring_queued_text_does_not_interrupt_session_search(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    cx.update(super::picker::bind_keys);
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-l");
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "a");
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(
+            json!({"type":"response", "command":"clear_queue", "success":true,
+            "data":{"steering":["draft"], "followUp":[]}}),
+            cx,
+        );
+        cx.notify();
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "b");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.sessions_view().unwrap().filter.read(cx).value(), "ab");
+        assert_eq!(chat.input.read(cx).value(), "draft");
+    });
+}
+
+#[gpui_kit::test]
 fn queued_text_returned_before_a_switch_stays_with_its_original_draft(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| {

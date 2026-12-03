@@ -261,10 +261,9 @@ impl ChatView {
         } else {
             format!("{text}\n\n{current}")
         };
-        self.input.update(cx, |input, cx| {
-            set_value_at_end(input, value, window, cx);
-            input.focus(window, cx);
-        });
+        // A queue or submission reply restores text, not keyboard focus.
+        self.input
+            .update(cx, |input, cx| set_value_at_end(input, value, window, cx));
     }
 
     /// Both Enter modes run a bare /archive immediately, even if a file is still uploading.
