@@ -572,6 +572,9 @@ impl Transcript {
             return self.on_response(event);
         }
         let mut fetched = parse_status_entries(&event["data"]);
+        if fetched.is_empty() && self.statuses.is_empty() {
+            return Vec::new();
+        }
         let fetched_ids: HashSet<_> = fetched.iter().map(|status| status.id.as_str()).collect();
         self.statuses
             .retain(|status| status.id.is_empty() || !fetched_ids.contains(status.id.as_str()));
@@ -1945,6 +1948,25 @@ mod tests {
                 "late entries: {late_entries}"
             );
         }
+    }
+
+    #[test]
+    fn empty_attach_status_reply_still_places_a_live_status_in_history() {
+        let mut t = Transcript::default();
+        t.load_attach_history(&json!({"messages": [
+            {"role": "user", "content": "first", "timestamp": 1000},
+            {"role": "user", "content": "second", "timestamp": 3000}
+        ]}));
+        t.apply(
+            &json!({"type": "entry_appended", "entry": {"type": "custom",
+            "customType": "supervisor-status", "id": "live", "timestamp": 2000,
+            "data": {"message": "checking"}}}),
+        );
+        t.apply_attach_statuses(&json!({"success": true, "data": {"entries": []}}));
+        assert!(
+            matches!(t.rows(), [Row::User(first, _), Row::Supervisor { message, .. }, Row::User(second, _)]
+            if first == "first" && message == "checking" && second == "second")
+        );
     }
 
     #[test]
