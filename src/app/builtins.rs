@@ -17,9 +17,19 @@ const HOTKEYS: &[(&str, &str)] = &[
     ("Alt+Enter", "Queue a follow-up"),
     ("Alt+Up", "Restore queued messages"),
     ("Escape", "Abort the turn / close a panel"),
+    (
+        "Escape Escape",
+        "Roll back to an earlier prompt (idle, empty composer)",
+    ),
     ("Up / Down", "Recall earlier prompts (empty composer)"),
     ("PageUp / PageDown", "Scroll the transcript"),
     ("Shift+Tab", "Cycle the thinking level"),
+    (
+        "Ctrl+P",
+        "Next model (a selected child agent: pick its model)",
+    ),
+    ("Ctrl+O", "Expand or collapse all tool output"),
+    ("Ctrl+T", "Expand or collapse all thinking"),
     ("Ctrl+B", "Detach running tool to background"),
     ("Ctrl+Shift+B", "Show or hide the sidebar"),
     ("Ctrl+D", "Show or hide the diff panel"),
@@ -33,6 +43,9 @@ const HOTKEYS: &[(&str, &str)] = &[
         "Ctrl+1 … Ctrl+9",
         "Open that numbered running session in the sidebar",
     ),
+    ("Ctrl+0", "Open the Supervisor session"),
+    ("Alt+1 … Alt+9", "Show that agent slot"),
+    ("Alt+0", "Show the main session"),
     (
         "Ctrl+PageDown / Ctrl+PageUp",
         "Next / previous running session",
@@ -45,6 +58,7 @@ const HOTKEYS: &[(&str, &str)] = &[
     ("1-9, or Up/Down and Enter (questions)", "Pick an answer"),
     ("Ctrl+Enter (questions)", "Send the answers"),
     ("Ctrl+= / Ctrl+-", "Larger / smaller text"),
+    ("Ctrl+,", "Show or hide the settings"),
     ("Ctrl+V", "Paste text or an image"),
     ("Tab (pickers)", "Switch session scope"),
 ];
@@ -422,7 +436,13 @@ mod tests {
         assert_eq!(sends("/continue"), json!({"type": "continue"}));
         assert_eq!(sends("/reload"), json!({"type": "reload"}));
         match parse_builtin("/hotkeys") {
-            Some(Builtin::Notice(text, false)) => assert!(text.contains("Ctrl+D")),
+            Some(Builtin::Notice(text, false)) => {
+                for keys in [
+                    "Ctrl+D", "Ctrl+P", "Ctrl+O", "Ctrl+T", "Ctrl+0", "Alt+0", "Ctrl+,",
+                ] {
+                    assert!(text.contains(&format!("  {keys} — ")), "{keys} missing");
+                }
+            }
             other => panic!("{other:?}"),
         }
         assert!(matches!(
