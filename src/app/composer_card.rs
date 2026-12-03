@@ -441,7 +441,10 @@ impl ChatView {
             }
             (
                 agent.thinking_level.clone(),
-                crate::footer::THINKING_LEVELS.map(str::to_owned).to_vec(),
+                crate::footer::THINKING_LEVELS
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
                 "Set sub-agent effort",
             )
         } else {
@@ -478,18 +481,12 @@ impl ChatView {
                             .checked(Some(level) == current.as_ref())
                             .on_click(move |_, _, cx| {
                                 if let Err(err) = view.update(cx, |this, cx| {
-                                    if this.selected != owner
-                                        || this.child.as_ref().map(|c| &c.id) != child.as_ref()
-                                    {
-                                        return;
-                                    }
-                                    match &child {
-                                        Some(id) => this.send(
-                                            super::agents::set_agent_thinking_command(id, &pick),
-                                            cx,
-                                        ),
-                                        None => this.set_thinking_level(&pick, cx),
-                                    }
+                                    this.apply_composer_effort(
+                                        owner.as_ref(),
+                                        child.as_deref(),
+                                        &pick,
+                                        cx,
+                                    );
                                 }) {
                                     log::warn!("set thinking level: {err}");
                                 }
@@ -503,6 +500,22 @@ impl ChatView {
                 .child(button)
                 .into_any_element(),
         )
+    }
+
+    fn apply_composer_effort(
+        &mut self,
+        owner: Option<&super::hosts::Selected>,
+        child: Option<&str>,
+        level: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected.as_ref() != owner || self.child.as_ref().map(|c| c.id.as_str()) != child {
+            return;
+        }
+        match child {
+            Some(id) => self.send(super::agents::set_agent_thinking_command(id, level), cx),
+            None => self.set_thinking_level(level, cx),
+        }
     }
 
     /// Context usage for the toolbar, e.g. `30% context`.
@@ -603,7 +616,7 @@ mod tests {
     #[gpui_kit::test]
     fn sub_agent_effort_menu_sends_only_the_child_setting(cx: &mut gpui_kit::TestAppContext) {
         use crate::app::tests::{draw, open_chat};
-        use gpui_kit::{AppContext as _, VisualTestContext};
+        use gpui_kit::VisualTestContext;
         use serde_json::json;
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
@@ -626,7 +639,7 @@ mod tests {
         assert_eq!(commands[0]["type"], "call_tool");
         assert_eq!(commands[0]["toolName"], "set_agent_model");
         assert_eq!(commands[0]["params"]["agentId"], "child-1");
-        assert!(commands[0]["params"]["thinkingLevel"].is_string());
+        assert_eq!(commands[0]["params"]["thinkingLevel"], "off");
     }
 
     #[test]
