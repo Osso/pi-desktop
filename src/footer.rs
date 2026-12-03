@@ -94,11 +94,10 @@ pub struct Footer {
     model: Option<String>,
     provider: Option<String>,
     fast_mode_supported: bool,
-    /// Output speed of the latest finished reply (tokens/s), timed from its
-    /// first streamed update as the TUI's default footer does.
+    /// Last measured output rate in tokens per second, including time to first token.
     reply_speed: Option<f64>,
-    /// When the streaming reply's first update arrived, Unix ms.
-    reply_started_at: Option<u64>,
+    /// When `model_request_start` arrived, in Unix milliseconds.
+    request_started_at: Option<u64>,
     session_file: Option<String>,
     thinking: Option<String>,
     /// Thinking levels the model offers, lowest first.
@@ -180,9 +179,9 @@ impl Footer {
     pub fn record_reply(&mut self, event: &Value, now: u64) {
         let message = &event["message"];
         match event["type"].as_str() {
-            Some("model_request_start") => self.reply_started_at = Some(now),
+            Some("model_request_start") => self.request_started_at = Some(now),
             Some("message_end") if message["role"] == "assistant" => {
-                let started = self.reply_started_at.take();
+                let started = self.request_started_at.take();
                 let finished = !matches!(message["stopReason"].as_str(), Some("error" | "aborted"));
                 let output = message["usage"]["output"].as_f64().unwrap_or(0.0);
                 if let Some(started) = started.filter(|s| finished && output > 0.0 && now > *s) {
@@ -627,7 +626,7 @@ mod tests {
     }
 
     #[test]
-    fn late_attach_statuses_effort_changes_provider_and_reply_speed() {
+    fn late_attach_restores_statuses_and_model_and_accepts_effort_changes() {
         let mut footer = Footer::default();
         footer.apply(&json!({"type": "response", "command": "get_state", "data": {
             "model": {"id": "claude-opus-5", "provider": "proxy"}, "thinkingLevel": "high",
@@ -640,8 +639,24 @@ mod tests {
         );
         assert!(footer.apply(&json!({"type": "thinking_level_changed", "level": "low"})));
         assert_eq!(footer.thinking(), Some("low"));
+    }
+
+    #[test]
+    fn reply_speed_times_the_whole_request_and_ignores_incomplete_samples() {
+        let mut footer = Footer::default();
         let message =
             |stop: &str| json!({"role": "assistant", "stopReason": stop, "usage": {"output": 200}});
+        // Attaching mid-request gives no start time, even if a token arrives.
+        footer.record_reply(
+            &json!({"type": "message_update", "message": message("stop")}),
+            500,
+        );
+        footer.record_reply(
+            &json!({"type": "message_end", "message": message("stop")}),
+            750,
+        );
+        assert_eq!(footer.reply_speed(), None);
+
         // 200 tokens over the 2 s request, though the visible reply streamed
         // only in its last 0.1 s (hidden reasoning came first).
         footer.record_reply(&json!({"type": "model_request_start"}), 1_000);
