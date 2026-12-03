@@ -760,6 +760,9 @@ impl ChatView {
     /// (completed pyrun/bash jobs, done sub-agents) are hidden as in the
     /// TUI, except the one being viewed.
     fn render_agent_rows(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let Some(owner) = self.selected.as_ref() else {
+            return Vec::new();
+        };
         let selected = self.child.as_ref().map(|c| c.id.clone());
         self.agents
             .visible(selected.as_deref())
@@ -774,8 +777,16 @@ impl ChatView {
                 let depth = agents::depth(agent, self.agents.list());
                 let row = agent_row(format!("agent:{id}"), agent, depth, look, cx);
                 let actions = agent_actions(true, agent);
-                let menu = (!actions.is_empty())
-                    .then(|| self.row_menu(RowTarget::Agent { id: id.clone() }, actions, cx));
+                let menu = (!actions.is_empty()).then(|| {
+                    self.row_menu(
+                        RowTarget::Agent {
+                            owner: owner.clone(),
+                            id: id.clone(),
+                        },
+                        actions,
+                        cx,
+                    )
+                });
                 let row = row.on_click(cx.listener(move |this, _, _, cx| {
                     this.open_agent_transcript(Some(id.clone()), cx)
                 }));

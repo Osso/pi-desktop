@@ -30,6 +30,7 @@ use gpui_kit::*;
 use super::ChatView;
 use super::agents::close_agent_command;
 use super::composer_card::level_title;
+use super::hosts::Selected;
 use super::move_session::move_targets;
 use crate::agents::Agent;
 use crate::remote_grants::{self, Change};
@@ -116,8 +117,9 @@ pub(super) enum RowTarget {
         host: usize,
         session_id: String,
     },
-    /// An agent of the open session.
+    /// Agent IDs are scoped to their owning session.
     Agent {
+        owner: Selected,
         id: String,
     },
 }
@@ -443,7 +445,7 @@ impl ChatView {
     fn thinking_items(&self, target: &RowTarget) -> Vec<SubItem> {
         let current = match target {
             RowTarget::Session { .. } => self.footer.thinking(),
-            RowTarget::Agent { id } => self
+            RowTarget::Agent { id, .. } => self
                 .agents
                 .get(id)
                 .and_then(|a| a.thinking_level.as_deref()),
@@ -502,14 +504,17 @@ impl ChatView {
             (RowTarget::Session { host, session_id }, action) => {
                 self.run_session_action(*host, session_id.clone(), action, window, cx)
             }
-            (RowTarget::Agent { id }, RowAction::SelectModel) => {
+            (RowTarget::Agent { owner, .. }, _) if self.selected.as_ref() != Some(owner) => (),
+            (RowTarget::Agent { id, .. }, RowAction::SelectModel) => {
                 let request = serde_json::json!({
                     "type": "get_available_models",
                     "id": format!("{AGENT_MODELS_PREFIX}{id}"),
                 });
                 self.send(request, cx);
             }
-            (RowTarget::Agent { id }, RowAction::Close) => self.send(close_agent_command(id), cx),
+            (RowTarget::Agent { id, .. }, RowAction::Close) => {
+                self.send(close_agent_command(id), cx)
+            }
             (RowTarget::Agent { .. }, action) => {
                 log::warn!("{} is not an agent row action", action.label())
             }
@@ -549,7 +554,11 @@ impl ChatView {
                     self.set_thinking_level(level, cx);
                 }
             }
-            RowTarget::Agent { id } => self.set_child_effort(id, level, cx),
+            RowTarget::Agent { id, owner } => {
+                if self.selected.as_ref() == Some(owner) {
+                    self.set_child_effort(id, level, cx);
+                }
+            }
         }
     }
 
@@ -840,6 +849,10 @@ mod tests {
         assert!(item_for(session(2)).is_none());
         assert!(
             item_for(RowTarget::Agent {
+                owner: super::Selected {
+                    host: 0,
+                    session_id: "s1".into()
+                },
                 id: "agent_1".into()
             })
             .is_none()
@@ -859,16 +872,30 @@ mod tests {
             host: 0,
             session_id: "s1".into(),
         };
-        let effort = chat.update(cx, |chat, _| {
+        let child = RowTarget::Agent {
+            owner: super::Selected {
+                host: 0,
+                session_id: "s1".into(),
+            },
+            id: "agent_1".into(),
+        };
+        let snapshot = json!({"id":"agent_1", "agentType":"implement", "lifecycle":"running"});
+        let (effort, child_effort) = chat.update(cx, |chat, _| {
             chat.links.clear();
+            chat.agents.load(std::slice::from_ref(&snapshot));
             chat.footer.apply(&json!({"type":"response", "command":"get_state", "success":true, "data":{"model":{"id":"parent", "reasoning":true}, "thinkingLevel":"low"}}));
             chat.hosts.list[0].sessions.push(SessionSummary::from_value(&json!({"sessionId":"s2", "cwd":"/work", "owner":"server", "runtimeInstanceId":"r2"})).unwrap());
-            chat.thinking_items(&target).into_iter().find(|item| item.title == "High").unwrap()
+            let high = |target| chat.thinking_items(target).into_iter().find(|item| item.title == "High").unwrap();
+            (high(&target), high(&child))
         });
         switch_session_and_render(cx, window, &chat, "s2", "r2");
         cx.update_window(window, |_, window, cx| {
             chat.update(cx, |chat, cx| {
                 chat.main.set_running(true);
+                chat.agents.load(&[snapshot]);
+                (child_effort.pick)(chat, window, cx);
+                chat.run_row_action(&child, SelectModel, window, cx);
+                chat.run_row_action(&child, Close, window, cx);
                 (effort.pick)(chat, window, cx);
                 chat.run_row_action(&target, SelectModel, window, cx);
                 chat.run_row_action(&target, Stop, window, cx);
@@ -891,7 +918,7 @@ mod tests {
             chat.footer.apply(&json!({"type":"response", "command":"get_state", "success":true,
                 "data":{"model":{"id":"parent", "reasoning":false}, "thinkingLevel":"off"}}));
             chat.agents.load(&[json!({"id":"child-2", "lifecycle":"running", "agentType":"implement", "model":{"modelId":"child-model", "thinkingLevel":"high"}})]);
-            let items = chat.thinking_items(&RowTarget::Agent { id:"child-2".into() });
+            let items = chat.thinking_items(&RowTarget::Agent { owner: chat.selected.clone().unwrap(), id:"child-2".into() });
             let checked: Vec<_> = items.iter().filter(|item| item.checked).map(|item| item.title.as_ref()).collect();
             assert_eq!(checked, ["High"]);
             let low = items.iter().find(|item| item.title == "Low").unwrap();
