@@ -617,7 +617,7 @@ impl ChatView {
                 });
             }
             self.markdown.splice(range.start..range.start, new);
-            self.row_heights.forget_from(range.start);
+            self.row_heights.forget_changed(&range, count);
             self.scroller.update(cx, |scroller, cx| {
                 scroll::update_list_rows(scroller, range, count, cx)
             });

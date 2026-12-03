@@ -26,9 +26,18 @@ impl RowHeights {
         self.0.borrow_mut().insert(ix, height);
     }
 
-    /// Rows from `start` on moved or changed: forget their heights.
-    pub(super) fn forget_from(&self, start: usize) {
-        self.0.borrow_mut().retain(|ix, _| *ix < start);
+    /// Forget heights of replaced rows, and later rows if their indices moved.
+    pub(super) fn forget_changed(&self, range: &std::ops::Range<usize>, count: usize) {
+        let mut heights = self.0.borrow_mut();
+        if range.len() != count {
+            heights.retain(|ix, _| *ix < range.start);
+        } else if count < heights.len() {
+            for ix in range.clone() {
+                heights.remove(&ix);
+            }
+        } else {
+            heights.retain(|ix, _| !range.contains(ix));
+        }
     }
 
     fn get(&self, ix: usize) -> Option<Pixels> {
@@ -262,6 +271,32 @@ mod tests {
         assert_eq!(
             scroll_target(at(0, 0.), px(500.), 4, heights(&[100., 0.])),
             ScrollTarget::Offset(at(1, 400.))
+        );
+    }
+
+    #[test]
+    fn paging_after_a_row_update_uses_measurements_of_unchanged_rows() {
+        let heights = super::RowHeights::default();
+        for (ix, h) in [40., 50., 120., 80.].into_iter().enumerate() {
+            heights.record(ix, px(h));
+        }
+        heights.forget_changed(&(1..2), 1);
+        let page_up = |row| scroll_target(at(row, 0.), px(-60.), 4, |ix| heights.get(ix));
+        assert_eq!(page_up(3), ScrollTarget::Offset(at(2, 60.)));
+        assert_eq!(
+            page_up(2),
+            ScrollTarget::Unmeasured {
+                row: 1,
+                deficit: px(60.)
+            }
+        );
+        heights.forget_changed(&(1..1), 1);
+        assert_eq!(
+            page_up(3),
+            ScrollTarget::Unmeasured {
+                row: 2,
+                deficit: px(60.)
+            }
         );
     }
 
