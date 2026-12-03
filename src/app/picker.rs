@@ -124,7 +124,8 @@ impl ChatView {
             "model" => self.request_composer_model_picker(argument, cx),
             "resume" => self.request_session_picker(argument),
             "new" if argument.is_empty() => {
-                self.new_session_here(cx);
+                let started = self.queue_new_session_here();
+                self.after_request(started, cx);
             }
             "fork" => self.notice(NO_FORK.into(), true, cx),
             "tree" if argument.is_empty() => self.send(json!({"type": "get_tree"}), cx),
@@ -171,7 +172,10 @@ impl ChatView {
     fn send_or_start(&mut self, command: Value, cx: &mut Context<Self>) {
         match self.selected {
             Some(_) => self.send(command, cx),
-            None => self.start_with_command(command, cx),
+            None => {
+                let started = self.queue_start_with_command(command);
+                self.after_request(started, cx);
+            }
         }
     }
 

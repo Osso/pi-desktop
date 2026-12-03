@@ -704,7 +704,8 @@ impl ChatView {
         };
         command["id"] = json!(id);
         if !message.follow_up && self.selected.is_none() {
-            self.start_with_command(command, cx);
+            self.queue_start_with_command(command)?;
+            self.flush(cx);
             return Ok(());
         }
         self.queue_rpc(command, cx)?;

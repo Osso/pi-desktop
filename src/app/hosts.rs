@@ -512,41 +512,30 @@ impl ChatView {
         }
     }
 
-    /// Start a new session on machine `ix` in `cwd`; it opens once started.
-    /// True when the start request was queued.
-    pub(super) fn new_session(&mut self, ix: usize, cwd: &str, cx: &mut Context<Self>) -> bool {
-        let started = self.hosts.start_session(ix, cwd, None);
-        let queued = started.is_ok();
-        self.after_request(started, cx);
-        queued
-    }
-
-    /// `/new`: a new session next to the open one, else here. True when
-    /// the start request was queued. A command left for an earlier start is dropped.
-    pub(super) fn new_session_here(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Queue `/new` next to the open session, else on this computer.
+    pub(super) fn queue_new_session_here(&mut self) -> Result<(), String> {
         self.pending_command = None;
         let host = self.selected.as_ref().map(|s| s.host).or(self.local_host());
         match host {
             Some(ix) => {
                 let cwd = self.session_cwd();
-                self.new_session(ix, &cwd, cx)
+                self.hosts.start_session(ix, &cwd, None)
             }
             None => {
                 let why = self.hosts.require_hub(0).err().unwrap_or_else(|| {
                     "This computer is not among the hub's machines: pick a project in the sidebar and use its New session button.".to_owned()
                 });
-                self.notice(why, true, cx);
-                false
+                Err(why)
             }
         }
     }
 
     /// A command for a session when none is open (typed text, Ctrl+M's
     /// model list): start one here and send it once it opens.
-    pub(super) fn start_with_command(&mut self, command: Value, cx: &mut Context<Self>) {
-        if self.new_session_here(cx) {
-            self.pending_command = Some(command);
-        }
+    pub(super) fn queue_start_with_command(&mut self, command: Value) -> Result<(), String> {
+        self.queue_new_session_here()?;
+        self.pending_command = Some(command);
+        Ok(())
     }
 
     pub(super) fn stop_session(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {

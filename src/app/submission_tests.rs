@@ -1088,6 +1088,22 @@ fn a_removed_upload_cannot_release_a_prompt_waiting_for_its_replacement(cx: &mut
 }
 
 #[gpui_kit::test]
+fn an_unqueueable_session_start_keeps_the_first_prompt_editable(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.selected = None;
+        chat.hosts.disconnected(0, "hub unreachable".into());
+    });
+    submit_text(cx, window, &chat, "keep this draft");
+    draw(cx, window);
+    assert!(!pending_is_visible(cx, window));
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "keep this draft");
+        assert!(chat.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:true } if text.contains("hub unreachable"))));
+    });
+}
+
+#[gpui_kit::test]
 fn a_rejected_async_prompt_is_editable_again(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| chat.links.clear());
