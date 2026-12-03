@@ -66,27 +66,25 @@ impl Dialog {
         let DialogKind::Select { options } = &self.kind else {
             return None;
         };
-        Some(self.response(json!({"value": options.get(index)?})))
+        Some(self.response("value", options.get(index)?.as_str().into()))
     }
 
     pub fn confirm_response(&self, confirmed: bool) -> Value {
-        self.response(json!({"confirmed": confirmed}))
+        self.response("confirmed", confirmed.into())
     }
 
     /// Answer an `input` or `editor` with `text`.
     pub fn text_response(&self, text: &str) -> Value {
-        self.response(json!({"value": text}))
+        self.response("value", text.into())
     }
 
     pub fn cancel_response(&self) -> Value {
-        self.response(json!({"cancelled": true}))
+        self.response("cancelled", true.into())
     }
 
-    fn response(&self, fields: Value) -> Value {
+    fn response(&self, field: &str, value: Value) -> Value {
         let mut response = json!({"type": "extension_ui_response", "id": self.id});
-        if let (Some(response), Some(fields)) = (response.as_object_mut(), fields.as_object()) {
-            response.extend(fields.clone());
-        }
+        response[field] = value;
         response
     }
 }
@@ -133,13 +131,20 @@ mod tests {
                 message: "Clear session?".into()
             }
         );
-        assert_eq!(confirm.confirm_response(false)["confirmed"], false);
+        assert_eq!(
+            confirm.confirm_response(false),
+            json!({"type":"extension_ui_response", "id":"x", "confirmed":false})
+        );
         let editor = request("editor", json!({"prefill": "a\nb"}));
         assert_eq!(
             editor.kind,
             DialogKind::Editor {
                 prefill: "a\nb".into()
             }
+        );
+        assert_eq!(
+            editor.text_response("edited\nsecond line"),
+            json!({"type":"extension_ui_response", "id":"x", "value":"edited\nsecond line"})
         );
         assert_eq!(
             request("input", json!({"placeholder": "name"})).text_response("pi"),
