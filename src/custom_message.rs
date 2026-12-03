@@ -22,7 +22,11 @@ pub fn custom_message(custom_type: &str, text: &str) -> CustomMessage {
     };
     let label = label(custom_type);
     let text = strip_repeated_label(text.trim(), &label);
-    let (summary, body) = supervisor_request(text).unwrap_or_else(|| {
+    let request = match custom_type {
+        "supervisor_request" => supervisor_request(text),
+        _ => None,
+    };
+    let (summary, body) = request.unwrap_or_else(|| {
         let (summary, body) = text.split_once('\n').unwrap_or((text, ""));
         (summary.trim().to_owned(), body.trim().to_owned())
     });
@@ -87,6 +91,15 @@ mod tests {
         assert_eq!(message.label, "Supervisor request");
         assert_eq!(message.summary, "goal idle review · Improve GC");
         assert!(message.body.contains("\"kind\": \"goal_idle_review\""));
+    }
+
+    #[test]
+    fn a_loop_quoting_a_request_keeps_its_own_summary_and_body() {
+        let body =
+            "Request:\n{\"kind\":\"goal_idle_review\",\"payload\":{\"objective\":\"Review CI\"}}";
+        let message = custom_message("loop", &format!("Check the example below.\n{body}"));
+        assert_eq!(message.summary, "Check the example below.");
+        assert_eq!(message.body, body);
     }
 
     #[test]
