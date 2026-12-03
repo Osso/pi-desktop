@@ -10,6 +10,7 @@ use mailbox::{mailbox_event_line, parse_mailbox_message};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
+use gpui_kit::SharedString;
 use serde_json::Value;
 
 use crate::custom_message::CustomMessage;
@@ -65,7 +66,7 @@ pub struct ToolRow {
     pub summary: String,
     /// What the call was asked to do, shown when its card is expanded.
     pub input: Option<String>,
-    pub output: String,
+    pub output: SharedString,
     pub images: Vec<std::sync::Arc<gpui_kit::Image>>,
     pub status: ToolStatus,
     /// The call's arguments, as streamed so far.
@@ -122,7 +123,7 @@ fn result_status(failed: bool) -> ToolStatus {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct ToolResult {
-    output: String,
+    output: SharedString,
     images: Vec<std::sync::Arc<gpui_kit::Image>>,
     status: ToolStatus,
     details: Value,
@@ -381,7 +382,7 @@ impl Transcript {
                 serde_json::json!({"exitCode": null}),
             ),
         };
-        tool.output = output.to_owned();
+        tool.output = output.into();
         tool.status = status;
         tool.details = details;
         vec![Splice {
@@ -860,7 +861,8 @@ impl Transcript {
                 content_text(content)
             } else {
                 text_blocks(content)
-            };
+            }
+            .into();
             if !result["details"].is_null() {
                 entry.details = result["details"].clone();
             }

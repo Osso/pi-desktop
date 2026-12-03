@@ -108,6 +108,21 @@ fn a_result_with_a_diff_keeps_the_code_on_a_generic_tool_card() {
 }
 
 #[test]
+fn an_earlier_tool_card_keeps_its_output_after_a_live_update() {
+    let mut t = Transcript::default();
+    let call = json!({"type":"toolCall", "id":"r1", "name":"read", "arguments":{}});
+    t.apply(&json!({"type":"message_end", "message":assistant(json!([call]))}));
+    let partial = "first page\n".repeat(100);
+    t.apply(&json!({"type":"tool_execution_update", "toolCallId":"r1",
+        "partialResult":{"content":[{"type":"text", "text":partial}]}}));
+    let earlier = t.rows().to_vec();
+    t.apply(&json!({"type":"tool_execution_end", "toolCallId":"r1",
+        "result":{"content":[{"type":"text", "text":"finished"}]}}));
+    assert!(matches!(&earlier[..], [Row::Tool(tool)] if tool.output == partial));
+    assert_eq!(tool_rows(&t)[0].output, "finished");
+}
+
+#[test]
 fn streamed_edit_result_shows_the_applied_diff() {
     let mut t = Transcript::default();
     let call =
