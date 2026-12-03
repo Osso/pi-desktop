@@ -11,6 +11,47 @@ const GOAL_STATUS_KEY: &str = "goal";
 const MISSION_STATUS_KEY: &str = "mission";
 /// pi's default footer extension in RPC mode: `<url> <state> ✓ <passed> ○ <running> ✗ <failed>`.
 const PULL_REQUEST_STATUS_KEY: &str = "pull-request";
+const FAST_STATUS_KEY: &str = "codex-fast";
+
+// `codex-fast` uses getProviders(), the keys of pi-ai's `models.generated.ts`.
+const BUILT_IN_MODEL_PROVIDERS: &[&str] = &[
+    "amazon-bedrock",
+    "ant-ling",
+    "anthropic",
+    "cerebras",
+    "cloudflare-ai-gateway",
+    "cloudflare-workers-ai",
+    "deepseek",
+    "fireworks",
+    "github-copilot",
+    "google",
+    "google-vertex",
+    "groq",
+    "huggingface",
+    "kimi-coding",
+    "minimax",
+    "minimax-cn",
+    "mistral",
+    "moonshotai",
+    "moonshotai-cn",
+    "nvidia",
+    "openai",
+    "openai-codex",
+    "openai-codex-gc",
+    "openai-codex-team",
+    "opencode",
+    "opencode-go",
+    "openrouter",
+    "together",
+    "vercel-ai-gateway",
+    "xai",
+    "xiaomi",
+    "xiaomi-token-plan-ams",
+    "xiaomi-token-plan-cn",
+    "xiaomi-token-plan-sgp",
+    "zai",
+    "zai-coding-cn",
+];
 
 /// The session branch's GitHub pull request (the TUI footer's `#123 ✓ 4`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +93,7 @@ pub struct Footer {
     statuses: BTreeMap<String, String>,
     model: Option<String>,
     provider: Option<String>,
+    fast_mode_supported: bool,
     /// Output speed of the latest finished reply (tokens/s), timed from its
     /// first streamed update as the TUI's default footer does.
     reply_speed: Option<f64>,
@@ -95,8 +137,10 @@ impl Footer {
             }
             (Some("response"), _, Some("get_state")) => {
                 let data = &event["data"];
-                self.model = data["model"]["id"].as_str().map(str::to_owned);
-                self.provider = data["model"]["provider"].as_str().map(str::to_owned);
+                let model = &data["model"];
+                self.model = model["id"].as_str().map(str::to_owned);
+                self.provider = model["provider"].as_str().map(str::to_owned);
+                self.fast_mode_supported = self.model.is_some() && model_supports_fast_mode(model);
                 // A late attach gets the statuses set before it here; setStatus updates them.
                 if let Some(statuses) = data["extensionStatuses"].as_object() {
                     self.statuses = statuses
@@ -107,7 +151,7 @@ impl Footer {
                 }
                 self.thinking = data["thinkingLevel"].as_str().map(str::to_owned);
                 self.session_file = data["sessionFile"].as_str().map(str::to_owned);
-                self.thinking_levels = thinking_levels(&data["model"]);
+                self.thinking_levels = thinking_levels(model);
                 self.auto_compaction = data["autoCompactionEnabled"].as_bool();
                 true
             }
@@ -172,6 +216,19 @@ impl Footer {
         (!others.is_empty()).then(|| others.join(" "))
     }
 
+    /// The current `/fast` argument for a supported main model.
+    pub fn fast_mode(&self) -> Option<&'static str> {
+        if !self.fast_mode_supported {
+            return None;
+        }
+        match self.statuses.get(FAST_STATUS_KEY).map(String::as_str) {
+            None => Some("off"),
+            Some("fast") => Some("on"),
+            Some("fast ultra") => Some("ultra"),
+            Some(_) => None,
+        }
+    }
+
     pub fn background_compaction_active(&self) -> bool {
         self.statuses.contains_key("background-compaction")
     }
@@ -229,6 +286,16 @@ impl Footer {
 
     pub fn auto_compaction(&self) -> Option<bool> {
         self.auto_compaction
+    }
+}
+
+fn model_supports_fast_mode(model: &Value) -> bool {
+    match model["provider"].as_str() {
+        Some("openai-codex" | "openai-codex-gc" | "openai-codex-team") => true,
+        Some(provider) if model["api"] == "openai-responses" => {
+            !BUILT_IN_MODEL_PROVIDERS.contains(&provider)
+        }
+        _ => false,
     }
 }
 
@@ -376,6 +443,88 @@ mod tests {
         footer.apply(&status("effort", Some("  ")));
         assert_eq!(footer.status_line().as_deref(), Some("bwrap: read-only"));
         assert_eq!(footer.goal(), None);
+    }
+
+    fn fast_mode_snapshot(model: Value, statuses: Value) -> Value {
+        json!({"type": "response", "command": "get_state", "success": true,
+            "data": {"model": model, "extensionStatuses": statuses}})
+    }
+
+    #[test]
+    fn fast_mode_follows_the_snapshot_and_live_status() {
+        let model = json!({"id": "gpt-5.4", "provider": "proxy", "api": "openai-responses"});
+        let mut footer = Footer::default();
+        footer.apply(&fast_mode_snapshot(
+            model.clone(),
+            json!({"codex-fast": "fast ultra", "goal": "Goal: ship", "ci": "CI: passed"}),
+        ));
+        assert_eq!(footer.fast_mode(), Some("ultra"));
+        assert_eq!(
+            footer.status_line().as_deref(),
+            Some("CI: passed fast ultra")
+        );
+
+        footer.apply(&status("codex-fast", Some("fast")));
+        assert_eq!(footer.fast_mode(), Some("on"));
+
+        footer.apply(
+            &json!({"type": "extension_ui_request", "method": "setStatus",
+            "statusKey": "codex-fast"}),
+        );
+        assert_eq!(footer.fast_mode(), Some("off"));
+        assert_eq!(footer.status_line().as_deref(), Some("CI: passed"));
+        assert_eq!(footer.goal(), Some("Goal: ship"));
+
+        footer.apply(&status("codex-fast", Some("fast")));
+        footer.apply(&fast_mode_snapshot(model, json!({})));
+        assert_eq!(footer.fast_mode(), Some("off"));
+    }
+
+    #[test]
+    fn fast_mode_requires_codex_or_a_custom_responses_model() {
+        let mut footer = Footer::default();
+        assert_eq!(footer.fast_mode(), None);
+        for (provider, id, api, expected) in [
+            (
+                "openai-codex",
+                "gpt-5.4",
+                "openai-codex-responses",
+                Some("off"),
+            ),
+            (
+                "openai-codex-gc",
+                "gpt-5.4",
+                "openai-codex-responses",
+                Some("off"),
+            ),
+            (
+                "openai-codex-team",
+                "gpt-5.4",
+                "openai-codex-responses",
+                Some("off"),
+            ),
+            ("cloudflare-ai-gateway", "gpt-4", "openai-responses", None),
+            ("github-copilot", "gpt-5-mini", "openai-responses", None),
+            ("openai", "gpt-4", "openai-responses", None),
+            ("opencode", "gpt-5", "openai-responses", None),
+            ("openrouter", "openai/gpt-5", "openai-responses", None),
+            ("proxy", "claude-opus-5", "anthropic-messages", None),
+        ] {
+            let model = json!({"id": id, "provider": provider, "api": api});
+            let statuses = if expected.is_some() {
+                json!({})
+            } else {
+                json!({"codex-fast": "fast"})
+            };
+            footer.apply(&fast_mode_snapshot(model, statuses));
+            assert_eq!(footer.fast_mode(), expected, "{provider}/{id}");
+        }
+
+        footer.apply(&fast_mode_snapshot(
+            Value::Null,
+            json!({"codex-fast": "fast"}),
+        ));
+        assert_eq!(footer.fast_mode(), None);
     }
 
     #[test]
