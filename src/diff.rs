@@ -199,12 +199,10 @@ pub struct SplitRow<'a> {
 
 /// Pair each run of removed lines with the added lines that follow it;
 /// context and gaps show on both sides. Return at most `limit` rows and the count left out.
-pub fn split_rows(lines: &[DiffLine], limit: usize) -> (Vec<SplitRow<'_>>, usize) {
+pub fn split_rows(mut lines: &[DiffLine], limit: usize) -> (Vec<SplitRow<'_>>, usize) {
     let mut rows = Vec::new();
     let mut hidden = 0;
-    let mut ix = 0;
-    while ix < lines.len() {
-        let line = &lines[ix];
+    while let Some((line, rest)) = lines.split_first() {
         if matches!(line.kind, LineKind::Context | LineKind::Gap) {
             if rows.len() < limit {
                 rows.push(SplitRow {
@@ -214,21 +212,11 @@ pub fn split_rows(lines: &[DiffLine], limit: usize) -> (Vec<SplitRow<'_>>, usize
             } else {
                 hidden += 1;
             }
-            ix += 1;
+            lines = rest;
             continue;
         }
-        let removed_end = ix
-            + lines[ix..]
-                .iter()
-                .take_while(|l| l.kind == LineKind::Removed)
-                .count();
-        let added_end = removed_end
-            + lines[removed_end..]
-                .iter()
-                .take_while(|l| l.kind == LineKind::Added)
-                .count();
-        let removed = &lines[ix..removed_end];
-        let added = &lines[removed_end..added_end];
+        let (removed, rest) = split_leading_kind(lines, LineKind::Removed);
+        let (added, rest) = split_leading_kind(rest, LineKind::Added);
         let pairs = removed.len().max(added.len());
         let visible = pairs.min(limit - rows.len());
         hidden += pairs - visible;
@@ -238,9 +226,14 @@ pub fn split_rows(lines: &[DiffLine], limit: usize) -> (Vec<SplitRow<'_>>, usize
                 right: added.get(pair),
             });
         }
-        ix = added_end;
+        lines = rest;
     }
     (rows, hidden)
+}
+
+fn split_leading_kind(lines: &[DiffLine], kind: LineKind) -> (&[DiffLine], &[DiffLine]) {
+    let count = lines.iter().take_while(|line| line.kind == kind).count();
+    lines.split_at(count)
 }
 
 #[cfg(test)]
@@ -313,6 +306,34 @@ mod tests {
                 (Some(""), Some("")),
                 (Some("// end"), Some("// end")),
                 (Some("    gone"), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn split_preview_counts_unpaired_runs_even_with_no_visible_rows() {
+        let lines = parse_display_diff("+1 inserted\n-1 first\n-2 second\n+2 replacement");
+        let (rows, hidden) = split_rows(&lines, 0);
+        assert!(rows.is_empty());
+        assert_eq!(hidden, 3);
+
+        let (rows, hidden) = split_rows(&lines, 3);
+        assert_eq!(hidden, 0);
+        let pairs: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.left.map(|line| line.text.as_str()),
+                    row.right.map(|line| line.text.as_str()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                (None, Some("inserted")),
+                (Some("first"), Some("replacement")),
+                (Some("second"), None)
             ]
         );
     }
