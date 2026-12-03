@@ -291,13 +291,13 @@ impl ChatView {
         if command == "get_tree" && self.on_message_rollback(event, cx) {
             return true;
         }
+        if command == "navigate_tree" {
+            self.summarizing = false;
+        }
         if event["success"] != true {
             let error = event["error"].as_str().unwrap_or("unknown error");
             self.notice(format!("{command} failed: {error}"), true, cx);
             return true;
-        }
-        if command == "navigate_tree" {
-            self.summarizing = false;
         }
         let data = &event["data"];
         self.dispatch_picker_response(command, event, data, cx);
@@ -538,11 +538,15 @@ impl ChatView {
         if !self.queue.is_empty() {
             self.send(json!({"type": "clear_queue"}), cx);
         }
-        if command["summarize"] == true {
+        let summarize = command["summarize"] == true;
+        if let Err(error) = self.queue_rpc(command, cx) {
+            self.notice(error, true, cx);
+            return;
+        }
+        if summarize {
             self.summarizing = true;
             self.notice("Summarizing branch… (Esc cancels)".into(), false, cx);
         }
-        self.send(command, cx);
     }
 
     fn on_picker_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -697,6 +701,53 @@ mod tests {
         });
         draw(cx, window);
         (window, chat)
+    }
+
+    #[gpui_kit::test]
+    fn escape_stops_the_turn_after_a_branch_summary_request_is_refused(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        draw(cx, window);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.main.set_running(true);
+            chat.navigate_tree(json!({"type":"navigate_tree", "entryId":"branch", "summarize":true}), cx);
+            let frame = chat.hosts.take_outbox(0).into_iter().find(|f| f["command"]["type"] == "navigate_tree").unwrap();
+            let reply = json!({"type":"response", "id":frame["id"], "command":"session_rpc", "success":false,
+                "error":{"code":"read_only", "message":"Session is read-only"}});
+            for event in chat.hosts.receive(0, reply) { chat.on_hub_event(0, event, cx); }
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "escape");
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let commands: Vec<_> = frames.iter().map(|f| &f["command"]["type"]).collect();
+        assert_eq!(commands, [&json!("abort")]);
+    }
+
+    #[gpui_kit::test]
+    fn an_offline_tree_request_does_not_announce_a_running_summary(cx: &mut TestAppContext) {
+        let (_, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.hosts.disconnected(0, "connection reset".into());
+            chat.navigate_tree(
+                json!({"type":"navigate_tree", "entryId":"branch", "summarize":true}),
+                cx,
+            );
+            let notices: Vec<_> = chat
+                .main
+                .rows()
+                .iter()
+                .filter_map(|row| match row {
+                    crate::transcript::Row::Notice { text, error } => Some((text, error)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                notices.len(),
+                1,
+                "only the connection error should be shown"
+            );
+            assert!(*notices[0].1 && notices[0].0.contains("connection reset"));
+        });
     }
 
     #[gpui_kit::test]
