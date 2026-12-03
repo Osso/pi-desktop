@@ -467,7 +467,8 @@ impl Transcript {
                     "Retry {}/{} in {}s: {}",
                     event["attempt"],
                     event["maxAttempts"],
-                    event["delayMs"].as_u64().unwrap_or(0) / 1000,
+                    std::time::Duration::from_millis(event["delayMs"].as_u64().unwrap_or(0))
+                        .as_secs_f64(),
                     str_field(event, "errorMessage")
                 ),
                 true,
@@ -2017,6 +2018,24 @@ mod tests {
                 }
             ))]
         );
+    }
+
+    #[test]
+    fn retry_notices_show_the_announced_delay_without_truncating_seconds() {
+        for (delay_ms, expected) in [(750, "0.75s"), (1250, "1.25s"), (2000, "2s")] {
+            let mut transcript = Transcript::default();
+            transcript.apply(
+                &json!({"type":"auto_retry_start", "attempt":1, "maxAttempts":3,
+                "delayMs":delay_ms, "errorMessage":"busy"}),
+            );
+            assert_eq!(
+                transcript.rows(),
+                &[Row::Notice {
+                    text: format!("Retry 1/3 in {expected}: busy"),
+                    error: true
+                }]
+            );
+        }
     }
 
     #[test]
