@@ -786,8 +786,7 @@ impl ChatView {
                 // Asked before this client attached: answer it through the server.
                 None => self.selected.as_ref().and_then(|s| {
                     self.hosts
-                        .session_question(s.host, &s.session_id)
-                        .filter(|q| !self.closed_questions.contains(q.id()))
+                        .session_question(s.host, &s.session_id, &self.closed_questions)
                         .map(|q| (Some(s.host), &q.request))
                 }),
             },
@@ -2431,6 +2430,44 @@ mod tests {
             copied.as_deref(),
             Some("Load the extension via vivaldi://extensions?")
         );
+    }
+
+    #[gpui_kit::test]
+    fn closing_one_listed_question_shows_the_next_without_answering_either(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            for (revision, id) in [(10, "first"), (11, "second")] {
+                chat.hosts.receive(0, json!({"type":"question_updated", "revision":revision, "question":{
+                    "questionId":id, "sessionId":"s1", "createdAt":revision, "review":"none", "state":"pending", "questions":[{"question":id}]}}));
+            }
+            cx.notify();
+        });
+        draw(cx, window);
+        let shown = |cx: &TestAppContext| {
+            chat.read_with(cx, |chat, _| {
+                chat.questions.as_ref().map(|p| p.form.request.id.clone())
+            })
+        };
+        assert_eq!(shown(cx).as_deref(), Some("first"));
+        cx.simulate_keystrokes(window, "escape");
+        draw(cx, window);
+        assert_eq!(shown(cx).as_deref(), Some("second"));
+        cx.simulate_keystrokes(window, "escape");
+        draw(cx, window);
+        assert_eq!(shown(cx), None);
+        chat.update(cx, |chat, _| {
+            assert_eq!(chat.hosts.inbox_count(), 2);
+            assert!(
+                !chat
+                    .hosts
+                    .take_outbox(0)
+                    .iter()
+                    .any(|f| f["type"] == "answer_question")
+            );
+        });
     }
 
     /// A reattach clears the session's questions queue; the request comes

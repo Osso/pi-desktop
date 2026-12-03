@@ -1940,13 +1940,19 @@ impl Hosts {
         self.list.get(host)?.questions.get(question_id)
     }
 
-    /// The oldest question session `session_id`'s main agent asks, from the
+    /// The oldest non-dismissed question session `session_id`'s main agent asks, from the
     /// server's list: it covers a request asked before this client attached,
     /// which then saw no `extension_ui_request`. The session's own client
     /// answers it whatever its review ("supervisor" while the Supervisor has
     /// it too, then "escalated").
-    pub fn session_question(&self, host: usize, session_id: &str) -> Option<&QuestionSummary> {
+    pub fn session_question(
+        &self,
+        host: usize,
+        session_id: &str,
+        dismissed: &HashSet<String>,
+    ) -> Option<&QuestionSummary> {
         self.session_questions(host, session_id)
+            .filter(|q| !dismissed.contains(q.id()))
             .min_by_key(|q| q.created_at_ms)
     }
 
@@ -3110,7 +3116,10 @@ mod tests {
             ["z-earlier", "a-later"]
         );
         assert_eq!(
-            hosts.session_question(items[0].host, "s1").unwrap().id(),
+            hosts
+                .session_question(items[0].host, "s1", &HashSet::new())
+                .unwrap()
+                .id(),
             "z-earlier"
         );
     }
@@ -3156,10 +3165,17 @@ mod tests {
         );
         let aso = hosts.list.iter().position(|h| h.host_id == "aso").unwrap();
         assert_eq!(
-            hosts.session_question(aso, "s1").map(|q| q.id()),
+            hosts
+                .session_question(aso, "s1", &HashSet::new())
+                .map(|q| q.id()),
             Some("s1:first")
         );
-        assert_eq!(hosts.session_question(aso, "s3").map(|q| q.id()), None);
+        assert_eq!(
+            hosts
+                .session_question(aso, "s3", &HashSet::new())
+                .map(|q| q.id()),
+            None
+        );
         // The transcript's "Asking" row finds its call's question.
         assert_eq!(
             hosts
