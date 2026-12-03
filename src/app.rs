@@ -2370,7 +2370,7 @@ mod tests {
         let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
         assert!(visual.debug_bounds("question-text-0").is_some());
         visual.simulate_keystrokes("a");
-        chat.update(&mut visual, |chat, cx| chat.toggle_inbox_view(cx));
+        visual.update(|window, cx| chat.update(cx, |chat, cx| chat.toggle_inbox_view(window, cx)));
         draw(&mut visual, window);
         assert!(
             visual.debug_bounds("question-text-0").is_none(),
@@ -2389,10 +2389,11 @@ mod tests {
             visual.debug_bounds("question-text-0").is_some(),
             "the transcript request is still pending"
         );
+        visual.simulate_keystrokes("b");
         chat.read_with(&visual, |chat, cx| {
             assert_eq!(
                 chat.questions.as_ref().unwrap().inputs[0].read(cx).value(),
-                "a"
+                "ab"
             )
         });
     }

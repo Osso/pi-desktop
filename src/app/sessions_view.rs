@@ -355,12 +355,8 @@ impl ChatView {
             cx.notify();
             return true;
         }
-        if let super::View::Inbox { open } = &mut self.view {
-            // Esc closes the open question's form, then the inbox.
-            if open.take().is_none() {
-                self.view = super::View::Transcript;
-            }
-            cx.notify();
+        if self.inbox_shown() {
+            self.toggle_inbox_view(window, cx);
             return true;
         }
         match self.sessions_view() {

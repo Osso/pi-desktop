@@ -419,7 +419,9 @@ impl ChatView {
                                             .child(pending.to_string()),
                                     )
                                 })
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_inbox_view(cx))),
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| this.toggle_inbox_view(window, cx),
+                                )),
                             )
                             .child(
                                 menu_button(
