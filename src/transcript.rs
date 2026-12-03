@@ -921,9 +921,25 @@ pub(crate) fn str_field<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
+/// Split at the blank line and `Message:` header without changing line endings in the body.
+fn split_mailbox_message(text: &str) -> Option<(&str, &str)> {
+    for (offset, marker) in text.match_indices("\nMessage:") {
+        let before = &text[..offset];
+        let before = before.strip_suffix('\r').unwrap_or(before);
+        let after = &text[offset + marker.len()..];
+        let after = after.strip_prefix('\r').unwrap_or(after);
+        if let Some(header) = before.strip_suffix('\n')
+            && let Some(body) = after.strip_prefix('\n')
+        {
+            return Some((header.trim_end_matches('\r'), body));
+        }
+    }
+    None
+}
+
 /// A mailbox message whose body is a JSON runtime event, as one readable line.
 fn mailbox_event_line(text: &str) -> Option<String> {
-    let (_, body) = text.split_once("\n\nMessage:\n")?;
+    let (_, body) = split_mailbox_message(text)?;
     let event: Value = serde_json::from_str(body.trim()).ok()?;
     let short = |id: &str| id.get(..8).unwrap_or(id).to_owned();
     match str_field(&event, "type") {
@@ -953,7 +969,7 @@ fn mailbox_event_line(text: &str) -> Option<String> {
 
 /// Parse an extension mailbox envelope and retain its sender metadata in the transcript.
 fn format_coordination_message(text: &str) -> Option<String> {
-    let (header, body) = text.split_once("\n\nMessage:\n")?;
+    let (header, body) = split_mailbox_message(text)?;
     let mut lines = header.lines();
     if lines.next()? != "From:" {
         return None;
@@ -1301,6 +1317,29 @@ mod tests {
                 },
                 Row::Notice {
                     text: "user answered question toolu_01".into(),
+                    error: false
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn crlf_mailbox_headers_preserve_message_text_and_recognize_job_events() {
+        let mailbox = |body| {
+            json!({"role":"user", "inputSource":"extension",
+            "content":format!("From:\r\n- agent: worker\r\n\r\nMessage:\r\n{body}")})
+        };
+        let mut transcript = Transcript::default();
+        transcript.load_messages(&[
+            mailbox("First line\r\nSecond line"),
+            mailbox(r#"{"type":"multi_agent_terminal","agentId":"worker","eventKind":"detached_job_completed"}"#),
+        ]);
+        assert_eq!(
+            transcript.rows(),
+            &[
+                Row::Incoming("From worker:\nFirst line\r\nSecond line".into()),
+                Row::Notice {
+                    text: "Background job worker finished".into(),
                     error: false
                 },
             ]
