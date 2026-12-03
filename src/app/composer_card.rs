@@ -805,6 +805,65 @@ mod tests {
         }
     }
 
+    /// A Send click that lands after another session attached sends nothing
+    /// there; the text goes back to the draft of the session it was typed in.
+    #[gpui_kit::test]
+    fn a_send_click_drawn_for_another_session_keeps_the_text_with_it(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use gpui_kit::{MouseButton, VisualTestContext};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let second = json!({"sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"});
+            chat.hosts.list[0].sessions.push(crate::server::SessionSummary::from_value(&second).unwrap());
+            chat.hosts.take_outbox(0);
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.simulate_input(window, "for s1 only");
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let at = visual
+            .debug_bounds("composer-send")
+            .expect("Send shown")
+            .center();
+        visual.simulate_mouse_down(at, MouseButton::Left, Default::default());
+        chat.update(&mut visual, |chat, cx| {
+            chat.open_session(0, "s2", cx);
+            let attach = chat.hosts.take_outbox(0).into_iter().find(|f| f["type"] == "attach_session").unwrap();
+            let response = json!({"type":"response", "id":attach["id"], "command":"attach_session", "success":true,
+                "data":{"mode":"control", "runtimeInstanceId":"r2", "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}}});
+            for event in chat.hosts.receive(0, response) {
+                chat.on_hub_event(0, event, cx);
+            }
+        });
+        visual.simulate_mouse_up(at, MouseButton::Left, Default::default());
+        draw(&mut visual, window);
+        chat.update(&mut visual, |chat, cx| {
+            let sent = chat.hosts.take_outbox(0);
+            assert!(
+                sent.iter().all(|f| f["command"]["type"] != "prompt"),
+                "{sent:?}"
+            );
+            assert_eq!(chat.input.read(cx).value(), "");
+            chat.open_session(0, "s1", cx);
+            let attach = chat.hosts.take_outbox(0).into_iter().find(|f| f["type"] == "attach_session").unwrap();
+            let response = json!({"type":"response", "id":attach["id"], "command":"attach_session", "success":true,
+                "data":{"mode":"control", "runtimeInstanceId":"r1", "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}}});
+            for event in chat.hosts.receive(0, response) {
+                chat.on_hub_event(0, event, cx);
+            }
+            cx.notify();
+        });
+        draw(&mut visual, window);
+        chat.read_with(&visual, |chat, cx| {
+            assert_eq!(chat.input.read(cx).value(), "for s1 only");
+        });
+    }
+
     #[gpui_kit::test]
     fn a_child_missing_from_the_agent_list_cannot_show_the_parent_stop_button(
         cx: &mut gpui_kit::TestAppContext,
