@@ -389,7 +389,7 @@ impl ChatView {
         // list or the New session page; a picker belonged to the previous one.
         self.view = super::View::Transcript;
         self.picker = None;
-        let Some(session) = self.hosts.list[ix].session(session_id).cloned() else {
+        let Some(session) = self.hosts.list[ix].session(session_id) else {
             self.notice(
                 format!("{session_id} is not listed on this machine"),
                 true,
@@ -401,19 +401,20 @@ impl ChatView {
             self.open_in_terminal(ix, session_id, cx);
             return;
         }
+        if !session.is_live() {
+            // Resuming takes a worker start, then the attach below.
+            let cwd = session.cwd.clone();
+            self.leave_session(cx);
+            self.reset_session_view(cx);
+            self.loading = true;
+            let resumed = self.hosts.start_session(ix, &cwd, Some(session_id));
+            self.after_request(resumed, cx);
+            return;
+        }
         let selected = Selected {
             host: ix,
             session_id: session_id.to_owned(),
         };
-        if !session.is_live() {
-            // Resuming takes a worker start, then the attach below.
-            self.leave_session(cx);
-            self.reset_session_view(cx);
-            self.loading = true;
-            let resumed = self.hosts.start_session(ix, &session.cwd, Some(session_id));
-            self.after_request(resumed, cx);
-            return;
-        }
         if self.selected.as_ref() == Some(&selected) && self.hosts.list[ix].attachment().is_some() {
             self.select_main(cx);
             return;
