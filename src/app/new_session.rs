@@ -126,6 +126,12 @@ pub(super) struct NewSessionPage {
     _subscriptions: Vec<Subscription>,
 }
 
+enum DirectoryAction {
+    Tab,
+    Enter,
+    Create,
+}
+
 enum DirectoryHighlight {
     First,
     Chosen { index: usize, path: String },
@@ -286,7 +292,9 @@ impl ChatView {
                 window,
                 |this, _, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => this.path_changed(cx),
-                    InputEvent::PressEnter { .. } => this.new_session_enter(window, cx),
+                    InputEvent::PressEnter { .. } => {
+                        this.submit_directory(DirectoryAction::Enter, window, cx)
+                    }
                     _ => {}
                 },
             ),
@@ -535,26 +543,6 @@ impl ChatView {
         true
     }
 
-    /// Complete the highlighted or first directory with `/` so Tab can descend again.
-    fn complete_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.new_session_starting() {
-            return;
-        }
-        let (found, home) = self.new_session_suggestions(cx);
-        let Some(page) = self.new_session_page() else {
-            return;
-        };
-        let ix = page.highlighted_index(&found).unwrap_or(0);
-        let Some(path) = found.get(ix) else {
-            return;
-        };
-        let mut shown = contract_home(path, home.as_deref());
-        if !shown.ends_with('/') {
-            shown.push('/');
-        }
-        self.pick_directory(page.host, shown, window, cx);
-    }
-
     fn pick_directory(
         &mut self,
         host: Option<usize>,
@@ -580,35 +568,52 @@ impl ChatView {
         self.path_changed(cx);
     }
 
-    /// Enter: on a folder highlighted with ↑/↓ while a path is typed,
-    /// complete it (with `/`, to keep descending); else create.
-    fn new_session_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let completes = self.new_session_page().is_some_and(|page| {
-            page.highlight.is_some() && is_path(page.path.read(cx).value().trim_start())
-        });
-        match completes && !self.new_session_suggestions(cx).0.is_empty() {
-            true => self.complete_path(window, cx),
-            false => self.create_new_session(cx),
-        }
-    }
-
-    /// Enter or Create: start the session in the highlighted suggestion,
-    /// else the typed directory. The page waits until it opens
-    /// (`HostEvent::Started`) or fails (`HostEvent::StartFailed`).
-    fn create_new_session(&mut self, cx: &mut Context<Self>) {
-        let (found, home) = self.new_session_suggestions(cx);
+    /// Tab completes. Enter completes a highlighted path, otherwise it starts a session.
+    /// The Create button always starts a session.
+    fn submit_directory(
+        &mut self,
+        action: DirectoryAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(page) = self.new_session_page().filter(|p| !p.start.is_waiting()) else {
             return;
         };
+        let (found, home) = self.new_session_suggestions(cx);
+        let selected = page.highlighted_index(&found).map(|ix| &found[ix]);
+        let typed = page.path.read(cx).value();
+        let completion = match action {
+            DirectoryAction::Tab if found.is_empty() => return,
+            DirectoryAction::Tab => selected.or(found.first()),
+            DirectoryAction::Enter if is_path(typed.trim_start()) => selected,
+            _ => None,
+        };
+        if let Some(path) = completion {
+            let mut shown = contract_home(path, home.as_deref());
+            if !shown.ends_with('/') {
+                shown.push('/');
+            }
+            self.pick_directory(page.host, shown, window, cx);
+            return;
+        }
         let Some(ix) = page.host else {
             let error = "No machine is online to start the session on.".to_owned();
             self.set_new_session_error(error, cx);
             return;
         };
-        let directory = match page.highlighted_index(&found) {
-            Some(ix) => Ok(without_trailing_slashes(found[ix].clone())),
-            None => cwd_to_start(&page.path.read(cx).value(), home.as_deref()),
+        let directory = match selected {
+            Some(path) => Ok(without_trailing_slashes(path.clone())),
+            None => cwd_to_start(&typed, home.as_deref()),
         };
+        self.start_in_directory(ix, directory, cx);
+    }
+
+    fn start_in_directory(
+        &mut self,
+        ix: usize,
+        directory: Result<String, CwdError>,
+        cx: &mut Context<Self>,
+    ) {
         let cwd = match directory {
             Ok(cwd) => cwd,
             Err(CwdError::Empty) => {
@@ -776,9 +781,9 @@ impl ChatView {
                                     .primary()
                                     .small()
                                     .disabled(!can_create)
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.create_new_session(cx)),
-                                    ),
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.submit_directory(DirectoryAction::Create, window, cx)
+                                    })),
                             ),
                     ),
             );
@@ -792,11 +797,9 @@ impl ChatView {
                 .px_5()
                 .pt_4()
                 .key_context(NEW_SESSION_CONTEXT)
-                .on_action(
-                    cx.listener(|this, _: &CompletePath, window, cx| {
-                        this.complete_path(window, cx)
-                    }),
-                )
+                .on_action(cx.listener(|this, _: &CompletePath, window, cx| {
+                    this.submit_directory(DirectoryAction::Tab, window, cx)
+                }))
                 .child(super::rows::column(form).flex_1().min_h_0())
                 .into_any_element(),
         )
@@ -1236,6 +1239,43 @@ mod tests {
             .find(|f| f["type"] == "start_session")
             .unwrap();
         assert_eq!(start["cwd"], "/work/one");
+    }
+
+    #[gpui_kit::test]
+    fn enter_completes_a_highlighted_path_before_starting_the_session(cx: &mut TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.hosts.list[0].sessions[0].cwd = "/work/café".into();
+                chat.open_new_session_page(Some(0), window, cx);
+            })
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_input(window, "/work/");
+        cx.simulate_keystrokes(window, "down enter");
+        chat.update(cx, |chat, cx| {
+            assert_eq!(
+                chat.new_session_page().unwrap().path.read(cx).value(),
+                "/work/café/"
+            );
+            assert!(
+                !chat
+                    .hosts
+                    .take_outbox(0)
+                    .iter()
+                    .any(|f| f["type"] == "start_session")
+            );
+        });
+        cx.simulate_keystrokes(window, "enter");
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let start = frames
+            .iter()
+            .find(|f| f["type"] == "start_session")
+            .unwrap();
+        assert_eq!(start["cwd"], "/work/café");
     }
 
     #[gpui_kit::test]
