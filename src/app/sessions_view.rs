@@ -523,7 +523,9 @@ impl ChatView {
         if entries.is_empty() {
             return;
         }
-        let view = self.sessions_view_mut().unwrap();
+        let Some(view) = self.sessions_view_mut() else {
+            return;
+        };
         let current = view.selected.index(&entries);
         let next = match key {
             "up" => current.saturating_sub(1),
