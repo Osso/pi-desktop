@@ -439,7 +439,7 @@ impl ChatView {
             || self.on_agent_event(&event, cx)
             || self.on_picker_event(&event, cx)
             || self.on_builtin_response(&event, cx)
-            || self.on_composer_event(&event)
+            || self.on_composer_event(&event, cx)
         {
             return;
         }

@@ -50,6 +50,24 @@ fn typing_a_command_prefix_then_down_and_tab_completes_the_highlighted_command(
 }
 
 #[gpui_kit::test]
+fn tab_uses_the_visible_highlight_after_the_command_list_shrinks(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let refresh = |cx: &mut TestAppContext, names: &[&str]| {
+        let commands: Vec<_> = names.iter().map(|name| json!({"name": name})).collect();
+        chat.update(cx, |chat, cx| chat.apply_rpc(json!({"type": "response", "command": "get_commands", "success": true, "data": {"commands": commands}}), cx));
+        draw(cx, window);
+    };
+    refresh(cx, &["report-daily", "report-monthly", "report-weekly"]);
+    cx.simulate_input(window, "/rep");
+    cx.simulate_keystrokes(window, "down down");
+    refresh(cx, &["report-daily", "report-monthly"]);
+    cx.simulate_keystrokes(window, "tab");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "/report-monthly ")
+    });
+}
+
+#[gpui_kit::test]
 fn enter_sends_a_prompt_after_completing_its_final_file_token(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     fixture_file(dir.path(), "report.txt");

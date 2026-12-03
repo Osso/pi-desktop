@@ -168,7 +168,7 @@ impl ChatView {
     }
 
     /// `queue_update` and the `get_commands` response; false for other events.
-    pub(super) fn on_composer_event(&mut self, event: &Value) -> bool {
+    pub(super) fn on_composer_event(&mut self, event: &Value, cx: &App) -> bool {
         match (event["type"].as_str(), event["command"].as_str()) {
             (Some("queue_update"), _) => {
                 let next = Queue::from_update(event);
@@ -181,6 +181,11 @@ impl ChatView {
             (Some("response"), Some("get_commands")) if event["success"] == true => {
                 let commands = event["data"]["commands"].as_array().map(Vec::as_slice);
                 self.commands.load(commands.unwrap_or_default());
+                if self.suggestion != 0 {
+                    let text = self.input.read(cx).value();
+                    let count = self.commands.suggestions(text.trim_start()).len();
+                    self.suggestion = self.suggestion.min(count.saturating_sub(1));
+                }
                 true
             }
             _ => false,
