@@ -1092,7 +1092,11 @@ impl Host {
         events
     }
 
-    fn on_session_event(&mut self, message: Value) -> Vec<HostEvent> {
+    fn on_session_event(&mut self, mut message: Value) -> Vec<HostEvent> {
+        if !message["event"]["type"].is_string() {
+            log::warn!("{}: session_event without an event type", self.host_id);
+            return Vec::new();
+        }
         let session_id = message["sessionId"].as_str().unwrap_or_default();
         if let Some((pending, early)) = self.attaching.as_mut()
             && pending == session_id
@@ -1114,7 +1118,6 @@ impl Host {
             }
             attached.next_sequence = sequence + 1;
         }
-        let mut message = message;
         vec![HostEvent::Rpc(message["event"].take())]
     }
 
@@ -2558,6 +2561,33 @@ mod tests {
             })
             .collect();
         assert_eq!(texts, ["first", "second"]);
+    }
+
+    #[test]
+    fn an_untyped_session_event_does_not_consume_its_sequence() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", Some("r1")))],
+            vec![],
+        );
+        let aso = ix(&hosts, "aso");
+        attach(&mut hosts, aso, "s1", "r1");
+        let mut frame = on(
+            "aso",
+            json!({
+                "type": "session_event", "sessionId": "s1", "runtimeInstanceId": "r1", "sequence": 10
+            }),
+        );
+        for payload in [Value::Null, json!({"type":42})] {
+            frame["event"] = payload;
+            assert!(hosts.receive(0, frame.clone()).is_empty());
+        }
+        let notice = json!({"type":"notice", "text":"still attached"});
+        frame["event"] = notice.clone();
+        assert_eq!(
+            hosts.receive(0, frame),
+            [Event::Host(aso, HostEvent::Rpc(notice))]
+        );
     }
 
     #[test]
