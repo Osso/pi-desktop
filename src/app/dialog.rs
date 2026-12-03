@@ -60,10 +60,17 @@ impl ChatView {
     }
 
     fn finish_dialog(&mut self, response: Value, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(panel) = self.dialog.take() else {
+        let Some(panel) = &self.dialog else { return };
+        if self
+            .main
+            .active_dialog()
+            .is_none_or(|active| active.id != panel.dialog.id)
+        {
+            cx.notify();
             return;
-        };
+        }
         self.main.close_dialog(&panel.dialog.id);
+        self.dialog = None;
         self.send(response, cx);
         self.input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
@@ -333,49 +340,56 @@ mod tests {
     fn replacing_a_select_dialog_during_a_click_does_not_answer_the_new_dialog(
         cx: &mut TestAppContext,
     ) {
-        let (window, chat) = open_chat(cx);
-        chat.update(cx, |chat, cx| {
-            chat.links.clear(); // Keep outgoing responses in the test hub.
-            for (id, option) in [("color", "Blue"), ("size", "Small")] {
-                chat.main.apply(
-                    &json!({"type":"extension_ui_request", "method":"select", "id":id,
+        for repaint in [false, true] {
+            let (window, chat) = open_chat(cx);
+            chat.update(cx, |chat, cx| {
+                chat.links.clear(); // Keep outgoing responses in the test hub.
+                for (id, option) in [("color", "Blue"), ("size", "Small")] {
+                    chat.main.apply(
+                        &json!({"type":"extension_ui_request", "method":"select", "id":id,
                     "title":id, "options":[option]}),
+                    );
+                }
+                cx.notify();
+            });
+            draw(cx, window);
+            let mut visual = VisualTestContext::from_window(window, cx);
+            let at = visual.debug_bounds("dialog-option-0").unwrap().center();
+            visual.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
+            chat.update(&mut visual, |chat, cx| {
+                chat.main.close_dialog("color");
+                if repaint {
+                    cx.notify();
+                }
+            });
+            if repaint {
+                draw(&mut visual, window);
+                assert!(
+                    visual
+                        .debug_bounds("dialog-option-0")
+                        .unwrap()
+                        .contains(&at)
                 );
             }
-            cx.notify();
-        });
-        draw(cx, window);
-        let mut visual = VisualTestContext::from_window(window, cx);
-        let at = visual.debug_bounds("dialog-option-0").unwrap().center();
-        visual.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
-        chat.update(&mut visual, |chat, cx| {
-            chat.main.close_dialog("color");
-            cx.notify();
-        });
-        draw(&mut visual, window);
-        assert!(
-            visual
-                .debug_bounds("dialog-option-0")
-                .unwrap()
-                .contains(&at)
-        );
-        visual.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Default::default());
-        chat.update(&mut visual, |chat, _| {
-            assert!(
-                chat.hosts.take_outbox(0).is_empty(),
-                "the old press must send no response"
-            );
-            assert_eq!(chat.main.active_dialog().unwrap().id, "size");
-        });
-        visual.simulate_click(at, Default::default());
-        chat.update(&mut visual, |chat, _| {
-            let frames = chat.hosts.take_outbox(0);
-            assert_eq!(frames.len(), 1);
-            assert_eq!(
-                frames[0]["command"],
-                json!({"type":"extension_ui_response","id":"size","value":"Small"})
-            );
-        });
+            visual.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Default::default());
+            chat.update(&mut visual, |chat, _| {
+                assert!(
+                    chat.hosts.take_outbox(0).is_empty(),
+                    "the old press must send no response"
+                );
+                assert_eq!(chat.main.active_dialog().unwrap().id, "size");
+            });
+            draw(&mut visual, window);
+            visual.simulate_click(at, Default::default());
+            chat.update(&mut visual, |chat, _| {
+                let frames = chat.hosts.take_outbox(0);
+                assert_eq!(frames.len(), 1);
+                assert_eq!(
+                    frames[0]["command"],
+                    json!({"type":"extension_ui_response","id":"size","value":"Small"})
+                );
+            });
+        }
     }
 
     #[gpui_kit::test]
