@@ -73,7 +73,14 @@ pub(super) fn sync_message_markdown(
 }
 
 pub(super) fn linkify_markdown(source: &str) -> Cow<'_, str> {
-    if !source.contains('.') {
+    // A period ending a sentence cannot introduce a domain or image suffix.
+    let possible_link = source.match_indices('.').any(|(dot, _)| {
+        source
+            .as_bytes()
+            .get(dot + 1)
+            .is_some_and(|next| !next.is_ascii_whitespace())
+    });
+    if !possible_link {
         return Cow::Borrowed(source);
     }
     let Ok(tree) = to_mdast(source, &ParseOptions::gfm()) else {
@@ -657,6 +664,17 @@ mod tests {
         let mut links = Vec::new();
         collect_links(&tree, &mut links);
         links
+    }
+
+    #[test]
+    fn sentence_endings_do_not_hide_a_later_link() {
+        let prose = "First sentence. Second sentence.\nA new paragraph.\tDone.";
+        assert_eq!(linkify_markdown(prose), prose);
+        let mixed = format!("{prose} More at example.org.");
+        assert_eq!(
+            markdown_links(&mixed),
+            [("example.org".into(), "https://example.org".into())]
+        );
     }
 
     #[test]
