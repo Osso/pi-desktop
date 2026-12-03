@@ -1,5 +1,6 @@
 //! The settings panel the sidebar's Settings entry opens above the composer:
-//! RPC-controlled retry, compaction and thinking settings, plus bundled themes.
+//! the session's thinking level and auto-compaction (RPC), plus the saved
+//! theme, highlight and text brightness.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{
