@@ -363,27 +363,34 @@ pub struct EditedFile {
     pub removed: usize,
 }
 
+/// Diff lines and their added/removed counts for one completed file change.
+fn completed_change(tool: &ToolRow) -> Option<(Vec<DiffLine>, usize, usize)> {
+    if tool.status != ToolStatus::Done {
+        return None;
+    }
+    match tool.name.as_str() {
+        "edit" => {
+            let lines = edit_lines(tool);
+            let (added, removed) = diff::stats(&lines);
+            Some((lines, added, removed))
+        }
+        "write" => {
+            let lines = diff::added_lines(str_field(&tool.args, "content"));
+            let added = lines.len();
+            Some((lines, added, 0))
+        }
+        _ => None,
+    }
+}
+
 /// Files changed by successful `edit` and `write` calls, in order of first change.
 pub fn edited_files(rows: &[Row]) -> Vec<EditedFile> {
     let mut files = Vec::new();
     let mut by_path = HashMap::new();
     for (ix, row) in rows.iter().enumerate() {
         let Row::Tool(tool) = row else { continue };
-        if tool.status != ToolStatus::Done {
+        let Some((lines, added, removed)) = completed_change(tool) else {
             continue;
-        }
-        let (lines, (added, removed)) = match tool.name.as_str() {
-            "edit" => {
-                let lines = edit_lines(tool);
-                let counts = diff::stats(&lines);
-                (lines, counts)
-            }
-            "write" => {
-                let lines = diff::added_lines(str_field(&tool.args, "content"));
-                let count = lines.len();
-                (lines, (count, 0))
-            }
-            _ => continue,
         };
         let path = str_field(&tool.args, "path");
         let file_ix = *by_path.entry(path).or_insert_with(|| {
@@ -675,7 +682,10 @@ mod tests {
             ToolStatus::Done,
         );
         let failed = tool("edit", json!({"path": "/w/c.rs"}), ToolStatus::Error);
+        let mut running_write = write.clone();
+        running_write.status = ToolStatus::Running;
         let rows = vec![
+            Row::Tool(Box::new(running_write)),
             Row::Tool(Box::new(edit.clone())),
             Row::Tool(Box::new(write)),
             Row::Tool(Box::new(failed)),
@@ -696,8 +706,8 @@ mod tests {
         assert_eq!(
             summary,
             [
-                ("/w/z.rs", vec![0, 3, 4], (5, 2)),
-                ("/w/b.rs", vec![1], (3, 0))
+                ("/w/z.rs", vec![1, 4, 5], (5, 2)),
+                ("/w/b.rs", vec![2], (3, 0))
             ]
         );
     }
