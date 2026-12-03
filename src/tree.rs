@@ -232,23 +232,7 @@ fn message_text(message: &Value, is_leaf: bool, calls: &ToolCalls) -> Option<Str
     match message["role"].as_str().unwrap_or_default() {
         "user" => Some(format!("user: {}", content_text(&message["content"]))),
         "assistant" => {
-            let text = content_text(&message["content"]);
-            let stop = message["stopReason"].as_str().unwrap_or_default();
-            let failed = !matches!(stop, "" | "stop" | "toolUse");
-            if text.is_empty() && !failed && !is_leaf {
-                // A reply that only called tools: its tool results show instead.
-                return None;
-            }
-            let shown = if !text.is_empty() {
-                text
-            } else if stop == "aborted" {
-                "(aborted)".into()
-            } else if let Some(error) = message["errorMessage"].as_str() {
-                one_line(error)
-            } else {
-                "(no content)".into()
-            };
-            Some(format!("assistant: {shown}"))
+            assistant_reply_text(message, is_leaf).map(|text| format!("assistant: {text}"))
         }
         "toolResult" => {
             let call = message["toolCallId"].as_str().and_then(|id| calls.get(id));
@@ -268,6 +252,23 @@ fn message_text(message: &Value, is_leaf: bool, calls: &ToolCalls) -> Option<Str
             one_line(message["command"].as_str().unwrap_or_default())
         )),
         role => Some(format!("[{role}]")),
+    }
+}
+
+fn assistant_reply_text(message: &Value, is_leaf: bool) -> Option<String> {
+    let text = content_text(&message["content"]);
+    if !text.is_empty() {
+        return Some(text);
+    }
+    match message["stopReason"].as_str().unwrap_or_default() {
+        "" | "stop" | "toolUse" if !is_leaf => None,
+        "aborted" => Some("(aborted)".into()),
+        _ => Some(
+            message["errorMessage"]
+                .as_str()
+                .map(one_line)
+                .unwrap_or_else(|| "(no content)".into()),
+        ),
     }
 }
 
@@ -300,6 +301,38 @@ mod tests {
 
     fn message(id: &str, role: &str, content: Value) -> Value {
         json!({"type": "message", "id": id, "message": {"role": role, "content": content, "stopReason": "toolUse"}})
+    }
+
+    #[test]
+    fn empty_reply_rows_distinguish_failures_from_the_current_position() {
+        let reply = |id, reason, content| {
+            node(
+                json!({"type":"message", "id": id, "message": {
+                    "role": "assistant", "stopReason": reason, "content": content,
+                    "errorMessage": "request\nfailed"
+                }}),
+                vec![],
+            )
+        };
+        let tree = [
+            reply("hidden", "stop", ""),
+            reply("failed", "error", ""),
+            reply("cancelled", "aborted", ""),
+            reply("partial", "aborted", "partial reply"),
+            node(message("leaf", "assistant", json!([])), vec![]),
+        ];
+        let (rows, current) = tree_items(&tree, Some("leaf"), false);
+        let labels: Vec<_> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "assistant: request failed",
+                "assistant: (aborted)",
+                "assistant: partial reply",
+                "assistant: (no content)"
+            ]
+        );
+        assert_eq!(current, Some(3));
     }
 
     #[test]
