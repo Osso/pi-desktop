@@ -1494,7 +1494,10 @@ impl Render for ChatView {
         // this, every rem-based size stays at 16 px whatever the zoom.
         window.set_rem_size(cx.theme().font_size);
         self.sync_questions(window, cx);
-        self.sync_dialog(window, cx);
+        if !self.body_view() {
+            // Opening or dismissing a hidden transcript dialog must not move keyboard focus.
+            self.sync_dialog(window, cx);
+        }
         self.sync_picker(window, cx);
         self.sync_new_session_machines(window, cx);
         self.swap_draft(window, cx);
@@ -2194,6 +2197,41 @@ mod tests {
                 "nothing went to the composer"
             );
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_background_dialog_does_not_take_focus_from_session_search(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        cx.update(super::picker::bind_keys);
+        chat.update(cx, |chat, _| chat.links.clear());
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-l");
+        draw(cx, window);
+        let request = |id: &str| json!({"type": "extension_ui_request", "id": id, "method": "input", "title": "Name?"});
+        let mut deliver = |event: Value, keys: &str| {
+            chat.update(cx, |chat, cx| {
+                chat.main.apply(&event);
+                cx.notify();
+            });
+            draw(cx, window);
+            cx.simulate_keystrokes(window, keys);
+        };
+        deliver(request("first"), "a");
+        deliver(json!({"type":"extension_ui_dismiss", "id":"first"}), "b");
+        deliver(request("second"), "c");
+        chat.read_with(cx, |chat, cx| {
+            assert_eq!(chat.sessions_view().unwrap().filter.read(cx).value(), "abc")
+        });
+        cx.simulate_keystrokes(window, "escape");
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "x enter");
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert!(
+            frames
+                .iter()
+                .any(|f| f["command"]["id"] == "second" && f["command"]["value"] == "x"),
+            "{frames:?}"
+        );
     }
 
     #[gpui_kit::test]
