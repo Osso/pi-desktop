@@ -746,7 +746,9 @@ impl Host {
         if !self.questions.contains_key(question_id) {
             return Err("The question is no longer open".to_owned());
         }
-        self.answering.insert(question_id.to_owned());
+        if !self.answering.insert(question_id.to_owned()) {
+            return Err("An answer is already being sent for this question".to_owned());
+        }
         self.request(
             json!({"type": "answer_question", "questionId": question_id, "answers": answers}),
             Pending::Answer {
@@ -3273,6 +3275,39 @@ mod tests {
             hosts.accounts[0].question_error.as_deref(),
             Some("store is offline (store_offline)")
         );
+    }
+
+    #[test]
+    fn a_question_accepts_a_retry_after_rejection_but_not_while_sending() {
+        let pending = question("q7", "s1", "none", "2026-11-26T10:00:00Z");
+        let mut hosts = hub(
+            json!({}),
+            vec![],
+            vec![on("aso", pending.clone()), on("agent-server", pending)],
+        );
+        let aso = ix(&hosts, "aso");
+        let hub = ix(&hosts, "agent-server");
+        let answer = |value| Map::from_iter([("q7?".to_owned(), json!(value))]);
+        hosts.answer(aso, "q7", answer("first")).unwrap();
+        let first = sent(&mut hosts).remove(0);
+        assert!(hosts.answer(aso, "q7", answer("second")).is_err());
+        assert!(
+            sent(&mut hosts).is_empty(),
+            "a second answer must not leave the client"
+        );
+        hosts.answer(hub, "q7", answer("independent")).unwrap();
+        assert_eq!(
+            sent(&mut hosts).len(),
+            1,
+            "another machine can use the same question ID"
+        );
+        hosts.receive(0, json!({"type":"response", "id":first["id"], "command":"answer_question", "success":false,
+            "error":{"code":"invalid_answer", "message":"Choose an option"}}));
+        hosts.answer(aso, "q7", answer("yes")).unwrap();
+        let retry = sent(&mut hosts);
+        assert_eq!(retry.len(), 1);
+        assert_eq!(retry[0]["answers"], json!({"q7?":"yes"}));
+        assert_eq!(retry[0]["hostId"], "aso");
     }
 
     #[test]
