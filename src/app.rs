@@ -917,12 +917,18 @@ impl ChatView {
         // Typed into the composer or another panel, the keys are text.
         let form_has_keys =
             panel.focus.contains_focused(window, cx) || self.root_focus.is_focused(window);
-        form_has_keys && self.on_option_key(key, m.shift, cx)
+        form_has_keys && self.on_option_key(key, m.shift, window, cx)
     }
 
     /// Up/Down highlight an option, Enter picks it, 1-9 pick that option of
     /// the current question. True when handled.
-    fn on_option_key(&mut self, key: &str, shift: bool, cx: &mut Context<Self>) -> bool {
+    fn on_option_key(
+        &mut self,
+        key: &str,
+        shift: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(panel) = self.questions.as_mut() else {
             return false;
         };
@@ -939,6 +945,15 @@ impl ChatView {
                 let Some(digit) = key.parse::<usize>().ok().filter(|d| (1..=9).contains(d)) else {
                     return false;
                 };
+                // A free-text field or a started Other answer owns its digits,
+                // even when the next unanswered question has numbered options.
+                if panel.inputs.iter().enumerate().any(|(qi, input)| {
+                    let input = input.read(cx);
+                    input.focus_handle(cx).is_focused(window)
+                        && (counts[qi] == 0 || input.text().len() != 0)
+                }) {
+                    return false;
+                }
                 let answered: Vec<bool> = (0..counts.len())
                     .map(|qi| panel.form.is_answered(qi))
                     .collect();
@@ -1970,6 +1985,29 @@ mod tests {
         draw(cx, window);
         cx.simulate_keystrokes(window, "2");
         assert!(picked(cx));
+    }
+
+    #[gpui_kit::test]
+    fn typing_digits_in_an_answer_does_not_pick_another_questions_option(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        for (method, options) in [("free", json!([])), ("other", json!([{"label":"Default"}]))] {
+            chat.update(cx, |chat, cx| {
+                chat.main.apply(&json!({"type":"extension_ui_request", "id":method, "method":"questions",
+                    "questions":[{"question":"Version?", "options":options}, {"question":"Target?", "options":[{"label":"A"}, {"label":"B"}]}]}));
+                cx.notify();
+            });
+            draw(cx, window);
+            cx.simulate_keystrokes(window, "v");
+            draw(cx, window);
+            cx.simulate_keystrokes(window, "2");
+            chat.read_with(cx, |chat, cx| {
+                let panel = chat.questions.as_ref().unwrap();
+                assert_eq!(panel.inputs[0].read(cx).value(), "v2", "{method}");
+                assert!(!panel.form.is_selected(1, "B"));
+            });
+            cx.simulate_keystrokes(window, "escape");
+            draw(cx, window);
+        }
     }
 
     #[gpui_kit::test]
