@@ -93,40 +93,58 @@ pub fn parse_display_diff(diff: &str) -> Vec<DiffLine> {
         .collect()
 }
 
+fn edit_replacements(args: &Value) -> impl Iterator<Item = (&str, &str)> {
+    let edits = match args["edits"].as_array() {
+        Some(edits) => edits.as_slice(),
+        // Older calls carry a single replacement.
+        None if args["oldText"].is_string() && args["newText"].is_string() => {
+            std::slice::from_ref(args)
+        }
+        None => &[],
+    };
+    edits.iter().map(|e| {
+        (
+            e["oldText"].as_str().unwrap_or_default(),
+            e["newText"].as_str().unwrap_or_default(),
+        )
+    })
+}
+
+/// Pi treats CRLF, lone CR and LF as one line break each.
+fn replacement_lines(mut text: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let Some(end) = text.find(['\r', '\n']) else {
+            return Some(std::mem::take(&mut text));
+        };
+        let (line, rest) = text.split_at(end);
+        text = rest.strip_prefix("\r\n").unwrap_or(&rest[1..]);
+        Some(line)
+    })
+}
+
+/// Count proposed changes without constructing display rows.
+pub fn edit_arg_stats(args: &Value) -> (usize, usize) {
+    edit_replacements(args).fold((0, 0), |(added, removed), (old, new)| {
+        (
+            added + replacement_lines(new).count(),
+            removed + replacement_lines(old).count(),
+        )
+    })
+}
+
 /// The edit tool's arguments as a diff, before pi has applied them: each
 /// `oldText` removed and `newText` added, edits separated by gaps, no line numbers.
 pub fn diff_from_edit_args(args: &Value) -> Vec<DiffLine> {
-    let edits: Vec<(&str, &str)> = match args["edits"].as_array() {
-        Some(edits) => edits
-            .iter()
-            .map(|e| {
-                (
-                    e["oldText"].as_str().unwrap_or_default(),
-                    e["newText"].as_str().unwrap_or_default(),
-                )
-            })
-            .collect(),
-        // Older calls carry a single replacement.
-        None => match (args["oldText"].as_str(), args["newText"].as_str()) {
-            (Some(old), Some(new)) => vec![(old, new)],
-            _ => Vec::new(),
-        },
-    };
     let mut lines = Vec::new();
-    for (ix, (old, new)) in edits.into_iter().enumerate() {
+    for (ix, (old, new)) in edit_replacements(args).enumerate() {
         if ix > 0 {
             lines.push(DiffLine::gap());
         }
         for (kind, text) in [(LineKind::Removed, old), (LineKind::Added, new)] {
-            // Pi normalizes CRLF and lone CR before it applies an edit.
-            let normalized;
-            let text = if text.contains('\r') {
-                normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-                &normalized
-            } else {
-                text
-            };
-            lines.extend(text.lines().map(|line| DiffLine {
+            lines.extend(replacement_lines(text).map(|line| DiffLine {
                 kind,
                 old: None,
                 new: None,
@@ -329,8 +347,10 @@ mod tests {
         use LineKind::*;
         assert_eq!(kinds, [Removed, Removed, Added, Gap, Removed, Added, Added]);
         assert_eq!(stats(&lines), (3, 3));
-        let legacy = diff_from_edit_args(&json!({"oldText": "p", "newText": "q"}));
-        assert_eq!(stats(&legacy), (1, 1));
+        assert_eq!(edit_arg_stats(&args), (3, 3));
+        let legacy = json!({"oldText": "p", "newText": "q"});
+        assert_eq!(stats(&diff_from_edit_args(&legacy)), (1, 1));
+        assert_eq!(edit_arg_stats(&legacy), (1, 1));
     }
 
     #[test]
@@ -338,10 +358,20 @@ mod tests {
         let args = json!({"edits": [{"oldText": "first\r\r\nthird\n", "newText": "new\rlast\r"}]});
         let lines = diff_from_edit_args(&args);
         assert_eq!(stats(&lines), (2, 3));
+        assert_eq!(edit_arg_stats(&args), (2, 3));
         assert_eq!(
             lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
             ["first", "", "third", "new", "last"]
         );
+    }
+
+    #[test]
+    fn proposed_edit_counts_empty_replacements_and_preserves_unterminated_unicode() {
+        let args = json!({"edits":[{"oldText":"\r\n\n", "newText":""},{"newText":"三\r\n\t四"}]});
+        assert_eq!(edit_arg_stats(&args), (2, 2));
+        let lines = diff_from_edit_args(&args);
+        assert_eq!(stats(&lines), (2, 2));
+        assert_eq!(lines.last().unwrap().text, "    四");
     }
 
     #[test]

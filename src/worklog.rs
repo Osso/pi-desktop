@@ -318,7 +318,7 @@ pub fn meta(tool: &ToolRow, now_ms: u64) -> Vec<(String, Tone)> {
         "edit" => {
             let (added, removed) = match tool.details["diff"].as_str() {
                 Some(display) => diff::display_stats(display),
-                None => diff::stats(&diff::diff_from_edit_args(&tool.args)),
+                None => diff::edit_arg_stats(&tool.args),
             };
             vec![
                 (format!("+{added}"), Tone::Added),
