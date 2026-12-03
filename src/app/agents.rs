@@ -339,6 +339,40 @@ mod tests {
         ));
     }
 
+    #[gpui_kit::test]
+    fn a_replayed_agent_snapshot_does_not_reload_the_open_child(cx: &mut gpui_kit::TestAppContext) {
+        let (_, chat) = crate::app::tests::open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let agent = snapshot("helper", 7);
+            chat.agents.load(std::slice::from_ref(&agent));
+            chat.select_agent(Some("helper".into()), cx);
+            let sent = chat.hosts.take_outbox(0);
+            let request = sent.iter().find(|f| f["command"]["type"] == "get_agent_messages").unwrap();
+            chat.apply_rpc(json!({"type":"response", "command":"get_agent_messages", "id": request["command"]["id"], "success":true, "data":{"messages":[]}}), cx);
+        });
+        for (revision, expected_requests) in [(7, 0), (8, 1)] {
+            chat.update(cx, |chat, cx| {
+                chat.apply_rpc(
+                    json!({"type":"agent_updated", "agent":snapshot("helper", revision)}),
+                    cx,
+                )
+            });
+            cx.run_until_parked();
+            cx.background_executor.advance_clock(super::AGENT_REFRESH);
+            cx.run_until_parked();
+            let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+            assert_eq!(
+                sent.iter()
+                    .filter(|f| f["command"]["type"] == "get_agent_messages"
+                        && f["command"]["agentId"] == "helper")
+                    .count(),
+                expected_requests,
+                "revision {revision}"
+            );
+        }
+    }
+
     #[test]
     fn text_typed_into_a_child_agent_is_sent_as_steer_agent_with_the_typed_text() {
         let typed = "I think we can just drop `pi Desktop` text";

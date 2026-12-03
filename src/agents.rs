@@ -143,7 +143,7 @@ impl Agents {
         let agent = Agent::from_snapshot(snapshot)?;
         let id = agent.id.clone();
         match self.list.iter_mut().find(|a| a.id == agent.id) {
-            Some(old) if old.revision > agent.revision => return None,
+            Some(old) if old.revision > agent.revision || *old == agent => return None,
             Some(old) => *old = agent,
             None => self.list.push(agent),
         }
