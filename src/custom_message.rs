@@ -16,9 +16,12 @@ pub struct CustomMessage {
 
 /// The card for a custom message of type `custom_type` with text `text`.
 pub fn custom_message(custom_type: &str, text: &str) -> CustomMessage {
-    let text = strip_instruction_tags(text);
+    let text = match custom_type {
+        "supervisor" => strip_instruction_wrapper(text),
+        _ => text,
+    };
     let label = label(custom_type);
-    let text = strip_repeated_label(&text, &label);
+    let text = strip_repeated_label(text.trim(), &label);
     let (summary, body) = supervisor_request(text).unwrap_or_else(|| {
         let (summary, body) = text.split_once('\n').unwrap_or((text, ""));
         (summary.trim().to_owned(), body.trim().to_owned())
@@ -42,11 +45,10 @@ fn label(custom_type: &str) -> String {
 
 /// The goal extension wraps Supervisor instructions in
 /// `<supervisor-instruction>` tags for the model; the reader needs the text only.
-fn strip_instruction_tags(text: &str) -> String {
-    text.replace(INSTRUCTION_OPEN, "")
-        .replace(INSTRUCTION_CLOSE, "")
-        .trim()
-        .to_owned()
+fn strip_instruction_wrapper(text: &str) -> &str {
+    text.strip_prefix(INSTRUCTION_OPEN)
+        .and_then(|body| body.strip_suffix(INSTRUCTION_CLOSE))
+        .unwrap_or(text)
 }
 
 /// A leading `[Supervisor request]` repeats the card's label.
@@ -100,6 +102,21 @@ mod tests {
                 summary: "Continue working.".into(),
                 body: "Ask with ask_questions.".into(),
             }
+        );
+    }
+
+    #[test]
+    fn literal_instruction_tags_survive_inside_and_outside_supervisor_messages() {
+        let example = "<supervisor-instruction>example</supervisor-instruction>";
+        let wrapped =
+            format!("{INSTRUCTION_OPEN}\nCopy this example:\n{example}\n{INSTRUCTION_CLOSE}");
+        let supervisor = custom_message("supervisor", &wrapped);
+        assert_eq!(supervisor.summary, "Copy this example:");
+        assert_eq!(supervisor.body, example);
+        assert_eq!(custom_message("loop", example).summary, example);
+        assert_eq!(
+            custom_message("supervisor", INSTRUCTION_OPEN).summary,
+            INSTRUCTION_OPEN
         );
     }
 
