@@ -175,13 +175,10 @@ impl ChatView {
     }
 
     fn request_session_picker(&mut self, query: &str) {
-        let (scope, filter) = match query {
-            "all" => (SessionScope::All, ""),
-            query => query
-                .strip_prefix("all ")
-                .map_or((SessionScope::Cwd, query), |filter| {
-                    (SessionScope::All, filter)
-                }),
+        let (first, rest) = query.split_once(char::is_whitespace).unwrap_or((query, ""));
+        let (scope, filter) = match first {
+            "all" => (SessionScope::All, rest),
+            _ => (SessionScope::Cwd, query),
         };
         self.open_session_picker(scope, filter);
     }
@@ -736,7 +733,7 @@ mod tests {
     #[gpui_kit::test]
     fn resume_all_filters_same_machine_sessions_by_account(cx: &mut TestAppContext) {
         let (_, chat) = open_chat(cx);
-        chat.update(cx, |chat, _| {
+        chat.update(cx, |chat, cx| {
             let session = |id: &str| crate::server::SessionSummary::from_value(&json!({
                 "sessionId": id, "name": "Build", "cwd": "/p", "owner": "external", "status": "ended"
             })).unwrap();
@@ -746,10 +743,14 @@ mod tests {
             other.label = "agent-server (allison)".into();
             other.sessions.push(session("other-build"));
             chat.hosts.list.push(other);
-            chat.request_session_picker("all allison Build");
-            let Some(super::PickerState::Pending(picker)) = &chat.picker else { panic!("expected resume picker") };
-            assert_eq!(picker.filtered().len(), 1);
-            assert_eq!(picker.chosen().unwrap().command, json!({"type":"open_session","host":1,"sessionId":"other-build"}));
+            for command in ["/resume all allison Build", "/resume all\tallison Build"] {
+                assert!(chat.run_builtin(command, cx));
+                let Some(super::PickerState::Pending(picker)) = &chat.picker else { panic!("expected resume picker") };
+                assert_eq!(picker.filtered().len(), 1, "{command:?}");
+                assert_eq!(picker.chosen().unwrap().command, json!({"type":"open_session","host":1,"sessionId":"other-build"}));
+            }
+            assert!(chat.run_builtin("/resume allison Build", cx));
+            assert!(chat.picker_labels().is_empty(), "allison is a filter word, not the all scope");
         });
     }
 
