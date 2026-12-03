@@ -1019,51 +1019,77 @@ impl ChatView {
         if answered && !panel.form.is_complete() {
             return;
         }
-        if let Some(host) = panel.inbox {
-            // An inbox question: the answer goes to its machine; closing
-            // the form leaves it open there.
-            let id = &panel.form.request.id;
-            if answered && let Err(error) = self.hosts.answer(host, id, panel.form.answers()) {
-                self.notice(error, true, cx);
-                return;
-            }
-            self.closed_questions
-                .entry(host)
-                .or_default()
-                .insert(id.clone());
-            if let View::Inbox { open } = &mut self.view {
-                *open = None;
-            }
-            if answered {
-                self.flush(cx);
-            }
-        } else {
-            if self
-                .main
-                .active_questions()
-                .is_none_or(|active| active.id != panel.form.request.id)
-            {
-                cx.notify();
-                return;
-            }
-            let response = if answered {
-                panel.form.response()
-            } else {
-                panel.form.cancel_response()
-            };
-            self.main.close_questions(&panel.form.request.id);
-            // The server lists the live dialog until it receives the response.
-            if let Some(selected) = &self.selected {
-                self.closed_questions
-                    .entry(selected.host)
-                    .or_default()
-                    .insert(format!("{}:{}", selected.session_id, panel.form.request.id));
-            }
-            self.send(response, cx);
+        let closed = match panel.inbox {
+            Some(host) => self.close_inbox_questions(host, answered, cx),
+            None => self.close_live_questions(answered, cx),
+        };
+        if !closed {
+            return;
         }
         self.questions = None;
         self.input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
+    }
+
+    /// An inbox question: the answer goes to its machine; closing the form
+    /// leaves it open there. False when the answer cannot be sent.
+    fn close_inbox_questions(
+        &mut self,
+        host: usize,
+        answered: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(panel) = self.questions.as_ref() else {
+            return false;
+        };
+        let id = &panel.form.request.id;
+        if answered && let Err(error) = self.hosts.answer(host, id, panel.form.answers()) {
+            self.notice(error, true, cx);
+            return false;
+        }
+        self.closed_questions
+            .entry(host)
+            .or_default()
+            .insert(id.clone());
+        if let View::Inbox { open } = &mut self.view {
+            *open = None;
+        }
+        if answered {
+            self.flush(cx);
+        }
+        true
+    }
+
+    /// Respond to the session's live request. False when the form shows a
+    /// request the session has already withdrawn or replaced.
+    fn close_live_questions(&mut self, answered: bool, cx: &mut Context<Self>) -> bool {
+        let Some(panel) = self.questions.as_ref() else {
+            return false;
+        };
+        let id = &panel.form.request.id;
+        if self
+            .main
+            .active_questions()
+            .is_none_or(|active| active.id != *id)
+        {
+            cx.notify();
+            return false;
+        }
+        let response = if answered {
+            panel.form.response()
+        } else {
+            panel.form.cancel_response()
+        };
+        self.main.close_questions(id);
+        // The server lists the live dialog until it receives the response.
+        if let Some(selected) = &self.selected {
+            self.closed_questions
+                .entry(selected.host)
+                .or_default()
+                .insert(format!("{}:{id}", selected.session_id));
+        }
+        self.send(response, cx);
+        true
     }
 
     /// `max_height` caps the questions' part of the panel, which scrolls past
