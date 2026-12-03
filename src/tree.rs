@@ -99,23 +99,15 @@ pub fn tree_items(
         let entry = &node["entry"];
         let id = entry["id"].as_str().unwrap_or_default();
         let is_leaf = leaf_id == Some(id);
-        let parts = entry["message"]["content"].as_array().map(Vec::as_slice);
-        for part in parts.unwrap_or_default() {
-            if part["type"] == "toolCall"
-                && let Some(call_id) = part["id"].as_str()
-            {
-                calls.insert(call_id, part);
-            }
+        if !user_only {
+            record_tool_calls(&mut calls, entry);
         }
         let shown = !user_only
             || entry["type"] == "compaction"
             || (entry["type"] == "message" && entry["message"]["role"] == "user");
-        if user_only && shown && on_path.contains(id) {
-            current = Some(items.len());
-        }
         let is_leaf = is_leaf && !user_only;
-        if let Some(text) = entry_text(entry, is_leaf, &calls).filter(|_| shown) {
-            if is_leaf {
+        if shown && let Some(text) = entry_text(entry, is_leaf, &calls) {
+            if is_leaf || (user_only && on_path.contains(id)) {
                 current = Some(items.len());
             }
             items.push(PickerItem {
@@ -148,6 +140,20 @@ pub fn tree_items(
         }));
     }
     (items, current)
+}
+
+/// The full tree uses the original tool calls to label their result rows.
+fn record_tool_calls<'a>(calls: &mut ToolCalls<'a>, entry: &'a Value) {
+    let Some(parts) = entry["message"]["content"].as_array() else {
+        return;
+    };
+    for part in parts {
+        if part["type"] == "toolCall"
+            && let Some(id) = part["id"].as_str()
+        {
+            calls.insert(id, part);
+        }
+    }
 }
 
 /// Ids of the leaf and its ancestors.
@@ -316,6 +322,31 @@ mod tests {
         );
         assert_eq!(prompt_entry(&tree, Some("abandoned"), &key), None);
         assert_eq!(prompt_entry(&tree, Some("unknown"), &key), None);
+    }
+
+    #[test]
+    fn rollback_selects_the_compaction_before_a_hidden_assistant_leaf() {
+        let tree = [node(
+            message("prompt", "user", json!("build")),
+            vec![node(
+                json!({"type":"compaction", "id":"compact", "tokensBefore":2000, "summary":"Earlier work"}),
+                vec![node(
+                    message("reply", "assistant", json!("build output\n".repeat(8192))),
+                    vec![],
+                )],
+            )],
+        )];
+        let (rows, selected) = tree_items(&tree, Some("reply"), true);
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.label.as_str())
+                .collect::<Vec<_>>(),
+            ["user: build", "[compaction: 2k tokens]: Earlier work"]
+        );
+        assert_eq!(
+            rows[selected.unwrap()].command,
+            json!({"type":"navigate_tree", "entryId":"compact"})
+        );
     }
 
     #[test]
