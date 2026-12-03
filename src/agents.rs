@@ -159,16 +159,17 @@ impl Agents {
         self.loaded = true;
     }
 
-    /// Apply an `agent_updated` snapshot; returns the agent's id when it changed.
-    pub fn update(&mut self, snapshot: &Value) -> Option<String> {
-        let agent = Agent::from_snapshot(snapshot)?;
-        let id = agent.id.clone();
+    /// Apply an `agent_updated` snapshot; true if the list changed.
+    pub fn update(&mut self, snapshot: &Value) -> bool {
+        let Some(agent) = Agent::from_snapshot(snapshot) else {
+            return false;
+        };
         match self.list.iter_mut().find(|a| a.id == agent.id) {
-            Some(old) if old.revision > agent.revision || *old == agent => return None,
+            Some(old) if old.revision > agent.revision || *old == agent => return false,
             Some(old) => *old = agent,
             None => self.list.push(agent),
         }
-        Some(id)
+        true
     }
 }
 
@@ -212,19 +213,10 @@ mod tests {
         let mut agents = Agents::default();
         agents.load(&[snapshot("agent_1", 1, "running", json!({}))]);
         let tool = json!({"currentActivity": {"phase": "tool", "toolName": "bash", "detail": "cargo test"}});
-        assert_eq!(
-            agents.update(&snapshot("agent_2", 1, "running", tool)),
-            Some("agent_2".into())
-        );
+        assert!(agents.update(&snapshot("agent_2", 1, "running", tool)));
         let done = json!({"lastActivity": {"description": "Wrote the report"}});
-        assert_eq!(
-            agents.update(&snapshot("agent_1", 3, "completed", done)),
-            Some("agent_1".into())
-        );
-        assert_eq!(
-            agents.update(&snapshot("agent_1", 2, "running", json!({}))),
-            None
-        );
+        assert!(agents.update(&snapshot("agent_1", 3, "completed", done)));
+        assert!(!agents.update(&snapshot("agent_1", 2, "running", json!({}))));
 
         let rows: Vec<_> = agents
             .list()

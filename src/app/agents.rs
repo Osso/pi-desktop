@@ -268,8 +268,9 @@ const AGENT_REFRESH: std::time::Duration = std::time::Duration::from_secs(3);
 fn apply_queued_updates(agents: &mut Agents, queued: &mut Vec<Value>, shown: Option<&str>) -> bool {
     let mut shown_changed = false;
     for snapshot in queued.drain(..) {
-        let changed = agents.update(&snapshot);
-        shown_changed |= changed.is_some() && changed.as_deref() == shown;
+        if agents.update(&snapshot) && snapshot["id"].as_str() == shown {
+            shown_changed = true;
+        }
     }
     shown_changed
 }
@@ -361,6 +362,12 @@ mod tests {
             Some("agent_1")
         ));
         assert!(queued.is_empty());
+        queued.push(snapshot("agent_1", 0));
+        assert!(!apply_queued_updates(
+            &mut agents,
+            &mut queued,
+            Some("agent_1")
+        ));
         queued.push(snapshot("agent_1", 2));
         assert!(apply_queued_updates(
             &mut agents,
