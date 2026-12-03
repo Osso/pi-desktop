@@ -757,6 +757,26 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn standard_tree_summary_choices_navigate_without_custom_instructions(cx: &mut TestAppContext) {
+        for (keys, summarize) in [("enter", false), ("down enter", true)] {
+            let (window, chat) = open_chat(cx);
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.choose_tree_target("branch-2", true, cx);
+            });
+            draw(cx, window);
+            cx.simulate_keystrokes(window, keys);
+            let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+            assert_eq!(frames.len(), 1);
+            let command = &frames[0]["command"];
+            assert_eq!(command["type"], "navigate_tree");
+            assert_eq!(command["entryId"], "branch-2");
+            assert_eq!(command["summarize"], summarize);
+            assert!(command.get("customInstructions").is_none());
+        }
+    }
+
+    #[gpui_kit::test]
     fn custom_tree_instructions_are_sent_with_the_selected_branch(cx: &mut TestAppContext) {
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
