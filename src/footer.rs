@@ -123,15 +123,8 @@ impl Footer {
             event["command"].as_str(),
         ) {
             (Some("extension_ui_request"), Some("setStatus"), _) => {
-                let key = event["statusKey"].as_str().unwrap_or_default().to_owned();
-                match event["statusText"]
-                    .as_str()
-                    .map(sanitize)
-                    .filter(|t| !t.is_empty())
-                {
-                    Some(text) => self.statuses.insert(key, text),
-                    None => self.statuses.remove(&key),
-                };
+                let key = event["statusKey"].as_str().unwrap_or_default();
+                self.set_extension_status(key, event["statusText"].as_str());
                 true
             }
             (Some("response"), _, Some("get_state")) => {
@@ -153,6 +146,14 @@ impl Footer {
                 true
             }
             _ => false,
+        }
+    }
+
+    fn set_extension_status(&mut self, key: &str, text: Option<&str>) {
+        if let Some(text) = text.map(sanitize).filter(|text| !text.is_empty()) {
+            self.statuses.insert(key.to_owned(), text);
+        } else {
+            self.statuses.remove(key);
         }
     }
 
