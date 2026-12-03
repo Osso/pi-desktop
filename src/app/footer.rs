@@ -14,7 +14,21 @@ use crate::theme::tokens;
 impl ChatView {
     /// Update footer data from `event`; true when the event is footer-only.
     pub(super) fn on_footer_event(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
+        let was_compacting = self.footer.background_compaction_active();
         if self.footer.apply(event) {
+            // A get_state snapshot can report ongoing work, but not when it started.
+            if event["method"] == "setStatus"
+                && !was_compacting
+                && self.footer.background_compaction_active()
+            {
+                let time = chrono::Local::now().format("%H:%M:%S");
+                let splices = self
+                    .main
+                    .push_notice(format!("[{time}] Background compaction started"), false);
+                if self.child.is_none() {
+                    self.sync_rows(splices, cx);
+                }
+            }
             return true;
         }
         self.footer

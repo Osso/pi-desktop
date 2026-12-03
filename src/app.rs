@@ -3220,6 +3220,47 @@ mod tests {
         assert!(cx.debug_bounds("incoming-0").is_some(), "collapsed again");
     }
 
+    #[gpui_kit::test]
+    fn background_compaction_start_stays_in_chat_after_footer_clears(cx: &mut TestAppContext) {
+        let (_window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            let start = json!({"type":"extension_ui_request", "id":"s1", "method":"setStatus",
+                "statusKey":"background-compaction", "statusText":"compacting context"});
+            let clear = json!({"type":"extension_ui_request", "id":"s2", "method":"setStatus",
+                "statusKey":"background-compaction"});
+            chat.apply_rpc(
+                json!({"type":"response", "command":"get_state", "success":true,
+                "data":{"extensionStatuses":{"background-compaction":"compacting context"}}}),
+                cx,
+            );
+            chat.apply_rpc(clear.clone(), cx);
+            assert!(
+                chat.main.rows().is_empty(),
+                "attach did not witness a start"
+            );
+            chat.apply_rpc(start.clone(), cx);
+            chat.apply_rpc(start, cx);
+            assert_eq!(
+                chat.footer.status_line().as_deref(),
+                Some("compacting context")
+            );
+            chat.apply_rpc(clear, cx);
+            assert_eq!(chat.footer.status_line(), None);
+            let [crate::transcript::Row::Notice { text, error: false }] = chat.shown().rows()
+            else {
+                panic!(
+                    "expected a single start notice, got {:?}",
+                    chat.shown().rows()
+                );
+            };
+            let time = text
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix("] Background compaction started"))
+                .unwrap();
+            chrono::NaiveTime::parse_from_str(time, "%H:%M:%S").unwrap();
+        });
+    }
+
     /// Like the TUI, an extension `notify` is a transcript line that scrolls
     /// away with the chat, not a card pinned above the prompt box.
     #[gpui_kit::test]

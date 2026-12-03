@@ -172,6 +172,10 @@ impl Footer {
         (!others.is_empty()).then(|| others.join(" "))
     }
 
+    pub fn background_compaction_active(&self) -> bool {
+        self.statuses.contains_key("background-compaction")
+    }
+
     /// The goal extension's status (`goal` key), shown under the transcript.
     pub fn goal(&self) -> Option<&str> {
         self.statuses.get(GOAL_STATUS_KEY).map(String::as_str)
