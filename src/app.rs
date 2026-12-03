@@ -603,6 +603,10 @@ impl ChatView {
             .collect();
         self.refresh_rows(splices, cx);
         let rows = self.shown().rows();
+        // A full history replacement has no neighboring work rows to refresh.
+        if matches!(changed.as_slice(), [range] if range.start == 0 && range.end == rows.len()) {
+            return;
+        }
         let widened = changed
             .into_iter()
             .map(|range| crate::worklog::affected_range(rows, range))
