@@ -168,6 +168,17 @@ impl ChatView {
         cx.notify();
     }
 
+    /// An explicit sidebar or keyboard selection also leaves the current page.
+    pub(super) fn open_agent_transcript(&mut self, target: Option<String>, cx: &mut Context<Self>) {
+        if self.selected.is_none() {
+            return;
+        }
+        self.view = super::View::Transcript;
+        self.picker = None;
+        self.select_agent(target, cx);
+        cx.notify();
+    }
+
     /// Alt+0 shows the main session, Alt+1-9 an agent slot, as in the TUI.
     pub(super) fn select_slot(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
         let m = &keystroke.modifiers;
@@ -184,7 +195,7 @@ impl ChatView {
                 None => return false,
             },
         };
-        self.select_agent(target, cx);
+        self.open_agent_transcript(target, cx);
         true
     }
 
@@ -338,6 +349,41 @@ mod tests {
             &mut queued,
             Some("agent_1")
         ));
+    }
+
+    #[gpui_kit::test]
+    fn agent_shortcuts_show_the_requested_transcript_from_session_search(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update(crate::app::picker::bind_keys);
+        chat.update(cx, |chat, _| {
+            chat.links.clear();
+            chat.agents.load(&[snapshot("helper", 1)]);
+        });
+        draw(cx, window);
+        for (key, target) in [("alt-1", Some("helper")), ("alt-0", None), ("alt-0", None)] {
+            cx.simulate_keystrokes(window, "ctrl-l");
+            draw(cx, window);
+            chat.read_with(cx, |chat, _| assert!(chat.sessions_view().is_some()));
+            cx.simulate_keystrokes(window, key);
+            draw(cx, window);
+            chat.update(cx, |chat, _| {
+                assert!(
+                    matches!(chat.view, crate::app::View::Transcript),
+                    "{key} left search open"
+                );
+                assert_eq!(chat.child.as_ref().map(|child| child.id.as_str()), target);
+                let frames = chat.hosts.take_outbox(0);
+                let reads: Vec<_> = frames
+                    .iter()
+                    .filter(|f| f["command"]["type"] == "get_agent_messages")
+                    .map(|f| f["command"]["agentId"].as_str().unwrap())
+                    .collect();
+                assert_eq!(reads, target.into_iter().collect::<Vec<_>>());
+            });
+        }
     }
 
     #[gpui_kit::test]

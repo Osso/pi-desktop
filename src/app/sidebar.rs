@@ -769,9 +769,9 @@ impl ChatView {
                 let actions = agent_actions(true, agent);
                 let menu = (!actions.is_empty())
                     .then(|| self.row_menu(RowTarget::Agent { id: id.clone() }, actions, cx));
-                let row = row.on_click(
-                    cx.listener(move |this, _, _, cx| this.select_agent(Some(id.clone()), cx)),
-                );
+                let row = row.on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_agent_transcript(Some(id.clone()), cx)
+                }));
                 match menu {
                     Some(menu) => row.context_menu(menu).into_any_element(),
                     None => row.into_any_element(),
