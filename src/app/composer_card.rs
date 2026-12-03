@@ -360,38 +360,7 @@ impl ChatView {
             .text_color(muted)
             .tooltip("Pick a model (Ctrl+M)")
             .on_click(cx.listener(|this, _, _, cx| this.request_composer_model_picker("", cx)));
-        let levels = self.footer.thinking_levels().to_vec();
-        let current = self.footer.thinking().unwrap_or("off").to_owned();
-        let view = cx.entity().downgrade();
-        let thinking = (self.child.is_none() && levels.len() > 1).then(|| {
-            let current_level = current.clone();
-            Button::new("composer-thinking")
-                .ghost()
-                .small()
-                .icon(Icon::new(Lucide::Brain))
-                .label(level_title(&current))
-                .dropdown_caret(true)
-                .text_color(muted)
-                .tooltip("Thinking level (Shift+Tab)")
-                // Opens upward, as T3 Code's composer menus do, clear of the trigger.
-                .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-                    levels.iter().fold(menu, |menu, level| {
-                        let view = view.clone();
-                        let pick = level.clone();
-                        menu.item(
-                            PopupMenuItem::new(level_title(level))
-                                .checked(*level == current_level)
-                                .on_click(move |_, _, cx| {
-                                    if let Err(err) = view
-                                        .update(cx, |this, cx| this.set_thinking_level(&pick, cx))
-                                    {
-                                        log::warn!("set thinking level: {err}");
-                                    }
-                                }),
-                        )
-                    })
-                })
-        });
+        let thinking = self.render_effort_selector(cx);
         let attach = Button::new("composer-attach")
             .ghost()
             .small()
@@ -461,6 +430,79 @@ impl ChatView {
                     })
                     .child(primary),
             )
+    }
+
+    fn render_effort_selector(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let child = self.child.as_ref().map(|c| c.id.clone());
+        let (current, levels, tip) = if child.is_some() {
+            let agent = self.shown_agent()?;
+            if !agent.is_active() || agent.agent_type == "background" {
+                return None;
+            }
+            (
+                agent.thinking_level.clone(),
+                crate::footer::THINKING_LEVELS.map(str::to_owned).to_vec(),
+                "Set sub-agent effort",
+            )
+        } else {
+            let levels = self.footer.thinking_levels();
+            if levels.len() <= 1 {
+                return None;
+            }
+            (
+                Some(self.footer.thinking().unwrap_or("off").to_owned()),
+                levels.to_vec(),
+                "Thinking level (Shift+Tab)",
+            )
+        };
+        let label = current
+            .as_deref()
+            .map(level_title)
+            .unwrap_or_else(|| "Effort".into());
+        let owner = self.selected.clone();
+        let view = cx.entity().downgrade();
+        let button = Button::new("composer-thinking")
+            .ghost()
+            .small()
+            .icon(Icon::new(Lucide::Brain))
+            .label(label.clone())
+            .dropdown_caret(true)
+            .text_color(tokens::muted_text(cx).opacity(0.85))
+            .tooltip(tip)
+            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+                levels.iter().fold(menu, |menu, level| {
+                    let (view, owner, child, pick) =
+                        (view.clone(), owner.clone(), child.clone(), level.clone());
+                    menu.item(
+                        PopupMenuItem::new(level_title(level))
+                            .checked(Some(level) == current.as_ref())
+                            .on_click(move |_, _, cx| {
+                                if let Err(err) = view.update(cx, |this, cx| {
+                                    if this.selected != owner
+                                        || this.child.as_ref().map(|c| &c.id) != child.as_ref()
+                                    {
+                                        return;
+                                    }
+                                    match &child {
+                                        Some(id) => this.send(
+                                            super::agents::set_agent_thinking_command(id, &pick),
+                                            cx,
+                                        ),
+                                        None => this.set_thinking_level(&pick, cx),
+                                    }
+                                }) {
+                                    log::warn!("set thinking level: {err}");
+                                }
+                            }),
+                    )
+                })
+            });
+        Some(
+            div()
+                .debug_selector(move || format!("composer-effort-{label}"))
+                .child(button)
+                .into_any_element(),
+        )
     }
 
     /// Context usage for the toolbar, e.g. `30% context`.
@@ -556,6 +598,35 @@ mod tests {
             "No model"
         );
         assert_eq!(toolbar_model_label(false, None, None), "No model");
+    }
+
+    #[gpui_kit::test]
+    fn sub_agent_effort_menu_sends_only_the_child_setting(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        use gpui_kit::{AppContext as _, VisualTestContext};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.agents.load(&[json!({"id":"child-1", "agentType":"implement", "lifecycle":"running", "model":{"providerId":"proxy", "modelId":"astra", "thinkingLevel":"high"}})]);
+            chat.select_agent(Some("child-1".into()), cx);
+            chat.hosts.take_outbox(0);
+        });
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let trigger = visual
+            .debug_bounds("composer-effort-High")
+            .expect("child effort beside model");
+        visual.simulate_click(trigger.center(), Default::default());
+        draw(&mut visual, window);
+        visual.simulate_keystrokes("down enter");
+        let sent = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
+        let commands: Vec<_> = sent.iter().map(|f| &f["command"]).collect();
+        assert_eq!(commands.len(), 1, "{commands:?}");
+        assert_eq!(commands[0]["type"], "call_tool");
+        assert_eq!(commands[0]["toolName"], "set_agent_model");
+        assert_eq!(commands[0]["params"]["agentId"], "child-1");
+        assert!(commands[0]["params"]["thinkingLevel"].is_string());
     }
 
     #[test]

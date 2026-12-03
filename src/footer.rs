@@ -229,7 +229,7 @@ impl Footer {
 }
 
 /// pi's thinking levels in order (`EXTENDED_THINKING_LEVELS` in `packages/ai`).
-const THINKING_LEVELS: [&str; 8] = [
+pub(crate) const THINKING_LEVELS: [&str; 8] = [
     "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
 ];
 

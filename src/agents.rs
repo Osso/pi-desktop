@@ -13,6 +13,8 @@ pub struct Agent {
     pub activity: String,
     /// Provider and model id from the agent snapshot, when available.
     pub model: Option<String>,
+    /// Effort reported by the child, not the parent session.
+    pub thinking_level: Option<String>,
     /// Pinned agent slot (Alt+N).
     slot: Option<u64>,
     revision: u64,
@@ -31,6 +33,7 @@ impl Agent {
             lifecycle: text("lifecycle"),
             activity: text("activity"),
             model: summary["model"].as_str().map(str::to_owned),
+            thinking_level: None,
             slot: None,
             revision: 0,
         })
@@ -45,6 +48,9 @@ impl Agent {
                     None => model_id.to_owned(),
                 }
             }),
+            thinking_level: snapshot["model"]["thinkingLevel"]
+                .as_str()
+                .map(str::to_owned),
             slot: snapshot["slot"]["index"].as_u64(),
             revision: snapshot["revision"].as_u64().unwrap_or(0),
             ..Self::from_summary(snapshot)?
