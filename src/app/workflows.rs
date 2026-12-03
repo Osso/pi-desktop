@@ -26,17 +26,32 @@ impl ChatView {
     /// main body under the prompt box: one line until expanded, with Edit
     /// and Pause/Resume as `/goal` and `/mission` offer.
     pub(super) fn render_goal_and_mission(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let cards: Vec<_> = [
-            ("goal", self.footer.goal()),
-            ("mission", self.footer.mission()),
-        ]
-        .into_iter()
-        .filter_map(|(command, text)| {
-            let status = WorkflowStatus::parse(command, text?);
-            Some(self.workflow_card(command, status, cx))
-        })
-        .collect();
+        let cards: Vec<_> = ["goal", "mission"]
+            .into_iter()
+            .filter_map(|command| {
+                let text = self.workflow_status(command)?;
+                Some(self.workflow_card(command, text, cx))
+            })
+            .collect();
         (!cards.is_empty()).then(|| v_flex().gap_2().children(cards).into_any_element())
+    }
+
+    fn workflow_status(&self, command: &str) -> Option<&str> {
+        match command {
+            "goal" => self.footer.goal(),
+            _ => self.footer.mission(),
+        }
+    }
+
+    /// A card's Edit and Pause/Resume act only while the session and the
+    /// status it was drawn for are still current: a click that lands before
+    /// the repaint must not reach another session or a changed goal.
+    fn workflow_card_current(
+        &self,
+        command: &str,
+        shown: &(Option<super::hosts::Selected>, String),
+    ) -> bool {
+        self.selected == shown.0 && self.workflow_status(command) == Some(shown.1.as_str())
     }
 
     fn toggle_workflow(&mut self, command: &'static str, cx: &mut Context<Self>) {
@@ -49,9 +64,12 @@ impl ChatView {
     fn workflow_card(
         &self,
         command: &'static str,
-        status: WorkflowStatus,
+        raw_status: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let status = WorkflowStatus::parse(command, raw_status);
+        let shown = (self.selected.clone(), raw_status.to_owned());
+        let toggle_shown = shown.clone();
         let theme = cx.theme();
         let expanded = self.expanded_workflows.contains(command);
         let title = command.to_uppercase();
@@ -129,6 +147,9 @@ impl ChatView {
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
+                    if !this.workflow_card_current(command, &shown) {
+                        return;
+                    }
                     let text = edit_text.clone();
                     this.input.update(cx, |input, cx| {
                         super::composer::set_value_at_end(input, text, window, cx);
@@ -137,23 +158,30 @@ impl ChatView {
                 })),
             )
             .child(
-                button(
-                    format!("workflow-{toggle}-{command}"),
-                    if status.paused {
-                        Lucide::Play
-                    } else {
-                        Lucide::Pause
-                    },
-                    format!("/{command} {toggle}"),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    let message = format!("/{command} {toggle}");
-                    this.send(
-                        serde_json::json!({"type": "prompt", "message": message}),
-                        cx,
-                    );
-                })),
+                div()
+                    .debug_selector(move || format!("workflow-toggle-{command}"))
+                    .child(
+                        button(
+                            format!("workflow-{toggle}-{command}"),
+                            if status.paused {
+                                Lucide::Play
+                            } else {
+                                Lucide::Pause
+                            },
+                            format!("/{command} {toggle}"),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            if !this.workflow_card_current(command, &toggle_shown) {
+                                return;
+                            }
+                            let message = format!("/{command} {toggle}");
+                            this.send(
+                                serde_json::json!({"type": "prompt", "message": message}),
+                                cx,
+                            );
+                        })),
+                    ),
             )
             .into_any_element()
     }
@@ -273,5 +301,60 @@ mod tests {
                 text: "go"
             }
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_goal_button_drawn_for_an_older_state_sends_nothing(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        use gpui_kit::{MouseButton, VisualTestContext};
+        use serde_json::json;
+        let status = |text: &str| json!({"type":"extension_ui_request", "id":"s", "method":"setStatus", "statusKey":"goal", "statusText":text});
+        // None: the state is unchanged; else the change before the click is released.
+        type Change = fn(&mut super::ChatView, &mut gpui_kit::Context<super::ChatView>);
+        let changes: [Option<Change>; 3] = [
+            None,
+            Some(|chat, cx| {
+                chat.apply_rpc(json!({"type":"extension_ui_request", "id":"s", "method":"setStatus", "statusKey":"goal", "statusText":"goal paused: waiting"}), cx)
+            }),
+            Some(|chat, cx| {
+                chat.open_session(0, "s2", cx);
+                assert_eq!(chat.selected.as_ref().unwrap().session_id, "s2");
+            }),
+        ];
+        for change in changes {
+            let (window, chat) = open_chat(cx);
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                let second = json!({"sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"});
+                let second = crate::server::SessionSummary::from_value(&second).unwrap();
+                chat.hosts.list[0].sessions.push(second);
+                chat.apply_rpc(status("goal: ship it"), cx);
+                chat.hosts.take_outbox(0);
+                cx.notify();
+            });
+            draw(cx, window);
+            let mut visual = VisualTestContext::from_window(window, cx);
+            let at = visual
+                .debug_bounds("workflow-toggle-goal")
+                .expect("goal card")
+                .center();
+            visual.simulate_mouse_down(at, MouseButton::Left, Default::default());
+            if let Some(change) = change {
+                chat.update(&mut visual, change);
+            }
+            visual.simulate_mouse_up(at, MouseButton::Left, Default::default());
+            let prompts: Vec<_> = chat
+                .update(&mut visual, |chat, _| chat.hosts.take_outbox(0))
+                .into_iter()
+                .filter(|frame| frame["command"]["type"] == "prompt")
+                .map(|frame| frame["command"]["message"].clone())
+                .collect();
+            let expected = if change.is_none() {
+                vec![json!("/goal pause")]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(prompts, expected);
+        }
     }
 }
