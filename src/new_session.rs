@@ -80,10 +80,13 @@ pub fn cwd_to_start(typed: &str, home: Option<&str>) -> Result<String, CwdError>
         return Err(CwdError::Empty);
     }
     let expanded = expand_home(typed, home).ok_or(CwdError::UnknownHome)?;
-    let mut cwd = expanded.into_owned();
+    Ok(without_trailing_slashes(expanded.into_owned()))
+}
+
+pub fn without_trailing_slashes(mut cwd: String) -> String {
     let end = cwd.trim_end_matches('/').len();
     cwd.truncate(end.max(1)); // Keep the root slash.
-    Ok(cwd)
+    cwd
 }
 
 /// The page's Create: idle, or waiting for machine `.0` to start the

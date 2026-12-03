@@ -24,7 +24,7 @@ use gpui_kit::*;
 use super::{ChatView, View};
 use crate::new_session::{
     CwdError, Start, contract_home, cwd_to_start, default_machine, expand_home, is_path,
-    listing_dir, suggestions,
+    listing_dir, suggestions, without_trailing_slashes,
 };
 use crate::server::Host;
 use crate::theme::tokens;
@@ -554,7 +554,7 @@ impl ChatView {
     fn pick_directory(
         &mut self,
         host: Option<usize>,
-        shown: String,
+        mut shown: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -564,6 +564,10 @@ impl ChatView {
         else {
             return;
         };
+        // A final slash keeps a directory's own whitespace distinct from input padding.
+        if shown.ends_with(char::is_whitespace) {
+            shown.push('/');
+        }
         // A click on a suggestion takes the focus: give it back, so Enter creates.
         page.path.update(cx, |input, cx| {
             input.set_value(shown, window, cx);
@@ -597,11 +601,11 @@ impl ChatView {
             self.set_new_session_error(error, cx);
             return;
         };
-        let typed = match page.highlighted_index(&found) {
-            Some(ix) => found[ix].clone(),
-            None => page.path.read(cx).value().to_string(),
+        let directory = match page.highlighted_index(&found) {
+            Some(ix) => Ok(without_trailing_slashes(found[ix].clone())),
+            None => cwd_to_start(&page.path.read(cx).value(), home.as_deref()),
         };
-        let cwd = match cwd_to_start(&typed, home.as_deref()) {
+        let cwd = match directory {
             Ok(cwd) => cwd,
             Err(CwdError::Empty) => {
                 self.set_new_session_error("Type a path or pick a project.".to_owned(), cx);
@@ -1008,6 +1012,43 @@ mod tests {
             .find(|f| f["type"] == "start_session")
             .unwrap();
         assert_eq!(start["cwd"], "/work/two");
+    }
+
+    #[gpui_kit::test]
+    fn picking_a_project_preserves_its_trailing_space(cx: &mut TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        let path = "/work/café ";
+        let mut requested = Vec::new();
+        for click in [false, true] {
+            let (window, chat) = open_chat(cx);
+            cx.update_window(window, |_, window, cx| {
+                chat.update(cx, |chat, cx| {
+                    chat.links.clear();
+                    chat.hosts.list[0].sessions[0].cwd = path.into();
+                    chat.open_new_session_page(Some(0), window, cx);
+                });
+            })
+            .unwrap();
+            draw(cx, window);
+            cx.simulate_input(window, "café");
+            draw(cx, window);
+            if click {
+                let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+                let at = visual
+                    .debug_bounds("new-session-dir-/work/café ")
+                    .unwrap()
+                    .center();
+                visual.simulate_click(at, Default::default());
+            }
+            cx.simulate_keystrokes(window, "enter");
+            let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+            let start = frames
+                .iter()
+                .find(|f| f["type"] == "start_session")
+                .unwrap();
+            requested.push(start["cwd"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(requested, [path, path]);
     }
 
     #[gpui_kit::test]
