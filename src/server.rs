@@ -743,7 +743,7 @@ impl Host {
     }
 
     /// The session open here: attached, or being (re)attached.
-    fn open_session_id(&self) -> Option<&str> {
+    pub(crate) fn open_session_id(&self) -> Option<&str> {
         match (&self.attached, &self.attaching) {
             (Some(attached), _) => Some(&attached.session_id),
             (None, Some((session_id, _))) => Some(session_id),

@@ -1926,6 +1926,32 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn selecting_a_session_twice_shares_the_attach_but_can_retry_a_failure(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.leave_session(cx);
+            chat.hosts.take_outbox(0);
+            chat.open_session(0, "s1", cx);
+            chat.open_session(0, "s1", cx);
+            let frames = chat.hosts.take_outbox(0);
+            let [first] = frames.as_slice() else { panic!("expected one attach, got {frames:?}") };
+            assert_eq!(first["type"], "attach_session");
+            let failure = json!({"type":"response", "id":first["id"], "command":"attach_session",
+                "success":false, "error":{"code":"snapshot_failed", "message":"worker unavailable"}});
+            for event in chat.hosts.receive(0, failure) {
+                chat.on_hub_event(0, event, cx);
+            }
+            assert!(!chat.loading);
+            chat.open_session(0, "s1", cx);
+            let retry = chat.hosts.take_outbox(0);
+            assert!(matches!(retry.as_slice(), [frame] if frame["type"] == "attach_session" && frame["sessionId"] == "s1" && frame["id"] != first["id"]));
+        });
+    }
+
+    #[gpui_kit::test]
     fn opening_a_session_paints_snapshot_history_before_status_entries(cx: &mut TestAppContext) {
         use crate::transcript::Row;
 

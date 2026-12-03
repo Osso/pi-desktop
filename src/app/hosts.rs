@@ -416,7 +416,11 @@ impl ChatView {
             host: ix,
             session_id: session_id.to_owned(),
         };
-        if self.selected.as_ref() == Some(&selected) && self.hosts.list[ix].attachment().is_some() {
+        let host = &self.hosts.list[ix];
+        if self.selected.as_ref() == Some(&selected)
+            && host.is_online()
+            && host.open_session_id() == Some(session_id)
+        {
             self.select_main(cx);
             return;
         }
