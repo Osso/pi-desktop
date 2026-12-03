@@ -1641,11 +1641,19 @@ impl Hosts {
     /// The machine an event or list entry of account `account` belongs to:
     /// its `hostId` tag, else the hub itself.
     fn route(&mut self, account: usize, value: &Value) -> Option<usize> {
-        let host_id = value["hostId"]
-            .as_str()
-            .map(str::to_owned)
-            .or_else(|| self.accounts[account].hub_host_id.clone())?;
-        Some(self.host_index(account, &host_id))
+        let acc = &self.accounts[account];
+        if let Some(tag) = value.get("hostId") {
+            let Some(host_id) = tag.as_str().filter(|id| !id.is_empty()) else {
+                log::warn!("{}: invalid hostId in hub message", acc.hub);
+                return None;
+            };
+            return Some(self.host_index(account, host_id));
+        }
+        let Some(hub_id) = acc.hub_host_id.clone() else {
+            log::warn!("{}: untagged hub message before hello", acc.hub);
+            return None;
+        };
+        Some(self.host_index(account, &hub_id))
     }
 
     /// Apply one line from account `account`'s hub.
@@ -1663,13 +1671,7 @@ impl Hosts {
                     self.drain(ix);
                     at(ix, events)
                 }
-                None => {
-                    log::warn!(
-                        "{}: event before hello: {message}",
-                        self.accounts[account].hub
-                    );
-                    Vec::new()
-                }
+                None => Vec::new(),
             },
         }
     }
@@ -2419,6 +2421,31 @@ mod tests {
         assert_eq!(hosts.list[hub_ix].sessions[0].label(), "Hub work");
         assert_eq!(hosts.list[aso].sessions[0].label(), "Session s1");
         assert!(hosts.list[aso].attachment().is_some());
+    }
+
+    #[test]
+    fn an_invalid_host_tag_cannot_remove_the_hubs_session() {
+        let mut hosts = hub(
+            json!({}),
+            vec![
+                session("s1", "/hub", None),
+                on("aso", session("s1", "/local", None)),
+            ],
+            vec![],
+        );
+        let hub_ix = ix(&hosts, "agent-server");
+        let aso = ix(&hosts, "aso");
+        let removal = json!({"type":"session_removed", "revision":6, "sessionId":"s1"});
+        for tag in [Value::Null, json!(17), json!("")] {
+            let mut malformed = removal.clone();
+            malformed["hostId"] = tag;
+            assert!(hosts.receive(0, malformed).is_empty());
+            assert!(hosts.list[hub_ix].session("s1").is_some());
+            assert!(hosts.list[aso].session("s1").is_some());
+        }
+        hosts.receive(0, removal);
+        assert!(hosts.list[hub_ix].session("s1").is_none());
+        assert!(hosts.list[aso].session("s1").is_some());
     }
 
     #[test]
