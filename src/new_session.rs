@@ -162,6 +162,9 @@ pub fn suggestions(
 /// The projects whose path, in full or as shown, contains every word of
 /// `typed`, ignoring case.
 fn projects_with_words(typed: &str, home: Option<&str>, projects: &[String]) -> Vec<String> {
+    if typed.is_empty() {
+        return projects[..projects.len().min(MAX_SUGGESTIONS)].to_vec();
+    }
     let query = typed.to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
     projects
@@ -452,7 +455,7 @@ mod tests {
                 "project-61".to_owned(),
             ])
         };
-        for query in ["work project", "/work/"] {
+        for query in ["", " \t ", "work project", "/work/"] {
             assert_eq!(suggestions(query, None, &projects, list), projects[..50]);
         }
         let mut expected = projects[..49].to_vec();
