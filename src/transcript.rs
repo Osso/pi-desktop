@@ -209,13 +209,15 @@ impl Status {
 /// latest message.
 fn status_groups(statuses: &[Status]) -> Vec<Status> {
     let mut groups: Vec<Status> = Vec::new();
+    let mut positions = HashMap::<&str, usize>::new();
     for status in statuses {
-        match groups.iter_mut().find(|g| g.key == status.key) {
-            Some(group) => {
-                group.message = status.message.clone();
-                group.review_at = status.review_at;
-            }
-            None => groups.push(status.clone()),
+        if let Some(&index) = positions.get(status.key.as_str()) {
+            let group = &mut groups[index];
+            group.message.clone_from(&status.message);
+            group.review_at = status.review_at;
+        } else {
+            positions.insert(&status.key, groups.len());
+            groups.push(status.clone());
         }
     }
     groups
