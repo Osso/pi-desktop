@@ -76,6 +76,14 @@ fn supervisor_request(text: &str) -> Option<(String, String)> {
     let request: Value = serde_json::from_str(json.trim()).ok()?;
     let kind = request["kind"].as_str()?.replace('_', " ");
     let summary = match request["payload"]["objective"].as_str() {
+        Some(objective) if objective.contains(['\r', '\n']) => {
+            let lines: Vec<_> = objective
+                .split(['\r', '\n'])
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect();
+            format!("{kind} · {}", lines.join(" "))
+        }
         Some(objective) => format!("{kind} · {objective}"),
         None => kind,
     };
@@ -102,6 +110,21 @@ mod tests {
                 request
             );
         }
+    }
+
+    #[test]
+    fn a_multiline_objective_stays_intact_in_the_body_but_fits_one_summary_line() {
+        let objective = "Review the build.\r\n\n  Check the test output.";
+        let request = serde_json::json!({"kind":"goal_review", "payload":{"objective":objective}});
+        let card = custom_message(
+            "supervisor_request",
+            &format!("Review requested.\nRequest:\n{request}"),
+        );
+        assert_eq!(
+            card.summary,
+            "goal review · Review the build. Check the test output."
+        );
+        assert_eq!(serde_json::from_str::<Value>(&card.body).unwrap(), request);
     }
 
     #[test]
