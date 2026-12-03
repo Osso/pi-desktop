@@ -481,14 +481,18 @@ mod tests {
             assert!(chat.agents.get("helper").is_some());
             assert!(matches!(chat.shown().rows().last(), Some(Row::Notice { error: true, .. })));
             chat.select_agent(Some("helper".into()), cx);
-            for data in [json!({"messages":[{"role":"assistant", "content":"draft report"}]}), json!({"messages":{}}), json!({"messages":[]})] {
-                let id = chat.hosts.take_outbox(0).into_iter().find(|f| f["command"]["type"] == "get_agent_messages").unwrap()["command"]["id"].clone();
-                chat.apply_rpc(json!({"type":"response", "command":"get_agent_messages", "id":id, "success":true, "data":data}), cx);
-                if data["messages"].is_object() {
-                    assert!(matches!(chat.shown().rows(), [Row::Text(text), Row::Notice { error:true, .. }] if text == "draft report"));
-                }
-                if data["messages"] != json!([]) { chat.refresh_child(cx); }
-            }
+            let reply = |chat: &mut super::ChatView, data, cx: &mut gpui_kit::Context<super::ChatView>| {
+                let frames = chat.hosts.take_outbox(0);
+                let request = frames.iter().find(|f| f["command"]["type"] == "get_agent_messages").unwrap();
+                chat.apply_rpc(json!({"type":"response", "command":"get_agent_messages", "id":request["command"]["id"], "success":true, "data":data}), cx);
+            };
+            reply(chat, json!({"messages":[{"role":"assistant", "content":[{"type":"text", "text":"draft report"}]}]}), cx);
+            assert_eq!(chat.shown().rows(), [Row::Text("draft report".into())]);
+            chat.refresh_child(cx);
+            reply(chat, json!({"messages":{}}), cx);
+            assert!(matches!(chat.shown().rows(), [Row::Text(text), Row::Notice { error:true, .. }] if text == "draft report"));
+            chat.refresh_child(cx);
+            reply(chat, json!({"messages":[]}), cx);
             assert!(chat.shown().rows().is_empty());
             chat.apply_rpc(list(json!({"agents":[]})), cx);
             assert!(chat.agents.list().is_empty());
