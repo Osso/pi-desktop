@@ -166,6 +166,7 @@ impl ChatView {
             let error = "The link to the hub was lost before the session started.";
             self.end_new_session_start(ix, error.to_owned(), cx);
         }
+        self.sync_directory_listing(cx);
         self.schedule_reconnect(account, cx);
     }
 

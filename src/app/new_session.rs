@@ -423,7 +423,7 @@ impl ChatView {
         cx.notify();
     }
 
-    /// The directory depends on both the input and the selected machine's reported home.
+    /// Keep local listings available offline; remote listings require an online machine.
     pub(super) fn sync_directory_listing(&mut self, cx: &mut Context<Self>) {
         let Some(page) = self.new_session_page() else {
             return;
@@ -431,16 +431,20 @@ impl ChatView {
         let value = page.path.read(cx).value();
         let typed = value.trim_start();
         let wanted = page.host.and_then(|ix| {
+            let host = &self.hosts.list[ix];
+            if !host.local && !host.is_online() {
+                return None;
+            }
             let home = self.machine_home(ix);
             listing_dir(typed, home.as_deref()).map(|dir| (ix, dir))
         });
-        let local = page.host.is_some_and(|ix| self.hosts.list[ix].local);
-        let Some(page) = self.new_session_page_mut() else {
-            return;
-        };
         let current = page.listing.as_ref().map(|l| (l.host, &l.dir));
-        if current != wanted.as_ref().map(|(ix, dir)| (*ix, dir)) {
-            page.listing = wanted.map(|(host, dir)| Listing::new(host, dir, local, cx));
+        if current == wanted.as_ref().map(|(ix, dir)| (*ix, dir)) {
+            return;
+        }
+        let listing = wanted.map(|(ix, dir)| Listing::new(ix, dir, self.hosts.list[ix].local, cx));
+        if let Some(page) = self.new_session_page_mut() {
+            page.listing = listing;
         }
     }
 
@@ -938,6 +942,40 @@ mod tests {
             .map(|f| f["path"].as_str().unwrap())
             .collect();
         assert_eq!(paths, ["/home/ana/Projects/"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_remote_machine_coming_back_lists_the_current_directory(cx: &mut TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.selected = None;
+                chat.hosts = hub_with_this_computer();
+                chat.open_new_session_page(Some(0), window, cx);
+            });
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_input(window, "/work/");
+        let update = |cx: &mut TestAppContext, status| {
+            chat.update(cx, |chat, cx| {
+                let message = json!({"type":"machine_updated", "machine":{"hostId":"agent-server", "status":status}});
+                for event in chat.hosts.receive(0, message) { chat.on_hub_event(0, event, cx); }
+            });
+            cx.background_executor
+                .advance_clock(super::REMOTE_LISTING_DELAY);
+            cx.run_until_parked();
+            chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+                .into_iter()
+                .filter(|f| f["type"] == "list_directory")
+                .map(|f| f["path"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(update(cx, "offline").is_empty());
+        assert_eq!(update(cx, "online"), ["/work/"]);
+        assert!(update(cx, "online").is_empty());
     }
 
     #[gpui_kit::test]
