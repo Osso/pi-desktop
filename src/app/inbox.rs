@@ -167,15 +167,15 @@ impl ChatView {
     /// Ctrl+I: open the next inbox question's form in the main panel,
     /// cycling from the open one.
     pub(super) fn open_next_question(&mut self, cx: &mut Context<Self>) {
-        let items: Vec<(usize, String)> = self
-            .hosts
-            .inbox()
-            .into_iter()
-            .map(|item| (item.host, item.question_id))
-            .collect();
-        // The form shows under the inbox, in place of the transcript; with
-        // no question pending, the (empty) inbox.
-        let open = next_question(&items, self.inbox_open());
+        let items = self.hosts.inbox();
+        let mut rows = items.iter();
+        let next = self.inbox_open().and_then(|(host, id)| {
+            rows.find(|item| item.host == *host && item.question_id == *id)?;
+            rows.next()
+        });
+        let open = next
+            .or_else(|| items.first())
+            .map(|item| (item.host, item.question_id.clone()));
         self.view = View::Inbox { open };
         cx.notify();
     }
@@ -194,21 +194,8 @@ impl ChatView {
     }
 }
 
-/// The question after `open` in the inbox order, wrapping; the first one when
-/// none is open.
-fn next_question(
-    items: &[(usize, String)],
-    open: Option<&(usize, String)>,
-) -> Option<(usize, String)> {
-    let after = open
-        .and_then(|open| items.iter().position(|item| item == open))
-        .map_or(0, |ix| ix + 1);
-    items.get(after % items.len().max(1)).cloned()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::next_question;
 
     #[gpui_kit::test]
     fn an_inbox_refresh_cannot_redirect_a_click_to_a_different_question(
@@ -382,22 +369,38 @@ mod tests {
         });
     }
 
-    #[test]
-    fn ctrl_i_walks_the_inbox_and_wraps() {
-        let items = vec![(0, "a".to_owned()), (1, "b".to_owned())];
-        assert_eq!(next_question(&items, None), Some((0, "a".into())));
-        assert_eq!(
-            next_question(&items, Some(&(0, "a".into()))),
-            Some((1, "b".into()))
-        );
-        assert_eq!(
-            next_question(&items, Some(&(1, "b".into()))),
-            Some((0, "a".into()))
-        );
-        assert_eq!(
-            next_question(&items, Some(&(2, "gone".into()))),
-            Some((0, "a".into()))
-        );
-        assert_eq!(next_question(&[], None), None);
+    #[gpui_kit::test]
+    fn ctrl_i_walks_the_inbox_and_wraps(cx: &mut gpui_kit::TestAppContext) {
+        use serde_json::json;
+        let (_, chat) = crate::app::tests::open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.open_next_question(cx);
+            assert!(chat.inbox_open().is_none());
+            let update = |host, created: u64, revision, state| {
+                json!({
+                    "type":"question_updated", "hostId":host, "revision":revision,
+                    "question":{"questionId":"q", "sessionId":"s1", "createdAt":created,
+                        "state":state, "questions":[{"question":"Build target?"}]}
+                })
+            };
+            chat.hosts
+                .receive(0, update("agent-server", 200, 10, "pending"));
+            chat.hosts.receive(0, update("laptop", 100, 10, "pending"));
+            for expected in ["laptop", "agent-server", "laptop"] {
+                chat.open_next_question(cx);
+                let (host, id) = chat.inbox_open().unwrap();
+                assert_eq!(
+                    (chat.hosts.list[*host].host_id.as_str(), id.as_str()),
+                    (expected, "q")
+                );
+            }
+            chat.hosts.receive(0, update("laptop", 100, 11, "answered"));
+            chat.open_next_question(cx);
+            let (host, id) = chat.inbox_open().unwrap();
+            assert_eq!(
+                (chat.hosts.list[*host].host_id.as_str(), id.as_str()),
+                ("agent-server", "q")
+            );
+        });
     }
 }
