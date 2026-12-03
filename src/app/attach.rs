@@ -312,11 +312,11 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Remove attachment `ix` and its copy state.
-    pub(super) fn remove_attachment(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix < self.attachments.len() {
-            let path = self.attachments.remove(ix);
-            self.uploads.remove(&path);
+    /// Remove the selected file and its copy state, even if its chip moved.
+    pub(super) fn remove_attachment(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if let Some(ix) = self.attachments.iter().position(|file| file == path) {
+            self.attachments.remove(ix);
+            self.uploads.remove(path);
             cx.notify();
         }
     }

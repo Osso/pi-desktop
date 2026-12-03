@@ -270,8 +270,10 @@ impl ChatView {
                         )
                         .into_any_element()
                 };
+                let owner = self.draft_owner.clone();
+                let file = std::sync::Arc::<std::path::Path>::from(path.as_path());
                 div()
-                    .id(("attachment", ix))
+                    .id(file.clone())
                     .relative()
                     .size(rpx(64.))
                     .overflow_hidden()
@@ -317,7 +319,8 @@ impl ChatView {
                     })
                     .child(
                         div()
-                            .id(("remove-attachment", ix))
+                            .id("remove-attachment")
+                            .debug_selector(|| format!("remove-attachment-{ix}"))
                             .absolute()
                             .top_1()
                             .right_1()
@@ -330,7 +333,9 @@ impl ChatView {
                             .hover(|el| el.bg(theme.background.opacity(0.9)))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.remove_attachment(ix, cx);
+                                if this.draft_owner == owner && this.selected == owner {
+                                    this.remove_attachment(&file, cx);
+                                }
                             }))
                             .child(Icon::new(Lucide::X).size(rpx(12.))),
                     )
@@ -339,6 +344,10 @@ impl ChatView {
             .collect();
         Some(
             h_flex()
+                .id(SharedString::from(format!(
+                    "attachments:{:?}",
+                    self.draft_owner
+                )))
                 .mb_3()
                 .flex_wrap()
                 .gap_2()
@@ -613,6 +622,45 @@ mod tests {
             "No model"
         );
         assert_eq!(toolbar_model_label(false, None, None), "No model");
+    }
+
+    #[gpui_kit::test]
+    fn removing_an_attachment_cannot_remove_a_file_that_moved_under_the_pointer(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use gpui_kit::{MouseButton, VisualTestContext};
+        use std::path::PathBuf;
+        for repaint in [false, true] {
+            let (window, chat) = open_chat(cx);
+            draw(cx, window);
+            let original = PathBuf::from("original.txt");
+            let restored = PathBuf::from("restored.txt");
+            chat.update(cx, |chat, cx| {
+                chat.attachments.push(original.clone());
+                cx.notify();
+            });
+            draw(cx, window);
+            let mut visual = VisualTestContext::from_window(window, cx);
+            let at = visual.debug_bounds("remove-attachment-0").unwrap().center();
+            visual.simulate_mouse_down(at, MouseButton::Left, Default::default());
+            chat.update(&mut visual, |chat, cx| {
+                chat.attachments.insert(0, restored.clone());
+                if repaint {
+                    cx.notify();
+                }
+            });
+            if repaint {
+                draw(&mut visual, window);
+            }
+            visual.simulate_mouse_up(at, MouseButton::Left, Default::default());
+            let expected = if repaint {
+                vec![restored, original]
+            } else {
+                vec![restored]
+            };
+            chat.read_with(&visual, |chat, _| assert_eq!(chat.attachments, expected));
+        }
     }
 
     #[gpui_kit::test]

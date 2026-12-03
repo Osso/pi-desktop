@@ -553,9 +553,9 @@ fn a_local_attachment_never_substitutes_a_different_filename(cx: &mut TestAppCon
         let frames = chat.hosts.take_outbox(0);
         assert!(frames.is_empty(), "wrong file sent: {frames:?}");
         assert_eq!(chat.input.read(cx).value(), "Read this report");
-        assert_eq!(chat.attachments, [selected]);
+        assert_eq!(chat.attachments.as_slice(), std::slice::from_ref(&selected));
         assert!(chat.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:true } if text.contains("UTF-8"))));
-        chat.remove_attachment(0, cx);
+        chat.remove_attachment(&selected, cx);
         chat.attach_files(std::slice::from_ref(&other), cx);
     });
     cx.simulate_keystrokes(window, "enter");
@@ -972,7 +972,7 @@ fn a_removed_upload_cannot_release_a_prompt_waiting_for_its_replacement(cx: &mut
     let owner = chat.update(cx, |chat, cx| {
         chat.links.clear();
         simulate_upload(chat, file, UploadState::Copying("/old/report.txt".into()));
-        chat.remove_attachment(0, cx);
+        chat.remove_attachment(file, cx);
         simulate_upload(chat, file, UploadState::Copying("/new/report.txt".into()));
         chat.selected.clone()
     });
