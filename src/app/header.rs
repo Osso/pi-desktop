@@ -180,7 +180,10 @@ impl ChatView {
             .text_xs()
             .cursor_pointer()
             .tooltip(move |window, cx| Tooltip::new(format!("Open {}", pr.url)).build(window, cx))
-            .on_click(move |_, _, cx| cx.open_url(&url))
+            .on_click({
+                let url = url.clone();
+                move |_, _, cx| cx.open_url(&url)
+            })
             .child(
                 div()
                     .font_weight(FontWeight::MEDIUM)
@@ -193,14 +196,19 @@ impl ChatView {
                     .filter(|(_, n, _)| *n > 0)
                     .map(|(glyph, n, color)| div().text_color(color).child(format!("{glyph} {n}"))),
             );
-        let ship = (pr.state == "open" && !self.main.is_running()).then(|| {
+        let ship = self.can_ship(&url).then(|| {
+            let shown = (self.selected.clone(), url.clone());
             Button::new("ship-pr")
                 .label("Ship PR")
                 .outline()
                 .xsmall()
                 .tooltip("/ship: CI green, merge, deploy, smoke test")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.send(json!({"type": "prompt", "message": "/ship"}), cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    // A click that lands before the repaint must not ship
+                    // another session's branch, or one that is busy or closed.
+                    if this.selected == shown.0 && this.can_ship(&shown.1) {
+                        this.send(json!({"type": "prompt", "message": "/ship"}), cx)
+                    }
                 }))
         });
         Some(
@@ -208,9 +216,19 @@ impl ChatView {
                 .flex_none()
                 .gap_2()
                 .child(link)
-                .children(ship)
+                .children(ship.map(|ship| div().debug_selector(|| "ship-pr".into()).child(ship)))
                 .into_any_element(),
         )
+    }
+
+    /// Ship PR applies to the main session's open pull request `url` while idle.
+    fn can_ship(&self, url: &str) -> bool {
+        self.shown_agent().is_none()
+            && !self.main.is_running()
+            && self
+                .footer
+                .pull_request()
+                .is_some_and(|pr| pr.state == "open" && pr.url == url)
     }
 
     /// "Hub unreachable" while the hub connection is down; the sidebar has
@@ -338,4 +356,65 @@ pub(super) fn panel(cx: &App) -> Div {
         .border_color(theme.border)
         .bg(theme.popover)
         .shadow_md()
+}
+
+#[cfg(test)]
+mod tests {
+    #[gpui_kit::test]
+    fn ship_pr_drawn_for_an_older_state_sends_nothing(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        use gpui_kit::{MouseButton, VisualTestContext};
+        use serde_json::json;
+        let pr = |state: &str| {
+            json!({"type":"extension_ui_request", "id":"s", "method":"setStatus", "statusKey":"pull-request",
+                "statusText": format!("https://github.com/o/r/pull/7 {state} ✓ 1 ○ 0 ✗ 0")})
+        };
+        type Change = fn(&mut super::ChatView, &mut gpui_kit::Context<super::ChatView>);
+        let changes: [Option<Change>; 4] = [
+            None,
+            Some(|chat, cx| {
+                chat.apply_rpc(json!({"type":"extension_ui_request", "id":"s", "method":"setStatus",
+                "statusKey":"pull-request", "statusText":"https://github.com/o/r/pull/7 merged ✓ 1 ○ 0 ✗ 0"}), cx)
+            }),
+            Some(|chat, cx| chat.apply_rpc(json!({"type":"agent_start"}), cx)),
+            Some(|chat, cx| {
+                chat.open_session(0, "s2", cx);
+                assert_eq!(chat.selected.as_ref().unwrap().session_id, "s2");
+            }),
+        ];
+        for change in changes {
+            let (window, chat) = open_chat(cx);
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                let second = json!({"sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"});
+                chat.hosts.list[0].sessions.push(crate::server::SessionSummary::from_value(&second).unwrap());
+                chat.apply_rpc(pr("open"), cx);
+                chat.hosts.take_outbox(0);
+                cx.notify();
+            });
+            draw(cx, window);
+            let mut visual = VisualTestContext::from_window(window, cx);
+            let at = visual
+                .debug_bounds("ship-pr")
+                .expect("Ship PR shown")
+                .center();
+            visual.simulate_mouse_down(at, MouseButton::Left, Default::default());
+            if let Some(change) = change {
+                chat.update(&mut visual, change);
+            }
+            visual.simulate_mouse_up(at, MouseButton::Left, Default::default());
+            let prompts: Vec<_> = chat
+                .update(&mut visual, |chat, _| chat.hosts.take_outbox(0))
+                .into_iter()
+                .filter(|frame| frame["command"]["type"] == "prompt")
+                .map(|frame| frame["command"]["message"].clone())
+                .collect();
+            let expected = if change.is_none() {
+                vec![json!("/ship")]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(prompts, expected);
+        }
+    }
 }
