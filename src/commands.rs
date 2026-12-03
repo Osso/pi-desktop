@@ -85,8 +85,12 @@ impl Commands {
             description: (*description).to_owned(),
         });
         let from_pi = commands.iter().filter_map(|c| {
+            let name = c["name"].as_str()?;
+            if name.is_empty() || name.contains(char::is_whitespace) {
+                return None;
+            }
             Some(Command {
-                name: c["name"].as_str()?.to_owned(),
+                name: name.to_owned(),
                 description: c["description"].as_str().unwrap_or_default().to_owned(),
             })
         });
@@ -189,6 +193,23 @@ mod tests {
         assert_eq!(commands.complete("hello", 0), None);
         // A stale highlight past the only suggestion does not complete it again.
         assert_eq!(commands.complete("/model-info", 1), None);
+    }
+
+    #[test]
+    fn completion_ignores_empty_and_multiword_command_names() {
+        let mut commands = Commands::default();
+        commands.load(
+            &["", "qa build", "qa\u{2003}review", "qa:café"]
+                .map(|name| serde_json::json!({"name":name})),
+        );
+        let visible: Vec<_> = commands
+            .suggestions("/qa")
+            .into_iter()
+            .map(|c| c.name.as_str())
+            .collect();
+        assert_eq!(visible, ["qa:café"]);
+        assert_eq!(commands.complete("/qa", 0).as_deref(), Some("/qa:café "));
+        assert!(commands.suggestions("/").iter().all(|c| !c.name.is_empty()));
     }
 
     #[test]
