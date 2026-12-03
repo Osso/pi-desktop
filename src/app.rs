@@ -1074,6 +1074,7 @@ impl ChatView {
                 };
                 // The keyboard's option (Up/Down) carries a focus ring.
                 div()
+                    .debug_selector(move || format!("question-choice-{qi}-{oi}"))
                     .rounded_lg()
                     .border_2()
                     .border_color(match highlighted {
@@ -1159,6 +1160,7 @@ impl ChatView {
         };
         Some(
             header::panel(cx)
+                .id(&panel.focus)
                 .track_focus(&panel.focus)
                 .gap_3()
                 .when_some(source, |el, source| {
@@ -1989,6 +1991,48 @@ mod tests {
                 "the dialog was answered"
             );
         });
+    }
+
+    #[gpui_kit::test]
+    fn releasing_a_click_on_a_replacement_question_does_not_select_its_option(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            for id in ["first", "second"] {
+                chat.main.apply(
+                    &json!({"type":"extension_ui_request", "method":"questions", "id":id,
+                    "questions":[{"question":id,"options":[{"label":"Yes"}]}]}),
+                );
+            }
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        let at = visual.debug_bounds("question-choice-0-0").unwrap().center();
+        visual.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
+        chat.update(&mut visual, |chat, cx| {
+            chat.main.close_questions("first");
+            cx.notify();
+        });
+        draw(&mut visual, window);
+        assert!(
+            visual
+                .debug_bounds("question-choice-0-0")
+                .unwrap()
+                .contains(&at)
+        );
+        visual.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Default::default());
+        let selected = |visual: &gpui_kit::VisualTestContext| {
+            chat.read_with(visual, |chat, _| {
+                let form = &chat.questions.as_ref().unwrap().form;
+                assert_eq!(form.request.id, "second");
+                form.is_selected(0, "Yes")
+            })
+        };
+        assert!(!selected(&visual));
+        visual.simulate_click(at, Default::default());
+        assert!(selected(&visual));
     }
 
     /// The report: with an `ask_questions` form above the composer, typing
