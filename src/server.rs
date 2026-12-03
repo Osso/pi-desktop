@@ -147,8 +147,8 @@ pub struct QuestionSummary {
     pub request: QuestionsRequest,
     pub session_id: String,
     pub agent_id: Option<String>,
-    /// Unix seconds.
-    pub created_at: Option<i64>,
+    /// Unix milliseconds.
+    pub created_at_ms: Option<i64>,
     pub state: String,
     pub review: String,
 }
@@ -163,7 +163,7 @@ impl QuestionSummary {
             request,
             session_id: value["sessionId"].as_str().unwrap_or_default().to_owned(),
             agent_id: value["agentId"].as_str().map(str::to_owned),
-            created_at: unix_seconds_of(&value["createdAt"]),
+            created_at_ms: unix_millis_of(&value["createdAt"]),
             state: value["state"].as_str().unwrap_or_default().to_owned(),
             review: value["review"].as_str().unwrap_or("none").to_owned(),
         })
@@ -1268,7 +1268,7 @@ pub struct InboxItem {
     pub session: String,
     pub agent_id: Option<String>,
     pub title: String,
-    pub created_at: Option<i64>,
+    pub created_at_ms: Option<i64>,
     pub state: InboxState,
 }
 
@@ -1838,8 +1838,8 @@ impl Hosts {
             })
             .collect();
         items.sort_by(|a, b| {
-            (a.created_at, &a.host_id, &a.question_id).cmp(&(
-                b.created_at,
+            (a.created_at_ms, &a.host_id, &a.question_id).cmp(&(
+                b.created_at_ms,
                 &b.host_id,
                 &b.question_id,
             ))
@@ -1882,7 +1882,7 @@ impl Hosts {
                 .first()
                 .map(|first| first.question.clone())
                 .unwrap_or_default(),
-            created_at: q.created_at,
+            created_at_ms: q.created_at_ms,
             state,
         }
     }
@@ -1946,7 +1946,7 @@ impl Hosts {
     /// it too, then "escalated").
     pub fn session_question(&self, host: usize, session_id: &str) -> Option<&QuestionSummary> {
         self.session_questions(host, session_id)
-            .min_by_key(|q| q.created_at)
+            .min_by_key(|q| q.created_at_ms)
     }
 
     /// The pending question of session `session_id`'s main agent asked by
@@ -3068,6 +3068,30 @@ mod tests {
         assert_eq!(
             ids,
             [("aso".into(), "q2".into()), ("aso".into(), "q1".into())]
+        );
+    }
+
+    #[test]
+    fn inbox_and_session_questions_keep_creation_order_within_one_second() {
+        let mut later = question("a-later", "s1", "none", "");
+        later["createdAt"] = json!(1002);
+        let earlier = question("z-earlier", "s1", "none", "1970-01-01T00:00:01.001Z");
+        let hosts = hub(
+            json!({}),
+            vec![],
+            vec![on("aso", later), on("aso", earlier)],
+        );
+        let items = hosts.inbox();
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.question_id.as_str())
+                .collect::<Vec<_>>(),
+            ["z-earlier", "a-later"]
+        );
+        assert_eq!(
+            hosts.session_question(items[0].host, "s1").unwrap().id(),
+            "z-earlier"
         );
     }
 
