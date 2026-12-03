@@ -286,40 +286,42 @@ fn composer_model_picker_uses_child_id_and_filter_from_rpc_response(cx: &mut Tes
         chat.agents.load(&[json!({"id":"agent_7", "displayName":"helper", "agentType":"implement", "lifecycle":"running"})]);
         chat.select_agent(Some("agent_7".into()), cx);
         chat.hosts.take_outbox(0);
+        chat.request_composer_model_picker("astra", cx);
     });
-    for target_child in [true, false] {
-        chat.update(cx, |chat, cx| {
-            if target_child {
-                chat.request_composer_model_picker("astra", cx);
-            } else {
-                chat.request_model_picker("astra", cx);
-            }
-            let frames = chat.hosts.take_outbox(0);
-            assert_eq!(frames.len(), 1);
-            let request = &frames[0]["command"];
-            assert_eq!(request["type"], "get_available_models");
-            chat.apply_rpc(json!({"type":"response", "id":request["id"], "command":"get_available_models", "success":true,
-                "data":{"models":[{"provider":"proxy", "id":"gpt-6-luna"}, {"provider":"proxy", "id":"gpt-6-astra"}]}}), cx);
-            assert_eq!(chat.picker_labels(), ["proxy/gpt-6-astra"]);
-        });
-        draw(cx, window);
-        cx.simulate_keystrokes(window, "enter");
-        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    let child = pick_filtered_model(cx, window, &chat);
+    assert_eq!(child["type"], "call_tool");
+    assert_eq!(child["toolName"], "set_agent_model");
+    assert_eq!(
+        child["params"],
+        json!({"agentId":"agent_7", "provider":"proxy", "modelId":"gpt-6-astra"})
+    );
+
+    chat.update(cx, |chat, cx| chat.request_model_picker("astra", cx));
+    let main = pick_filtered_model(cx, window, &chat);
+    assert_eq!(main["type"], "set_model");
+    assert_eq!(main["provider"], "proxy");
+    assert_eq!(main["modelId"], "gpt-6-astra");
+}
+
+fn pick_filtered_model(
+    cx: &mut TestAppContext,
+    window: gpui_kit::AnyWindowHandle,
+    chat: &gpui_kit::Entity<super::ChatView>,
+) -> serde_json::Value {
+    chat.update(cx, |chat, cx| {
+        let frames = chat.hosts.take_outbox(0);
         assert_eq!(frames.len(), 1);
-        let command = &frames[0]["command"];
-        if target_child {
-            assert_eq!(command["type"], "call_tool");
-            assert_eq!(command["toolName"], "set_agent_model");
-            assert_eq!(
-                command["params"],
-                json!({"agentId":"agent_7", "provider":"proxy", "modelId":"gpt-6-astra"})
-            );
-        } else {
-            assert_eq!(command["type"], "set_model");
-            assert_eq!(command["provider"], "proxy");
-            assert_eq!(command["modelId"], "gpt-6-astra");
-        }
-    }
+        let request = &frames[0]["command"];
+        assert_eq!(request["type"], "get_available_models");
+        chat.apply_rpc(json!({"type":"response", "id":request["id"], "command":"get_available_models", "success":true,
+            "data":{"models":[{"provider":"proxy", "id":"gpt-6-luna"}, {"provider":"proxy", "id":"gpt-6-astra"}]}}), cx);
+        assert_eq!(chat.picker_labels(), ["proxy/gpt-6-astra"]);
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "enter");
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert_eq!(frames.len(), 1);
+    frames[0]["command"].clone()
 }
 
 #[gpui_kit::test]
