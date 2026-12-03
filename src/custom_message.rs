@@ -16,12 +16,13 @@ pub struct CustomMessage {
 
 /// The card for a custom message of type `custom_type` with text `text`.
 pub fn custom_message(custom_type: &str, text: &str) -> CustomMessage {
+    let text = text.trim();
     let text = match custom_type {
-        "supervisor" => strip_instruction_wrapper(text),
+        "supervisor" => strip_instruction_wrapper(text).trim(),
         _ => text,
     };
     let label = label(custom_type);
-    let text = strip_repeated_label(text.trim(), &label);
+    let text = strip_repeated_label(text, &label);
     let request = match custom_type {
         "supervisor_request" => supervisor_request(text),
         _ => None,
@@ -116,6 +117,14 @@ mod tests {
                 body: "Ask with ask_questions.".into(),
             }
         );
+    }
+
+    #[test]
+    fn whitespace_outside_a_supervisor_wrapper_does_not_become_card_content() {
+        let text = "\r\n  <supervisor-instruction>\r\nCheck the build.\r\nKeep the log.\r\n</supervisor-instruction>\r\n";
+        let message = custom_message("supervisor", text);
+        assert_eq!(message.summary, "Check the build.");
+        assert_eq!(message.body, "Keep the log.");
     }
 
     #[test]
