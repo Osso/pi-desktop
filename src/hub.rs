@@ -65,11 +65,8 @@ const REMOTE_PI: &str = "~/.local/bin/pi";
 fn parse(text: &str, hostname: &str, pi: &str) -> Result<Vec<Hub>> {
     let destinations = text
         .lines()
-        .map(parse_destination_line)
-        .collect::<Result<Vec<_>>>()?
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
+        .filter_map(|line| parse_destination_line(line).transpose())
+        .collect::<Result<Vec<_>>>()?;
     if destinations.is_empty() {
         bail!("no hub named");
     }
@@ -182,9 +179,15 @@ mod tests {
     }
 
     #[test]
+    fn malformed_lines_after_comments_are_not_skipped_as_empty() {
+        let config = "hub-a\n# next account\n\n hub-b host-c # two destinations\n";
+        let error = parse(config, "desktop", "pi").unwrap_err();
+        assert_eq!(error.to_string(), "one hub destination expected per line");
+    }
+
+    #[test]
     fn empty_files_and_duplicate_destinations_are_errors() {
         assert!(parse("# nothing\n\n", "aso", "pi").is_err());
         assert!(parse("agent-server\nagent-server\n", "aso", "pi").is_err());
-        assert!(parse("agent-server other-host\n", "aso", "pi").is_err());
     }
 }
