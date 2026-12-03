@@ -595,9 +595,9 @@ mod tests {
         bash.output = log.into();
         assert_eq!(bash_result(&bash), (log, Some(0)));
         bash.status = ToolStatus::Error;
-        bash.output = format!("{log}\n\nCommand aborted");
+        bash.output = format!("{log}\n\nCommand aborted").into();
         assert_eq!(bash_result(&bash), (bash.output.as_str(), None));
-        bash.output = format!("{log}\n\nCommand exited with code 3");
+        bash.output = format!("{log}\n\nCommand exited with code 3").into();
         assert_eq!(bash_result(&bash), (log, Some(3)));
         bash.details = json!({"exitCode": 2});
         assert_eq!(bash_result(&bash), (bash.output.as_str(), Some(2)));

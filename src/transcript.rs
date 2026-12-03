@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
+use gpui_kit::SharedString;
 use serde_json::Value;
 
 use crate::custom_message::CustomMessage;
@@ -62,7 +63,7 @@ pub struct ToolRow {
     pub summary: String,
     /// What the call was asked to do, shown when its card is expanded.
     pub input: Option<String>,
-    pub output: String,
+    pub output: SharedString,
     pub images: Vec<std::sync::Arc<gpui_kit::Image>>,
     pub status: ToolStatus,
     /// The call's arguments, as streamed so far.
@@ -119,7 +120,7 @@ fn result_status(failed: bool) -> ToolStatus {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct ToolResult {
-    output: String,
+    output: SharedString,
     images: Vec<std::sync::Arc<gpui_kit::Image>>,
     status: ToolStatus,
     details: Value,
@@ -378,7 +379,7 @@ impl Transcript {
                 serde_json::json!({"exitCode": null}),
             ),
         };
-        tool.output = output.to_owned();
+        tool.output = output.into();
         tool.status = status;
         tool.details = details;
         vec![Splice {
@@ -865,7 +866,8 @@ impl Transcript {
                 content_text(content)
             } else {
                 text_blocks(content)
-            };
+            }
+            .into();
             if !result["details"].is_null() {
                 entry.details = result["details"].clone();
             }
@@ -1286,6 +1288,21 @@ mod tests {
         let tool = tool_rows(&t)[0];
         assert_eq!(tool.input.as_deref(), Some(code));
         assert_eq!(tool.output, "updated");
+    }
+
+    #[test]
+    fn an_earlier_tool_card_keeps_its_output_after_a_live_update() {
+        let mut t = Transcript::default();
+        let call = json!({"type":"toolCall", "id":"r1", "name":"read", "arguments":{}});
+        t.apply(&json!({"type":"message_end", "message":assistant(json!([call]))}));
+        let partial = "first page\n".repeat(100);
+        t.apply(&json!({"type":"tool_execution_update", "toolCallId":"r1",
+            "partialResult":{"content":[{"type":"text", "text":partial}]}}));
+        let earlier = t.rows().to_vec();
+        t.apply(&json!({"type":"tool_execution_end", "toolCallId":"r1",
+            "result":{"content":[{"type":"text", "text":"finished"}]}}));
+        assert!(matches!(&earlier[..], [Row::Tool(tool)] if tool.output == partial));
+        assert_eq!(tool_rows(&t)[0].output, "finished");
     }
 
     #[test]
