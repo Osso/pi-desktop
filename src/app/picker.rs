@@ -333,43 +333,30 @@ impl ChatView {
             );
             return;
         };
-        // A sidebar agent row's Select model: the picked model goes to that agent.
-        let agent_request = event["id"]
-            .as_str()
-            .and_then(|id| id.strip_prefix(super::row_menu::AGENT_MODELS_PREFIX))
-            .map(|request| request.split_once(':').unwrap_or((request, "")));
-        let current = match agent_request {
-            Some((id, _)) => self
-                .agents
-                .get(id)
-                .and_then(|a| a.model.as_deref())
-                .map(|model| {
-                    model
-                        .split_once('/')
-                        .map_or((None, model), |(provider, id)| (Some(provider), id))
-                }),
-            None => self.footer.current_model(),
-        };
-        let (mut items, current) = model_items(models, current);
-        if let Some((id, _)) = agent_request {
+        let request = event["id"].as_str().unwrap_or_default();
+        let (agent, query) = model_picker_target(request);
+        let (mut items, current) = model_items(models, self.current_picker_model(agent));
+        if let Some(id) = agent {
             for item in &mut items {
                 item.command = super::agents::set_agent_model_command(id, &item.command);
             }
         }
         let mut picker = Picker::new(PickerKind::Model, items, current);
-        let query = agent_request
-            .map(|(_, query)| query)
-            .filter(|query| !query.is_empty())
-            .or_else(|| {
-                event["id"]
-                    .as_str()
-                    .and_then(|id| id.strip_prefix("models-query:"))
-            });
-        if let Some(query) = query {
-            picker.set_query(query);
-        }
+        picker.set_query(query);
         self.view = super::View::Transcript;
         self.picker = Some(PickerState::Pending(picker));
+    }
+
+    fn current_picker_model(&self, agent: Option<&str>) -> Option<(Option<&str>, &str)> {
+        let Some(id) = agent else {
+            return self.footer.current_model();
+        };
+        let model = self.agents.get(id)?.model.as_deref()?;
+        Some(
+            model
+                .split_once('/')
+                .map_or((None, model), |(provider, id)| (Some(provider), id)),
+        )
     }
 
     fn open_tree_picker(&mut self, event: &Value, data: &Value, cx: &mut Context<Self>) {
@@ -690,6 +677,18 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests;
+
+/// Return the target agent (if any) and the initial search text from the request id.
+fn model_picker_target(request: &str) -> (Option<&str>, &str) {
+    if let Some(target) = request.strip_prefix(super::row_menu::AGENT_MODELS_PREFIX) {
+        let (agent, query) = target.split_once(':').unwrap_or((target, ""));
+        return (Some(agent), query);
+    }
+    (
+        None,
+        request.strip_prefix("models-query:").unwrap_or_default(),
+    )
+}
 
 fn is_picker_response(command: &str) -> bool {
     [
