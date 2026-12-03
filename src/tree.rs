@@ -273,15 +273,17 @@ fn message_text(message: &Value, is_leaf: bool, calls: &ToolCalls) -> Option<Str
 
 /// The text parts of a message content (a string or a list of parts), on one line.
 fn content_text(content: &Value) -> String {
-    let text = match content {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(crate::narration::assistant_block_text)
-            .collect(),
+    match content {
+        Value::String(text) => one_line(text),
+        Value::Array(parts) => {
+            let text: String = parts
+                .iter()
+                .filter_map(crate::narration::assistant_block_text)
+                .collect();
+            one_line(&text)
+        }
         _ => String::new(),
-    };
-    one_line(&text)
+    }
 }
 
 fn one_line(text: &str) -> String {
@@ -298,6 +300,22 @@ mod tests {
 
     fn message(id: &str, role: &str, content: Value) -> Value {
         json!({"type": "message", "id": id, "message": {"role": role, "content": content, "stopReason": "toolUse"}})
+    }
+
+    #[test]
+    fn tree_labels_join_public_blocks_before_collapsing_whitespace() {
+        let parts = json!([
+            {"type": "text", "text": "Ré"},
+            {"type": "thinking", "thinking": "private"},
+            {"type": "text", "text": "sumé\n"},
+            {"type": "image", "data": "ignored"},
+            {"type": "thinking", "thinkingSignature": crate::narration::test_signature("narration"), "thinking": "\u{2003}ready"}
+        ]);
+        for content in [json!("Résumé\n\u{2003}ready"), parts] {
+            let tree = [node(message("reply", "assistant", content), vec![])];
+            let (rows, _) = tree_items(&tree, Some("reply"), false);
+            assert_eq!(rows[0].label, "assistant: Résumé ready");
+        }
     }
 
     #[test]
