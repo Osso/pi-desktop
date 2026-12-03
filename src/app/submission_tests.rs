@@ -100,6 +100,31 @@ fn tab_uses_the_visible_highlight_after_the_command_list_shrinks(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn selecting_an_exact_command_name_leaves_the_composer_ready_for_arguments(
+    cx: &mut TestAppContext,
+) {
+    for click in [true, false] {
+        let (window, chat) = open_chat(cx);
+        draw(cx, window);
+        cx.simulate_input(window, "/name");
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let row = visual
+            .debug_bounds("command-suggestion-name")
+            .expect("name suggestion");
+        if click {
+            visual.simulate_click(row.center(), Default::default());
+        } else {
+            visual.simulate_keystrokes("tab");
+        }
+        visual.simulate_keystrokes("a");
+        chat.read_with(&visual, |chat, cx| {
+            assert_eq!(chat.input.read(cx).value(), "/name a")
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn refreshing_commands_during_a_click_cannot_insert_the_replacement(cx: &mut TestAppContext) {
     for repaint in [false, true] {
         let (window, chat) = open_chat(cx);

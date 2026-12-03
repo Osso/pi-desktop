@@ -434,11 +434,14 @@ impl ChatView {
         let Some(completed) = completed else {
             return false;
         };
-        self.input.update(cx, |input, cx| {
-            set_value_at_end(input, completed, window, cx)
-        });
-        self.suggestion = 0;
+        self.insert_completion(completed, window, cx);
         true
+    }
+
+    fn insert_completion(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.input
+            .update(cx, |input, cx| set_value_at_end(input, text, window, cx));
+        self.suggestion = 0;
     }
 
     /// While slash-command suggestions show in the focused prompt box:
@@ -462,14 +465,19 @@ impl ChatView {
             return false;
         }
         let text = self.input.read(cx).value();
-        let count = self.commands.suggestions(text.trim_start()).len();
+        let matches = self.commands.suggestions(text.trim_start());
+        let count = matches.len();
         if count == 0 {
             return false;
         }
         match key {
             "down" => self.suggestion = (self.suggestion + 1) % count,
             "up" => self.suggestion = (self.suggestion + count - 1) % count,
-            _ => return self.complete_command(window, cx),
+            _ => self.insert_completion(
+                matches[self.suggestion.min(count - 1)].completion(),
+                window,
+                cx,
+            ),
         }
         cx.notify();
         true
@@ -479,9 +487,8 @@ impl ChatView {
     fn pick_suggestion(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value();
         let matches = self.commands.suggestions(text.trim_start());
-        if let Some(ix) = matches.iter().position(|command| command.name == name) {
-            self.suggestion = ix;
-            self.complete_command(window, cx);
+        if let Some(command) = matches.iter().find(|command| command.name == name) {
+            self.insert_completion(command.completion(), window, cx);
         }
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }

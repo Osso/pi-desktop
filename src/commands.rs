@@ -52,6 +52,12 @@ pub struct Command {
     pub description: String,
 }
 
+impl Command {
+    pub fn completion(&self) -> String {
+        format!("/{} ", self.name)
+    }
+}
+
 #[derive(Debug)]
 pub struct Commands {
     list: Vec<Command>,
@@ -103,7 +109,7 @@ impl Commands {
         prefix.chain(inner).take(MAX_SUGGESTIONS).collect()
     }
 
-    /// The completed text for Enter or Tab on a partial command, using the
+    /// The completed text for Enter on a partial command, using the
     /// `selected` suggestion; `None` sends the text as is (not a command, or a
     /// full command name while the first suggestion is selected).
     pub fn complete(&self, text: &str, selected: usize) -> Option<String> {
@@ -119,7 +125,7 @@ impl Commands {
         let suggestions = self.suggestions(text);
         let pick = suggestions.get(selected).or(suggestions.first())?;
         // Already completed to this name: send it.
-        (pick.name != partial).then(|| format!("/{} ", pick.name))
+        (pick.name != partial).then(|| pick.completion())
     }
 }
 
