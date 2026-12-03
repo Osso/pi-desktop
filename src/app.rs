@@ -48,6 +48,8 @@ use crate::questions::QuestionsForm;
 use crate::server::Hosts;
 use crate::transcript::{Row, Splice, ToolStatus, Transcript};
 
+const MANUAL_DETACH_PREFIX: &str = "manual-detach-";
+
 /// What the main body shows, one at a time; only its sidebar entry is
 /// highlighted. Settings and pickers show above the transcript's composer.
 enum View {
@@ -151,8 +153,8 @@ pub struct ChatView {
     /// pi's `working_status` message (e.g. a Supervisor wait), shown in
     /// place of "Working".
     working_message: Option<String>,
-    /// Ctrl+B asked to move the running tool call to a background job.
-    background_requested: bool,
+    /// Distinguishes Ctrl+B requests from automatic detaches after steering.
+    manual_detach_sequence: u64,
     /// Git branch of the working directory, refreshed when a run settles.
     branch: Option<String>,
     /// The child agent shown instead of the main session.
@@ -310,7 +312,7 @@ impl ChatView {
             next_submission: 0,
             closed_questions: Default::default(),
             working_message: None,
-            background_requested: false,
+            manual_detach_sequence: 0,
             branch: None,
             child: None,
             markdown: Vec::new(),
@@ -413,8 +415,11 @@ impl ChatView {
             Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
             Some("agent_settled") => self.run_started = None,
             Some("response") if event["command"] == "detach_running_tool" => {
-                let asked = std::mem::take(&mut self.background_requested);
-                if asked && event["data"]["detached"] == true {
+                if event["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with(MANUAL_DETACH_PREFIX))
+                    && event["data"]["detached"] == true
+                {
                     self.notice("Detached tool to background job".into(), false, cx);
                 }
                 return;
@@ -503,8 +508,9 @@ impl ChatView {
         if self.selected.is_none() || !self.main.is_running() {
             return;
         }
-        self.background_requested = true;
-        self.send(json!({"type": "detach_running_tool"}), cx);
+        self.manual_detach_sequence += 1;
+        let id = format!("{MANUAL_DETACH_PREFIX}{}", self.manual_detach_sequence);
+        self.send(json!({"type": "detach_running_tool", "id": id}), cx);
     }
 
     fn notice(&mut self, text: String, error: bool, cx: &mut Context<Self>) {

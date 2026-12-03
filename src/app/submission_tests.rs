@@ -385,6 +385,32 @@ fn a_steer_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn an_automatic_detach_reply_does_not_consume_the_ctrl_b_confirmation(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    cx.update(super::picker::bind_keys);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.main.set_running(true);
+    });
+    submit_text(cx, window, &chat, "check progress");
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-b");
+    chat.update(cx, |chat, cx| {
+        let frames = chat.hosts.take_outbox(0);
+        let requests: Vec<_> = frames.iter().filter(|f| f["command"]["type"] == "detach_running_tool").collect();
+        assert_eq!(requests.len(), 2);
+        for (request, detached) in requests.into_iter().zip([false, true]) {
+            let reply = json!({"type":"response","id":request["id"],"command":"session_rpc","success":true,
+                "data":{"response":{"type":"response","id":request["command"]["id"],"command":"detach_running_tool",
+                                    "success":true,"data":{"detached":detached}}}});
+            for event in chat.hosts.receive(0, reply) { chat.on_hub_event(0, event, cx); }
+            let notices = chat.main.rows().iter().filter(|row| matches!(row, crate::transcript::Row::Notice { text, error:false } if text == "Detached tool to background job")).count();
+            assert_eq!(notices, usize::from(detached));
+        }
+    });
+}
+
+#[gpui_kit::test]
 fn a_follow_up_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| {
