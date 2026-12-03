@@ -35,8 +35,8 @@ impl Queue {
     /// The queue a `queue_update` event reports.
     fn from_update(event: &Value) -> Self {
         Self {
-            steering: texts_of(&event["steering"]),
-            follow_up: texts_of(&event["followUp"]),
+            steering: queue_texts(&event["steering"]).map(str::to_owned).collect(),
+            follow_up: queue_texts(&event["followUp"]).map(str::to_owned).collect(),
         }
     }
 
@@ -79,22 +79,21 @@ impl Queue {
     }
 }
 
-fn texts_of(items: &Value) -> Vec<String> {
+fn queue_texts(items: &Value) -> impl Iterator<Item = &str> {
     items
         .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|text| text.as_str().map(str::to_owned))
-        .collect()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
 }
 
 /// The composer text for a `clear_queue` response: the steering, then the
 /// follow-up messages, a blank line apart.
 pub(super) fn queued_text(data: &Value) -> String {
-    let mut texts = texts_of(&data["steering"]);
-    texts.extend(texts_of(&data["followUp"]));
-    texts.join("\n\n")
+    queue_texts(&data["steering"])
+        .chain(queue_texts(&data["followUp"]))
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 pub(super) struct Submission {
@@ -742,10 +741,10 @@ mod tests {
             Queue::from_update(&json!({"type": "queue_update", "steering": [], "followUp": []}));
         assert_eq!(empty.stop_commands(), [json!({"type": "abort"})]);
         // pi's clear_queue response: the texts the composer gets back.
-        let response = json!({"steering": ["where's the button?"], "followUp": ["then summarize"]});
+        let response = json!({"steering": ["check\nthe build", "repeat"], "followUp": ["repeat", "then summarize"]});
         assert_eq!(
             queued_text(&response),
-            "where's the button?\n\nthen summarize"
+            "check\nthe build\n\nrepeat\n\nrepeat\n\nthen summarize"
         );
     }
 
