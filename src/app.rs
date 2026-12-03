@@ -96,6 +96,7 @@ pub struct ChatView {
     agents: Agents,
     /// `agent_updated` snapshots not yet applied; flushed every 3 s.
     agent_updates: Vec<serde_json::Value>,
+    agent_refresh: Option<Task<()>>,
     child_request_sequence: u64,
     /// What the main body shows.
     view: View,
@@ -279,6 +280,7 @@ impl ChatView {
             main: Transcript::default(),
             agents: Agents::default(),
             agent_updates: Vec::new(),
+            agent_refresh: None,
             child_request_sequence: 0,
             view: View::Transcript,
             loading: false,

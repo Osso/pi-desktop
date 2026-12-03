@@ -605,6 +605,7 @@ impl ChatView {
         self.child = None;
         self.main = Default::default();
         self.history = None;
+        self.agent_refresh = None;
         super::agents::clear_session_agents(&mut self.agents, &mut self.agent_updates);
         self.footer = Default::default();
         self.branch = None;
