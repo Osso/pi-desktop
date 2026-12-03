@@ -821,12 +821,14 @@ mod tests {
             draft("Hub notes", "hub.txt"),
         );
         assert!(first_visit.text.is_empty() && first_visit.files.is_empty());
-        let hub = switch_draft(
+        // Close the laptop session so both drafts are stored before reopening either one.
+        switch_draft(
             &mut drafts,
             session(1),
-            session(0),
+            None,
             draft("Laptop notes", "laptop.txt"),
         );
+        let hub = switch_draft(&mut drafts, None, session(0), super::Draft::default());
         assert_eq!(hub.text, "Hub notes");
         assert_eq!(hub.files, [std::path::PathBuf::from("hub.txt")]);
         let laptop = switch_draft(&mut drafts, session(0), session(1), hub);
