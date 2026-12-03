@@ -380,7 +380,7 @@ impl ChatView {
         ) {
             self.sidebar.reveal_open_block(window);
         }
-        let pending = self.hosts.inbox().len();
+        let pending = self.hosts.inbox_count();
         let theme = cx.theme();
         v_flex()
             .w(rems(SIDEBAR_WIDTH))

@@ -542,6 +542,10 @@ impl Host {
         );
     }
 
+    fn inbox_questions(&self) -> impl Iterator<Item = &QuestionSummary> {
+        self.questions.values().filter(|q| q.is_for_user())
+    }
+
     fn request_questions(&mut self) {
         self.request(json!({"type": "list_questions"}), Pending::ListQuestions);
     }
@@ -1812,6 +1816,14 @@ impl Hosts {
         }
     }
 
+    /// Sidebar badge: count the same questions without preparing display rows.
+    pub fn inbox_count(&self) -> usize {
+        self.list
+            .iter()
+            .map(|host| host.inbox_questions().count())
+            .sum()
+    }
+
     /// Open questions for the user from every machine, oldest first;
     /// questions of an unreachable machine stay as last known.
     pub fn inbox(&self) -> Vec<InboxItem> {
@@ -1821,8 +1833,8 @@ impl Hosts {
             .enumerate()
             .flat_map(|(ix, host)| {
                 let store_offline = self.store_offline(host.account);
-                let questions = host.questions.values().filter(|q| q.is_for_user());
-                questions.map(move |q| self.inbox_item(ix, q, store_offline))
+                host.inbox_questions()
+                    .map(move |q| self.inbox_item(ix, q, store_offline))
             })
             .collect();
         items.sort_by(|a, b| {
@@ -2965,6 +2977,7 @@ mod tests {
         assert_eq!(hosts.list[aso].sessions.len(), 1);
         // One error, the hub's: not one per machine or question store.
         assert!(!hosts.question_store_offline());
+        assert_eq!(hosts.inbox_count(), 1);
         assert_eq!(hosts.inbox()[0].state, InboxState::Offline);
         assert_eq!(
             hosts.start_session(aso, "/p", None),
@@ -3000,6 +3013,7 @@ mod tests {
                 question("q1", "s9abcdef0", "escalated", "2026-11-26T10:01:00Z"),
             ],
         );
+        assert_eq!(hosts.inbox_count(), 2);
         let rows: Vec<_> = hosts
             .inbox()
             .into_iter()
@@ -3032,12 +3046,14 @@ mod tests {
                 json!({"type": "question_updated", "revision": 4, "question": escalated}),
             ),
         );
+        assert_eq!(hosts.inbox_count(), 3);
         let mut answered = question("q1", "s9abcdef0", "escalated", "2026-11-26T10:01:00Z");
         answered["state"] = json!("answered");
         hosts.receive(
             0,
             json!({"type": "question_updated", "revision": 5, "question": answered}),
         );
+        assert_eq!(hosts.inbox_count(), 2);
         let ids: Vec<_> = hosts
             .inbox()
             .into_iter()
