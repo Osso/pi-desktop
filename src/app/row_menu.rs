@@ -402,18 +402,22 @@ impl RowMenuItems {
 }
 
 impl ChatView {
-    /// The menu of a row with `actions`; the thinking levels are the open
-    /// session's model's.
+    /// The menu of a row with `actions`.
     pub(super) fn row_menu(
         &self,
         target: RowTarget,
         actions: Vec<RowAction>,
         cx: &Context<Self>,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        let thinking = if actions.contains(&RowAction::ThinkingLevel) {
+            self.thinking_items(&target)
+        } else {
+            Vec::new()
+        };
         let items = Rc::new(RowMenuItems {
             view: cx.entity().downgrade(),
             actions,
-            thinking: Rc::new(self.thinking_items(&target)),
+            thinking: Rc::new(thinking),
             moves: Rc::new(self.move_items(&target)),
             target,
         });
@@ -436,27 +440,35 @@ impl ChatView {
         }
     }
 
-    /// Thinking level's submenu: the open session's model's levels.
     fn thinking_items(&self, target: &RowTarget) -> Vec<SubItem> {
         let current = match target {
             RowTarget::Session { .. } => self.footer.thinking(),
-            // pi's agent snapshots do not carry the thinking level.
-            RowTarget::Agent { .. } => None,
+            RowTarget::Agent { id } => self
+                .agents
+                .get(id)
+                .and_then(|a| a.thinking_level.as_deref()),
         };
-        self.footer
-            .thinking_levels()
-            .iter()
-            .map(|level| {
-                let (target, level_pick) = (target.clone(), level.clone());
-                SubItem {
-                    title: level_title(level).into(),
-                    checked: current == Some(level.as_str()),
-                    pick: Rc::new(move |this, _, cx| {
-                        this.set_row_thinking(&target, &level_pick, cx)
-                    }),
-                }
-            })
-            .collect()
+        let item = |level: &str| {
+            let target = target.clone();
+            let level_pick = level.to_owned();
+            SubItem {
+                title: level_title(level).into(),
+                checked: current == Some(level),
+                pick: Rc::new(move |this, _, cx| this.set_row_thinking(&target, &level_pick, cx)),
+            }
+        };
+        match target {
+            RowTarget::Session { .. } => self
+                .footer
+                .thinking_levels()
+                .iter()
+                .map(|level| item(level))
+                .collect(),
+            RowTarget::Agent { .. } => crate::footer::THINKING_LEVELS
+                .into_iter()
+                .map(item)
+                .collect(),
+        }
     }
 
     /// Move to…'s submenu: the session's other online machines.
@@ -829,6 +841,29 @@ mod tests {
         );
         fs::write(&settings, r#"{"server":{"allowRemoteExecution":true}}"#).unwrap();
         assert!(item_for(session(1)).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn child_row_effort_uses_that_agents_level_not_the_parent_model(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::open_chat;
+        use gpui_kit::AppContext as _;
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.footer.apply(&json!({"type":"response", "command":"get_state", "success":true,
+                "data":{"model":{"id":"parent", "reasoning":false}, "thinkingLevel":"off"}}));
+            chat.agents.load(&[json!({"id":"child-2", "lifecycle":"running", "agentType":"implement", "model":{"modelId":"child-model", "thinkingLevel":"high"}})]);
+            let items = chat.thinking_items(&RowTarget::Agent { id:"child-2".into() });
+            let checked: Vec<_> = items.iter().filter(|item| item.checked).map(|item| item.title.as_ref()).collect();
+            assert_eq!(checked, ["High"]);
+            let low = items.iter().find(|item| item.title == "Low").unwrap();
+            (low.pick)(chat, window, cx);
+            let sent = chat.hosts.take_outbox(0);
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0]["command"]["params"], json!({"agentId":"child-2", "thinkingLevel":"low"}));
+        })).unwrap();
     }
 
     #[test]
