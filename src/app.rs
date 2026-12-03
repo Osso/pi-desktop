@@ -415,22 +415,7 @@ impl ChatView {
             Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
             Some("agent_settled") => self.run_started = None,
             Some("response") if event["command"] == "detach_running_tool" => {
-                let manual = event["id"]
-                    .as_str()
-                    .is_some_and(|id| id.starts_with(MANUAL_DETACH_PREFIX));
-                if !manual {
-                    return;
-                }
-                if event["success"] == false {
-                    let reason = event["error"].as_str().unwrap_or("unknown error");
-                    self.notice(
-                        format!("Could not move tool to background: {reason}"),
-                        true,
-                        cx,
-                    );
-                } else if event["data"]["detached"] == true {
-                    self.notice("Detached tool to background job".into(), false, cx);
-                }
+                self.report_manual_detach(&event, cx);
                 return;
             }
             Some("working_status") => {
@@ -520,6 +505,25 @@ impl ChatView {
         self.manual_detach_sequence += 1;
         let id = format!("{MANUAL_DETACH_PREFIX}{}", self.manual_detach_sequence);
         self.send(json!({"type": "detach_running_tool", "id": id}), cx);
+    }
+
+    fn report_manual_detach(&mut self, event: &Value, cx: &mut Context<Self>) {
+        let manual = event["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with(MANUAL_DETACH_PREFIX));
+        if !manual {
+            return;
+        }
+        if event["success"] == false {
+            let reason = event["error"].as_str().unwrap_or("unknown error");
+            self.notice(
+                format!("Could not move tool to background: {reason}"),
+                true,
+                cx,
+            );
+        } else if event["data"]["detached"] == true {
+            self.notice("Detached tool to background job".into(), false, cx);
+        }
     }
 
     fn notice(&mut self, text: String, error: bool, cx: &mut Context<Self>) {
