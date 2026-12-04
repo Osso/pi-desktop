@@ -57,6 +57,10 @@ sha2 = "0.10"
 # Private temporary files for clipboard images, editor drafts and staged updates.
 tempfile = "3"
 
+# The deployed debug build decodes session histories with large, multiline tool results.
+[profile.dev.package.serde_json]
+opt-level = 2
+
 [dev-dependencies]
 # Window tests (gpui_kit::test) of rendered components.
 gpui-kit = { version = "0.11", features = ["test-support"] }
