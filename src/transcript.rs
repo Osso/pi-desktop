@@ -190,7 +190,6 @@ pub struct Transcript {
 
 #[derive(Debug, Default)]
 struct AttachStatusPositions {
-    first_history_at: Option<i64>,
     before_messages: Vec<(i64, usize)>,
 }
 
@@ -555,7 +554,6 @@ impl Transcript {
         self.user_open = false;
         let first_at = messages.iter().find_map(message_at);
         if let Some(positions) = &mut self.attach_positions {
-            positions.first_history_at = first_at;
             positions.before_messages.clear();
         }
         let mut statuses = visible_statuses(&self.statuses, first_at)
@@ -599,7 +597,9 @@ impl Transcript {
     }
 
     fn place_attach_statuses(&mut self, positions: AttachStatusPositions) -> Vec<Splice> {
-        let mut statuses = visible_statuses(&self.statuses, positions.first_history_at)
+        // An empty snapshot can receive its first message before the entries reply.
+        let first_at = positions.before_messages.first().map(|&(at, _)| at);
+        let mut statuses = visible_statuses(&self.statuses, first_at)
             .into_iter()
             .peekable();
         let mut inserts = BTreeMap::<usize, Vec<Row>>::new();

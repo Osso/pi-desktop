@@ -907,6 +907,27 @@ fn supervisor_history_uses_milliseconds_for_order_and_the_compaction_boundary() 
 }
 
 #[test]
+fn first_live_message_sets_the_status_boundary_after_an_empty_snapshot() {
+    let mut t = Transcript::default();
+    t.load_attach_history(&json!({"messages":[]}));
+    let first = json!({"role":"user","timestamp":1000,"content":"start"});
+    t.apply(&json!({"type":"message_end","message":first}));
+    let entry = |id, time| json!({"type":"custom","customType":"supervisor-status","id":id,"timestamp":time,"data":{"message":id}});
+    let past = entry("old", 999);
+    let copper = entry("copper", 2000);
+    let indigo = entry("indigo", 3000);
+    for live in [&copper, &indigo] {
+        t.apply(&json!({"type":"entry_appended","entry":live}));
+    }
+    let before = t.rows().to_vec();
+    t.apply_attach_statuses(&json!({"success":true,"data":{"entries":[past,copper,indigo]}}));
+    assert!(
+        matches!(before.as_slice(), [Row::User(_, _), Row::Supervisor {message:a,..}, Row::Supervisor {message:b,..}] if a == "copper" && b == "indigo")
+    );
+    assert_eq!(t.rows(), before);
+}
+
+#[test]
 fn empty_attach_status_reply_still_places_a_live_status_in_history() {
     let mut t = Transcript::default();
     t.load_attach_history(&json!({"messages": [
