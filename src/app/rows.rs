@@ -110,6 +110,7 @@ impl ChatView {
 
 /// Everything a transcript row needs to render, cloned into the scroller's row builder.
 pub(super) struct RowContext {
+    pub row_times: Vec<Option<i64>>,
     pub view: WeakEntity<ChatView>,
     pub rollback_session: Option<super::hosts::Selected>,
     pub expanded: HashSet<String>,
@@ -118,6 +119,17 @@ pub(super) struct RowContext {
     pub now_ms: u64,
     /// The diff panel's side-by-side mode, shared by edit details.
     pub split_diff: bool,
+}
+
+fn recorded_time(ms: Option<i64>) -> Option<impl Fn() -> String> {
+    let at = chrono::DateTime::from_timestamp_millis(ms?)?;
+    Some(move || {
+        format!(
+            "Recorded {}",
+            at.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S %:z")
+        )
+    })
 }
 
 impl RowContext {
@@ -247,6 +259,18 @@ pub(super) fn render_row(
         Row::Custom(card) => render_custom(ix, card, rcx, cx),
         // Work entries outside a group: a successful end_turn shows nothing.
         Row::Tool(_) | Row::Thinking(_) => return div().into_any_element(),
+    };
+    let time = match row {
+        Row::User(..) | Row::UserImage(..) => None, // User bubbles already show Sent on hover.
+        _ => recorded_time(rcx.row_times[ix]),
+    };
+    let content = match time {
+        Some(label) => div()
+            .id(("row-time", ix))
+            .child(content)
+            .tooltip(move |window, cx| Tooltip::new(label()).build(window, cx))
+            .into_any_element(),
+        None => content,
     };
     column(content).pb(rpx(ROW_GAP)).into_any_element()
 }
@@ -645,6 +669,15 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
     let line = h_flex()
         .id(("work-entry", ix))
         .debug_selector(move || format!("work-entry-{ix}"))
+        .map(|line| {
+            if let Some(timing) = timing {
+                line.tooltip(move |window, cx| Tooltip::new(timing()).build(window, cx))
+            } else if let Some(label) = recorded_time(rcx.row_times[ix]) {
+                line.tooltip(move |window, cx| Tooltip::new(label()).build(window, cx))
+            } else {
+                line
+            }
+        })
         .gap_2()
         .px_1()
         .py(rpx(2.))
@@ -692,9 +725,6 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
                 .flex_none()
                 .gap_1p5()
                 .text_size(rems(0.8125))
-                .when_some(timing, |el, timing| {
-                    el.tooltip(move |window, cx| Tooltip::new(timing()).build(window, cx))
-                })
                 .children(meta.into_iter().map(|(text, tone)| {
                     let color = match tone {
                         Tone::Muted => tokens::muted_text(cx).opacity(0.75),

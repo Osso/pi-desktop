@@ -115,6 +115,22 @@ impl ChatView {
                         ),
                 )
             })
+            .when(body_view.is_none(), |header| {
+                header.when_some(self.footer.sandbox_status(), |header, status| {
+                    let status = status.to_owned();
+                    header.child(
+                        div()
+                            .id("sandbox-status")
+                            .debug_selector(|| "sandbox-status".into())
+                            .px_1()
+                            .text_color(tokens::muted_text(cx))
+                            .child(Icon::new(Lucide::Shield).size(rpx(15.)))
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(status.clone()).build(window, cx)
+                            }),
+                    )
+                })
+            })
             .children(hub_error)
             .when_some(self.local_server_error.clone(), |header, reason| {
                 header.child(

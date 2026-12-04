@@ -1,4 +1,4 @@
-//! The status bar under the main body: cost, running agents and extension
+//! The status bar under the main body: cost and extension
 //! status lines. The header shows the machine, cwd and branch; the composer
 //! the model and the context; cards above the footer the goal and mission.
 
@@ -61,19 +61,7 @@ impl ChatView {
     /// None when there is nothing to show.
     pub(super) fn render_footer(&self, cx: &App) -> Option<AnyElement> {
         let theme = cx.theme();
-        let running = self.agents.list().iter().filter(|a| a.is_active()).count();
-        let mut stats = self.footer.stats();
-        if running > 0 {
-            let agents = format!(
-                "{running} agent{} running",
-                if running == 1 { "" } else { "s" }
-            );
-            stats = if stats.is_empty() {
-                agents
-            } else {
-                format!("{stats}  {agents}")
-            };
-        }
+        let stats = self.footer.stats();
         let statuses = self.footer.status_line();
         if stats.is_empty() && statuses.is_none() {
             return None;

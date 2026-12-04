@@ -1570,6 +1570,7 @@ impl ChatView {
         let markdown = self.markdown.clone();
         let heights = self.row_heights.clone();
         let row_cx = rows::RowContext {
+            row_times: self.shown().row_times().to_vec(),
             view: cx.entity().downgrade(),
             expanded: self.expanded.clone(),
             rollback_session: self
