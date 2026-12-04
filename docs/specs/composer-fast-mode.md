@@ -8,6 +8,8 @@ The main-session composer shows Pi's fast mode immediately after the effort sele
 - Send the selected mode to that session without submitting or clearing the draft.
 - Hide the selector for child agents, unsupported models, or sessions that do not advertise `/fast`. Do not send changes from an observer attachment.
 
+- If a command refresh has no valid `commands` array, report the error and keep the last list for that session. A valid empty array removes `/fast` and hides the selector.
+
 ## Implementation inventory
 
 - `src/footer.rs`: report the current fast mode from the model and extension status.
