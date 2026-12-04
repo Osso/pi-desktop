@@ -72,8 +72,8 @@ pub struct ToolRow {
     pub status: ToolStatus,
     /// The call's arguments, as streamed so far.
     pub args: Value,
-    /// The result's `details` (edit `diff`/`patch`, bash `truncation`, ...); null without one.
-    pub details: Value,
+    /// Share the result payload (edit diff, bash truncation, etc.) with replay and render snapshots.
+    pub details: Option<Arc<Value>>,
     /// Execution start and end in Unix ms; history only knows the end.
     pub started_at: Option<u64>,
     pub finished_at: Option<u64>,
@@ -89,6 +89,10 @@ pub enum ToolStatus {
 }
 
 impl ToolRow {
+    pub fn details(&self) -> &Value {
+        self.details.as_deref().unwrap_or(&Value::Null)
+    }
+
     pub fn generic_input(&self) -> Option<&str> {
         // These tools already show their arguments in the header.
         if matches!(self.name.as_str(), "ls" | "grep" | "find") {
@@ -109,12 +113,12 @@ impl ToolRow {
         self.status = result.status;
         self.output.clone_from(&result.output);
         self.images.clone_from(&result.images);
-        self.details = result.details.clone();
-        if self.details["queued"] == true
-            && self.details["requestId"].as_str() == Some(&self.id)
-            && let Some(answers) = &result.queued_answers
+        self.details.clone_from(&result.details);
+        if let (Some(answers), Some(details)) = (&result.queued_answers, &mut self.details)
+            && details["queued"] == true
+            && details["requestId"].as_str() == Some(&self.id)
         {
-            self.details["answers"] = answers.clone();
+            Arc::make_mut(details)["answers"] = answers.clone();
         }
         self.started_at = result.started_at;
         self.finished_at = result.finished_at;
@@ -143,7 +147,7 @@ struct ToolResult {
     output: SharedString,
     images: Vec<std::sync::Arc<gpui_kit::Image>>,
     status: ToolStatus,
-    details: Value,
+    details: Option<Arc<Value>>,
     /// A subsequent inbox answer; a repeated queue receipt must not erase it.
     queued_answers: Option<Value>,
     started_at: Option<u64>,
@@ -400,7 +404,7 @@ impl Transcript {
         };
         tool.output = output.into();
         tool.status = status;
-        tool.details = details;
+        tool.details = Some(Arc::new(details));
         vec![Splice {
             range: ix..ix + 1,
             count: 1,
@@ -879,7 +883,7 @@ impl Transcript {
             }
             .into();
             if !result["details"].is_null() {
-                entry.details = result["details"].clone();
+                entry.details = Some(Arc::new(result["details"].clone()));
             }
         }
         entry.started_at = started_at.or(entry.started_at);

@@ -70,7 +70,7 @@ fn tool_cards_carry_code_diff_and_arguments() {
         tools[0].generic_input(),
         Some("\nr = cli.pytest('-v')\nprint(r)")
     );
-    assert_eq!(tools[1].details["diff"], diff);
+    assert_eq!(tools[1].details()["diff"], diff);
     assert_eq!(tools[2].summary, "calc.py");
     assert_eq!(
         tools[2].args["content"].as_str(),
@@ -372,8 +372,8 @@ fn shell_cards_keep_truncation_and_the_reported_full_output_path() {
     let check = |t: &Transcript| {
         let tools = tool_rows(t);
         assert_eq!(tools[0].output, "last line");
-        assert_eq!(tools[0].details["truncated"], true);
-        assert_eq!(tools[0].details["fullOutputPath"], "/remote/run/full.log");
+        assert_eq!(tools[0].details()["truncated"], true);
+        assert_eq!(tools[0].details()["fullOutputPath"], "/remote/run/full.log");
     };
     check(&t);
     let mut history = result;
@@ -488,7 +488,7 @@ fn streaming_turn_with_tool_call_builds_rows_in_order() {
         Row::Tool(Arc::new(ToolRow {
             output: "total 4\nsrc".into(),
             status: ToolStatus::Done,
-            details: json!({"fullOutputPath": "/tmp/out"}),
+            details: Some(Arc::new(json!({"fullOutputPath": "/tmp/out"}))),
             finished_at: Some(3500),
             ..running_tool
         }))
@@ -587,7 +587,7 @@ fn load_messages_pairs_tool_results_from_history() {
             images: vec![],
             status: ToolStatus::Error,
             args: json!({"path": "/etc/hosts"}),
-            details: json!({"truncation": null}),
+            details: Some(Arc::new(json!({"truncation": null}))),
             started_at: Some(5000),
             finished_at: Some(7000),
         }))

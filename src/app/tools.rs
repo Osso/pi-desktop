@@ -152,7 +152,7 @@ fn render_bash(tool: &ToolRow, expanded: bool, rcx: &RowContext, cx: &App) -> An
     if let Some(timeout) = tool.args["timeout"].as_u64() {
         facts.push((format!("timeout {timeout}s"), muted));
     }
-    let details = &tool.details;
+    let details = tool.details();
     if let Some(text) = bash_truncation_note(details) {
         facts.push((text, theme.warning_foreground));
     }
@@ -191,11 +191,12 @@ fn render_read(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let path = worklog::relative_path(tool.args["path"].as_str().unwrap_or_default(), &rcx.cwd);
     let mut facts = Vec::new();
-    if tool.details["truncation"]["truncated"] == true {
+    if tool.details()["truncation"]["truncated"] == true {
         facts.push((
             format!(
                 "Truncated: showing {} of {} lines",
-                tool.details["truncation"]["outputLines"], tool.details["truncation"]["totalLines"]
+                tool.details()["truncation"]["outputLines"],
+                tool.details()["truncation"]["totalLines"]
             ),
             theme.warning_foreground,
         ));
@@ -228,7 +229,7 @@ fn render_edit(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
     let lines = worklog::edit_lines(tool);
     let (added, removed) = diff::stats(&lines);
     let path = worklog::relative_path(tool.args["path"].as_str().unwrap_or_default(), &rcx.cwd);
-    let applied = tool.details["diff"].is_string();
+    let applied = tool.details()["diff"].is_string();
     detail_box(cx)
         .child(
             h_flex()
@@ -354,21 +355,21 @@ fn render_questions(tool: &ToolRow, cx: &App) -> AnyElement {
 }
 
 fn question_answer_line(tool: &ToolRow, question: &str, cx: &App) -> (String, Hsla) {
-    if let Some(answer) = tool.details["answers"][question].as_str() {
-        let by = if tool.details["answeredBy"] == "supervisor" {
+    if let Some(answer) = tool.details()["answers"][question].as_str() {
+        let by = if tool.details()["answeredBy"] == "supervisor" {
             " (Supervisor)"
         } else {
             ""
         };
         return (format!("→ {answer}{by}"), cx.theme().foreground);
     }
-    if tool.details["queued"] == true {
+    if tool.details()["queued"] == true {
         return ("Queued".into(), tokens::awaiting_input());
     }
     if matches!(tool.status, ToolStatus::Pending | ToolStatus::Running) {
         return ("Waiting for an answer".into(), tokens::awaiting_input());
     }
-    let label = if tool.details["cancelled"] == true {
+    let label = if tool.details()["cancelled"] == true {
         "Cancelled"
     } else {
         "No answer"
@@ -443,16 +444,19 @@ mod tests {
     ) {
         let mut tool = super::ToolRow {
             status: super::ToolStatus::Done,
-            details: json!({"blocking":false,"queued":true,"answers":{},"cancelled":false}),
+            details: Some(
+                json!({"blocking":false,"queued":true,"answers":{},"cancelled":false}).into(),
+            ),
             ..Default::default()
         };
         cx.update(|cx| {
             gpui_kit::init(cx);
             let label = |tool: &super::ToolRow| super::question_answer_line(tool, "Build?", cx).0;
             assert_eq!(label(&tool), "Queued");
-            tool.details = json!({"answers":{"Build?":"Release"},"answeredBy":"supervisor"});
+            tool.details =
+                Some(json!({"answers":{"Build?":"Release"},"answeredBy":"supervisor"}).into());
             assert_eq!(label(&tool), "→ Release (Supervisor)");
-            tool.details = json!({"cancelled":true});
+            tool.details = Some(json!({"cancelled":true}).into());
             assert_eq!(label(&tool), "Cancelled");
         });
     }
@@ -518,10 +522,12 @@ mod tests {
         assert!(visual.debug_bounds("question-answer-0").is_some());
         assert_eq!(labels(&mut visual), ["Queued", "Queued"]);
         messages.push(delivered.clone());
+        messages.push(receipt("r2"));
         let expected = ["Queued".to_owned(), format!("→ {answer}")];
         for event in [
             json!({"type":"message_start","message":delivered}),
             json!({"type":"message_end","message":delivered}),
+            json!({"type":"message_end","message":receipt("r2")}),
             json!({"type":"response","command":"get_messages","success":true,"data":{"messages":messages}}),
         ] {
             chat.update(&mut visual, |chat, cx| {
