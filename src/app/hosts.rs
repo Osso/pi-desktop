@@ -570,6 +570,11 @@ impl ChatView {
         self.focus_after_navigation = self.loading;
         self.loading = false;
         let received = Instant::now();
+        // A sidebar child click needs the parent's history model, not its Markdown.
+        // History errors and move notices still belong to the main transcript.
+        if history["messages"].is_array() && self.moved_notice.is_none() {
+            self.select_snapshot_child(&agents, cx);
+        }
         self.load_attach_history(history, cx);
         if let Some(started) = self.attach_started.take() {
             log::info!(
@@ -592,6 +597,18 @@ impl ChatView {
         }
         if let Some(command) = self.pending_command.take() {
             self.send(command, cx);
+        }
+    }
+
+    fn select_snapshot_child(&mut self, agents: &Value, cx: &mut Context<Self>) {
+        let child = self.pending_agent.take_if(|id| {
+            agents["agents"].as_array().is_some_and(|list| {
+                list.iter()
+                    .any(|agent| agent["id"].as_str() == Some(id.as_str()))
+            })
+        });
+        if child.is_some() {
+            self.select_agent(child, cx);
         }
     }
 
@@ -733,6 +750,33 @@ mod tests {
         assert!(!still_opening(loading, Some(&open)));
         // With nothing open, the moved session shows "Opening…" until it starts.
         assert!(opening_on_resume(false, None));
+    }
+
+    #[gpui_kit::test]
+    fn opening_a_listed_child_keeps_parent_history_and_live_updates(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::transcript::Row;
+        use serde_json::json;
+
+        let (_, chat) = crate::app::tests::open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.open_session_agent(0, "s1", "helper".into(), cx);
+            let message = |text| json!({"role":"assistant", "content":[{"type":"text", "text":text}]});
+            let parent = json!({"messages":[message("parent note")]});
+            chat.session_attached(false, &parent, json!({"agents":[{"id":"helper"}]}), cx);
+            let frames = chat.hosts.take_outbox(0);
+            let mut requests = frames.iter().map(|f| &f["command"]).filter(|cmd| cmd["type"] == "get_agent_messages");
+            let request = requests.next().expect("the selected child needs its history");
+            assert_eq!(request["agentId"], "helper");
+            assert!(requests.next().is_none());
+            chat.apply_rpc(json!({"type":"response", "command":"get_agent_messages", "id":request["id"], "success":true, "data":{"messages":[message("child note")]}}), cx);
+            chat.apply_rpc(json!({"type":"message_end", "message":message("later parent note")}), cx);
+            assert_eq!(chat.shown().rows(), [Row::Text("child note".into())]);
+            chat.select_main(cx);
+            assert_eq!(chat.shown().rows(), [Row::Text("parent note".into()), Row::Text("later parent note".into())]);
+        });
     }
 
     #[test]
