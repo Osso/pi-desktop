@@ -123,12 +123,21 @@ impl RowContext {
         ix: usize,
         key: Option<&crate::tree::PromptKey>,
     ) -> AnyElement {
+        let bubble = bubble.id(("user-prompt", ix)).when_some(
+            key.and_then(crate::tree::PromptKey::sent_at),
+            |bubble, sent_at| {
+                bubble.tooltip(move |window, cx| {
+                    let local = sent_at.with_timezone(&chrono::Local);
+                    Tooltip::new(format!("Sent {}", local.format("%Y-%m-%d %H:%M:%S %:z")))
+                        .build(window, cx)
+                })
+            },
+        );
         let (Some(key), Some(session)) = (key.cloned(), self.rollback_session.clone()) else {
             return bubble.into_any_element();
         };
         let view = self.view.clone();
         bubble
-            .id(("user-prompt", ix))
             .context_menu(move |menu, _, _| {
                 let (view, session, key) = (view.clone(), session.clone(), key.clone());
                 menu.item(PopupMenuItem::new("Roll back to this message").on_click(
