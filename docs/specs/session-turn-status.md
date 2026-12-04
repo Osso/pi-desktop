@@ -4,7 +4,7 @@ The sidebar and Ctrl+L session list show whether a server worker is working or i
 
 ## What it must do
 
-- [x] Read `turn.busy` and `turn.since` from a session summary. Use the prior row detail when `turn` is absent.
+- [x] Read `turn.busy` and `turn.since` from a session summary. When `turn` is present, show the turn state instead of reply speed. When `turn` is absent, the open sidebar row shows the last measured reply speed (`tok/s`), or the activity age if no speed was measured.
 - [x] Show `working` for a busy turn. Show `idle` for the first minute of inactivity, then the elapsed idle time (for example, `idle 5m`). Use the turn timestamp, not the heartbeat.
 - [x] Use the attached client's turn state for the open session. If the summary still reports the prior turn as busy, show `idle` without an age until the idle timestamp arrives.
 - [x] Use muted text for idle and retain the existing working color. Hovering over the detail explains the state.
