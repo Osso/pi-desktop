@@ -2122,7 +2122,7 @@ mod tests {
             };
             let text = format!("snapshot {which}");
             let key = crate::tree::PromptKey::from_message(&json!({"timestamp":at,"content":text}));
-            Row::User(text, key)
+            Row::User(text.into(), key)
         };
         let assistant = |text| {
             json!({"role": "assistant", "timestamp": 1_795_755_720_000_i64,

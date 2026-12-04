@@ -404,18 +404,16 @@ impl ChatView {
             return false;
         }
         let prompts = self.main.typed_prompts();
-        let browsing = self.history.filter(|ix| {
-            prompts
-                .get(*ix)
-                .is_some_and(|prompt| draft == prompt.as_str())
-        });
+        let browsing = self
+            .history
+            .filter(|ix| prompts.get(*ix).is_some_and(|prompt| draft == *prompt));
         if browsing.is_none() && !empty {
             return false;
         }
         let Some(step) = history_step(prompts.len(), browsing, older) else {
             return false;
         };
-        let text = step.map(|ix| prompts[ix].clone()).unwrap_or_default();
+        let text = step.map(|ix| prompts[ix].to_owned()).unwrap_or_default();
         self.history = step;
         self.input
             .update(cx, |input, cx| set_value_at_end(input, text, window, cx));

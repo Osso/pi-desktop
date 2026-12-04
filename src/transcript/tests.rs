@@ -502,7 +502,9 @@ fn streaming_update_replaces_the_open_message_rows() {
     let mut t = Transcript::default();
     t.apply(&json!({"type": "message_start", "message": assistant(json!([]))}));
     let first = t.apply(&json!({"type": "message_update", "message": assistant(json!([{"type": "text", "text": "Hel"}]))}));
+    let previous_frame = t.rows().to_vec();
     let second = t.apply(&json!({"type": "message_update", "message": assistant(json!([{"type": "text", "text": "Hello"}]))}));
+    assert_eq!(previous_frame, [Row::Text("Hel".into())]);
     assert_eq!(
         first,
         vec![Splice {
@@ -723,7 +725,7 @@ fn a_supervisor_wait_stays_shown_after_an_idle_compaction() {
             .iter()
             .map(|row| match row {
                 Row::Custom(card) => card.label.clone(),
-                Row::User(text, _) => text.clone(),
+                Row::User(text, _) => text.to_string(),
                 Row::Supervisor {
                     message, review_at, ..
                 } => {
@@ -780,7 +782,7 @@ fn supervisor_status_lines_show_in_history_and_update_live() {
         t.rows()
             .iter()
             .map(|row| match row {
-                Row::User(text, _) => text.clone(),
+                Row::User(text, _) => text.to_string(),
                 Row::Notice { text, .. } => text.clone(),
                 Row::Supervisor { message, .. } => format!("[Supervisor] {message}"),
                 other => format!("{other:?}"),
@@ -891,7 +893,8 @@ fn supervisor_history_uses_milliseconds_for_order_and_the_compaction_boundary() 
             .rows()
             .iter()
             .map(|row| match row {
-                Row::User(text, _) | Row::Supervisor { message: text, .. } => text.as_str(),
+                Row::User(text, _) => text.as_str(),
+                Row::Supervisor { message, .. } => message.as_str(),
                 _ => panic!("unexpected row: {row:?}"),
             })
             .collect();

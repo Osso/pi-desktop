@@ -22,17 +22,17 @@ use crate::questions::QuestionsRequest;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     /// Text the user typed; Up/Down in the composer recalls these.
-    User(String, Option<crate::tree::PromptKey>),
+    User(SharedString, Option<crate::tree::PromptKey>),
     /// User-role text the user did not type (agent mailbox messages, extension
     /// prompts): shown like a user message, never recalled as a prompt.
-    Incoming(String),
+    Incoming(SharedString),
     /// An image the user sent, under their message.
     UserImage(
         std::sync::Arc<gpui_kit::Image>,
         Option<crate::tree::PromptKey>,
     ),
-    Text(String),
-    Thinking(String),
+    Text(SharedString),
+    Thinking(SharedString),
     /// Render snapshots share the card until a live update changes it.
     Tool(Arc<ToolRow>),
     Notice {
@@ -294,11 +294,11 @@ impl Transcript {
     }
 
     /// The prompts the user typed, oldest first: what Up/Down recalls.
-    pub fn typed_prompts(&self) -> Vec<&String> {
+    pub fn typed_prompts(&self) -> Vec<&str> {
         self.rows
             .iter()
             .filter_map(|row| match row {
-                Row::User(text, _) => Some(text),
+                Row::User(text, _) => Some(text.as_str()),
                 _ => None,
             })
             .collect()
@@ -741,8 +741,8 @@ impl Transcript {
             .flatten();
         if !text.is_empty() {
             self.rows.push(match extension {
-                true => Row::Incoming(text),
-                false => Row::User(text, key.clone()),
+                true => Row::Incoming(text.into()),
+                false => Row::User(text.into(), key.clone()),
             });
         }
         self.rows.extend(
@@ -805,12 +805,12 @@ impl Transcript {
 
     fn block_row(&self, block: &Value) -> Option<Row> {
         if let Some(text) = assistant_block_text(block) {
-            return Some(Row::Text(text.to_owned()));
+            return Some(Row::Text(text.into()));
         }
         match str_field(block, "type") {
             "thinking" => {
                 let thinking = str_field(block, "thinking").trim();
-                (!thinking.is_empty()).then(|| Row::Thinking(thinking.to_owned()))
+                (!thinking.is_empty()).then(|| Row::Thinking(thinking.into()))
             }
             "toolCall" => Some(Row::Tool(Arc::new(self.tool_row(block)))),
             _ => None,
