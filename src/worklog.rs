@@ -267,7 +267,7 @@ pub fn format_elapsed(ms: u64) -> String {
 /// a status paragraph to failures; all other paragraphs belong to the output.
 pub fn bash_result(tool: &ToolRow) -> (&str, Option<i64>) {
     let output = tool.output.trim_end();
-    if let Some(code) = tool.details.get("exitCode") {
+    if let Some(code) = tool.details().get("exitCode") {
         return (output, code.as_i64());
     }
     match tool.status {
@@ -297,7 +297,7 @@ pub enum Tone {
 
 /// The diff of an edit: pi's `details.diff` once applied, else the arguments.
 pub fn edit_lines(tool: &ToolRow) -> Vec<DiffLine> {
-    match tool.details["diff"].as_str() {
+    match tool.details()["diff"].as_str() {
         Some(text) => diff::parse_display_diff(text),
         None => diff::diff_from_edit_args(&tool.args),
     }
@@ -319,7 +319,7 @@ pub fn meta(tool: &ToolRow, now_ms: u64) -> Vec<(String, Tone)> {
             elapsed().chain(exit).collect()
         }
         "edit" => {
-            let (added, removed) = match tool.details["diff"].as_str() {
+            let (added, removed) = match tool.details()["diff"].as_str() {
                 Some(display) => diff::display_stats(display),
                 None => diff::edit_arg_stats(&tool.args),
             };
@@ -601,7 +601,7 @@ mod tests {
         assert_eq!(bash_result(&bash), (bash.output.as_str(), None));
         bash.output = format!("{log}\n\nCommand exited with code 3").into();
         assert_eq!(bash_result(&bash), (log, Some(3)));
-        bash.details = json!({"exitCode": 2});
+        bash.details = Some(json!({"exitCode": 2}).into());
         assert_eq!(bash_result(&bash), (bash.output.as_str(), Some(2)));
     }
 
@@ -631,7 +631,7 @@ mod tests {
             json!({"path": "/w/z.rs", "edits": [{"oldText": "x", "newText": "y"}]}),
             ToolStatus::Done,
         );
-        edit.details = json!({"diff": " 1 keep\n-2 old\n+2 new\n+3 more"});
+        edit.details = Some(json!({"diff": " 1 keep\n-2 old\n+2 new\n+3 more"}).into());
         assert_eq!(
             meta(&edit, 0),
             [
