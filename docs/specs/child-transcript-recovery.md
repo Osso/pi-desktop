@@ -8,6 +8,8 @@ When Desktop automatically reattaches to the same parent session, the user's sel
 - [x] If the recovered list omits the child, show the parent instead and do not request the absent child's history.
 - [x] Selecting the same child again while the list is loading keeps the lookup active. Selecting the parent or a different child cancels that lookup for the original child.
 
+- [x] If the list request fails or returns no list, show the error without immediately retrying. A later update for the selected child can refresh its history.
+
 ## Implementation and tests
 
 `src/app/hosts.rs` handles the replacement snapshot and tests retained and removed children. `src/app/agents.rs` handles child selection and history receipts, and tests leaving a child while a request is pending. `src/server.rs` routes reads to the current attachment.
