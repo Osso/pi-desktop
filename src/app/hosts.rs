@@ -557,6 +557,10 @@ impl ChatView {
         agents: Value,
         cx: &mut Context<Self>,
     ) {
+        // A reattach refreshes the same parent. Resolve its selected child against the new list.
+        if self.pending_agent.is_none() {
+            self.pending_agent = self.child.as_ref().map(|child| child.id.clone());
+        }
         self.select_main(cx);
         // These updates arrived before this snapshot; its agent list sets membership.
         if !self.agent_updates.is_empty() {
@@ -780,6 +784,32 @@ mod tests {
             assert_eq!(chat.shown().rows(), [Row::Text("child note".into())]);
             chat.select_main(cx);
             assert_eq!(chat.shown().rows(), [Row::Text("parent note".into()), Row::Text("later parent note".into())]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn reattach_refreshes_the_selected_child_only_while_listed(cx: &mut gpui_kit::TestAppContext) {
+        use crate::transcript::Row;
+        use serde_json::json;
+        let (_, chat) = crate::app::tests::open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.select_agent(Some("cedar".into()), cx);
+            let first = chat.hosts.take_outbox(0);
+            let parent = json!({"messages":[{"role":"user", "content":"new parent history"}]});
+            chat.session_attached(false, &parent, json!({"agents":[{"id":"cedar"}]}), cx);
+            let sent = chat.hosts.take_outbox(0);
+            let mut reads = sent.iter().map(|f| &f["command"]).filter(|cmd| cmd["type"] == "get_agent_messages");
+            let read = reads.next().expect("refresh selected child");
+            assert!(reads.next().is_none());
+            assert_eq!(read["agentId"], "cedar");
+            assert_ne!(read["id"], first.last().unwrap()["command"]["id"]);
+            chat.apply_rpc(json!({"type":"response","command":"get_agent_messages","id":read["id"],"success":true,"data":{"messages":[{"role":"assistant","content":[{"type":"text","text":"new child history"}]}]}}), cx);
+            assert_eq!(chat.shown().rows(), [Row::Text("new child history".into())]);
+            chat.session_attached(false, &parent, json!({"agents":[]}), cx);
+            assert!(chat.child.is_none());
+            assert!(chat.main.rows().iter().any(|r| matches!(r, Row::User(text, _) if text.as_ref()=="new parent history")));
+            assert!(!chat.hosts.take_outbox(0).iter().any(|f| f["command"]["type"]=="get_agent_messages"));
         });
     }
 

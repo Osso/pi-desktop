@@ -145,7 +145,7 @@ impl ChatView {
             "id": id,
             "agentId": child.id,
         });
-        self.send(command, cx);
+        self.send_attach_read(command, cx);
     }
 
     pub(super) fn select_main(&mut self, cx: &mut Context<Self>) {
