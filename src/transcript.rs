@@ -172,6 +172,7 @@ pub struct Transcript {
     results: HashMap<String, ToolResult>,
     /// Start row and row count of the assistant message being streamed.
     open: Option<(usize, usize)>,
+    open_recorded_at: Option<i64>,
     /// A user message_start was seen and its message_end is pending.
     user_open: bool,
     running: bool,
@@ -470,10 +471,22 @@ impl Transcript {
     }
 
     pub fn push_notice(&mut self, text: impl Into<String>, error: bool) -> Vec<Splice> {
-        self.push_row(Row::Notice {
-            text: text.into(),
-            error,
-        })
+        self.push_dated_notice(text, error, None)
+    }
+
+    pub fn push_dated_notice(
+        &mut self,
+        text: impl Into<String>,
+        error: bool,
+        at: Option<i64>,
+    ) -> Vec<Splice> {
+        self.push_dated_row(
+            Row::Notice {
+                text: text.into(),
+                error,
+            },
+            at,
+        )
     }
 
     fn push_row(&mut self, row: Row) -> Vec<Splice> {
@@ -593,6 +606,7 @@ impl Transcript {
         self.row_times.clear();
         self.results.clear();
         self.open = None;
+        self.open_recorded_at = None;
         self.user_open = false;
         let first_at = messages.iter().find_map(message_at);
         if let Some(positions) = &mut self.attach_positions {
@@ -854,8 +868,8 @@ impl Transcript {
         let (start, old_len) = self.open.unwrap_or((self.rows.len(), 0));
         let new_rows = self.assistant_rows(message);
         let count = new_rows.len();
-        let at = crate::server::unix_millis_of(&message["timestamp"])
-            .or_else(|| (old_len > 0).then(|| self.row_times[start]).flatten());
+        let at = crate::server::unix_millis_of(&message["timestamp"]).or(self.open_recorded_at);
+        self.open_recorded_at = if end { None } else { at };
         self.row_times
             .splice(start..start + old_len, std::iter::repeat_n(at, count));
         self.rows.splice(start..start + old_len, new_rows);
