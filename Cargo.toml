@@ -61,6 +61,10 @@ tempfile = "3"
 [profile.dev.package.serde_json]
 opt-level = 2
 
+# Link detection parses the growing Markdown message on the UI thread.
+[profile.dev.package.markdown]
+opt-level = 2
+
 [dev-dependencies]
 # Window tests (gpui_kit::test) of rendered components.
 gpui-kit = { version = "0.11", features = ["test-support"] }
