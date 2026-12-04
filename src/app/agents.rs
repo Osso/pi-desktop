@@ -214,7 +214,9 @@ impl ChatView {
         if self.selected.is_none() {
             return;
         }
-        self.pending_agent = None;
+        if target != self.pending_agent {
+            self.pending_agent = None;
+        }
         self.focus_after_navigation |=
             !matches!(self.view, super::View::Transcript) || self.picker.is_some();
         self.view = super::View::Transcript;

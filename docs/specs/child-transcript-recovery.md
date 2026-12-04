@@ -6,7 +6,7 @@ When Desktop automatically reattaches to the same parent session, the user's sel
 
 - [x] If the recovered list contains the selected child, request its history once and show its current transcript.
 - [x] If the recovered list omits the child, show the parent instead and do not request the absent child's history.
-- [x] A later explicit selection takes precedence over an outstanding child lookup.
+- [x] Selecting the same child again while the list is loading keeps the lookup active. Selecting the parent or a different child cancels that lookup for the original child.
 
 ## Implementation and tests
 
