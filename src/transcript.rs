@@ -191,6 +191,8 @@ pub struct Transcript {
 #[derive(Debug, Default)]
 struct AttachStatusPositions {
     before_messages: Vec<(i64, usize)>,
+    /// Which message boundary belongs to the streaming assistant, even before its first row.
+    streaming_boundary: Option<usize>,
 }
 
 /// One `supervisor-status` entry: the TUI's `[Supervisor]` line. Entries
@@ -554,7 +556,7 @@ impl Transcript {
         self.user_open = false;
         let first_at = messages.iter().find_map(message_at);
         if let Some(positions) = &mut self.attach_positions {
-            positions.before_messages.clear();
+            *positions = AttachStatusPositions::default();
         }
         let mut statuses = visible_statuses(&self.statuses, first_at)
             .into_iter()
@@ -603,9 +605,14 @@ impl Transcript {
             .into_iter()
             .peekable();
         let mut inserts = BTreeMap::<usize, Vec<Row>>::new();
-        for (at, row) in positions.before_messages {
+        let mut before_stream = None;
+        for (index, (at, row)) in positions.before_messages.into_iter().enumerate() {
             while let Some(status) = statuses.next_if(|s| s.at < Some(at)) {
                 inserts.entry(row).or_default().push(status.row());
+            }
+            if positions.streaming_boundary == Some(index) {
+                // Later statuses can land at the same row when the stream is still empty.
+                before_stream = Some(inserts.get(&row).map_or(0, Vec::len));
             }
         }
         if statuses.peek().is_some() {
@@ -619,10 +626,15 @@ impl Transcript {
                 inserts.entry(index).or_default();
             }
         }
-        self.splice_status_rows(inserts)
+        self.splice_status_rows(inserts, before_stream)
     }
 
-    fn splice_status_rows(&mut self, inserts: BTreeMap<usize, Vec<Row>>) -> Vec<Splice> {
+    fn splice_status_rows(
+        &mut self,
+        inserts: BTreeMap<usize, Vec<Row>>,
+        before_stream: Option<usize>,
+    ) -> Vec<Splice> {
+        let original_open = self.open.map(|(row, _)| row);
         let mut old_cursor = 0;
         let mut new_cursor = 0;
         inserts
@@ -634,11 +646,12 @@ impl Transcript {
                 let count = rows.len();
                 let range = start..start + remove;
                 self.rows.splice(range.clone(), rows);
-                if let Some((open, _)) = &mut self.open
-                    && start <= *open
-                {
-                    let removed_before_open = if start < *open { remove } else { 0 };
-                    *open = *open + count - removed_before_open;
+                if let (Some(original), Some((open, _))) = (original_open, &mut self.open) {
+                    if index < original {
+                        *open = *open + count - remove;
+                    } else if index == original {
+                        *open += before_stream.unwrap_or(count);
+                    }
                 }
                 old_cursor = index + remove;
                 new_cursor = start + count;
@@ -654,14 +667,21 @@ impl Transcript {
     }
 
     fn on_live_message(&mut self, message: &Value, end: bool) -> Vec<Splice> {
-        if self.attach_positions.is_some() {
-            let starts = match str_field(message, "role") {
+        if let Some(positions) = &mut self.attach_positions {
+            let role = str_field(message, "role");
+            let starts = match role {
                 "assistant" => self.open.is_none(),
                 "user" => !self.user_open,
                 _ => end,
             };
-            if starts && let Some(at) = message_at(message) {
-                self.record_message_position(at);
+            if starts {
+                let at = message_at(message);
+                if role == "assistant" {
+                    positions.streaming_boundary = at.map(|_| positions.before_messages.len());
+                }
+                if let Some(at) = at {
+                    positions.before_messages.push((at, self.rows.len()));
+                }
             }
         }
         self.on_message(message, end)

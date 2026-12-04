@@ -947,6 +947,30 @@ fn empty_attach_status_reply_still_places_a_live_status_in_history() {
 }
 
 #[test]
+fn late_statuses_keep_an_empty_stream_between_earlier_and_later_reviews() {
+    let prompt = json!({"role":"user","content":"start","timestamp":1000});
+    let reply = |text: &str| json!({"role":"assistant","timestamp":2000,"content":[{"type":"text","text":text}]});
+    let status = |id, at| json!({"type":"custom","customType":"supervisor-status","id":id,"timestamp":at,"data":{"message":id}});
+    let early = status("Earlier", 1500);
+    let late = status("Later", 2500);
+    let entries = json!({"type":"response","command":"get_entries","success":true,"data":{"entries":[early,late]}});
+    let mut live = Transcript::default();
+    live.load_attach_history(&json!({"messages":[prompt]}));
+    live.apply(&json!({"type":"message_start","message":{"role":"assistant","timestamp":2000,"content":[]}}));
+    live.apply(&json!({"type":"entry_appended","entry":late}));
+    live.apply_attach_statuses(&entries);
+    live.apply(&json!({"type":"message_update","message":reply("partial")}));
+    live.apply(&json!({"type":"message_end","message":reply("complete")}));
+    let mut saved = Transcript::default();
+    saved.apply(&entries);
+    saved.load_messages(&[prompt, reply("complete")]);
+    assert_eq!(live.rows(), saved.rows());
+    assert!(
+        matches!(live.rows(), [Row::User(_, _), Row::Supervisor {message:a,..}, Row::Text(text), Row::Supervisor {message:b,..}] if a == "Earlier" && text == "complete" && b == "Later")
+    );
+}
+
+#[test]
 fn attach_keeps_statuses_on_both_sides_of_a_hidden_final_message() {
     let mut t = Transcript::default();
     t.load_attach_history(&json!({"messages": [
