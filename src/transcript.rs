@@ -188,6 +188,8 @@ pub struct Transcript {
 #[derive(Debug, Default)]
 struct AttachStatusPositions {
     before_messages: Vec<(i64, usize)>,
+    /// Which message boundary belongs to the streaming assistant, even before its first row.
+    streaming_boundary: Option<usize>,
 }
 
 /// One `supervisor-status` entry: the TUI's `[Supervisor]` line. Entries
@@ -560,7 +562,7 @@ impl Transcript {
         self.user_open = false;
         let first_at = messages.iter().find_map(message_at);
         if let Some(positions) = &mut self.attach_positions {
-            positions.before_messages.clear();
+            *positions = AttachStatusPositions::default();
         }
         let mut statuses = visible_statuses(&self.statuses, first_at)
             .into_iter()
@@ -609,9 +611,14 @@ impl Transcript {
             .into_iter()
             .peekable();
         let mut inserts = BTreeMap::<usize, Vec<Row>>::new();
-        for (at, row) in positions.before_messages {
+        let mut before_stream = None;
+        for (index, (at, row)) in positions.before_messages.into_iter().enumerate() {
             while let Some(status) = statuses.next_if(|s| s.at < Some(at)) {
                 inserts.entry(row).or_default().push(status.row());
+            }
+            if positions.streaming_boundary == Some(index) {
+                // Later statuses can land at the same row when the stream is still empty.
+                before_stream = Some(inserts.get(&row).map_or(0, Vec::len));
             }
         }
         if statuses.peek().is_some() {
@@ -625,10 +632,15 @@ impl Transcript {
                 inserts.entry(index).or_default();
             }
         }
-        self.splice_status_rows(inserts)
+        self.splice_status_rows(inserts, before_stream)
     }
 
-    fn splice_status_rows(&mut self, inserts: BTreeMap<usize, Vec<Row>>) -> Vec<Splice> {
+    fn splice_status_rows(
+        &mut self,
+        inserts: BTreeMap<usize, Vec<Row>>,
+        before_stream: Option<usize>,
+    ) -> Vec<Splice> {
+        let original_open = self.open.map(|(row, _)| row);
         let mut old_cursor = 0;
         let mut new_cursor = 0;
         inserts
@@ -640,11 +652,12 @@ impl Transcript {
                 let count = rows.len();
                 let range = start..start + remove;
                 self.rows.splice(range.clone(), rows);
-                if let Some((open, _)) = &mut self.open
-                    && start <= *open
-                {
-                    let removed_before_open = if start < *open { remove } else { 0 };
-                    *open = *open + count - removed_before_open;
+                if let (Some(original), Some((open, _))) = (original_open, &mut self.open) {
+                    if index < original {
+                        *open = *open + count - remove;
+                    } else if index == original {
+                        *open += before_stream.unwrap_or(count);
+                    }
                 }
                 old_cursor = index + remove;
                 new_cursor = start + count;
@@ -660,14 +673,21 @@ impl Transcript {
     }
 
     fn on_live_message(&mut self, message: &Value, end: bool) -> Vec<Splice> {
-        if self.attach_positions.is_some() {
-            let starts = match str_field(message, "role") {
+        if let Some(positions) = &mut self.attach_positions {
+            let role = str_field(message, "role");
+            let starts = match role {
                 "assistant" => self.open.is_none(),
                 "user" => !self.user_open,
                 _ => end,
             };
-            if starts && let Some(at) = message_at(message) {
-                self.record_message_position(at);
+            if starts {
+                let at = message_at(message);
+                if role == "assistant" {
+                    positions.streaming_boundary = at.map(|_| positions.before_messages.len());
+                }
+                if let Some(at) = at {
+                    positions.before_messages.push((at, self.rows.len()));
+                }
             }
         }
         self.on_message(message, end)
@@ -2034,6 +2054,30 @@ mod tests {
         assert!(
             matches!(t.rows(), [Row::User(first, _), Row::Supervisor { message, .. }, Row::User(second, _)]
             if first == "first" && message == "checking" && second == "second")
+        );
+    }
+
+    #[test]
+    fn late_statuses_keep_an_empty_stream_between_earlier_and_later_reviews() {
+        let prompt = json!({"role":"user","content":"start","timestamp":1000});
+        let reply = |text: &str| json!({"role":"assistant","timestamp":2000,"content":[{"type":"text","text":text}]});
+        let status = |id, at| json!({"type":"custom","customType":"supervisor-status","id":id,"timestamp":at,"data":{"message":id}});
+        let early = status("Earlier", 1500);
+        let late = status("Later", 2500);
+        let entries = json!({"type":"response","command":"get_entries","success":true,"data":{"entries":[early,late]}});
+        let mut live = Transcript::default();
+        live.load_attach_history(&json!({"messages":[prompt]}));
+        live.apply(&json!({"type":"message_start","message":{"role":"assistant","timestamp":2000,"content":[]}}));
+        live.apply(&json!({"type":"entry_appended","entry":late}));
+        live.apply_attach_statuses(&entries);
+        live.apply(&json!({"type":"message_update","message":reply("partial")}));
+        live.apply(&json!({"type":"message_end","message":reply("complete")}));
+        let mut saved = Transcript::default();
+        saved.apply(&entries);
+        saved.load_messages(&[prompt, reply("complete")]);
+        assert_eq!(live.rows(), saved.rows());
+        assert!(
+            matches!(live.rows(), [Row::User(_, _), Row::Supervisor {message:a,..}, Row::Text(text), Row::Supervisor {message:b,..}] if a == "Earlier" && text == "complete" && b == "Later")
         );
     }
 
