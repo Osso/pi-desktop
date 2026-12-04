@@ -931,6 +931,44 @@ mod tests {
         });
     }
 
+    #[gpui_kit::test]
+    fn a_fallback_list_removes_older_updates_but_accepts_later_children(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use serde_json::json;
+        let (_, chat) = crate::app::tests::open_chat(cx);
+        let update = |id| json!({"type":"agent_updated", "agent":{"id":id,"revision":1}});
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.select_agent(Some("old".into()), cx);
+            chat.session_attached(false, &json!({"messages":[]}), json!({}), cx);
+            chat.hosts.take_outbox(0);
+            chat.apply_rpc(update("old"), cx);
+            chat.apply_rpc(
+                json!({"type":"response", "command":"get_agents", "success":true,
+                "data":{"agents":[]}}),
+                cx,
+            );
+            chat.apply_rpc(update("new"), cx);
+        });
+        cx.run_until_parked();
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_secs(4));
+        cx.run_until_parked();
+        chat.update(cx, |chat, _| {
+            assert!(chat.child.is_none());
+            let ids: Vec<_> = chat.agents.list().iter().map(|a| a.id.as_str()).collect();
+            assert_eq!(ids, ["new"]);
+            assert!(
+                !chat
+                    .hosts
+                    .take_outbox(0)
+                    .iter()
+                    .any(|frame| frame["command"]["type"] == "get_agent_messages")
+            );
+        });
+    }
+
     #[test]
     fn reconnects_back_off_to_a_minute() {
         let first = reconnect_delay(0);
