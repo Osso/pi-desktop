@@ -409,6 +409,12 @@ fn file_suggestions_follow_the_query_and_the_working_directory(cx: &mut TestAppC
         shown(cx, "file-suggestion-alpha-report.txt")
             && !shown(cx, "file-suggestion-alpha-notes.txt")
     );
+    fixture_file(first.path(), "late-report.txt");
+    chat.update(cx, |_, cx| cx.notify());
+    draw(cx, window);
+    cx.run_until_parked();
+    draw(cx, window);
+    assert!(!shown(cx, "file-suggestion-late-report.txt"));
     cx.simulate_input(window, "z");
     draw(cx, window);
     cx.run_until_parked();
@@ -418,6 +424,10 @@ fn file_suggestions_follow_the_query_and_the_working_directory(cx: &mut TestAppC
         "@repz matches nothing"
     );
     cx.simulate_keystrokes(window, "backspace");
+    draw(cx, window);
+    cx.run_until_parked();
+    draw(cx, window);
+    assert!(shown(cx, "file-suggestion-late-report.txt"));
     chat.update(cx, |chat, cx| {
         set_cwd(chat, second.path());
         cx.notify();
