@@ -427,9 +427,8 @@ impl ChatView {
             .commands
             .complete(text.trim_start(), self.suggestion.unwrap_or(0))
             .or_else(|| {
-                let (start, query) = file_query(&text)?;
-                let cwd = self.local_cwd()?;
-                let path = crate::files::search(&cwd, query, 1).into_iter().next()?;
+                let (start, _) = file_query(&text)?;
+                let path = self.refresh_file_matches(cx).first()?;
                 Some(format!("{}@{} ", &text[..start], path))
             });
         let Some(completed) = completed else {
@@ -437,6 +436,29 @@ impl ChatView {
         };
         self.insert_completion(completed, window, cx);
         true
+    }
+
+    /// The best `@file` matches for the composer text, searched again only
+    /// when the query or the working directory changed.
+    pub(super) fn refresh_file_matches(&mut self, cx: &App) -> &[String] {
+        let text = self.input.read(cx).value();
+        let key =
+            file_query(&text).and_then(|(_, query)| Some((self.local_cwd()?, query.to_owned())));
+        let Some(key) = key else {
+            self.file_matches = None;
+            return &[];
+        };
+        if self
+            .file_matches
+            .as_ref()
+            .is_none_or(|(cached, _)| *cached != key)
+        {
+            let found = crate::files::search(&key.0, &key.1, FILE_SUGGESTIONS);
+            self.file_matches = Some((key, found));
+        }
+        self.file_matches
+            .as_ref()
+            .map_or(&[], |(_, found)| found.as_slice())
     }
 
     fn insert_completion(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -496,12 +518,11 @@ impl ChatView {
         let text = self.input.read(cx).value();
         // A trailing space ends completion: `/loop ` shows no suggestions.
         let suggestions = self.commands.suggestions(text.trim_start());
-        let file_suggestions = file_query(&text)
-            .and_then(|(_, query)| {
-                let cwd = self.local_cwd()?;
-                Some(crate::files::search(&cwd, query, 6))
-            })
-            .unwrap_or_default();
+        // Refreshed at the start of the render.
+        let file_suggestions = self
+            .file_matches
+            .as_ref()
+            .map_or(&[][..], |(_, found)| found);
         let queued = self
             .queue
             .steering
@@ -570,6 +591,7 @@ impl ChatView {
             }))
             .chain(file_suggestions.iter().map(|path| {
                 h_flex()
+                    .debug_selector(|| format!("file-suggestion-{path}"))
                     .gap_3()
                     .child(
                         div()
@@ -594,6 +616,9 @@ impl ChatView {
         )
     }
 }
+
+/// `@file` matches shown above the composer; Enter and Tab take the first.
+const FILE_SUGGESTIONS: usize = 6;
 
 fn configured_editor() -> Result<(String, Vec<String>), String> {
     let editor = std::env::var("VISUAL")
