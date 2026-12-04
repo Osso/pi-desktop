@@ -28,6 +28,10 @@ impl PromptKey {
         })
     }
 
+    pub fn sent_at(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        chrono::DateTime::from_timestamp_millis(i64::try_from(self.timestamp).ok()?)
+    }
+
     fn matches(&self, entry: &Value) -> bool {
         let message = &entry["message"];
         entry["type"] == "message"
@@ -376,6 +380,19 @@ mod tests {
 
         let duplicate = node(prompt("duplicate", "AQID"), tree.into());
         assert_eq!(prompt_entry(&[duplicate], Some("echo"), &key), None);
+    }
+
+    #[test]
+    fn prompt_time_uses_recorded_milliseconds_only() {
+        let sent_at =
+            |message: Value| PromptKey::from_message(&message).and_then(|key| key.sent_at());
+        let time = sent_at(json!({"timestamp": 1_700_000_000_123u64, "content": "hello"})).unwrap();
+        assert_eq!(time.to_rfc3339(), "2023-11-14T22:13:20.123+00:00");
+        assert_eq!(sent_at(json!({"content": "undated"})), None);
+        assert_eq!(
+            sent_at(json!({"timestamp": u64::MAX, "content": "invalid"})),
+            None
+        );
     }
 
     #[test]
