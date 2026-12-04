@@ -558,6 +558,10 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         self.select_main(cx);
+        // These updates arrived before this snapshot; its agent list sets membership.
+        if !self.agent_updates.is_empty() {
+            self.apply_agent_updates(cx);
+        }
         self.collapse_thinking();
         self.focus_after_navigation = self.loading;
         self.loading = false;
@@ -776,6 +780,42 @@ mod tests {
             assert_eq!(chat.shown().rows(), [Row::Text("child note".into())]);
             chat.select_main(cx);
             assert_eq!(chat.shown().rows(), [Row::Text("parent note".into()), Row::Text("later parent note".into())]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn reattach_orders_queued_agent_updates_before_snapshot_membership(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use serde_json::json;
+        let (_, chat) = crate::app::tests::open_chat(cx);
+        let child = |id, revision, name| json!({"id":id,"revision":revision,"displayName":name,"lifecycle":"running","agentType":"implement"});
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            for agent in [
+                child("gone", 1, "Old helper"),
+                child("kept", 4, "Updated helper"),
+            ] {
+                chat.apply_rpc(json!({"type":"agent_updated","agent":agent}), cx);
+            }
+            chat.session_attached(
+                false,
+                &json!({"messages":[]}),
+                json!({"agents":[child("kept",2,"Earlier name")]}),
+                cx,
+            );
+            chat.apply_rpc(
+                json!({"type":"agent_updated","agent":child("new",1,"New helper")}),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_secs(4));
+        cx.run_until_parked();
+        chat.read_with(cx, |chat, _| {
+            let names: Vec<_> = chat.agents.list().iter().map(|a| a.name.as_str()).collect();
+            assert_eq!(names, ["Updated helper", "New helper"]);
         });
     }
 
