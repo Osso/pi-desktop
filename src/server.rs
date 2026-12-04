@@ -425,6 +425,7 @@ enum Pending {
     Detach,
     Rpc {
         session_id: String,
+        visit: u64,
         /// The inner command, resent when the hub lost the attachment.
         command: Value,
     },
@@ -520,6 +521,8 @@ pub struct Host {
     attaching: Option<(String, Vec<Value>)>,
     /// A session can be left and reopened before its first attach answers.
     attach_attempt: u64,
+    /// An explicit open starts a visit; automatic reattachment continues it.
+    visit: u64,
     /// RPC commands waiting for the session's attachment (it is opening,
     /// or the hub lost it, e.g. when it restarted): sent once attached, so
     /// a prompt typed meanwhile is not lost.
@@ -550,6 +553,7 @@ impl Host {
             attached: None,
             attaching: None,
             attach_attempt: 0,
+            visit: 0,
             outbox: Vec::new(),
             sessions_revision: None,
             questions_revision: None,
@@ -714,6 +718,7 @@ impl Host {
         // Commands queued for this session (typed while its machine was
         // away) still go out once attached.
         self.end_attachment();
+        self.visit += 1;
         self.attaching = Some((session_id.to_owned(), Vec::new()));
         self.request_attach(session_id, false);
         Ok(())
@@ -789,6 +794,7 @@ impl Host {
         });
         let pending = Pending::Rpc {
             session_id: attached.session_id.clone(),
+            visit: self.visit,
             command,
         };
         self.request(envelope, pending);
@@ -929,13 +935,7 @@ impl Host {
                 ]
             }
             Pending::Attach { session_id, .. } => self.on_attached(session_id, data),
-            Pending::Rpc { session_id, .. } => {
-                if self.open_session_id() == Some(&session_id) {
-                    vec![HostEvent::Rpc(data["response"].take())]
-                } else {
-                    Vec::new()
-                }
-            }
+            Pending::Rpc { .. } => vec![HostEvent::Rpc(data["response"].take())],
             Pending::Answer { question_id } => {
                 self.answering.remove(&question_id);
                 if let Some(question) = QuestionSummary::from_value(&data["question"]) {
@@ -1005,10 +1005,8 @@ impl Host {
             Pending::Rpc {
                 session_id,
                 command,
+                ..
             } => {
-                if self.open_session_id() != Some(session_id.as_str()) {
-                    return Vec::new();
-                }
                 if code == "not_attached" {
                     // The hub dropped the attachment (it or the machine
                     // restarted): attach again (once) and resend.
@@ -1769,6 +1767,18 @@ impl Hosts {
             log::warn!("{}: response to unknown id {id:?}", acc.hub);
             return Vec::new();
         };
+        if let (
+            Some(ix),
+            Pending::Rpc {
+                session_id, visit, ..
+            },
+        ) = (host, &pending)
+        {
+            let machine = &self.list[ix];
+            if machine.visit != *visit || machine.open_session_id() != Some(session_id.as_str()) {
+                return Vec::new();
+            }
+        }
         let result = pending.response_data(message);
         match host {
             Some(ix) => {
@@ -4234,6 +4244,64 @@ mod tests {
         hosts.receive(0, ok(&reattach[0]["id"], "attach_session", json!({
             "session": session("s1", "/p", Some("r1")), "runtimeInstanceId": "r1", "firstSequence": 0, "mode": "control"})));
         assert_eq!(inner(&sent(&mut hosts)), ["prompt", "steer"]);
+    }
+
+    #[test]
+    fn late_rpc_replies_from_a_previous_visit_do_not_change_the_reopened_session() {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        let machine = ix(&hosts, "aso");
+        attach(&mut hosts, machine, "a", "r1");
+        for command in ["get_state", "get_session_stats"] {
+            hosts.session_rpc(machine, json!({"type":command})).unwrap();
+        }
+        let earlier = sent(&mut hosts);
+        hosts.detach(machine);
+        sent(&mut hosts);
+        attach(&mut hosts, machine, "b", "r2");
+        hosts.detach(machine);
+        sent(&mut hosts);
+        attach(&mut hosts, machine, "a", "r1");
+        hosts
+            .session_rpc(machine, json!({"type":"get_state"}))
+            .unwrap();
+        let current = sent(&mut hosts).remove(0);
+        let state = |request: &Value, model: &str| {
+            json!({"type":"response", "success":true,
+            "command":"get_state", "id":request["command"]["id"], "data":{"model":{"id":model}}})
+        };
+        let current_state = state(&current, "cedar");
+        assert_eq!(
+            hosts.receive(
+                0,
+                ok(
+                    &current["id"],
+                    "session_rpc",
+                    json!({"response":current_state})
+                )
+            ),
+            [Event::Host(machine, HostEvent::Rpc(current_state))]
+        );
+        assert!(
+            hosts
+                .receive(
+                    0,
+                    ok(
+                        &earlier[0]["id"],
+                        "session_rpc",
+                        json!({"response":state(&earlier[0], "maple")})
+                    )
+                )
+                .is_empty()
+        );
+        assert!(
+            hosts
+                .receive(0, failed(&earlier[1]["id"], "session_rpc", "not_attached"))
+                .is_empty()
+        );
+        assert!(
+            sent(&mut hosts).is_empty(),
+            "an old rejection must not reopen the attachment"
+        );
     }
 
     #[test]
