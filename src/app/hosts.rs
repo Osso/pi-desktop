@@ -557,6 +557,8 @@ impl ChatView {
         agents: Value,
         cx: &mut Context<Self>,
     ) {
+        // The snapshot has no queued text. Only queue updates on this attachment are current.
+        self.queue = Default::default();
         // A reattach refreshes the same parent. Resolve its selected child against the new list.
         if !history["messages"].is_array() || self.moved_notice.is_some() {
             self.select_main(cx);
@@ -958,6 +960,25 @@ mod tests {
                     .iter()
                     .any(|frame| frame["command"]["type"] == "get_agent_messages")
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn reattach_discards_old_queue_labels_until_a_new_queue_update(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use serde_json::json;
+        let (_, chat) = crate::app::tests::open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.apply_rpc(json!({"type":"queue_update","steering":["Check the index"],"followUp":["Publish the report"]}), cx);
+            assert!(!chat.queue.is_empty());
+            chat.session_attached(false, &json!({"messages":[]}), json!({"agents":[]}), cx);
+            assert!(chat.queue.is_empty());
+            let outgoing = chat.hosts.take_outbox(0);
+            assert!(!outgoing.iter().any(|frame| frame["command"]["type"] == "clear_queue"));
+            chat.apply_rpc(json!({"type":"queue_update","steering":[],"followUp":["Review the summary"]}), cx);
+            assert!(!chat.queue.is_empty());
         });
     }
 
