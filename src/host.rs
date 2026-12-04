@@ -139,6 +139,9 @@ fn forward_stderr_line(
     tail.push_back(line);
 }
 
+// Reuse large buffers across consecutive snapshots, not across idle traffic.
+const LARGE_HUB_FRAME: usize = 1024 * 1024;
+
 /// Split on LF only: pi's JSON strings may contain U+2028/U+2029.
 /// Returns why the stream ended.
 fn read_lines(mut reader: impl BufRead, tx: &UnboundedSender<Incoming>) -> String {
@@ -151,6 +154,9 @@ fn read_lines(mut reader: impl BufRead, tx: &UnboundedSender<Incoming>) -> Strin
             Err(err) => return format!("read the server stdout: {err}"),
         }
         let incoming = decode_line(&buf);
+        if buf.capacity() > LARGE_HUB_FRAME && buf.len() < LARGE_HUB_FRAME {
+            buf = Vec::new();
+        }
         if let Some(incoming) = incoming
             && tx.unbounded_send(incoming).is_err()
         {
@@ -191,6 +197,26 @@ mod tests {
         assert!(matches!(&items[0], Incoming::Event(v) if v["t"] == "x\u{2028}y"));
         assert!(matches!(&items[1], Incoming::Malformed { line, .. } if line == "not json"));
         assert!(matches!(&items[2], Incoming::Event(v) if v["type"] == "b"));
+    }
+
+    #[test]
+    fn reader_delivers_large_snapshots_and_interleaved_updates_in_order() {
+        let text = "ledger\u{2028}".repeat(180_000);
+        let snapshot = serde_json::json!({"messages":[{"content":text}]});
+        let update = serde_json::json!({"type":"agent_settled"});
+        let frames = [&snapshot, &snapshot, &update, &snapshot];
+        let mut wire = Vec::new();
+        for frame in frames {
+            serde_json::to_writer(&mut wire, frame).unwrap();
+            wire.push(b'\n');
+        }
+        let (tx, mut rx) = unbounded();
+        read_lines(BufReader::new(wire.as_slice()), &tx);
+        drop(tx);
+        for expected in frames {
+            assert!(matches!(rx.try_recv(), Ok(Incoming::Event(value)) if &value == expected));
+        }
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
