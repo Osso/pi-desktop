@@ -88,7 +88,7 @@ impl ChatView {
                 self.notice("get_agents returned no agents array".into(), true, cx);
                 return true;
             };
-            self.agents.load(agents);
+            let shown_changed = self.load_agent_list(agents);
             if let Some(target) = pending_agent {
                 match self.agents.get(&target) {
                     Some(_) => self.select_pending_child(target, cx),
@@ -97,9 +97,20 @@ impl ChatView {
                         self.notice(format!("Agent {target} is no longer listed."), false, cx);
                     }
                 }
+            } else if shown_changed {
+                self.refresh_child(cx);
             }
         }
         true
+    }
+
+    /// Apply older updates before the list replaces membership. Only refresh a retained child.
+    fn load_agent_list(&mut self, snapshots: &[Value]) -> bool {
+        self.agent_refresh = None;
+        let shown = self.child.as_ref().map(|child| child.id.as_str());
+        let changed = apply_queued_updates(&mut self.agents, &mut self.agent_updates, shown);
+        self.agents.load(snapshots);
+        changed && shown.is_some_and(|id| self.agents.get(id).is_some())
     }
 
     /// A failed recovery lookup cannot complete a read from the old attachment.
