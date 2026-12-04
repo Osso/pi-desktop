@@ -626,7 +626,8 @@ impl ChatView {
             .rounded_full()
             .text_color(gpui_kit::white());
         if stop {
-            let owner = self.selected.clone();
+            let session = self.selected.clone();
+            let started = self.run_started;
             return base
                 .bg(tokens::stop())
                 .cursor_pointer()
@@ -634,10 +635,12 @@ impl ChatView {
                 .tooltip(|window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new("Stop (Esc)").build(window, cx)
                 })
-                // A click that lands before the repaint stops only the turn
-                // the button was drawn for, never another session's.
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.selected == owner && this.child.is_none() && this.main.is_running() {
+                    if this.selected == session
+                        && this.child.is_none()
+                        && this.main.is_running()
+                        && this.run_started == started
+                    {
                         this.abort(cx);
                     }
                 }))
@@ -768,8 +771,12 @@ mod tests {
         use gpui_kit::VisualTestContext;
         use serde_json::json;
         type Change = fn(&mut super::ChatView, &mut gpui_kit::Context<super::ChatView>);
-        let changes: [Option<Change>; 3] = [
+        let changes: [Option<Change>; 4] = [
             None,
+            Some(|chat, cx| {
+                chat.apply_rpc(json!({"type":"agent_settled"}), cx);
+                chat.apply_rpc(json!({"type":"agent_start"}), cx);
+            }),
             Some(|chat, cx| chat.apply_rpc(json!({"type":"agent_settled"}), cx)),
             Some(|chat, cx| {
                 chat.open_session(0, "s2", cx);
@@ -793,7 +800,7 @@ mod tests {
                 chat.links.clear();
                 let second = json!({"sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"});
                 chat.hosts.list[0].sessions.push(crate::server::SessionSummary::from_value(&second).unwrap());
-                chat.main.set_running(true);
+                chat.apply_rpc(json!({"type":"agent_start"}), cx);
                 chat.hosts.take_outbox(0);
                 cx.notify();
             });
