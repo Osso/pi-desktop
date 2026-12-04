@@ -450,6 +450,8 @@ enum RpcAttempt {
     Retry,
     /// A new snapshot issues its own refresh; do not replay this read.
     AttachRead(u64),
+    /// Consume the receipt without retrying a transcript the user left.
+    LeftChild,
 }
 
 impl Pending {
@@ -1710,6 +1712,24 @@ impl Hosts {
         self.drain(ix);
     }
 
+    pub fn leave_child_read(&mut self, ix: usize, request_id: &str) {
+        let host = &mut self.list[ix];
+        let matches_read = |command: &Value| {
+            command["type"] == "get_agent_messages" && command["id"].as_str() == Some(request_id)
+        };
+        host.outbox.retain(|(_, command, _)| !matches_read(command));
+        for (target, pending) in self.accounts[host.account].pending.values_mut() {
+            if *target == Some(ix)
+                && let Pending::Rpc {
+                    command, attempt, ..
+                } = pending
+                && matches_read(command)
+            {
+                *attempt = RpcAttempt::LeftChild;
+            }
+        }
+    }
+
     pub fn attach_read(&mut self, ix: usize, command: Value) -> Result<(), String> {
         self.on_host(ix, |host| {
             host.send_rpc(command, RpcAttempt::AttachRead(host.last_applied_attach))
@@ -1818,7 +1838,9 @@ impl Hosts {
         ) = (host, &pending)
         {
             let machine = &self.list[ix];
-            if matches!(attempt, RpcAttempt::AttachRead(n) if *n != machine.last_applied_attach) {
+            if *attempt == RpcAttempt::LeftChild
+                || matches!(attempt, RpcAttempt::AttachRead(n) if *n != machine.last_applied_attach)
+            {
                 return Vec::new();
             }
             if machine.visit != *visit || machine.open_session_id() != Some(session_id.as_str()) {

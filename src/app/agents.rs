@@ -159,6 +159,14 @@ impl ChatView {
         }
         self.cancel_message_rollback();
         self.collapse_thinking();
+        if let Some(selected) = &self.selected
+            && let Some(request) = self
+                .child
+                .as_ref()
+                .and_then(|c| c.pending_request.as_deref())
+        {
+            self.hosts.leave_child_read(selected.host, request);
+        }
         self.child = id.map(|id| ChildView {
             id,
             transcript: Transcript::default(),
@@ -499,6 +507,34 @@ mod tests {
                 chat.apply_rpc(json!({"type":"response","command":"get_agent_messages","id":id,"success":true,"data":{"messages":[{"role":"assistant","content":[{"type":"text","text":text}]}]}}), cx);
             }
             assert_eq!(chat.shown().rows(), [crate::transcript::Row::Text("current".into())]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn leaving_a_child_suppresses_recovery_for_its_late_rejection(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (_, chat) = crate::app::tests::open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let mut reads = Vec::new();
+            for id in ["cedar", "maple", "cedar"] {
+                chat.select_agent(Some(id.into()), cx);
+                reads.push(chat.hosts.take_outbox(0).into_iter().find(|f| f["command"]["type"] == "get_agent_messages").unwrap());
+            }
+            let reject = |request: &serde_json::Value| json!({"type":"response","id":request["id"],"command":"session_rpc","success":false,"error":{"code":"not_attached","message":"Not attached"}});
+            for old in &reads[..2] {
+                assert!(chat.hosts.receive(0, reject(old)).is_empty());
+                assert!(chat.hosts.take_outbox(0).is_empty());
+            }
+            chat.hosts.receive(0, reject(&reads[2]));
+            let recovery = chat.hosts.take_outbox(0);
+            assert_eq!(recovery.len(), 1);
+            assert_eq!(recovery[0]["type"], "attach_session");
+            chat.select_main(cx);
+            let result=json!({"type":"response","id":recovery[0]["id"],"command":"attach_session","success":true,"data":{"mode":"control","runtimeInstanceId":"r1","firstSequence":1,"snapshot":{"get_messages":{"messages":[]},"get_agents":{"agents":[]}}}});
+            chat.hosts.receive(0, result);
+            assert!(chat.hosts.take_outbox(0).is_empty(), "the abandoned child read was retried");
         });
     }
 
