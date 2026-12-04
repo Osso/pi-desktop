@@ -67,7 +67,7 @@ fn tool_cards_carry_code_diff_and_arguments() {
     let tools = tool_rows(&t);
     assert_eq!(tools[0].summary, "r = cli.pytest('-v') print(r)");
     assert_eq!(
-        tools[0].input.as_deref(),
+        tools[0].generic_input(),
         Some("\nr = cli.pytest('-v')\nprint(r)")
     );
     assert_eq!(tools[1].details["diff"], diff);
@@ -83,9 +83,25 @@ fn tool_cards_carry_code_diff_and_arguments() {
         "Favourite colour? · Size?"
     );
     assert_eq!(
-        tools[3].input.as_deref(),
+        tools[3].generic_input(),
         Some("{\n  \"action\": \"set\",\n  \"objective\": \"Fix calc\"\n}")
     );
+}
+
+#[test]
+fn expanded_generic_input_follows_streamed_arguments() {
+    let mut transcript = Transcript::default();
+    for (event, args, expected) in [
+        ("message_start", json!({"line": 1}), "{\n  \"line\": 1\n}"),
+        ("message_update", json!({"line": 2}), "{\n  \"line\": 2\n}"),
+        ("message_end", json!({"code": "print(2)"}), "print(2)"),
+    ] {
+        let message = assistant(
+            json!([{"type":"toolCall", "id":"inspect", "name":"probe", "arguments":args}]),
+        );
+        transcript.apply(&json!({"type":event, "message":message}));
+        assert_eq!(tool_rows(&transcript)[0].generic_input(), Some(expected));
+    }
 }
 
 #[test]
@@ -103,7 +119,7 @@ fn a_result_with_a_diff_keeps_the_code_on_a_generic_tool_card() {
         ],
     );
     let tool = tool_rows(&t)[0];
-    assert_eq!(tool.input.as_deref(), Some(code));
+    assert_eq!(tool.generic_input(), Some(code));
     assert_eq!(tool.output, "updated");
 }
 
@@ -564,7 +580,7 @@ fn load_messages_pairs_tool_results_from_history() {
             id: "c9".into(),
             name: "read".into(),
             summary: "/etc/hosts".into(),
-            input: None,
+            formatted_args: Default::default(),
             output: "no such file".into(),
             images: vec![],
             status: ToolStatus::Error,

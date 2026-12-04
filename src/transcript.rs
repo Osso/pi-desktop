@@ -9,7 +9,7 @@ mod mailbox;
 use mailbox::{mailbox_event_line, parse_mailbox_message};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use gpui_kit::SharedString;
 use serde_json::Value;
@@ -65,8 +65,8 @@ pub struct ToolRow {
     pub id: String,
     pub name: String,
     pub summary: String,
-    /// Expanded input for the generic card. Dedicated cards read `args` directly.
-    pub input: Option<String>,
+    /// Pretty JSON for an expanded generic card; code is borrowed from `args`.
+    pub formatted_args: OnceLock<String>,
     pub output: SharedString,
     pub images: Vec<std::sync::Arc<gpui_kit::Image>>,
     pub status: ToolStatus,
@@ -89,6 +89,22 @@ pub enum ToolStatus {
 }
 
 impl ToolRow {
+    pub fn generic_input(&self) -> Option<&str> {
+        // These tools already show their arguments in the header.
+        if matches!(self.name.as_str(), "ls" | "grep" | "find") {
+            return None;
+        }
+        if let Some(code) = self.args["code"].as_str() {
+            return Some(code);
+        }
+        if self.args.as_object()?.is_empty() {
+            return None;
+        }
+        Some(self.formatted_args.get_or_init(|| {
+            serde_json::to_string_pretty(&self.args).expect("format JSON tool arguments")
+        }))
+    }
+
     fn show_result(&mut self, result: &ToolResult) {
         self.status = result.status;
         self.output.clone_from(&result.output);
@@ -808,7 +824,6 @@ impl Transcript {
             id: str_field(block, "id").to_owned(),
             name: name.to_owned(),
             summary: tool_summary(name, args),
-            input: generic_tool_input(name, args),
             args: args.clone(),
             ..Default::default()
         };
@@ -1116,32 +1131,6 @@ fn clipped_summary(mut chars: impl Iterator<Item = char>) -> String {
         summary.push('…');
     }
     summary
-}
-
-/// Prepare generic card text only for tools that show it. `ls`, `grep` and
-/// `find` show their arguments in the header instead.
-fn generic_tool_input(name: &str, args: &Value) -> Option<String> {
-    if matches!(
-        name,
-        "bash"
-            | "read"
-            | "edit"
-            | "write"
-            | "ask_questions"
-            | "spawn_agent"
-            | "ls"
-            | "grep"
-            | "find"
-    ) {
-        return None;
-    }
-    match args["code"].as_str() {
-        Some(code) => Some(code.to_owned()),
-        None if args.as_object().is_some_and(|fields| !fields.is_empty()) => {
-            Some(serde_json::to_string_pretty(args).unwrap_or_default())
-        }
-        None => None,
-    }
 }
 
 #[cfg(test)]
