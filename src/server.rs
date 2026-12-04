@@ -426,7 +426,8 @@ enum Pending {
     Rpc {
         session_id: String,
         visit: u64,
-        /// The inner command, resent when the hub lost the attachment.
+        attempt: RpcAttempt,
+        /// The inner command, resent once when the hub lost the attachment.
         command: Value,
     },
     Answer {
@@ -441,6 +442,12 @@ enum Pending {
         to: String,
         dry_run: bool,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RpcAttempt {
+    Initial,
+    Retry,
 }
 
 impl Pending {
@@ -528,7 +535,7 @@ pub struct Host {
     /// RPC commands waiting for the session's attachment (it is opening,
     /// or the hub lost it, e.g. when it restarted): sent once attached, so
     /// a prompt typed meanwhile is not lost.
-    outbox: Vec<(String, Value)>,
+    outbox: Vec<(String, Value, RpcAttempt)>,
     sessions_revision: Option<u64>,
     questions_revision: Option<u64>,
     /// Numbers inner RPC commands that come without an id.
@@ -775,11 +782,15 @@ impl Host {
 
     /// Wrap an RPC command for the attached session. Commands without an id
     /// get one, so their response can be matched.
-    fn session_rpc(&mut self, mut command: Value) -> Result<(), String> {
+    fn session_rpc(&mut self, command: Value) -> Result<(), String> {
+        self.send_rpc(command, RpcAttempt::Initial)
+    }
+
+    fn send_rpc(&mut self, mut command: Value, attempt: RpcAttempt) -> Result<(), String> {
         let Some(attached) = self.attached.as_ref() else {
             return match &self.attaching {
                 Some((session_id, _)) => {
-                    self.outbox.push((session_id.clone(), command));
+                    self.outbox.push((session_id.clone(), command, attempt));
                     Ok(())
                 }
                 None => Err("No session is open".to_owned()),
@@ -798,6 +809,7 @@ impl Host {
         let pending = Pending::Rpc {
             session_id: attached.session_id.clone(),
             visit: self.visit,
+            attempt,
             command,
         };
         self.request(envelope, pending);
@@ -1012,13 +1024,14 @@ impl Host {
             Pending::Rpc {
                 session_id,
                 command,
+                attempt,
                 ..
             } => {
-                if code == "not_attached" {
+                if code == "not_attached" && attempt == RpcAttempt::Initial {
                     // The hub dropped the attachment (it or the machine
                     // restarted): attach again (once) and resend.
                     self.reattach();
-                    self.outbox.push((session_id, command));
+                    self.outbox.push((session_id, command, RpcAttempt::Retry));
                     return Vec::new();
                 }
                 // The shape of an RPC failure, so the usual handlers report it.
@@ -1137,10 +1150,10 @@ impl Host {
             events.extend(self.on_session_event(message));
         }
         let waiting = std::mem::take(&mut self.outbox);
-        for (target, command) in waiting {
+        for (target, command, attempt) in waiting {
             let attached = self.attached.as_ref().map(|a| a.session_id.as_str());
             if attached == Some(target.as_str())
-                && let Err(error) = self.session_rpc(command)
+                && let Err(error) = self.send_rpc(command, attempt)
             {
                 log::warn!("{}: queued command not sent: {error}", self.host_id);
             }
@@ -4258,7 +4271,20 @@ mod tests {
         assert_eq!(kinds, ["attach_session"]);
         hosts.receive(0, ok(&reattach[0]["id"], "attach_session", json!({
             "session": session("s1", "/p", Some("r1")), "runtimeInstanceId": "r1", "firstSequence": 0, "mode": "control"})));
-        assert_eq!(inner(&sent(&mut hosts)), ["prompt", "steer"]);
+        let retried = sent(&mut hosts);
+        assert_eq!(inner(&retried), ["prompt", "steer"]);
+        for (first, retry) in in_flight.iter().zip(&retried) {
+            assert_eq!(first["command"], retry["command"]);
+            let events = hosts.receive(0, failed(&retry["id"], "session_rpc", "not_attached"));
+            let [Event::Host(host, HostEvent::Rpc(reply))] = events.as_slice() else {
+                panic!("second rejection did not reach the caller: {events:?}");
+            };
+            assert_eq!(*host, aso);
+            assert_eq!(reply["id"], first["command"]["id"]);
+            assert_eq!(reply["command"], first["command"]["type"]);
+            assert_eq!(reply["success"], false);
+        }
+        assert!(sent(&mut hosts).is_empty());
     }
 
     #[test]
