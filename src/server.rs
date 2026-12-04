@@ -421,6 +421,7 @@ enum Pending {
     Attach {
         session_id: String,
         observe: bool,
+        attempt: u64,
     },
     Detach,
     Rpc {
@@ -518,6 +519,8 @@ pub struct Host {
     attached: Option<Attachment>,
     /// The session an attach is pending for, and its early events.
     attaching: Option<(String, Vec<Value>)>,
+    /// A session can be left and reopened before its first attach answers.
+    attach_attempt: u64,
     /// RPC commands waiting for the session's attachment (it is opening,
     /// or the hub lost it, e.g. when it restarted): sent once attached, so
     /// a prompt typed meanwhile is not lost.
@@ -547,6 +550,7 @@ impl Host {
             answering: HashSet::new(),
             attached: None,
             attaching: None,
+            attach_attempt: 0,
             outbox: Vec::new(),
             sessions_revision: None,
             questions_revision: None,
@@ -717,12 +721,14 @@ impl Host {
     }
 
     fn request_attach(&mut self, session_id: &str, observe: bool) {
+        self.attach_attempt += 1;
         let mode = if observe { "observe" } else { "control" };
         self.request(
             json!({"type": "attach_session", "sessionId": session_id, "mode": mode}),
             Pending::Attach {
                 session_id: session_id.to_owned(),
                 observe,
+                attempt: self.attach_attempt,
             },
         );
     }
@@ -986,7 +992,8 @@ impl Host {
             Pending::Attach {
                 session_id,
                 observe,
-            } => self.attach_failed(session_id, observe, code, &text),
+                attempt,
+            } => self.attach_failed(session_id, observe, attempt, code, &text),
             Pending::Rpc {
                 session_id,
                 command,
@@ -1050,11 +1057,12 @@ impl Host {
         &mut self,
         session_id: String,
         observe: bool,
+        attempt: u64,
         code: &str,
         text: &str,
     ) -> Vec<HostEvent> {
         let wanted = self.attaching.as_ref().map(|(id, _)| id) == Some(&session_id);
-        if !wanted {
+        if attempt != self.attach_attempt || !wanted {
             return Vec::new();
         }
         if code == "controller_busy" && !observe {
@@ -4296,6 +4304,38 @@ mod tests {
         assert_eq!(sent(&mut hosts)[0]["type"], "detach_session");
         attach(&mut hosts, aso, "s1", "r1");
         assert_eq!(inner(&sent(&mut hosts)), Vec::<&Value>::new());
+    }
+
+    #[test]
+    fn a_late_attach_error_cannot_cancel_or_downgrade_a_reopened_session() {
+        for code in ["snapshot_failed", "not_running", "controller_busy"] {
+            let mut hosts = hub(
+                json!({}),
+                vec![on("aso", session("s1", "/p", Some("r1")))],
+                vec![],
+            );
+            let aso = ix(&hosts, "aso");
+            hosts.attach(aso, "s1").unwrap();
+            let old = sent(&mut hosts).remove(0);
+            hosts.detach(aso);
+            hosts.attach(aso, "s1").unwrap();
+            let current = sent(&mut hosts).remove(0);
+            let stale = hosts.receive(0, failed(&old["id"], "attach_session", code));
+            assert!(stale.is_empty(), "{code}: {stale:?}");
+            let snapshot = json!({"messages":[{"role":"user","content":"saved note"}]});
+            let reply = ok(
+                &current["id"],
+                "attach_session",
+                json!({"mode":"control", "firstSequence":1,
+                "runtimeInstanceId":"r1", "snapshot":{"get_messages":snapshot}}),
+            );
+            let events = hosts.receive(0, reply);
+            assert!(events.iter().any(|event| matches!(event, Event::Host(_, HostEvent::Attached {read_only:false, history, ..}) if history == &snapshot)));
+            assert!(
+                sent(&mut hosts).is_empty(),
+                "{code}: unexpected observe or detach"
+            );
+        }
     }
 
     #[test]
