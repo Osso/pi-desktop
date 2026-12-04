@@ -178,7 +178,7 @@ fn incomplete_mailbox_events_keep_the_sender_and_original_json() {
             "content":format!("From:\n- agent: worker\n\nMessage:\n{body}")})]);
         assert_eq!(
             transcript.rows(),
-            &[Row::Incoming(format!("From worker:\n{body}"))]
+            &[Row::Incoming(format!("From worker:\n{body}").into())]
         );
     }
 }
