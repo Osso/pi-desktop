@@ -413,7 +413,7 @@ fn render_spawn(tool: &ToolRow, cx: &App) -> AnyElement {
 /// The full input (`code` such as pyrun's, else the arguments as JSON), then the output.
 fn render_generic(tool: &ToolRow, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let input = tool.input.as_deref().unwrap_or_default();
+    let input = tool.generic_input().unwrap_or_default();
     detail_box(cx)
         .when(!input.is_empty(), |el| {
             el.child(block(

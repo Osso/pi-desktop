@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use gpui_kit::SharedString;
 use serde_json::Value;
@@ -62,8 +62,8 @@ pub struct ToolRow {
     pub id: String,
     pub name: String,
     pub summary: String,
-    /// Expanded input for the generic card. Dedicated cards read `args` directly.
-    pub input: Option<String>,
+    /// Pretty JSON for an expanded generic card; code is borrowed from `args`.
+    pub formatted_args: OnceLock<String>,
     pub output: SharedString,
     pub images: Vec<std::sync::Arc<gpui_kit::Image>>,
     pub status: ToolStatus,
@@ -86,6 +86,22 @@ pub enum ToolStatus {
 }
 
 impl ToolRow {
+    pub fn generic_input(&self) -> Option<&str> {
+        // These tools already show their arguments in the header.
+        if matches!(self.name.as_str(), "ls" | "grep" | "find") {
+            return None;
+        }
+        if let Some(code) = self.args["code"].as_str() {
+            return Some(code);
+        }
+        if self.args.as_object()?.is_empty() {
+            return None;
+        }
+        Some(self.formatted_args.get_or_init(|| {
+            serde_json::to_string_pretty(&self.args).expect("format JSON tool arguments")
+        }))
+    }
+
     fn show_result(&mut self, result: &ToolResult) {
         self.status = result.status;
         self.output.clone_from(&result.output);
@@ -813,7 +829,6 @@ impl Transcript {
             id: str_field(block, "id").to_owned(),
             name: name.to_owned(),
             summary: tool_summary(name, args),
-            input: generic_tool_input(name, args),
             args: args.clone(),
             ..Default::default()
         };
@@ -1172,32 +1187,6 @@ fn clipped_summary(mut chars: impl Iterator<Item = char>) -> String {
     summary
 }
 
-/// Prepare generic card text only for tools that show it. `ls`, `grep` and
-/// `find` show their arguments in the header instead.
-fn generic_tool_input(name: &str, args: &Value) -> Option<String> {
-    if matches!(
-        name,
-        "bash"
-            | "read"
-            | "edit"
-            | "write"
-            | "ask_questions"
-            | "spawn_agent"
-            | "ls"
-            | "grep"
-            | "find"
-    ) {
-        return None;
-    }
-    match args["code"].as_str() {
-        Some(code) => Some(code.to_owned()),
-        None if args.as_object().is_some_and(|fields| !fields.is_empty()) => {
-            Some(serde_json::to_string_pretty(args).unwrap_or_default())
-        }
-        None => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1269,7 +1258,7 @@ mod tests {
         let tools = tool_rows(&t);
         assert_eq!(tools[0].summary, "r = cli.pytest('-v') print(r)");
         assert_eq!(
-            tools[0].input.as_deref(),
+            tools[0].generic_input(),
             Some("\nr = cli.pytest('-v')\nprint(r)")
         );
         assert_eq!(tools[1].details["diff"], diff);
@@ -1285,9 +1274,25 @@ mod tests {
             "Favourite colour? · Size?"
         );
         assert_eq!(
-            tools[3].input.as_deref(),
+            tools[3].generic_input(),
             Some("{\n  \"action\": \"set\",\n  \"objective\": \"Fix calc\"\n}")
         );
+    }
+
+    #[test]
+    fn expanded_generic_input_follows_streamed_arguments() {
+        let mut transcript = Transcript::default();
+        for (event, args, expected) in [
+            ("message_start", json!({"line": 1}), "{\n  \"line\": 1\n}"),
+            ("message_update", json!({"line": 2}), "{\n  \"line\": 2\n}"),
+            ("message_end", json!({"code": "print(2)"}), "print(2)"),
+        ] {
+            let message = assistant(
+                json!([{"type":"toolCall", "id":"inspect", "name":"probe", "arguments":args}]),
+            );
+            transcript.apply(&json!({"type":event, "message":message}));
+            assert_eq!(tool_rows(&transcript)[0].generic_input(), Some(expected));
+        }
     }
 
     #[test]
@@ -1305,7 +1310,7 @@ mod tests {
             ],
         );
         let tool = tool_rows(&t)[0];
-        assert_eq!(tool.input.as_deref(), Some(code));
+        assert_eq!(tool.generic_input(), Some(code));
         assert_eq!(tool.output, "updated");
     }
 
@@ -1684,7 +1689,7 @@ mod tests {
                 id: "c9".into(),
                 name: "read".into(),
                 summary: "/etc/hosts".into(),
-                input: None,
+                formatted_args: Default::default(),
                 output: "no such file".into(),
                 images: vec![],
                 status: ToolStatus::Error,
