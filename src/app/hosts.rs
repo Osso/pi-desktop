@@ -815,6 +815,45 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn reselecting_child_during_recovery_still_loads_its_history(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::transcript::Row;
+        use serde_json::json;
+        let (_, chat) = crate::app::tests::open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.select_agent(Some("cedar".into()), cx);
+            chat.session_attached(false, &json!({"messages":[]}), json!({}), cx);
+            chat.open_agent_transcript(Some("cedar".into()), cx);
+            chat.hosts.take_outbox(0);
+            chat.apply_rpc(
+                json!({"type":"response", "command":"get_agents", "success":true,
+                "data":{"agents":[{"id":"cedar"}]}}),
+                cx,
+            );
+            let sent = chat.hosts.take_outbox(0);
+            let reads: Vec<_> = sent
+                .iter()
+                .map(|frame| &frame["command"])
+                .filter(|cmd| cmd["type"] == "get_agent_messages")
+                .collect();
+            assert_eq!(reads.len(), 1);
+            assert_eq!(reads[0]["agentId"], "cedar");
+            chat.apply_rpc(
+                json!({"type":"response", "command":"get_agent_messages",
+                "id":reads[0]["id"], "success":true, "data":{"messages":[{"role":"assistant",
+                "content":[{"type":"text","text":"Recovered cedar page"}]}]}}),
+                cx,
+            );
+            assert_eq!(
+                chat.shown().rows(),
+                [Row::Text("Recovered cedar page".into())]
+            );
+        });
+    }
+
+    #[gpui_kit::test]
     fn reattach_orders_queued_agent_updates_before_snapshot_membership(
         cx: &mut gpui_kit::TestAppContext,
     ) {
