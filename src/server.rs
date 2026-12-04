@@ -793,6 +793,8 @@ impl Host {
     fn send_rpc(&mut self, mut command: Value, attempt: RpcAttempt) -> Result<(), String> {
         let Some(attached) = self.attached.as_ref() else {
             return match &self.attaching {
+                // The new snapshot schedules its own reads for the current selection.
+                Some(_) if matches!(attempt, RpcAttempt::AttachRead(_)) => Ok(()),
                 Some((session_id, _)) => {
                     self.outbox.push((session_id.clone(), command, attempt));
                     Ok(())
