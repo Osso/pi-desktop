@@ -31,7 +31,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("continue", "Continue the current transcript"),
     ("compact", "Compact the session context"),
     ("resume", "Resume a session (`/resume all`: all projects)"),
-    ("agents", "Open the agent switcher"),
+    ("agents", "Show how to select an agent in the sidebar"),
     ("reload", "Reload pi resources and settings"),
     ("quit", "Quit pi-desktop"),
 ];
