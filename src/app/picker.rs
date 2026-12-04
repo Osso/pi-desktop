@@ -405,8 +405,10 @@ impl ChatView {
         let mut command = json!({"type": "get_entries", "customType": "supervisor-status"});
         if let Some(id) = id {
             command["id"] = json!(id);
+            self.send_attach_read(command, cx);
+        } else {
+            self.send(command, cx);
         }
-        self.send(command, cx);
     }
 
     pub(super) fn refresh_session_metadata(&mut self, cx: &mut Context<Self>) {

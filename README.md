@@ -32,7 +32,7 @@ pi-desktop opens one connection, to the hub (docs/pi-server-design.md section 7)
 
 ## Session opening timings
 
-The debug service logs to `/tmp/pi-desktop.log`. Its `session open` line reports the time from a successful attach request to receipt of the snapshot, and the time to build transcript rows from that snapshot. These timings do not measure first paint. After a large snapshot or session list, the hub reader releases its large input buffer when a frame smaller than 1 MiB arrives. This is not a limit on frame size.
+The debug service logs to `/tmp/pi-desktop.log`. Its `session open` line reports the time from a successful attach request to receipt of the snapshot, and the time to build transcript rows from that snapshot. These timings do not measure first paint. After a large snapshot or session list, the hub reader releases its large input buffer when a frame smaller than 1 MiB arrives. This is not a limit on frame size. When Desktop reattaches, it requests fresh metadata for the new snapshot instead of retrying the previous snapshot’s reads.
 
 ## Frame benchmark
 
@@ -57,7 +57,7 @@ Local folder suggestions come from disk. For a remote machine, Desktop sends `li
 - Up and Down recall earlier prompts in the open session. Sending a prompt or queuing a follow-up ends history browsing. Switching sessions also ends browsing without changing the saved draft.
 - Unsent files stay with their session. If you switch sessions while the file picker is open, the selected files return to the draft that opened it. The composer gets keyboard focus once the selected session loads, unless a dialog or another panel owns the keyboard or a prompt is still pending.
 - Ctrl+G opens `$VISUAL` or `$EDITOR` on an owner-only temporary copy of the composer text. If you switch sessions before you close the editor, the text returns to the original session’s draft.
-- After you send a message, its text stays dimmed beside a spinner, even at the brightest text setting. You cannot type or send another message until Pi confirms receipt. The prompt box then reopens without waiting for a reply. If Pi rejects the message, its text returns for editing. There is one exception: on the first `not_attached` rejection, Desktop reattaches and retries the same command once. If that retry fails, the text returns for editing.
+- After you send a message, its text stays dimmed beside a spinner, even at the brightest text setting. You cannot type or send another message until Pi confirms receipt. The prompt box then reopens without waiting for a reply. If Pi rejects the message, its text returns for editing. There is one exception for a submitted message: on the first `not_attached` rejection, Desktop reattaches and retries the same command once. If that retry fails, the text returns for editing.
 - While a turn runs, Enter steers it (sent as `prompt` with `streamingBehavior: "steer"`, so pi decides); Esc or Stop aborts it.
 - Alt+Enter queues a follow-up, delivered when the agent finishes; pending steering and follow-ups show above the composer. Alt+Up returns them to that session’s draft, even if you switch sessions before the composer redraws.
 - Look: T3 Code's dark theme (`assets/theme.json`, `src/theme.rs` tokens), DM Sans (bundled, `assets/fonts`, OFL) and Liberation Mono, Lucide icons (`src/assets.rs` embeds the ones beyond gpui-kit's defaults), syntax-highlighted code blocks.

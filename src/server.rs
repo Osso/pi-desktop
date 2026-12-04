@@ -448,6 +448,8 @@ enum Pending {
 enum RpcAttempt {
     Initial,
     Retry,
+    /// A new snapshot issues its own refresh; do not replay this read.
+    AttachRead(u64),
 }
 
 impl Pending {
@@ -1108,6 +1110,10 @@ impl Host {
         code: &str,
         text: String,
     ) -> Vec<HostEvent> {
+        if code == "not_attached" && matches!(attempt, RpcAttempt::AttachRead(_)) {
+            self.reattach();
+            return Vec::new();
+        }
         if code == "not_attached" && attempt == RpcAttempt::Initial {
             // The hub dropped the attachment (it or the machine
             // restarted): attach again (once) and resend.
@@ -1731,6 +1737,12 @@ impl Hosts {
         self.drain(ix);
     }
 
+    pub fn attach_read(&mut self, ix: usize, command: Value) -> Result<(), String> {
+        self.on_host(ix, |host| {
+            host.send_rpc(command, RpcAttempt::AttachRead(host.last_applied_attach))
+        })
+    }
+
     pub fn session_rpc(&mut self, ix: usize, command: Value) -> Result<(), String> {
         self.on_host(ix, |host| host.session_rpc(command))
     }
@@ -1825,11 +1837,17 @@ impl Hosts {
         if let (
             Some(ix),
             Pending::Rpc {
-                session_id, visit, ..
+                session_id,
+                visit,
+                attempt,
+                ..
             },
         ) = (host, &pending)
         {
             let machine = &self.list[ix];
+            if matches!(attempt, RpcAttempt::AttachRead(n) if *n != machine.last_applied_attach) {
+                return Vec::new();
+            }
             if machine.visit != *visit || machine.open_session_id() != Some(session_id.as_str()) {
                 return Vec::new();
             }
@@ -4311,6 +4329,48 @@ mod tests {
             assert_eq!(reply["command"], first["command"]["type"]);
             assert_eq!(reply["success"], false);
         }
+        assert!(sent(&mut hosts).is_empty());
+    }
+
+    #[test]
+    fn recovery_replaces_attach_reads_but_retries_an_explicit_read() {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        let machine = ix(&hosts, "aso");
+        attach(&mut hosts, machine, "s1", "r1");
+        for kind in ["get_entries", "get_state", "get_commands"] {
+            hosts.attach_read(machine, json!({"type":kind})).unwrap();
+        }
+        hosts
+            .session_rpc(machine, json!({"type":"get_state", "id":"manual"}))
+            .unwrap();
+        let pending = sent(&mut hosts);
+        for index in [0, 3] {
+            hosts.receive(
+                0,
+                failed(&pending[index]["id"], "session_rpc", "not_attached"),
+            );
+        }
+        let recovery = sent(&mut hosts);
+        assert_eq!(recovery.len(), 1);
+        assert_eq!(recovery[0]["type"], "attach_session");
+        hosts.receive(0, ok(&recovery[0]["id"], "attach_session", json!({
+            "session":session("s1","/p",Some("r1")), "runtimeInstanceId":"r1", "mode":"control", "firstSequence":0
+        })));
+        let replay = sent(&mut hosts);
+        assert_eq!(inner(&replay), ["get_state"]);
+        assert_eq!(replay[0]["command"], pending[3]["command"]);
+        let stale_state =
+            json!({"response":{"success":true,"command":"get_state","data":{"isStreaming":true}}});
+        assert!(
+            hosts
+                .receive(0, ok(&pending[1]["id"], "session_rpc", stale_state))
+                .is_empty()
+        );
+        assert!(
+            hosts
+                .receive(0, failed(&pending[2]["id"], "session_rpc", "not_attached"))
+                .is_empty()
+        );
         assert!(sent(&mut hosts).is_empty());
     }
 
