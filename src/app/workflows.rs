@@ -140,22 +140,28 @@ impl ChatView {
                     .child(text),
             )
             .child(
-                button(
-                    format!("workflow-edit-{command}"),
-                    Lucide::Pencil,
-                    format!("Edit the {command} (/{command} set)"),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    if !this.workflow_card_current(command, &shown) {
-                        return;
-                    }
-                    let text = edit_text.clone();
-                    this.input.update(cx, |input, cx| {
-                        super::composer::set_value_at_end(input, text, window, cx);
-                        input.focus(window, cx);
-                    });
-                })),
+                div()
+                    .debug_selector(move || format!("workflow-edit-{command}"))
+                    .child(
+                        button(
+                            format!("workflow-edit-{command}"),
+                            Lucide::Pencil,
+                            format!("Edit the {command} (/{command} set)"),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                if !this.workflow_card_current(command, &shown) {
+                                    return;
+                                }
+                                let text = edit_text.clone();
+                                this.input.update(cx, |input, cx| {
+                                    super::composer::set_value_at_end(input, text, window, cx);
+                                    input.focus(window, cx);
+                                });
+                            },
+                        )),
+                    ),
             )
             .child(
                 div()
@@ -356,5 +362,72 @@ mod tests {
             };
             assert_eq!(prompts, expected);
         }
+    }
+
+    #[gpui_kit::test]
+    fn workflow_clicks_only_act_on_the_displayed_status(cx: &mut gpui_kit::TestAppContext) {
+        for (command, action, selector) in [
+            ("goal", "edit", "workflow-edit-goal"),
+            ("goal", "toggle", "workflow-toggle-goal"),
+            ("mission", "edit", "workflow-edit-mission"),
+            ("mission", "toggle", "workflow-toggle-mission"),
+        ] {
+            for changed in [false, true] {
+                check_workflow_click(cx, command, action, selector, changed);
+            }
+        }
+    }
+
+    fn check_workflow_click(
+        cx: &mut gpui_kit::TestAppContext,
+        command: &str,
+        action: &str,
+        selector: &'static str,
+        changed: bool,
+    ) {
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        use gpui_kit::VisualTestContext;
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        let status = |label: &str| json!({"type":"extension_ui_request", "id":"s", "method":"setStatus", "statusKey":command, "statusText":format!("{command}: {label}")});
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.apply_rpc(status("first objective"), cx);
+            chat.hosts.take_outbox(0);
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.simulate_input(window, "keep my draft");
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let at = visual
+            .debug_bounds(selector)
+            .expect("workflow button")
+            .center();
+        click_before_repaint(cx, window, &chat, at, |chat, cx| {
+            if changed {
+                chat.apply_rpc(status("second objective"), cx);
+            }
+        });
+        chat.update(cx, |chat, cx| {
+            let prompts: Vec<_> = chat
+                .hosts
+                .take_outbox(0)
+                .into_iter()
+                .filter(|f| f["command"]["type"] == "prompt")
+                .map(|f| f["command"]["message"].clone())
+                .collect();
+            let expected = if !changed && action == "toggle" {
+                vec![json!(format!("/{command} pause"))]
+            } else {
+                vec![]
+            };
+            assert_eq!(prompts, expected, "{command} {action}, changed={changed}");
+            let draft = if !changed && action == "edit" {
+                format!("/{command} set first objective")
+            } else {
+                "keep my draft".to_owned()
+            };
+            assert_eq!(chat.input.read(cx).value().as_str(), draft);
+        });
     }
 }
