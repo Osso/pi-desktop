@@ -539,7 +539,12 @@ impl Transcript {
     pub fn load_attach_history(&mut self, history: &Value) -> Vec<Splice> {
         self.statuses.clear();
         self.attach_positions = Some(AttachStatusPositions::default());
-        self.load_history_data(history)
+        let mut splices = self.load_history_data(history);
+        let partial = &history["streamingMessage"];
+        if partial["role"] == "assistant" {
+            splices.extend(self.on_live_message(partial, false));
+        }
+        splices
     }
 
     fn load_history_data(&mut self, data: &Value) -> Vec<Splice> {
@@ -1628,6 +1633,33 @@ mod tests {
         );
         assert_eq!(t.rows()[4], Row::Text("Done.".into()));
         assert_eq!(t.rows().len(), 5);
+    }
+
+    #[test]
+    fn attaching_mid_reply_shows_the_partial_until_an_update_or_completion_replaces_it() {
+        let partial = |text: &str| assistant(json!([{"type":"text","text":text}]));
+        let mut transcript = Transcript::default();
+        transcript.load_attach_history(
+            &json!({"messages":[{"role":"user","content":"Count the shelves"}],
+            "streamingMessage":partial("Cedar notebooks")}),
+        );
+        let prompt = Row::User("Count the shelves".into(), None);
+        assert_eq!(
+            transcript.rows(),
+            [prompt.clone(), Row::Text("Cedar notebooks".into())]
+        );
+        for (kind, text) in [
+            ("message_update", "Cedar notebooks and violet"),
+            ("message_end", "Cedar notebooks and violet receipts."),
+        ] {
+            transcript.apply(&json!({"type":kind,"message":partial(text)}));
+            assert_eq!(
+                transcript.rows(),
+                [prompt.clone(), Row::Text(text.to_owned().into())]
+            );
+        }
+        transcript.apply(&json!({"type":"message_end","message":partial("Next reply")}));
+        assert_eq!(transcript.rows().len(), 3);
     }
 
     #[test]
