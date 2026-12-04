@@ -44,7 +44,7 @@ impl ChatView {
         // GPUI reads text first; an image arrives only when the clipboard has no text.
         let Some(ClipboardEntry::Image(image)) = cx
             .read_from_clipboard()
-            .and_then(|item| item.entries().first().cloned())
+            .and_then(|item| item.entries.into_iter().next())
         else {
             return false;
         };
@@ -149,6 +149,32 @@ fn with_attachments(text: &str, paths: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{PastedImages, image_contents, save_pasted_image, with_attachments};
+
+    #[gpui_kit::test]
+    fn clipboard_paste_leaves_text_for_the_composer_and_attaches_image_bytes(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{ClipboardItem, Image, ImageFormat};
+
+        let (_, chat) = crate::app::tests::open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string("paste as text".into()));
+            assert!(!chat.paste_image(cx));
+            assert!(chat.attachments.is_empty());
+
+            let bytes = b"\x89PNG\r\n\x1a\npaste fixture";
+            let image = Image::from_bytes(ImageFormat::Png, bytes.to_vec());
+            cx.write_to_clipboard(ClipboardItem::new_image(&image));
+            assert!(chat.paste_image(cx));
+            let [path] = chat.attachments.as_slice() else {
+                panic!("expected one attachment")
+            };
+            assert!(
+                std::fs::read(path).unwrap() == bytes,
+                "pasted bytes changed"
+            );
+        });
+    }
 
     #[test]
     fn images_for_another_machine_travel_as_base64_content() {
