@@ -167,6 +167,8 @@ pub struct Splice {
 #[derive(Debug, Default)]
 pub struct Transcript {
     rows: Vec<Row>,
+    /// Recorded source time for each displayed row; never the render or receipt time.
+    row_times: Vec<Option<i64>>,
     results: HashMap<String, ToolResult>,
     /// Start row and row count of the assistant message being streamed.
     open: Option<(usize, usize)>,
@@ -204,6 +206,8 @@ struct Status {
     message: String,
     /// Unix milliseconds for transcript ordering.
     at: Option<i64>,
+    /// Timestamp of the entry whose text is displayed (not the group position).
+    displayed_at: Option<i64>,
     /// Unix seconds for the displayed countdown.
     review_at: Option<i64>,
 }
@@ -217,12 +221,14 @@ impl Status {
         }
         let data = &entry["data"];
         let id = str_field(entry, "id");
+        let at = crate::server::unix_millis_of(&entry["timestamp"]);
         let key = data["displayId"].as_str().unwrap_or(id).to_owned();
         Some(Self {
             id: id.to_owned(),
             key,
             message: str_field(data, "message").to_owned(),
-            at: crate::server::unix_millis_of(&entry["timestamp"]),
+            at,
+            displayed_at: at,
             review_at: crate::server::unix_seconds_of(&data["reviewAt"]),
         })
     }
@@ -244,6 +250,7 @@ fn status_groups(statuses: &[Status]) -> Vec<Status> {
     for status in statuses {
         if let Some(&index) = positions.get(status.key.as_str()) {
             let group = &mut groups[index];
+            group.displayed_at = status.displayed_at;
             group.message.clone_from(&status.message);
             group.review_at = status.review_at;
         } else {
@@ -294,6 +301,10 @@ fn parse_status_entries(data: &Value) -> Vec<Status> {
 }
 
 impl Transcript {
+    pub fn row_times(&self) -> &[Option<i64>] {
+        &self.row_times
+    }
+
     pub fn rows(&self) -> &[Row] {
         &self.rows
     }
@@ -416,7 +427,7 @@ impl Transcript {
     /// a new status replaces the TUI's.
     fn push_status(&mut self, status: &Status) -> Vec<Splice> {
         let mut splices = self.clear_countdowns(None);
-        splices.extend(self.push_row(status.row()));
+        splices.extend(self.push_dated_row(status.row(), status.displayed_at));
         splices
     }
 
@@ -449,6 +460,7 @@ impl Transcript {
             return self.push_status(status);
         };
         let mut splices = self.clear_countdowns(Some(&status.key));
+        self.row_times[ix] = status.displayed_at;
         self.rows[ix] = status.row();
         splices.push(Splice {
             range: ix..ix + 1,
@@ -465,6 +477,11 @@ impl Transcript {
     }
 
     fn push_row(&mut self, row: Row) -> Vec<Splice> {
+        self.push_dated_row(row, None)
+    }
+
+    fn push_dated_row(&mut self, row: Row, at: Option<i64>) -> Vec<Splice> {
+        self.row_times.push(at);
         let start = self.rows.len();
         self.rows.push(row);
         vec![Splice {
@@ -475,6 +492,23 @@ impl Transcript {
 
     /// Apply one JSON line from pi's stdout.
     pub fn apply(&mut self, event: &Value) -> Vec<Splice> {
+        let start = self.rows.len();
+        let changes = self.apply_event(event);
+        if matches!(
+            str_field(event, "type"),
+            "auto_retry_start"
+                | "auto_retry_end"
+                | "compaction_start"
+                | "compaction_end"
+                | "extension_error"
+                | "extension_ui_request"
+        ) {
+            self.row_times[start..].fill(crate::server::unix_millis_of(&event["timestamp"]));
+        }
+        changes
+    }
+
+    fn apply_event(&mut self, event: &Value) -> Vec<Splice> {
         match str_field(event, "type") {
             "agent_start" => {
                 self.running = true;
@@ -556,6 +590,7 @@ impl Transcript {
     pub fn load_messages(&mut self, messages: &[Value]) -> Vec<Splice> {
         let old = self.rows.len();
         self.rows.clear();
+        self.row_times.clear();
         self.results.clear();
         self.open = None;
         self.user_open = false;
@@ -569,13 +604,17 @@ impl Transcript {
         for message in messages {
             if let Some(at) = message_at(message) {
                 while let Some(status) = statuses.next_if(|s| s.at < Some(at)) {
+                    self.row_times.push(status.displayed_at);
                     self.rows.push(status.row());
                 }
                 self.record_message_position(at);
             }
             self.on_message(message, true);
         }
-        self.rows.extend(statuses.map(|status| status.row()));
+        for status in statuses {
+            self.row_times.push(status.displayed_at);
+            self.rows.push(status.row());
+        }
         vec![Splice {
             range: 0..old,
             count: self.rows.len(),
@@ -609,11 +648,11 @@ impl Transcript {
         let mut statuses = visible_statuses(&self.statuses, first_at)
             .into_iter()
             .peekable();
-        let mut inserts = BTreeMap::<usize, Vec<Row>>::new();
+        let mut inserts = BTreeMap::<usize, Vec<Status>>::new();
         let mut before_stream = None;
         for (index, (at, row)) in positions.before_messages.into_iter().enumerate() {
             while let Some(status) = statuses.next_if(|s| s.at < Some(at)) {
-                inserts.entry(row).or_default().push(status.row());
+                inserts.entry(row).or_default().push(status);
             }
             if positions.streaming_boundary == Some(index) {
                 // Later statuses can land at the same row when the stream is still empty.
@@ -621,10 +660,7 @@ impl Transcript {
             }
         }
         if statuses.peek().is_some() {
-            inserts
-                .entry(self.rows.len())
-                .or_default()
-                .extend(statuses.map(|status| status.row()));
+            inserts.entry(self.rows.len()).or_default().extend(statuses);
         }
         for (index, row) in self.rows.iter().enumerate() {
             if matches!(row, Row::Supervisor { .. }) {
@@ -636,7 +672,7 @@ impl Transcript {
 
     fn splice_status_rows(
         &mut self,
-        inserts: BTreeMap<usize, Vec<Row>>,
+        inserts: BTreeMap<usize, Vec<Status>>,
         before_stream: Option<usize>,
     ) -> Vec<Splice> {
         let original_open = self.open.map(|(row, _)| row);
@@ -650,7 +686,10 @@ impl Transcript {
                     usize::from(matches!(self.rows.get(start), Some(Row::Supervisor { .. })));
                 let count = rows.len();
                 let range = start..start + remove;
-                self.rows.splice(range.clone(), rows);
+                self.row_times
+                    .splice(range.clone(), rows.iter().map(|s| s.displayed_at));
+                self.rows
+                    .splice(range.clone(), rows.iter().map(Status::row));
                 if let (Some(original), Some((open, _))) = (original_open, &mut self.open) {
                     if index < original {
                         *open = *open + count - remove;
@@ -693,8 +732,19 @@ impl Transcript {
     }
 
     fn on_message(&mut self, message: &Value, end: bool) -> Vec<Splice> {
+        if message["role"] == "assistant" {
+            return self.on_assistant(message, end);
+        }
+        let start = self.rows.len();
+        let edits = self.non_assistant_message(message, end);
+        let at = crate::server::unix_millis_of(&message["timestamp"]);
+        self.row_times.resize(self.rows.len(), None);
+        self.row_times[start..].fill(at);
+        edits
+    }
+
+    fn non_assistant_message(&mut self, message: &Value, end: bool) -> Vec<Splice> {
         match str_field(message, "role") {
-            "assistant" => self.on_assistant(message, end),
             "user" => self.on_user_message(message, end),
             _ if !end => Vec::new(),
             "toolResult" => self.on_tool_result_message(message),
@@ -804,6 +854,10 @@ impl Transcript {
         let (start, old_len) = self.open.unwrap_or((self.rows.len(), 0));
         let new_rows = self.assistant_rows(message);
         let count = new_rows.len();
+        let at = crate::server::unix_millis_of(&message["timestamp"])
+            .or_else(|| (old_len > 0).then(|| self.row_times[start]).flatten());
+        self.row_times
+            .splice(start..start + old_len, std::iter::repeat_n(at, count));
         self.rows.splice(start..start + old_len, new_rows);
         self.open = if end { None } else { Some((start, count)) };
         if old_len == 0 && count == 0 {

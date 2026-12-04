@@ -1173,3 +1173,26 @@ fn a_question_the_supervisor_reviews_waits_for_the_sessions_own_answer() {
     t.close_questions("d1");
     assert!(!t.asks_in_call("call-1"));
 }
+
+#[test]
+fn recorded_times_follow_message_blocks_and_updated_status_text() {
+    let mut t = Transcript::default();
+    t.load_attach_history(&json!({"messages":[
+            {"role":"user","inputSource":"extension","content":"Agent note","timestamp":1000},
+            {"role":"compactionSummary","summary":"Saved summary","timestamp":1500},
+            {"role":"assistant","timestamp":3000,"content":[{"type":"thinking","thinking":"Checking"},{"type":"text","text":"Reply"}]}
+        ]}));
+    let status = |id, at| json!({"type":"custom","customType":"supervisor-status","id":id,"timestamp":at,"data":{"displayId":"review","message":id}});
+    t.apply_attach_statuses(
+        &json!({"data":{"entries":[status("older",2000),status("newest",4000)]}}),
+    );
+    assert_eq!(
+        t.row_times(),
+        &[Some(1000), Some(1500), Some(4000), Some(3000), Some(3000)]
+    );
+    t.apply(&json!({"type":"extension_ui_request","method":"notify","message":"No time"}));
+    t.apply(&json!({"type":"compaction_start","reason":"threshold","timestamp":5000}));
+    assert_eq!(&t.row_times()[5..], &[None, Some(5000)]);
+    t.load_messages(&[]);
+    assert_eq!(t.rows().len(), t.row_times().len());
+}

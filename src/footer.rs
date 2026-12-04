@@ -211,13 +211,18 @@ impl Footer {
         let others: Vec<&str> = self
             .statuses
             .iter()
-            .filter(|(key, _)| {
-                ![GOAL_STATUS_KEY, MISSION_STATUS_KEY, PULL_REQUEST_STATUS_KEY]
-                    .contains(&key.as_str())
+            .filter(|(key, text)| match key.as_str() {
+                GOAL_STATUS_KEY | MISSION_STATUS_KEY | PULL_REQUEST_STATUS_KEY | "bwrap" => false,
+                "multi-agent-mode" => text.as_str() != "multi-agent: active",
+                _ => true,
             })
             .map(|(_, text)| text.as_str())
             .collect();
         (!others.is_empty()).then(|| others.join(" "))
+    }
+
+    pub fn sandbox_status(&self) -> Option<&str> {
+        self.statuses.get("bwrap").map(String::as_str)
     }
 
     /// The current `/fast` argument for a supported main model.
@@ -433,14 +438,11 @@ mod tests {
             status("goal", Some("goal: ship it")),
             status("zz", Some("\x1b[2mbwrap:\x1b[0m read-only")),
             status("mission", Some("mission: replace\nthe TUI")),
-            status("effort", Some("multi-agent active")),
+            status("multi-agent-mode", Some("multi-agent: active")),
         ] {
             assert!(footer.apply(&event));
         }
-        assert_eq!(
-            footer.status_line().as_deref(),
-            Some("multi-agent active bwrap: read-only")
-        );
+        assert_eq!(footer.status_line().as_deref(), Some("bwrap: read-only"));
         assert_eq!(footer.mission(), Some("mission: replace the TUI"));
         assert_eq!(footer.goal(), Some("goal: ship it"));
         footer.apply(&status("goal", None));
@@ -636,7 +638,17 @@ mod tests {
         footer.apply(&json!({"type": "response", "command": "get_state", "data": {
             "model": {"id": "claude-opus-5", "provider": "proxy"}, "thinkingLevel": "high",
             "extensionStatuses": {"goal": "Goal: \u{1b}[2mship\u{1b}[22m", "bwrap": "bwrap: workspace", "empty": ""}}}));
-        assert_eq!(footer.status_line().as_deref(), Some("bwrap: workspace"));
+        assert_eq!(footer.status_line(), None);
+        assert_eq!(footer.sandbox_status(), Some("bwrap: workspace"));
+        footer.apply(&status("multi-agent-mode", Some("multi-agent: active")));
+        assert_eq!(footer.status_line(), None);
+        footer.apply(&status("multi-agent-mode", Some("multi-agent: disabled")));
+        assert_eq!(
+            footer.status_line().as_deref(),
+            Some("multi-agent: disabled")
+        );
+        footer.apply(&status("bwrap", None));
+        assert_eq!(footer.sandbox_status(), None);
         assert_eq!(footer.goal(), Some("Goal: ship"));
         assert_eq!(
             footer.model_label().as_deref(),
