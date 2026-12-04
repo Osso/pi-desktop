@@ -87,10 +87,13 @@ impl ChatView {
                 return true;
             };
             self.agents.load(agents);
-            if let Some(id) = pending_agent {
-                match self.agents.get(&id) {
-                    Some(_) => self.select_agent(Some(id), cx),
-                    None => self.notice(format!("Agent {id} is no longer listed."), false, cx),
+            if let Some(target) = pending_agent {
+                match self.agents.get(&target) {
+                    Some(_) => self.select_pending_child(target, cx),
+                    None => {
+                        self.select_main(cx);
+                        self.notice(format!("Agent {target} is no longer listed."), false, cx);
+                    }
                 }
             }
         }
@@ -130,6 +133,12 @@ impl ChatView {
     }
 
     fn refresh_child(&mut self, cx: &mut Context<Self>) {
+        if self.pending_agent.is_none() {
+            self.request_child_history(false, cx);
+        }
+    }
+
+    fn request_child_history(&mut self, retry: bool, cx: &mut Context<Self>) {
         let Some(child) = self.child.as_mut() else {
             return;
         };
@@ -145,10 +154,26 @@ impl ChatView {
             "id": id,
             "agentId": child.id,
         });
-        self.send_attach_read(command, cx);
+        if retry && let Some(selected) = &self.selected {
+            let sent = self.hosts.retry_child_read(selected.host, command);
+            self.after_request(sent, cx);
+        } else {
+            self.send_attach_read(command, cx);
+        }
+    }
+
+    pub(super) fn select_pending_child(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(child) = self.child.as_mut().filter(|child| child.id == id) {
+            let retry = child.pending_request.take().is_some();
+            child.stale = false;
+            self.request_child_history(retry, cx);
+        } else {
+            self.select_agent(Some(id), cx);
+        }
     }
 
     pub(super) fn select_main(&mut self, cx: &mut Context<Self>) {
+        self.pending_agent = None;
         self.select_agent(None, cx);
     }
 

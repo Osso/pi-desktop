@@ -558,10 +558,11 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         // A reattach refreshes the same parent. Resolve its selected child against the new list.
-        if self.pending_agent.is_none() {
+        if !history["messages"].is_array() || self.moved_notice.is_some() {
+            self.select_main(cx);
+        } else if self.pending_agent.is_none() {
             self.pending_agent = self.child.as_ref().map(|child| child.id.clone());
         }
-        self.select_main(cx);
         // These updates arrived before this snapshot; its agent list sets membership.
         if !self.agent_updates.is_empty() {
             self.apply_agent_updates(cx);
@@ -601,14 +602,14 @@ impl ChatView {
     }
 
     fn select_snapshot_child(&mut self, agents: &Value, cx: &mut Context<Self>) {
-        let child = self.pending_agent.take_if(|id| {
+        let child = self.pending_agent.take_if(|target| {
             agents["agents"].as_array().is_some_and(|list| {
                 list.iter()
-                    .any(|agent| agent["id"].as_str() == Some(id.as_str()))
+                    .any(|agent| agent["id"].as_str() == Some(target.as_str()))
             })
         });
-        if child.is_some() {
-            self.select_agent(child, cx);
+        if let Some(target) = child {
+            self.select_pending_child(target, cx);
         }
     }
 
