@@ -26,17 +26,32 @@ impl ChatView {
     /// main body under the prompt box: one line until expanded, with Edit
     /// and Pause/Resume as `/goal` and `/mission` offer.
     pub(super) fn render_goal_and_mission(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let cards: Vec<_> = [
-            ("goal", self.footer.goal()),
-            ("mission", self.footer.mission()),
-        ]
-        .into_iter()
-        .filter_map(|(command, text)| {
-            let status = WorkflowStatus::parse(command, text?);
-            Some(self.workflow_card(command, status, cx))
-        })
-        .collect();
+        let cards: Vec<_> = ["goal", "mission"]
+            .into_iter()
+            .filter_map(|command| {
+                let text = self.workflow_status(command)?;
+                Some(self.workflow_card(command, text, cx))
+            })
+            .collect();
         (!cards.is_empty()).then(|| v_flex().gap_2().children(cards).into_any_element())
+    }
+
+    fn workflow_status(&self, command: &str) -> Option<&str> {
+        match command {
+            "goal" => self.footer.goal(),
+            _ => self.footer.mission(),
+        }
+    }
+
+    /// A card's Edit and Pause/Resume act only while the session and the
+    /// status it was drawn for are still current: a click that lands before
+    /// the repaint must not reach another session or a changed goal.
+    fn workflow_card_current(
+        &self,
+        command: &str,
+        shown: &(Option<super::hosts::Selected>, String),
+    ) -> bool {
+        self.selected == shown.0 && self.workflow_status(command) == Some(shown.1.as_str())
     }
 
     fn toggle_workflow(&mut self, command: &'static str, cx: &mut Context<Self>) {
@@ -49,9 +64,12 @@ impl ChatView {
     fn workflow_card(
         &self,
         command: &'static str,
-        status: WorkflowStatus,
+        raw_status: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let status = WorkflowStatus::parse(command, raw_status);
+        let shown = (self.selected.clone(), raw_status.to_owned());
+        let toggle_shown = shown.clone();
         let theme = cx.theme();
         let expanded = self.expanded_workflows.contains(command);
         let title = command.to_uppercase();
@@ -122,38 +140,54 @@ impl ChatView {
                     .child(text),
             )
             .child(
-                button(
-                    format!("workflow-edit-{command}"),
-                    Lucide::Pencil,
-                    format!("Edit the {command} (/{command} set)"),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    let text = edit_text.clone();
-                    this.input.update(cx, |input, cx| {
-                        super::composer::set_value_at_end(input, text, window, cx);
-                        input.focus(window, cx);
-                    });
-                })),
+                div()
+                    .debug_selector(move || format!("workflow-edit-{command}"))
+                    .child(
+                        button(
+                            format!("workflow-edit-{command}"),
+                            Lucide::Pencil,
+                            format!("Edit the {command} (/{command} set)"),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                if !this.workflow_card_current(command, &shown) {
+                                    return;
+                                }
+                                let text = edit_text.clone();
+                                this.input.update(cx, |input, cx| {
+                                    super::composer::set_value_at_end(input, text, window, cx);
+                                    input.focus(window, cx);
+                                });
+                            },
+                        )),
+                    ),
             )
             .child(
-                button(
-                    format!("workflow-{toggle}-{command}"),
-                    if status.paused {
-                        Lucide::Play
-                    } else {
-                        Lucide::Pause
-                    },
-                    format!("/{command} {toggle}"),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    let message = format!("/{command} {toggle}");
-                    this.send(
-                        serde_json::json!({"type": "prompt", "message": message}),
-                        cx,
-                    );
-                })),
+                div()
+                    .debug_selector(move || format!("workflow-toggle-{command}"))
+                    .child(
+                        button(
+                            format!("workflow-{toggle}-{command}"),
+                            if status.paused {
+                                Lucide::Play
+                            } else {
+                                Lucide::Pause
+                            },
+                            format!("/{command} {toggle}"),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            if !this.workflow_card_current(command, &toggle_shown) {
+                                return;
+                            }
+                            let message = format!("/{command} {toggle}");
+                            this.send(
+                                serde_json::json!({"type": "prompt", "message": message}),
+                                cx,
+                            );
+                        })),
+                    ),
             )
             .into_any_element()
     }
@@ -273,5 +307,72 @@ mod tests {
                 text: "go"
             }
         );
+    }
+
+    #[gpui_kit::test]
+    fn workflow_clicks_only_act_on_the_displayed_status(cx: &mut gpui_kit::TestAppContext) {
+        for (command, action, selector) in [
+            ("goal", "edit", "workflow-edit-goal"),
+            ("goal", "toggle", "workflow-toggle-goal"),
+            ("mission", "edit", "workflow-edit-mission"),
+            ("mission", "toggle", "workflow-toggle-mission"),
+        ] {
+            for changed in [false, true] {
+                check_workflow_click(cx, command, action, selector, changed);
+            }
+        }
+    }
+
+    fn check_workflow_click(
+        cx: &mut gpui_kit::TestAppContext,
+        command: &str,
+        action: &str,
+        selector: &'static str,
+        changed: bool,
+    ) {
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        use gpui_kit::VisualTestContext;
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        let status = |label: &str| json!({"type":"extension_ui_request", "id":"s", "method":"setStatus", "statusKey":command, "statusText":format!("{command}: {label}")});
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.apply_rpc(status("first objective"), cx);
+            chat.hosts.take_outbox(0);
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.simulate_input(window, "keep my draft");
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let at = visual
+            .debug_bounds(selector)
+            .expect("workflow button")
+            .center();
+        click_before_repaint(cx, window, &chat, at, |chat, cx| {
+            if changed {
+                chat.apply_rpc(status("second objective"), cx);
+            }
+        });
+        chat.update(cx, |chat, cx| {
+            let prompts: Vec<_> = chat
+                .hosts
+                .take_outbox(0)
+                .into_iter()
+                .filter(|f| f["command"]["type"] == "prompt")
+                .map(|f| f["command"]["message"].clone())
+                .collect();
+            let expected = if !changed && action == "toggle" {
+                vec![json!(format!("/{command} pause"))]
+            } else {
+                vec![]
+            };
+            assert_eq!(prompts, expected, "{command} {action}, changed={changed}");
+            let draft = if !changed && action == "edit" {
+                format!("/{command} set first objective")
+            } else {
+                "keep my draft".to_owned()
+            };
+            assert_eq!(chat.input.read(cx).value().as_str(), draft);
+        });
     }
 }
