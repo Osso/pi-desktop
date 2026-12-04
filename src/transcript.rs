@@ -187,7 +187,6 @@ pub struct Transcript {
 
 #[derive(Debug, Default)]
 struct AttachStatusPositions {
-    first_history_at: Option<i64>,
     before_messages: Vec<(i64, usize)>,
 }
 
@@ -561,7 +560,6 @@ impl Transcript {
         self.user_open = false;
         let first_at = messages.iter().find_map(message_at);
         if let Some(positions) = &mut self.attach_positions {
-            positions.first_history_at = first_at;
             positions.before_messages.clear();
         }
         let mut statuses = visible_statuses(&self.statuses, first_at)
@@ -605,7 +603,9 @@ impl Transcript {
     }
 
     fn place_attach_statuses(&mut self, positions: AttachStatusPositions) -> Vec<Splice> {
-        let mut statuses = visible_statuses(&self.statuses, positions.first_history_at)
+        // An empty snapshot can receive its first message before the entries reply.
+        let first_at = positions.before_messages.first().map(|&(at, _)| at);
+        let mut statuses = visible_statuses(&self.statuses, first_at)
             .into_iter()
             .peekable();
         let mut inserts = BTreeMap::<usize, Vec<Row>>::new();
@@ -1995,6 +1995,27 @@ mod tests {
                 "late entries: {late_entries}"
             );
         }
+    }
+
+    #[test]
+    fn first_live_message_sets_the_status_boundary_after_an_empty_snapshot() {
+        let mut t = Transcript::default();
+        t.load_attach_history(&json!({"messages":[]}));
+        let first = json!({"role":"user","timestamp":1000,"content":"start"});
+        t.apply(&json!({"type":"message_end","message":first}));
+        let entry = |id, time| json!({"type":"custom","customType":"supervisor-status","id":id,"timestamp":time,"data":{"message":id}});
+        let past = entry("old", 999);
+        let copper = entry("copper", 2000);
+        let indigo = entry("indigo", 3000);
+        for live in [&copper, &indigo] {
+            t.apply(&json!({"type":"entry_appended","entry":live}));
+        }
+        let before = t.rows().to_vec();
+        t.apply_attach_statuses(&json!({"success":true,"data":{"entries":[past,copper,indigo]}}));
+        assert!(
+            matches!(before.as_slice(), [Row::User(_, _), Row::Supervisor {message:a,..}, Row::Supervisor {message:b,..}] if a == "copper" && b == "indigo")
+        );
+        assert_eq!(t.rows(), before);
     }
 
     #[test]
