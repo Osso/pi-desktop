@@ -44,10 +44,18 @@ impl ChatView {
     }
 
     pub(super) fn refresh_footer(&mut self, cx: &mut Context<Self>) {
+        self.refresh_footer_with(Self::send, cx);
+    }
+
+    pub(super) fn refresh_footer_with(
+        &mut self,
+        send: fn(&mut Self, Value, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
         // The branch is read from disk, so only for a session on this computer.
         self.branch = self.local_cwd().and_then(|dir| git_branch(&dir));
-        self.send(json!({"type": "get_state"}), cx);
-        self.send(json!({"type": "get_session_stats"}), cx);
+        send(self, json!({"type": "get_state"}), cx);
+        send(self, json!({"type": "get_session_stats"}), cx);
     }
 
     /// None when there is nothing to show.

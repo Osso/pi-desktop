@@ -578,8 +578,8 @@ impl ChatView {
         self.load_attach_agents(agents, cx);
         // The server reads get_state before the history sequence watermark.
         // State changes in that gap may not be replayed, so refresh it live.
-        self.refresh_footer(cx);
-        self.send(json!({"type": "get_commands"}), cx);
+        self.refresh_footer_with(Self::send_attach_read, cx);
+        self.send_attach_read(json!({"type": "get_commands"}), cx);
         if read_only {
             self.notice(
                 "Another client controls this session: it is shown read-only.".into(),
@@ -612,8 +612,16 @@ impl ChatView {
             response["data"] = agents;
             self.apply_rpc(response, cx);
         } else {
-            self.send(json!({"type": "get_agents"}), cx);
+            self.send_attach_read(json!({"type": "get_agents"}), cx);
         }
+    }
+
+    pub(super) fn send_attach_read(&mut self, command: Value, cx: &mut Context<Self>) {
+        let Some(selected) = &self.selected else {
+            return;
+        };
+        let sent = self.hosts.attach_read(selected.host, command);
+        self.after_request(sent, cx);
     }
 
     fn load_attach_history(&mut self, history: &Value, cx: &mut Context<Self>) {
