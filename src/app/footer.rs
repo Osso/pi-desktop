@@ -21,10 +21,13 @@ impl ChatView {
                 && !was_compacting
                 && self.footer.background_compaction_active()
             {
-                let time = chrono::Local::now().format("%H:%M:%S");
-                let splices = self
-                    .main
-                    .push_notice(format!("[{time}] Background compaction started"), false);
+                let at = chrono::Local::now();
+                let time = at.format("%H:%M:%S");
+                let splices = self.main.push_dated_notice(
+                    format!("[{time}] Background compaction started"),
+                    false,
+                    Some(at.timestamp_millis()),
+                );
                 if self.child.is_none() {
                     self.sync_rows(splices, cx);
                 }
