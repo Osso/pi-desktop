@@ -36,6 +36,8 @@ The debug service logs to `/tmp/pi-desktop.log`. Its `session open` line reports
 
 ## Frame benchmark
 
+The local debug build optimizes the Markdown parser because link detection runs on the UI thread as replies stream. The release profile is unchanged.
+
 `PI_DESKTOP_BENCH=scroll` (wheel up then down, 40 px per frame) or `PI_DESKTOP_BENCH=stream` (grow one markdown message per frame) measures inside the real window and prints one `PI_DESKTOP_BENCH {json}` line to stderr, then quits. `PI_DESKTOP_BENCH_FRAMES` sets the frame count (default 600). Use a long session, e.g. `-- --session <path>`.
 
 The working directory is the project a new session starts in when you type with no session open (on this computer's machine).
