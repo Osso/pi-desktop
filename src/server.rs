@@ -61,8 +61,8 @@ impl SessionTurn {
 pub struct SessionSummary {
     pub session_id: String,
     pub name: Option<String>,
-    /// The first user message, shown when there is no name (as `pi -r` does).
-    pub first_message: Option<String>,
+    /// The label to display if the session has no name.
+    first_message_line: Option<String>,
     pub cwd: String,
     pub owner: Owner,
     /// `status` is `running` (a worker or a TUI process has it open).
@@ -98,7 +98,11 @@ impl SessionSummary {
         Some(Self {
             session_id: value["sessionId"].as_str()?.to_owned(),
             name: text("name"),
-            first_message: text("firstMessage"),
+            first_message_line: value["firstMessage"]
+                .as_str()
+                .map(label_line)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned),
             cwd: value["cwd"].as_str().unwrap_or_default().to_owned(),
             owner: match value["owner"].as_str() {
                 Some("server") => Owner::Server,
@@ -141,16 +145,11 @@ impl SessionSummary {
 
     /// The session name, else its first message, else a short form of its id.
     pub fn label(&self) -> String {
-        match self.name.as_ref().or(self.first_message.as_ref()) {
-            Some(name) => name
-                .trim_start()
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .trim_end()
-                .to_owned(),
-            None => short_id(&self.session_id),
-        }
+        self.name
+            .as_deref()
+            .map(label_line)
+            .or(self.first_message_line.as_deref())
+            .map_or_else(|| short_id(&self.session_id), str::to_owned)
     }
 }
 
@@ -2130,6 +2129,14 @@ fn at(ix: usize, events: Vec<HostEvent>) -> Vec<Event> {
     events.into_iter().map(|e| Event::Host(ix, e)).collect()
 }
 
+fn label_line(text: &str) -> &str {
+    text.trim_start()
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+}
+
 fn short_id(id: &str) -> String {
     format!("Session {}", id.get(..8).unwrap_or(id))
 }
@@ -2250,6 +2257,7 @@ mod tests {
             summary(json!(null), json!(" \r\n\t\n  Review chapter 2  \nNotes")),
             "Review chapter 2"
         );
+        assert_eq!(summary(json!(null), json!(" \r\n\t")), "Session 01234567");
         assert_eq!(summary(json!(null), json!(null)), "Session 01234567");
     }
 
