@@ -32,7 +32,7 @@ pi-desktop opens one connection, to the hub (docs/pi-server-design.md section 7)
 
 ## Session opening timings
 
-The debug service logs to `/tmp/pi-desktop.log`. Its `session open` line reports the time from a successful attach request to receipt of the snapshot, and the time to build transcript rows from that snapshot. These timings do not measure first paint. After a large snapshot or session list, the hub reader releases its large input buffer when a frame smaller than 1 MiB arrives. This is not a limit on frame size. When Desktop reattaches, it requests fresh metadata for the new snapshot instead of retrying the previous snapshot’s reads.
+The debug service logs to `/tmp/pi-desktop.log`. Its `session open` line reports the time from a successful attach request to receipt of the snapshot, and the time to build transcript rows from that snapshot. These timings do not measure first paint. After a large snapshot or session list, the hub reader releases its large input buffer when a frame smaller than 1 MiB arrives. This is not a limit on frame size. When Desktop reattaches, it requests fresh metadata for the new snapshot instead of retrying the previous snapshot’s reads. An agent omitted from the new list does not reappear because of an update received before reattachment.
 
 ## Frame benchmark
 

@@ -46,7 +46,7 @@ impl ChatView {
         }));
     }
 
-    fn apply_agent_updates(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn apply_agent_updates(&mut self, cx: &mut Context<Self>) {
         self.agent_refresh = None;
         let shown = self.child.as_ref().map(|c| c.id.as_str());
         if apply_queued_updates(&mut self.agents, &mut self.agent_updates, shown) {
