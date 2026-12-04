@@ -466,11 +466,15 @@ impl ChatView {
         let Some(entry) = self.selected_entry(cx) else {
             return;
         };
+        self.open_entry(&entry, window, cx);
+    }
+
+    fn open_entry(&mut self, entry: &Entry, window: &mut Window, cx: &mut Context<Self>) {
         let archived = self.archived_shown();
         self.close_sessions_view(window, cx);
         match archived {
             // It opens once restored (HostEvent::Unarchived).
-            true => self.restore_entry(&entry, true, cx),
+            true => self.restore_entry(entry, true, cx),
             false => self.open_session(entry.host, &entry.session_id, cx),
         }
     }
@@ -731,14 +735,18 @@ impl ChatView {
                     // from the search field: give it back, so typing filters.
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let entries = this.filtered_entries(cx);
-                        let index = entries.iter().position(|e| e.matches_key(&clicked_key));
-                        if let (Some(view), Some(index)) = (this.sessions_view_mut(), index) {
-                            view.selected.select(&entries, index);
-                            view.armed = None;
-                        }
-                        if index.is_some_and(|index| entries[index].running) {
-                            this.open_selected_entry(window, cx);
-                            return;
+                        if let Some(index) =
+                            entries.iter().position(|e| e.matches_key(&clicked_key))
+                        {
+                            let entry = &entries[index];
+                            if entry.running {
+                                this.open_entry(entry, window, cx);
+                                return;
+                            }
+                            if let Some(view) = this.sessions_view_mut() {
+                                view.selected.select(&entries, index);
+                                view.armed = None;
+                            }
                         }
                         this.focus_sessions_filter(window, cx);
                         cx.notify();
@@ -1184,6 +1192,41 @@ mod tests {
             .map(|f| (&f["sessionId"], &f["name"]))
             .collect();
         assert_eq!(names, [(&json!("s1"), &json!("abc"))]);
+    }
+
+    #[gpui_kit::test]
+    fn clicking_a_running_search_result_opens_that_row_not_the_highlight(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update(crate::app::picker::bind_keys);
+        chat.update(cx, |chat, _| {
+            chat.links.clear();
+            let values = [json!({"sessionId":"ended","name":"First result","cwd":"/a"}), json!({"sessionId":"live","name":"Second result","cwd":"/z","status":"running","owner":"server","attachment":"rpc","runtimeInstanceId":"r2"})];
+            chat.hosts.list[0].sessions.extend(host("hub", &values).sessions);
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-l r e s u l t");
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        chat.read_with(&visual, |chat, cx| {
+            assert_eq!(chat.selected_entry(cx).unwrap().session_id, "ended")
+        });
+        let row = visual
+            .debug_bounds("session-entry-live")
+            .expect("running result");
+        visual.simulate_click(row.center(), Default::default());
+        chat.update(&mut visual, |chat, _| {
+            assert!(chat.sessions_view().is_none());
+            let frames = chat.hosts.take_outbox(0);
+            let targets: Vec<_> = frames
+                .iter()
+                .filter(|f| f["type"] == "attach_session")
+                .map(|f| f["sessionId"].as_str())
+                .collect();
+            assert_eq!(targets, [Some("live")]);
+        });
     }
 
     #[gpui_kit::test]
