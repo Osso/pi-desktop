@@ -2034,6 +2034,30 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn an_ended_session_resumes_once_and_does_not_reopen_after_switching(cx: &mut TestAppContext) {
+        let (_, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let ended = json!({"sessionId":"ended", "cwd":"/p", "status":"ended"});
+            chat.hosts.list[0].sessions.push(crate::server::SessionSummary::from_value(&ended).unwrap());
+            chat.open_session(0, "ended", cx);
+            chat.open_session(0, "ended", cx);
+            let frames = chat.hosts.take_outbox(0);
+            let resumes: Vec<_> = frames.iter().filter(|f| f["type"] == "start_session").collect();
+            assert_eq!(resumes.len(), 1);
+            assert_eq!(resumes[0]["resumeSessionId"], "ended");
+            chat.open_session(0, "s1", cx);
+            chat.hosts.take_outbox(0);
+            let running = json!({"sessionId":"ended", "cwd":"/p", "status":"running", "owner":"server", "runtimeInstanceId":"r2", "attachment":"rpc"});
+            let reply = ok(&resumes[0]["id"], "start_session", json!({"session":running}));
+            for event in chat.hosts.receive(0, reply) {chat.on_hub_event(0, event, cx);}
+            assert!(chat.hosts.list[0].session("ended").unwrap().is_live());
+            assert_eq!(chat.selected.as_ref().unwrap().session_id, "s1");
+            assert!(chat.hosts.take_outbox(0).is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
     fn selecting_a_session_twice_shares_the_attach_but_can_retry_a_failure(
         cx: &mut TestAppContext,
     ) {

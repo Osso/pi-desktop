@@ -399,7 +399,10 @@ enum Pending {
     ListMachines,
     ListSessions,
     ListQuestions,
-    Start,
+    Start {
+        resume: Option<String>,
+        open: bool,
+    },
     Stop,
     /// `delete_session` or `archive_session` (`verb`): the session leaves the list.
     Remove {
@@ -613,7 +616,13 @@ impl Host {
         if let Some(session_id) = resume {
             command["resumeSessionId"] = json!(session_id);
         }
-        self.request(command, Pending::Start);
+        self.request(
+            command,
+            Pending::Start {
+                resume: resume.map(str::to_owned),
+                open: true,
+            },
+        );
         Ok(())
     }
 
@@ -859,7 +868,7 @@ impl Host {
                     parse_questions(data["questions"].as_array().into_iter().flatten());
                 vec![HostEvent::Changed]
             }
-            Pending::Start => self.on_started(data),
+            Pending::Start { open, .. } => self.on_started(data, open),
             Pending::Stop => {
                 let mut events = vec![HostEvent::Changed];
                 if let Some(session) = SessionSummary::from_value(&data["session"]) {
@@ -919,15 +928,23 @@ impl Host {
         }
     }
 
-    fn on_started(&mut self, data: &Value) -> Vec<HostEvent> {
+    fn on_started(&mut self, data: &Value, open: bool) -> Vec<HostEvent> {
         let Some(session) = SessionSummary::from_value(&data["session"]) else {
+            if !open {
+                log::warn!("resume of the previous session answered without a session");
+                return Vec::new();
+            }
             return vec![HostEvent::StartFailed(
                 "start_session answered without a session".into(),
             )];
         };
         let session_id = session.session_id.clone();
         self.upsert_session(session, SessionIdSource::StartReply);
-        vec![HostEvent::Changed, HostEvent::Started { session_id }]
+        let mut events = vec![HostEvent::Changed];
+        if open {
+            events.push(HostEvent::Started { session_id });
+        }
+        events
     }
 
     fn on_answered(&mut self, question_id: String, data: &Value) -> Vec<HostEvent> {
@@ -984,7 +1001,11 @@ impl Host {
                     HostEvent::Failed(format!("The answer was not taken by {machine}: {text}")),
                 ]
             }
-            Pending::Start => vec![HostEvent::StartFailed(format!(
+            Pending::Start { open: false, .. } => {
+                log::warn!("Could not resume the previous session on {machine}: {text}");
+                Vec::new()
+            }
+            Pending::Start { .. } => vec![HostEvent::StartFailed(format!(
                 "Could not start a session on {machine}: {text}"
             ))],
             Pending::Stop => vec![HostEvent::Failed(format!(
@@ -1576,12 +1597,46 @@ impl Hosts {
         result
     }
 
+    /// Leaving the selection does not cancel the worker start. Its reply still updates inventory.
+    pub fn leave_pending_resumes(&mut self) {
+        for account in &mut self.accounts {
+            for (_, pending) in account.pending.values_mut() {
+                if let Pending::Start {
+                    resume: Some(_),
+                    open,
+                } = pending
+                {
+                    *open = false;
+                }
+            }
+        }
+    }
+
     pub fn start_session(
         &mut self,
         ix: usize,
         cwd: &str,
         resume: Option<&str>,
     ) -> Result<(), String> {
+        if let Some(id) = resume {
+            let host = &self.list[ix];
+            self.require_hub(host.account)?;
+            host.require_online()?;
+            for (target, pending) in self.accounts[host.account].pending.values_mut() {
+                if *target == Some(ix)
+                    && let Pending::Start {
+                        resume: Some(session),
+                        open,
+                    } = pending
+                    && session == id
+                {
+                    *open = true;
+                    return Ok(());
+                }
+            }
+        } else {
+            self.leave_pending_resumes();
+        }
         self.on_host(ix, |host| host.start_session(cwd, resume))
     }
 
@@ -4122,6 +4177,33 @@ mod tests {
             .filter(|c| c["type"] == "session_rpc")
             .map(|c| &c["command"]["type"])
             .collect()
+    }
+
+    #[test]
+    fn a_failed_resume_can_retry_without_combining_other_worker_starts() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", None))],
+            vec![],
+        );
+        let machine = ix(&hosts, "aso");
+        hosts.start_session(machine, "/p", Some("s1")).unwrap();
+        let first = sent(&mut hosts).remove(0);
+        let events = hosts.receive(0, failed(&first["id"], "start_session", "launch_failed"));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::Host(_, HostEvent::StartFailed(_))))
+        );
+        for target in [Some("s1"), Some("s2"), None, None] {
+            hosts.start_session(machine, "/p", target).unwrap();
+        }
+        let frames = sent(&mut hosts);
+        let targets: Vec<_> = frames
+            .iter()
+            .map(|f| f["resumeSessionId"].as_str())
+            .collect();
+        assert_eq!(targets, [Some("s1"), Some("s2"), None, None]);
     }
 
     #[test]
