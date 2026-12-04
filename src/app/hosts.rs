@@ -862,6 +862,40 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_child_update_refreshes_history_after_an_unusable_recovery_list(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use serde_json::json;
+        for response in [
+            json!({"success":false,"error":"Lookup interrupted"}),
+            json!({"success":true,"data":{"agents":null}}),
+        ] {
+            let (_, chat) = crate::app::tests::open_chat(cx);
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.select_agent(Some("cedar".into()), cx);
+                chat.session_attached(false, &json!({"messages":[]}), json!({}), cx);
+                chat.hosts.take_outbox(0);
+                let mut reply = response;
+                reply["type"] = json!("response");
+                reply["command"] = json!("get_agents");
+                chat.apply_rpc(reply, cx);
+                assert!(chat.hosts.take_outbox(0).is_empty());
+                chat.apply_rpc(
+                    json!({"type":"agent_updated","agent":{"id":"cedar","revision":2}}),
+                    cx,
+                );
+                chat.apply_agent_updates(cx);
+                let sent = chat.hosts.take_outbox(0);
+                assert_eq!(sent.len(), 1);
+                let command = &sent[0]["command"];
+                assert_eq!(command["type"], "get_agent_messages");
+                assert_eq!(command["agentId"], "cedar");
+            });
+        }
+    }
+
+    #[gpui_kit::test]
     fn reattach_orders_queued_agent_updates_before_snapshot_membership(
         cx: &mut gpui_kit::TestAppContext,
     ) {

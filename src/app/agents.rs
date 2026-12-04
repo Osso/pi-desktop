@@ -73,6 +73,7 @@ impl ChatView {
         };
         if event["success"].as_bool() != Some(true) {
             let error = event["error"].as_str().unwrap_or("unknown error");
+            self.clear_superseded_child_read(pending_agent.as_deref());
             self.notice(format!("{command} failed: {error}"), true, cx);
             return true;
         }
@@ -83,6 +84,7 @@ impl ChatView {
         }
         if command == "get_agents" {
             let Some(agents) = event["data"]["agents"].as_array() else {
+                self.clear_superseded_child_read(pending_agent.as_deref());
                 self.notice("get_agents returned no agents array".into(), true, cx);
                 return true;
             };
@@ -98,6 +100,16 @@ impl ChatView {
             }
         }
         true
+    }
+
+    /// A failed recovery lookup cannot complete a read from the old attachment.
+    fn clear_superseded_child_read(&mut self, target: Option<&str>) {
+        if let Some(child) = &mut self.child
+            && Some(child.id.as_str()) == target
+        {
+            child.pending_request = None;
+            child.stale = false;
+        }
     }
 
     /// Apply a `get_agent_messages` response if it is for the shown agent;
