@@ -521,6 +521,8 @@ pub struct Host {
     attaching: Option<(String, Vec<Value>)>,
     /// A session can be left and reopened before its first attach answers.
     attach_attempt: u64,
+    /// Do not replace a snapshot with one from an earlier attach request.
+    last_applied_attach: u64,
     /// An explicit open starts a visit; automatic reattachment continues it.
     visit: u64,
     /// RPC commands waiting for the session's attachment (it is opening,
@@ -553,6 +555,7 @@ impl Host {
             attached: None,
             attaching: None,
             attach_attempt: 0,
+            last_applied_attach: 0,
             visit: 0,
             outbox: Vec::new(),
             sessions_revision: None,
@@ -917,7 +920,11 @@ impl Host {
                     HostEvent::Unarchived { session_id, open },
                 ]
             }
-            Pending::Attach { session_id, .. } => self.on_attached(session_id, data),
+            Pending::Attach {
+                session_id,
+                attempt,
+                ..
+            } => self.on_attached(session_id, attempt, data),
             Pending::Rpc { .. } => vec![HostEvent::Rpc(data["response"].take())],
             Pending::Answer { question_id } => self.on_answered(question_id, data),
             Pending::ListDirectory { path } => vec![HostEvent::Listed {
@@ -1104,7 +1111,12 @@ impl Host {
         }))]
     }
 
-    fn on_attached(&mut self, session_id: String, data: &mut Value) -> Vec<HostEvent> {
+    fn on_attached(
+        &mut self,
+        session_id: String,
+        attempt: u64,
+        data: &mut Value,
+    ) -> Vec<HostEvent> {
         let runtime = data["runtimeInstanceId"]
             .as_str()
             .unwrap_or_default()
@@ -1114,8 +1126,11 @@ impl Host {
             self.send_detach(&session_id, &runtime);
             return Vec::new();
         }
-        // A second attach of the open session (it was left and opened again
-        // meanwhile) replaces the server's attachment: its snapshot counts.
+        if attempt < self.last_applied_attach {
+            // Detaching here would also remove the newer attachment to this session.
+            return Vec::new();
+        }
+        self.last_applied_attach = attempt;
         let early = self
             .attaching
             .take()
@@ -4412,6 +4427,45 @@ mod tests {
                 "{code}: unexpected observe or detach"
             );
         }
+    }
+
+    #[test]
+    fn a_late_success_cannot_replace_a_newer_snapshot_or_rewind_its_replay_boundary() {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        let machine = ix(&hosts, "aso");
+        hosts.attach(machine, "a").unwrap();
+        let first = sent(&mut hosts).remove(0);
+        hosts.detach(machine);
+        attach(&mut hosts, machine, "b", "other");
+        hosts.detach(machine);
+        sent(&mut hosts);
+        attach(&mut hosts, machine, "a", "r1"); // firstSequence: 10
+        let old = json!({"mode":"control", "runtimeInstanceId":"r1", "firstSequence":5,
+            "snapshot":{"get_messages":{"messages":[{"role":"user","content":"obsolete"}]}}});
+        assert!(
+            hosts
+                .receive(0, ok(&first["id"], "attach_session", old))
+                .is_empty()
+        );
+        assert!(
+            sent(&mut hosts).is_empty(),
+            "the reopened session must stay attached"
+        );
+        let live = |sequence| {
+            on(
+                "aso",
+                json!({"type":"session_event", "sessionId":"a",
+            "runtimeInstanceId":"r1", "sequence":sequence, "event":{"type":"agent_start"}}),
+            )
+        };
+        assert!(hosts.receive(0, live(9)).is_empty());
+        assert_eq!(
+            hosts.receive(0, live(10)),
+            [Event::Host(
+                machine,
+                HostEvent::Rpc(json!({"type":"agent_start"}))
+            )]
+        );
     }
 
     #[test]
