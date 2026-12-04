@@ -626,6 +626,8 @@ impl ChatView {
             .rounded_full()
             .text_color(gpui_kit::white());
         if stop {
+            let session = self.selected.clone();
+            let started = self.run_started;
             return base
                 .bg(tokens::stop())
                 .cursor_pointer()
@@ -633,7 +635,15 @@ impl ChatView {
                 .tooltip(|window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new("Stop (Esc)").build(window, cx)
                 })
-                .on_click(cx.listener(|this, _, _, cx| this.abort(cx)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.selected == session
+                        && this.child.is_none()
+                        && this.main.is_running()
+                        && this.run_started == started
+                    {
+                        this.abort(cx);
+                    }
+                }))
                 .child(Icon::new(Lucide::Square).size(rpx(14.)))
                 .into_any_element();
         }
@@ -727,6 +737,66 @@ mod tests {
                 vec![restored]
             };
             chat.read_with(&visual, |chat, _| assert_eq!(chat.attachments, expected));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_stop_click_drawn_for_another_session_or_turn_aborts_nothing(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        use gpui_kit::VisualTestContext;
+        use serde_json::json;
+        type Change = fn(&mut super::ChatView, &mut gpui_kit::Context<super::ChatView>);
+        let changes: [Option<Change>; 4] = [
+            None,
+            Some(|chat, cx| {
+                chat.apply_rpc(json!({"type":"agent_settled"}), cx);
+                chat.apply_rpc(json!({"type":"agent_start"}), cx);
+            }),
+            Some(|chat, cx| chat.apply_rpc(json!({"type":"agent_settled"}), cx)),
+            Some(|chat, cx| {
+                chat.open_session(0, "s2", cx);
+                let attach = chat
+                    .hosts
+                    .take_outbox(0)
+                    .into_iter()
+                    .find(|f| f["type"] == "attach_session")
+                    .unwrap();
+                let response = json!({"type":"response", "id":attach["id"], "command":"attach_session", "success":true,
+                    "data":{"mode":"control", "runtimeInstanceId":"r2", "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}}});
+                for event in chat.hosts.receive(0, response) {
+                    chat.on_hub_event(0, event, cx);
+                }
+                chat.main.set_running(true);
+            }),
+        ];
+        for change in changes {
+            let (window, chat) = open_chat(cx);
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                let second = json!({"sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"});
+                chat.hosts.list[0].sessions.push(crate::server::SessionSummary::from_value(&second).unwrap());
+                chat.apply_rpc(json!({"type":"agent_start"}), cx);
+                chat.hosts.take_outbox(0);
+                cx.notify();
+            });
+            draw(cx, window);
+            let mut visual = VisualTestContext::from_window(window, cx);
+            let at = visual
+                .debug_bounds("composer-stop")
+                .expect("Stop shown")
+                .center();
+            click_before_repaint(cx, window, &chat, at, |chat, cx| {
+                if let Some(change) = change {
+                    change(chat, cx);
+                }
+            });
+            let aborted = chat
+                .update(cx, |chat, _| chat.hosts.take_outbox(0))
+                .iter()
+                .any(|frame| frame["command"]["type"] == "abort");
+            assert_eq!(aborted, change.is_none());
         }
     }
 
