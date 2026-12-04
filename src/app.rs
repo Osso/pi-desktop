@@ -85,8 +85,7 @@ pub struct ChatView {
     selected: Option<hosts::Selected>,
     /// A command given with no session open (a prompt, Ctrl+M), sent once the session started for it opens.
     pending_command: Option<Value>,
-    /// An agent picked in the sidebar under a session that was not open:
-    /// shown once that session's agents load.
+    /// Child selection to resolve against the attachment's agent list.
     pending_agent: Option<String>,
     /// `--session <machine>:<id>`, opened once its machine lists it.
     open_on_start: Option<(String, String)>,
