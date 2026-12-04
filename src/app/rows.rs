@@ -76,6 +76,10 @@ impl ChatView {
     /// Expand or collapse `key` (a tool call, thinking block or work group)
     /// and re-measure the rows it shows in.
     fn toggle_expanded(&mut self, rows: Range<usize>, key: &str, cx: &mut Context<Self>) {
+        // Mouse-up can arrive after a shorter transcript replaces the one that drew the row.
+        if rows.end > self.shown().rows().len() {
+            return;
+        }
         if !self.expanded.remove(key) {
             self.expanded.insert(key.to_owned());
         }

@@ -2571,6 +2571,53 @@ mod tests {
         });
     }
 
+    /// A work-entry click drawn before the shown transcript shrank (here
+    /// another agent's, empty) names rows that are gone: it changes nothing.
+    #[gpui_kit::test]
+    fn a_row_click_drawn_for_rows_that_are_gone_is_ignored(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            for i in 0..4 {
+                chat.apply_rpc(
+                    json!({"type": "message_end", "message": {"role": "assistant", "content": [
+                        {"type": "text", "text": format!("step {i}")},
+                        {"type": "toolCall", "id": format!("bash-{i}"), "name": "bash",
+                            "arguments": {"command": "true"}}]}}),
+                    cx,
+                );
+            }
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        let last = chat.read_with(&visual, |chat, _| chat.shown().rows().len() - 1);
+        let at = visual
+            .debug_bounds(Box::leak(format!("work-entry-{last}").into_boxed_str()))
+            .expect("last tool row shown")
+            .center();
+        visual.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
+        // The change and the mouse-up in one update: no repaint between them,
+        // as when the release arrives before the next frame.
+        visual
+            .update_window(window, |_, window, cx| {
+                chat.update(cx, |chat, cx| {
+                    chat.open_agent_transcript(Some("child-x".into()), cx)
+                });
+                let up = gpui_kit::MouseUpEvent {
+                    position: at,
+                    button: gpui_kit::MouseButton::Left,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                };
+                window.dispatch_event(gpui_kit::PlatformInput::MouseUp(up), cx);
+            })
+            .unwrap();
+        chat.read_with(&visual, |chat, _| {
+            assert!(chat.shown().rows().is_empty());
+            assert!(!chat.expanded.contains("bash-3"));
+        });
+    }
+
     #[gpui_kit::test]
     fn a_read_result_image_is_visible_only_while_the_tool_is_expanded(cx: &mut TestAppContext) {
         const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=";
