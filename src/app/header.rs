@@ -362,16 +362,19 @@ pub(super) fn panel(cx: &App) -> Div {
 mod tests {
     #[gpui_kit::test]
     fn ship_pr_drawn_for_an_older_state_sends_nothing(cx: &mut gpui_kit::TestAppContext) {
-        use crate::app::tests::{draw, open_chat};
-        use gpui_kit::{MouseButton, VisualTestContext};
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        use gpui_kit::VisualTestContext;
         use serde_json::json;
         let pr = |state: &str| {
             json!({"type":"extension_ui_request", "id":"s", "method":"setStatus", "statusKey":"pull-request",
                 "statusText": format!("https://github.com/o/r/pull/7 {state} ✓ 1 ○ 0 ✗ 0")})
         };
         type Change = fn(&mut super::ChatView, &mut gpui_kit::Context<super::ChatView>);
-        let changes: [Option<Change>; 4] = [
+        let changes: [Option<Change>; 5] = [
             None,
+            Some(|chat, cx| {
+                chat.apply_rpc(json!({"type":"extension_ui_request","id":"s","method":"setStatus","statusKey":"pull-request","statusText":"https://github.com/o/r/pull/8 open ✓ 1 ○ 0 ✗ 0"}), cx)
+            }),
             Some(|chat, cx| {
                 chat.apply_rpc(json!({"type":"extension_ui_request", "id":"s", "method":"setStatus",
                 "statusKey":"pull-request", "statusText":"https://github.com/o/r/pull/7 merged ✓ 1 ○ 0 ✗ 0"}), cx)
@@ -379,7 +382,17 @@ mod tests {
             Some(|chat, cx| chat.apply_rpc(json!({"type":"agent_start"}), cx)),
             Some(|chat, cx| {
                 chat.open_session(0, "s2", cx);
-                assert_eq!(chat.selected.as_ref().unwrap().session_id, "s2");
+                let attach = chat
+                    .hosts
+                    .take_outbox(0)
+                    .into_iter()
+                    .find(|f| f["type"] == "attach_session")
+                    .unwrap();
+                let response = json!({"type":"response","id":attach["id"],"command":"attach_session","success":true,"data":{"mode":"control","runtimeInstanceId":"r2","firstSequence":0,"snapshot":{"get_messages":{"messages":[]}}}});
+                for event in chat.hosts.receive(0, response) {
+                    chat.on_hub_event(0, event, cx);
+                }
+                chat.apply_rpc(json!({"type":"extension_ui_request","id":"s","method":"setStatus","statusKey":"pull-request","statusText":"https://github.com/o/r/pull/7 open ✓ 1 ○ 0 ✗ 0"}), cx);
             }),
         ];
         for change in changes {
@@ -398,13 +411,13 @@ mod tests {
                 .debug_bounds("ship-pr")
                 .expect("Ship PR shown")
                 .center();
-            visual.simulate_mouse_down(at, MouseButton::Left, Default::default());
-            if let Some(change) = change {
-                chat.update(&mut visual, change);
-            }
-            visual.simulate_mouse_up(at, MouseButton::Left, Default::default());
+            click_before_repaint(cx, window, &chat, at, |chat, cx| {
+                if let Some(change) = change {
+                    change(chat, cx);
+                }
+            });
             let prompts: Vec<_> = chat
-                .update(&mut visual, |chat, _| chat.hosts.take_outbox(0))
+                .update(cx, |chat, _| chat.hosts.take_outbox(0))
                 .into_iter()
                 .filter(|frame| frame["command"]["type"] == "prompt")
                 .map(|frame| frame["command"]["message"].clone())
