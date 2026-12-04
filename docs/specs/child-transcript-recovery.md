@@ -5,7 +5,7 @@ When Desktop automatically reattaches to the same parent session, the user's sel
 ## What it must do
 
 - [x] If the recovered list contains the selected child, request its history once and show its current transcript.
-- [x] If the recovered list omits the child, show the parent instead and do not request the absent child's history. An update received before the list must not put the omitted child back in the sidebar; a later update can add it again.
+- [x] If the recovered list omits the child, show the parent instead and do not request the absent child's history. The recovered list sets sidebar membership for all children. An earlier update cannot restore an omitted child; a later update can add it again.
 - [x] Selecting the same child again while the list is loading keeps the lookup active. Selecting the parent or a different child cancels that lookup for the original child.
 
 - [x] If the list request fails or returns no list, show the error without immediately retrying. A later update for the selected child can refresh its history.
