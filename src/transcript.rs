@@ -533,7 +533,12 @@ impl Transcript {
     pub fn load_attach_history(&mut self, history: &Value) -> Vec<Splice> {
         self.statuses.clear();
         self.attach_positions = Some(AttachStatusPositions::default());
-        self.load_history_data(history)
+        let mut splices = self.load_history_data(history);
+        let partial = &history["streamingMessage"];
+        if partial["role"] == "assistant" {
+            splices.extend(self.on_live_message(partial, false));
+        }
+        splices
     }
 
     fn load_history_data(&mut self, data: &Value) -> Vec<Splice> {

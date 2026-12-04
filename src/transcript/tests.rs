@@ -498,6 +498,33 @@ fn streaming_turn_with_tool_call_builds_rows_in_order() {
 }
 
 #[test]
+fn attaching_mid_reply_shows_the_partial_until_an_update_or_completion_replaces_it() {
+    let partial = |text: &str| assistant(json!([{"type":"text","text":text}]));
+    let mut transcript = Transcript::default();
+    transcript.load_attach_history(
+        &json!({"messages":[{"role":"user","content":"Count the shelves"}],
+        "streamingMessage":partial("Cedar notebooks")}),
+    );
+    let prompt = Row::User("Count the shelves".into(), None);
+    assert_eq!(
+        transcript.rows(),
+        [prompt.clone(), Row::Text("Cedar notebooks".into())]
+    );
+    for (kind, text) in [
+        ("message_update", "Cedar notebooks and violet"),
+        ("message_end", "Cedar notebooks and violet receipts."),
+    ] {
+        transcript.apply(&json!({"type":kind,"message":partial(text)}));
+        assert_eq!(
+            transcript.rows(),
+            [prompt.clone(), Row::Text(text.to_owned().into())]
+        );
+    }
+    transcript.apply(&json!({"type":"message_end","message":partial("Next reply")}));
+    assert_eq!(transcript.rows().len(), 3);
+}
+
+#[test]
 fn streaming_update_replaces_the_open_message_rows() {
     let mut t = Transcript::default();
     t.apply(&json!({"type": "message_start", "message": assistant(json!([]))}));
