@@ -19,17 +19,17 @@ use crate::questions::QuestionsRequest;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     /// Text the user typed; Up/Down in the composer recalls these.
-    User(String, Option<crate::tree::PromptKey>),
+    User(SharedString, Option<crate::tree::PromptKey>),
     /// User-role text the user did not type (agent mailbox messages, extension
     /// prompts): shown like a user message, never recalled as a prompt.
-    Incoming(String),
+    Incoming(SharedString),
     /// An image the user sent, under their message.
     UserImage(
         std::sync::Arc<gpui_kit::Image>,
         Option<crate::tree::PromptKey>,
     ),
-    Text(String),
-    Thinking(String),
+    Text(SharedString),
+    Thinking(SharedString),
     /// Render snapshots share the card until a live update changes it.
     Tool(Arc<ToolRow>),
     Notice {
@@ -291,11 +291,11 @@ impl Transcript {
     }
 
     /// The prompts the user typed, oldest first: what Up/Down recalls.
-    pub fn typed_prompts(&self) -> Vec<&String> {
+    pub fn typed_prompts(&self) -> Vec<&str> {
         self.rows
             .iter()
             .filter_map(|row| match row {
-                Row::User(text, _) => Some(text),
+                Row::User(text, _) => Some(text.as_str()),
                 _ => None,
             })
             .collect()
@@ -746,8 +746,8 @@ impl Transcript {
             .flatten();
         if !text.is_empty() {
             self.rows.push(match extension {
-                true => Row::Incoming(text),
-                false => Row::User(text, key.clone()),
+                true => Row::Incoming(text.into()),
+                false => Row::User(text.into(), key.clone()),
             });
         }
         self.rows.extend(
@@ -810,12 +810,12 @@ impl Transcript {
 
     fn block_row(&self, block: &Value) -> Option<Row> {
         if let Some(text) = assistant_block_text(block) {
-            return Some(Row::Text(text.to_owned()));
+            return Some(Row::Text(text.into()));
         }
         match str_field(block, "type") {
             "thinking" => {
                 let thinking = str_field(block, "thinking").trim();
-                (!thinking.is_empty()).then(|| Row::Thinking(thinking.to_owned()))
+                (!thinking.is_empty()).then(|| Row::Thinking(thinking.into()))
             }
             "toolCall" => Some(Row::Tool(Arc::new(self.tool_row(block)))),
             _ => None,
@@ -1611,7 +1611,9 @@ mod tests {
         let mut t = Transcript::default();
         t.apply(&json!({"type": "message_start", "message": assistant(json!([]))}));
         let first = t.apply(&json!({"type": "message_update", "message": assistant(json!([{"type": "text", "text": "Hel"}]))}));
+        let previous_frame = t.rows().to_vec();
         let second = t.apply(&json!({"type": "message_update", "message": assistant(json!([{"type": "text", "text": "Hello"}]))}));
+        assert_eq!(previous_frame, [Row::Text("Hel".into())]);
         assert_eq!(
             first,
             vec![Splice {
@@ -1812,7 +1814,7 @@ mod tests {
                 .iter()
                 .map(|row| match row {
                     Row::Custom(card) => card.label.clone(),
-                    Row::User(text, _) => text.clone(),
+                    Row::User(text, _) => text.to_string(),
                     Row::Supervisor {
                         message, review_at, ..
                     } => {
@@ -1867,7 +1869,7 @@ mod tests {
             t.rows()
                 .iter()
                 .map(|row| match row {
-                    Row::User(text, _) => text.clone(),
+                    Row::User(text, _) => text.to_string(),
                     Row::Notice { text, .. } => text.clone(),
                     Row::Supervisor { message, .. } => format!("[Supervisor] {message}"),
                     other => format!("{other:?}"),
@@ -1978,7 +1980,8 @@ mod tests {
                 .rows()
                 .iter()
                 .map(|row| match row {
-                    Row::User(text, _) | Row::Supervisor { message: text, .. } => text.as_str(),
+                    Row::User(text, _) => text.as_str(),
+                    Row::Supervisor { message, .. } => message.as_str(),
                     _ => panic!("unexpected row: {row:?}"),
                 })
                 .collect();
