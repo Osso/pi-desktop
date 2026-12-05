@@ -634,7 +634,8 @@ impl ChatView {
             return;
         };
         let target = (entry.key(), removal);
-        if view.armed.as_ref() != Some(&target) {
+        // For a running session, report the host's refusal without arming a later removal.
+        if !entry.running && view.armed.as_ref() != Some(&target) {
             view.armed = Some(target);
             cx.notify();
             return;
@@ -1277,6 +1278,44 @@ mod tests {
             .map(|f| (&f["sessionId"], &f["name"]))
             .collect();
         assert_eq!(names, [(&json!("s1"), &json!("abc"))]);
+    }
+
+    #[gpui_kit::test]
+    fn a_removal_key_pressed_while_running_cannot_confirm_a_later_removal(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        for (key, command) in [("ctrl-d", "delete_session"), ("ctrl-a", "archive_session")] {
+            let (window, chat) = open_chat(cx);
+            cx.update(crate::app::picker::bind_keys);
+            cx.update(super::bind_keys);
+            chat.update(cx, |chat, _| {
+                chat.links.clear();
+                chat.hosts.list[0].sessions = host("hub", &[json!({"sessionId":"job", "cwd":"/work", "status":"running", "owner":"server", "runtimeInstanceId":"r2"})]).sessions;
+            });
+            draw(cx, window);
+            cx.simulate_keystrokes(window, "ctrl-l");
+            chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+            cx.simulate_keystrokes(window, key);
+            chat.update(cx, |chat, cx| {
+                assert!(chat.hosts.take_outbox(0).is_empty());
+                chat.hosts.list[0].sessions = host(
+                    "hub",
+                    &[json!({"sessionId":"job", "cwd":"/work", "status":"ended"})],
+                )
+                .sessions;
+                cx.notify();
+            });
+            draw(cx, window);
+            cx.simulate_keystrokes(window, key);
+            let first = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+            assert!(first.is_empty(), "first eligible {key} sent {first:?}");
+            cx.simulate_keystrokes(window, key);
+            let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0]["type"], command);
+            assert_eq!(sent[0]["sessionId"], "job");
+        }
     }
 
     #[gpui_kit::test]
