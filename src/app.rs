@@ -705,11 +705,11 @@ impl ChatView {
             return;
         }
         self.clear_submitted_draft(window, cx);
-        // A prompt to an idle session from the inbox goes back to the list.
-        if self.inbox_session().is_some() {
-            self.view = View::Inbox { open: None };
-        }
+        // From an idle session's inbox panel, a command's output shows in
+        // the transcript; a prompt goes back to the inbox list.
+        let from_inbox = self.inbox_session().is_some();
         if self.attachments.is_empty() && self.run_builtin(&typed, cx) {
+            self.leave_inbox_panel(from_inbox, View::Transcript);
             return;
         }
         if self.child.is_none()
@@ -717,8 +717,10 @@ impl ChatView {
             && let Some(command) = typed.strip_prefix('!')
         {
             self.run_shell(command, cx);
+            self.leave_inbox_panel(from_inbox, View::Transcript);
             return;
         }
+        self.leave_inbox_panel(from_inbox, View::Inbox { open: None });
         let files = std::mem::take(&mut self.attachments);
         self.submit_message(
             attach::WaitingSend {
@@ -729,6 +731,14 @@ impl ChatView {
             },
             cx,
         );
+    }
+
+    /// After a submission from an idle session's inbox panel, show `next`,
+    /// unless the submission itself moved away from that panel.
+    fn leave_inbox_panel(&mut self, from_inbox: bool, next: View) {
+        if from_inbox && self.inbox_session().is_some() {
+            self.view = next;
+        }
     }
 
     /// Send the message `typed`, as `text` with the attachment paths and

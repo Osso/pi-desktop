@@ -887,4 +887,93 @@ mod tests {
             assert!(matches!(chat.view, super::View::Inbox { open: None }));
         });
     }
+
+    #[gpui_kit::test]
+    fn a_shell_command_from_an_idle_panel_shows_its_output_in_the_transcript(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.hosts.list[0].sessions = vec![listed(
+                "s1",
+                Some((false, "2026-11-28T10:00:00Z")),
+                json!({}),
+            )];
+            open_inbox(chat, cx);
+            chat.open_next_question(cx);
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        visual.simulate_keystrokes("! e c h o space h i enter");
+        chat.update(&mut visual, |chat, _| {
+            let frames = chat.hosts.take_outbox(0);
+            let bash: Vec<_> = frames
+                .iter()
+                .filter(|f| f["type"] == "session_rpc" && f["command"]["type"] == "bash")
+                .collect();
+            assert_eq!(bash.len(), 1, "{frames:?}");
+            assert_eq!(bash[0]["sessionId"], "s1");
+            assert_eq!(bash[0]["command"]["command"], "echo hi");
+            assert!(matches!(chat.view, super::View::Transcript));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_idle_session_opened_from_the_inbox_attaches_and_takes_the_prompt(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        let attach = chat.update(cx, |chat, cx| {
+            chat.hosts.list[0].sessions = vec![
+                listed("s1", Some((true, "2026-11-28T10:00:00Z")), json!({})),
+                listed("s2", Some((false, "2026-11-28T10:05:00Z")), json!({})),
+            ];
+            open_inbox(chat, cx);
+            chat.open_next_question(cx);
+            assert_eq!(chat.selected.as_ref().unwrap().session_id, "s2");
+            chat.hosts
+                .take_outbox(0)
+                .into_iter()
+                .find(|f| f["type"] == "attach_session" && f["sessionId"] == "s2")
+                .expect("s2 attach")
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        assert!(
+            visual.debug_bounds("message-text-0").is_none(),
+            "still loading"
+        );
+        chat.update(&mut visual, |chat, cx| {
+            let reply = json!({"type": "response", "id": attach["id"], "command": "attach_session",
+                "success": true, "data": {"mode": "control", "runtimeInstanceId": "r-s2",
+                "firstSequence": 0, "snapshot": {"get_messages": {"messages": [
+                    {"role": "assistant", "content": [{"type": "text", "text": "Deployed."}]}]}}}});
+            for event in chat.hosts.receive(0, reply) {
+                chat.on_hub_event(0, event, cx);
+            }
+            cx.notify();
+        });
+        draw(&mut visual, window);
+        assert!(
+            visual.debug_bounds("message-text-0").is_some(),
+            "the panel shows s2's reply"
+        );
+        visual.simulate_keystrokes("o k enter");
+        chat.update(&mut visual, |chat, _| {
+            let prompts: Vec<_> = chat
+                .hosts
+                .take_outbox(0)
+                .into_iter()
+                .filter(|f| f["type"] == "session_rpc" && f["command"]["type"] == "prompt")
+                .collect();
+            assert_eq!(prompts.len(), 1);
+            assert_eq!(prompts[0]["sessionId"], "s2");
+            assert_eq!(prompts[0]["command"]["message"], "ok");
+            assert!(matches!(chat.view, super::View::Inbox { open: None }));
+        });
+    }
 }

@@ -11,6 +11,7 @@ An idle session is a server worker whose summary reports `turn.busy: false` on a
 - [x] Ctrl+I steps through the questions, then the idle sessions, and wraps.
 - [x] A click on an idle row opens that session (it attaches) and shows, in the inbox, the machine and session, its last assistant reply and the prompt box, which takes the keyboard. A held click on a row whose session started working, or is gone, opens nothing.
 - [x] A prompt sent there goes to that session and the inbox returns to its list.
+- [x] A `/command` or `!shell` command sent there shows the session transcript, where its output appears.
 - [x] The open session stops being listed as soon as its own turn starts, before the hub's summary says so.
 - [x] Each idle row has Stop: it ends that session's worker (as the sidebar Stop does) without opening the session.
 - [x] An opened idle session whose worker is gone closes its panel.
@@ -27,7 +28,7 @@ An idle session is a server worker whose summary reports `turn.busy: false` on a
 
 ## Tests asserting this spec
 
-- `src/app/inbox.rs`: prompt from the panel with the last reply shown, badge and Ctrl+I order with excluded sessions, Stop on one row, and a held click on a session that started working.
+- `src/app/inbox.rs`: prompt from the panel with the last reply shown (the already open session, and one that attaches first), a shell command from the panel, badge and Ctrl+I order with excluded sessions, Stop on one row, and a held click on a session that started working.
 
 ## Known gaps (current cycle)
 
