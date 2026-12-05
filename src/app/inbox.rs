@@ -77,9 +77,10 @@ impl ChatView {
                         false => el.hover(|el| el.bg(theme.accent)),
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.view = View::Inbox {
-                            open: Some((host, question_id.clone())),
+                        let View::Inbox { open } = &mut this.view else {
+                            return;
                         };
+                        *open = Some((host, question_id.clone()));
                         cx.notify();
                     }))
                     .child(
@@ -196,6 +197,56 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests {
+
+    #[gpui_kit::test]
+    fn a_question_click_requires_an_open_inbox_and_a_listed_question(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        let question = |revision, review: &str| json!({"type":"question_updated", "revision":revision, "question":{"questionId":"q", "sessionId":"other", "state":"pending", "review":review, "questions":[{"question":"Which build?"}]}});
+        let row = |cx: &mut gpui_kit::TestAppContext| {
+            draw(cx, window);
+            gpui_kit::VisualTestContext::from_window(window, cx)
+                .debug_bounds("inbox-question-0-q")
+                .expect("listed question")
+                .center()
+        };
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.hosts.receive(0, question(10, "none"));
+            chat.view = super::View::Inbox { open: None };
+            cx.notify();
+        });
+        let at = row(cx);
+        click_before_repaint(cx, window, &chat, at, |chat, cx| chat.toggle_settings(cx));
+        chat.read_with(cx, |chat, _| {
+            assert!(
+                matches!(chat.view, super::View::Settings),
+                "stale row reopened the inbox"
+            )
+        });
+        chat.update(cx, |chat, cx| {
+            chat.view = super::View::Inbox { open: None };
+            cx.notify();
+        });
+        let at = row(cx);
+        click_before_repaint(cx, window, &chat, at, |chat, cx| {
+            chat.hosts.receive(0, question(11, "supervisor"));
+            cx.notify();
+        });
+        chat.read_with(cx, |chat, _| assert_eq!(chat.inbox_open(), None));
+        chat.update(cx, |chat, cx| {
+            chat.hosts.receive(0, question(12, "none"));
+            cx.notify();
+        });
+        let at = row(cx);
+        gpui_kit::VisualTestContext::from_window(window, cx).simulate_click(at, Default::default());
+        chat.read_with(cx, |chat, _| {
+            assert_eq!(chat.inbox_open(), Some(&(0, "q".into())))
+        });
+    }
 
     #[gpui_kit::test]
     fn an_inbox_refresh_cannot_redirect_a_click_to_a_different_question(
