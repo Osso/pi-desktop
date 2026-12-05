@@ -1029,7 +1029,11 @@ impl Transcript {
 
     fn on_compaction_end(&mut self, event: &Value) -> Vec<Splice> {
         if let Some(error) = event["errorMessage"].as_str() {
-            return self.push_notice(format!("Compaction failed: {error}"), true);
+            const PREFIX: &str = "Compaction failed: ";
+            if error.starts_with(PREFIX) {
+                return self.push_notice(error, true);
+            }
+            return self.push_notice(format!("{PREFIX}{error}"), true);
         }
         if event["aborted"].as_bool() == Some(true) {
             return self.push_notice("Compaction aborted", true);
@@ -1896,6 +1900,24 @@ mod tests {
         assert_eq!(t.active_dialog().map(|d| d.id.as_str()), Some("s2"));
         t.close_dialog("s2");
         assert_eq!(t.active_dialog(), None);
+    }
+
+    #[test]
+    fn compaction_failure_notices_show_the_reason_with_one_prefix() {
+        for reason in [
+            "provider unavailable",
+            "Compaction failed: provider unavailable",
+        ] {
+            let mut transcript = Transcript::default();
+            transcript.apply(&json!({"type":"compaction_end", "reason":"manual", "aborted":false, "errorMessage":reason}));
+            assert_eq!(
+                transcript.rows(),
+                &[Row::Notice {
+                    text: "Compaction failed: provider unavailable".into(),
+                    error: true
+                }]
+            );
+        }
     }
 
     #[test]
