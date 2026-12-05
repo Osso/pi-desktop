@@ -556,6 +556,29 @@ fn an_automatic_detach_reply_does_not_consume_the_ctrl_b_confirmation(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn ctrl_b_in_a_child_transcript_never_detaches_the_parent_tool(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    cx.update(super::picker::bind_keys);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.main.set_running(true);
+        chat.select_agent(Some("helper".into()), cx);
+        chat.hosts.take_outbox(0);
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-b");
+    chat.update(cx, |chat, _| {
+        assert!(
+            !chat
+                .hosts
+                .take_outbox(0)
+                .iter()
+                .any(|frame| frame["command"]["type"] == "detach_running_tool")
+        )
+    });
+}
+
+#[gpui_kit::test]
 fn ctrl_b_reports_why_the_hub_refused_to_detach_the_tool(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     cx.update(super::picker::bind_keys);

@@ -505,6 +505,14 @@ impl ChatView {
     /// Ctrl+B: move the open session's running tool call to a background
     /// job, as the TUI's `app.tool.background` does.
     fn background_running_tool(&mut self, cx: &mut Context<Self>) {
+        if self.child.is_some() {
+            self.notice(
+                "This runtime cannot background a child agent’s tool through Desktop.".into(),
+                false,
+                cx,
+            );
+            return;
+        }
         if self.selected.is_none() || !self.main.is_running() {
             return;
         }
