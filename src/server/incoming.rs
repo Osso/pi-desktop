@@ -176,6 +176,14 @@ impl Host {
             Pending::Stop => vec![HostEvent::Failed(format!(
                 "Could not stop the session on {machine}: {text}"
             ))],
+            // Already gone is what a delete wanted.
+            Pending::Remove {
+                session_id,
+                verb: "delete",
+            } if code == "not_found" => {
+                self.sessions.retain(|s| s.session_id != session_id);
+                vec![HostEvent::Changed]
+            }
             Pending::Remove { verb, .. } => vec![HostEvent::Failed(format!(
                 "Could not {verb} the session on {machine}: {text}"
             ))],

@@ -211,7 +211,48 @@ fn archive_waits_for_the_stopped_worker_then_runs() {
             StopStep::Ready(AfterStop::Archive)
         ]
     );
-    assert_eq!(after_stop_step(AfterStop::Delete, None), StopStep::Gone);
+    assert_eq!(
+        after_stop_step(AfterStop::Delete, None),
+        StopStep::Gone(AfterStop::Delete)
+    );
+}
+
+/// pi removes a session with no messages when its worker stops: a Delete
+/// got what it wanted, an Archive or Restart did not.
+#[gpui_kit::test]
+fn a_session_gone_after_its_stop_is_an_error_except_for_delete(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::open_chat;
+    let (_window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        let pending = |id: &str, then| StopThen {
+            host: 0,
+            session_id: id.into(),
+            then,
+            started: Instant::now(),
+        };
+        chat.sidebar.stopping = vec![
+            pending("empty-delete", AfterStop::Delete),
+            pending("empty-archive", AfterStop::Archive),
+        ];
+        chat.continue_after_stop(0, cx);
+        assert!(chat.sidebar.stopping.is_empty());
+        let notices: Vec<(&str, bool)> = chat
+            .main
+            .rows()
+            .iter()
+            .filter_map(|row| match row {
+                crate::transcript::Row::Notice { text, error } => Some((text.as_str(), *error)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            notices,
+            [(
+                "empty-archive left the session list after its worker stopped: it was not archived.",
+                true
+            )]
+        );
+    });
 }
 
 #[test]

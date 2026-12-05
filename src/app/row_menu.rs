@@ -159,13 +159,14 @@ enum StopStep {
     Waiting,
     /// The session ended: do `then`.
     Ready(AfterStop),
-    /// The session left the machine's list.
-    Gone,
+    /// The session left the machine's list: pi removes a session with no
+    /// messages when its worker stops.
+    Gone(AfterStop),
 }
 
 fn after_stop_step(then: AfterStop, session: Option<&SessionSummary>) -> StopStep {
     match session {
-        None => StopStep::Gone,
+        None => StopStep::Gone(then),
         Some(session) if session.running => StopStep::Waiting,
         Some(_) => StopStep::Ready(then),
     }
@@ -728,8 +729,13 @@ impl ChatView {
     ) {
         match step {
             StopStep::Waiting => {}
-            StopStep::Gone => self.notice(
-                format!("{session_id} left the session list after its worker stopped."),
+            // What a Delete wanted.
+            StopStep::Gone(AfterStop::Delete) => {}
+            StopStep::Gone(then) => self.notice(
+                format!(
+                    "{session_id} left the session list after its worker stopped: it was not {}.",
+                    then.verb()
+                ),
                 true,
                 cx,
             ),

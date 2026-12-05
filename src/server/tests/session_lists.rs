@@ -170,6 +170,46 @@ fn delete_removes_an_ended_session_on_its_machine_and_refuses_a_running_one() {
     assert!(hosts.list[aso].session("live").is_some());
 }
 
+/// pi removed the session already (a session with no messages goes when
+/// its worker stops): a delete is done, an archive failed.
+#[test]
+fn delete_of_a_session_pi_already_removed_succeeds_and_archive_fails() {
+    let ended = |id: &str| {
+        let mut session = session(id, "/p", None);
+        session["status"] = json!("ended");
+        on("aso", session)
+    };
+    let mut hosts = hub(json!({}), vec![ended("gone-d"), ended("gone-a")], vec![]);
+    let aso = ix(&hosts, "aso");
+    let not_found = |id: &Value, command: &str| {
+        on(
+            "aso",
+            json!({"type": "response", "id": id, "command": command, "success": false,
+                "error": {"code": "not_found", "message": "Session is not in the session directory"}}),
+        )
+    };
+    hosts.delete_session(aso, "gone-d").unwrap();
+    let delete = sent(&mut hosts).remove(0);
+    let events = hosts.receive(0, not_found(&delete["id"], "delete_session"));
+    assert_eq!(events, [Event::Host(aso, HostEvent::Changed)]);
+    assert!(hosts.list[aso].session("gone-d").is_none());
+
+    hosts.archive_session(aso, "gone-a").unwrap();
+    let archive = sent(&mut hosts).remove(0);
+    let events = hosts.receive(0, not_found(&archive["id"], "archive_session"));
+    assert_eq!(
+        events,
+        [Event::Host(
+            aso,
+            HostEvent::Failed(
+                "Could not archive the session on aso: Session is not in the session directory (not_found)"
+                    .into()
+            )
+        )]
+    );
+    assert!(hosts.list[aso].session("gone-a").is_some());
+}
+
 #[test]
 fn rename_names_a_session_and_archive_removes_an_ended_one() {
     let mut ended = session("old", "/p", None);
