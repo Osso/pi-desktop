@@ -1322,6 +1322,17 @@ mod tests {
     fn restore_button_restores_its_row_without_opening_the_session(
         cx: &mut gpui_kit::TestAppContext,
     ) {
+        check_archived_restore(cx, false);
+    }
+
+    #[gpui_kit::test]
+    fn enter_resumes_the_selected_archived_session_only_after_restore(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        check_archived_restore(cx, true);
+    }
+
+    fn check_archived_restore(cx: &mut gpui_kit::TestAppContext, open: bool) {
         use crate::app::tests::{draw, open_chat};
         let (window, chat) = open_chat(cx);
         cx.update(crate::app::picker::bind_keys);
@@ -1341,10 +1352,14 @@ mod tests {
         chat.read_with(&visual, |chat, cx| {
             assert_eq!(chat.selected_entry(cx).unwrap().session_id, "first")
         });
-        let button = visual
-            .debug_bounds("restore-session-0-second")
-            .expect("second session's Restore button");
-        visual.simulate_click(button.center(), Default::default());
+        if open {
+            cx.simulate_keystrokes(window, "down enter");
+        } else {
+            let button = visual
+                .debug_bounds("restore-session-0-second")
+                .expect("second session's Restore button");
+            visual.simulate_click(button.center(), Default::default());
+        }
         chat.update(&mut visual, |chat, cx| {
             let frames = chat.hosts.take_outbox(0);
             assert_eq!(frames.len(), 1);
@@ -1353,10 +1368,19 @@ mod tests {
             assert_eq!(frame["sessionId"], "second");
             let reply = json!({"type":"response", "command":"unarchive_session", "id":frame["id"], "success":true, "data":{"session":second}});
             for event in chat.hosts.receive(0, reply) { chat.on_hub_event(0, event, cx); }
-            assert!(chat.archived_shown());
             assert!(chat.hosts.list[0].session("second").is_some());
-            assert_eq!(chat.selected.as_ref().unwrap().session_id, "s1");
-            assert!(chat.hosts.take_outbox(0).is_empty());
+            let sent = chat.hosts.take_outbox(0);
+            if open {
+                assert!(chat.sessions_view().is_none());
+                let starts: Vec<_> = sent.iter().filter(|frame| frame["type"] == "start_session").collect();
+                assert_eq!(starts.len(), 1);
+                assert_eq!(starts[0]["resumeSessionId"], "second");
+                assert_eq!(starts[0]["cwd"], "/b");
+            } else {
+                assert!(chat.archived_shown());
+                assert_eq!(chat.selected.as_ref().unwrap().session_id, "s1");
+                assert!(sent.is_empty());
+            }
         });
     }
 
