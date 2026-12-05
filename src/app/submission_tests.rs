@@ -280,7 +280,15 @@ fn enter_sends_a_prompt_after_completing_its_final_file_token(cx: &mut TestAppCo
         chat.hosts.list[0].sessions[0].cwd = dir.path().display().to_string();
     });
     draw(cx, window);
-    cx.simulate_input(window, "Review:\n  @rep");
+    cx.update(|cx| {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+            "Review:\n  @rep".into(),
+        ))
+    });
+    cx.simulate_keystrokes(window, "secondary-v");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "Review:\n  @rep")
+    });
     cx.simulate_keystrokes(window, "enter");
     chat.update(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "Review:\n  @report.txt ");
