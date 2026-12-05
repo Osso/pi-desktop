@@ -565,7 +565,9 @@ fn render_work_row(ix: usize, row: &Row, slot: &Slot, rcx: &RowContext, cx: &App
     let theme = cx.theme();
     let group_key = format!("group:{}", slot.group.start);
     let group_expanded = rcx.expanded.contains(&group_key);
-    let hidden = slot.is_hidden(group_expanded);
+    // A running call stays visible, so its Background button can be reached.
+    let running = matches!(row, Row::Tool(tool) if matches!(tool.status, ToolStatus::Pending | ToolStatus::Running));
+    let hidden = slot.is_hidden(group_expanded) && !running;
     let card = v_flex()
         .px_2()
         .bg(theme.group_box.opacity(0.25))

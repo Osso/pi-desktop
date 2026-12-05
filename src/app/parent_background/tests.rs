@@ -139,3 +139,26 @@ fn a_detach_that_moved_nothing_says_so(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui_kit::test]
+fn a_running_call_above_a_collapsed_groups_last_entries_keeps_its_button(cx: &mut TestAppContext) {
+    let later: Vec<String> = (0..6).map(|i| format!("read-{i}")).collect();
+    let mut calls = vec![("cmd", "bash")];
+    calls.extend(later.iter().map(|id| (id.as_str(), "read")));
+    let (window, chat) = running(cx, &calls);
+    chat.update(cx, |chat, cx| {
+        for id in &later {
+            chat.apply_rpc(
+                json!({"type":"tool_execution_end", "toolCallId":id, "toolName":"read",
+                    "result":{"content":[{"type":"text", "text":"ok"}]}, "isError":false}),
+                cx,
+            );
+        }
+        cx.notify();
+    });
+    draw(cx, window);
+    assert!(
+        button(cx, window, "cmd").is_some(),
+        "the running call is not collapsed away"
+    );
+}
