@@ -544,7 +544,7 @@ impl Transcript {
                     "Retry {}/{} in {}s: {}",
                     event["attempt"],
                     event["maxAttempts"],
-                    event["delayMs"].as_u64().unwrap_or(0) / 1000,
+                    event["delayMs"].as_f64().unwrap_or_default().max(0.0) / 1000.0,
                     str_field(event, "errorMessage")
                 ),
                 true,
@@ -2333,6 +2333,29 @@ mod tests {
                 }
             ))]
         );
+    }
+
+    #[test]
+    fn retry_notices_show_the_delay_announced_by_the_runtime() {
+        for (delay_ms, seconds) in [
+            (json!(750), "0.75"),
+            (json!(1250), "1.25"),
+            (json!(1250.5), "1.2505"),
+            (json!(2000), "2"),
+        ] {
+            let mut transcript = Transcript::default();
+            transcript.apply(
+                &json!({"type":"auto_retry_start", "attempt":1, "maxAttempts":3,
+                "delayMs":delay_ms, "errorMessage":"busy"}),
+            );
+            assert_eq!(
+                transcript.rows(),
+                &[Row::Notice {
+                    text: format!("Retry 1/3 in {seconds}s: busy"),
+                    error: true
+                }]
+            );
+        }
     }
 
     #[test]
