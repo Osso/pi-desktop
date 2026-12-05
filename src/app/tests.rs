@@ -1,4 +1,5 @@
-use super::{ChatView, step_option};
+use super::ChatView;
+use super::questions_panel::step_option;
 use crate::server::Hosts;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, WindowOptions};
 use serde_json::{Value, json};
@@ -1301,7 +1302,7 @@ fn a_dialog_and_its_server_listing_are_one_request() {
         questions: Vec::new(),
         tool_call_id: call.map(str::to_owned),
     };
-    let same = super::same_request;
+    let same = super::questions_panel::same_request;
     assert!(same(&request("q1", None), &request("s1:q1", None)));
     assert!(same(&request("q1", Some("c")), &request("s1:x", Some("c"))));
     assert!(!same(&request("q1", None), &request("s1:q12", None)));
@@ -1952,7 +1953,7 @@ async fn click_live_grant_item(
 
 #[test]
 fn a_digit_picks_in_the_highlighted_or_first_unanswered_question() {
-    use super::numbered_option;
+    use super::questions_panel::numbered_option;
     let counts = [3, 2];
     assert_eq!(
         numbered_option(&counts, &[false, false], None, 2),
