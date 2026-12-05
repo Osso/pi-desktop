@@ -1131,12 +1131,16 @@ mod tests {
         cx: &mut gpui_kit::TestAppContext,
     ) {
         use crate::app::tests::{click_before_repaint, draw, open_chat};
-        let (window, chat) = open_chat(cx);
-        cx.update(crate::app::picker::bind_keys);
-        chat.update(cx, |chat, _| chat.links.clear());
-        draw(cx, window);
-        cx.simulate_keystrokes(window, "ctrl-l");
-        for button in ["entry-rename", "entry-archive", "entry-delete"] {
+        for (button, command) in [
+            ("entry-rename", "rename_session"),
+            ("entry-archive", "archive_session"),
+            ("entry-delete", "delete_session"),
+        ] {
+            let (window, chat) = open_chat(cx);
+            cx.update(crate::app::picker::bind_keys);
+            chat.update(cx, |chat, _| chat.links.clear());
+            draw(cx, window);
+            cx.simulate_keystrokes(window, "ctrl-l");
             chat.update(cx, |chat, cx| {
                 chat.hosts.list[0].sessions = host(
                     "hub",
@@ -1169,17 +1173,27 @@ mod tests {
             let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
             let at = visual.debug_bounds(button).expect(button).center();
             visual.simulate_click(at, Default::default());
-            chat.update(&mut visual, |chat, _| {
-                let view = chat.sessions_view_mut().unwrap();
-                let key = (0, "replacement".to_owned());
-                match button {
-                    "entry-rename" => assert_eq!(view.rename.take().unwrap().key, key),
-                    "entry-archive" => {
-                        assert_eq!(view.armed.take(), Some((key, super::Removal::Archive)))
-                    }
-                    _ => assert_eq!(view.armed.take(), Some((key, super::Removal::Delete))),
-                }
-            });
+            assert!(
+                chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0))
+                    .is_empty()
+            );
+            if command == "rename_session" {
+                cx.simulate_keystrokes(window, "ctrl-a");
+                cx.simulate_input(window, "Revised name");
+                cx.simulate_keystrokes(window, "enter");
+            } else {
+                draw(&mut visual, window);
+                let confirm = visual.debug_bounds(button).expect(button).center();
+                visual.simulate_click(confirm, Default::default());
+            }
+            let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+            assert_eq!(frames.len(), 1, "{command}: {frames:?}");
+            let frame = &frames[0];
+            assert_eq!(frame["type"], command);
+            assert_eq!(frame["sessionId"], "replacement");
+            if command == "rename_session" {
+                assert_eq!(frame["name"], "Revised name");
+            }
         }
     }
 
