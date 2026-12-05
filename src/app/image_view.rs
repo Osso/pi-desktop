@@ -858,8 +858,24 @@ mod tests {
 
     #[gpui_kit::test]
     fn clicking_a_local_pdf_preserves_the_filename_in_the_opened_url(cx: &mut TestAppContext) {
-        let name = "Review #1 – 50%20.PDF";
-        let path = format!("~//{name}");
+        let home = std::env::home_dir().unwrap();
+        for (path, expected) in [
+            ("~/report.pdf", home.join("report.pdf")),
+            (
+                "~//Review #1 – 50%20.PDF",
+                home.join("Review #1 – 50%20.PDF"),
+            ),
+            ("~///docs/notes.pdf", home.join("docs/notes.pdf")),
+        ] {
+            assert_pdf_click_opens_path(cx, path, &expected);
+        }
+    }
+
+    fn assert_pdf_click_opens_path(
+        cx: &mut TestAppContext,
+        path: &str,
+        expected: &std::path::Path,
+    ) {
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
             chat.hosts.list[0].local = true;
@@ -872,10 +888,7 @@ mod tests {
         let opened =
             reqwest::Url::parse(&cx.opened_url().expect("system opener received a URL")).unwrap();
         assert_eq!(opened.fragment(), None);
-        assert_eq!(
-            opened.to_file_path().unwrap(),
-            std::env::home_dir().unwrap().join(name)
-        );
+        assert_eq!(opened.to_file_path().unwrap(), expected, "clicked {path}");
     }
 
     #[gpui_kit::test]
