@@ -172,20 +172,7 @@ pub fn preview(tool: &ToolRow, cwd: &Path) -> String {
         },
         "find" => str_field(args, "pattern").to_owned(),
         "web_search" => str_field(args, "query").to_owned(),
-        "ask_questions" => {
-            let questions = args["questions"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            let first = questions
-                .first()
-                .map(|q| str_field(q, "question"))
-                .unwrap_or_default();
-            match questions.len() {
-                0 | 1 => first.to_owned(),
-                n => format!("{first} (+{} more)", n - 1),
-            }
-        }
+        "ask_questions" => question_preview(&args["questions"]),
         "spawn_agent" => {
             let name = args["displayName"].as_str().unwrap_or("agent");
             match args["agentType"].as_str() {
@@ -194,6 +181,18 @@ pub fn preview(tool: &ToolRow, cwd: &Path) -> String {
             }
         }
         _ => tool.summary.clone(),
+    }
+}
+
+fn question_preview(questions: &Value) -> String {
+    let Some((first, rest)) = questions.as_array().and_then(|items| items.split_first()) else {
+        return String::new();
+    };
+    let text = str_field(first, "question");
+    if rest.is_empty() {
+        text.to_owned()
+    } else {
+        format!("{text} (+{} more)", rest.len())
     }
 }
 
@@ -559,12 +558,6 @@ mod tests {
             (heading(&bash), preview(&bash, cwd)),
             ("Running command".into(), "cargo test".into())
         );
-        let ask = tool(
-            "ask_questions",
-            json!({"questions": [{"question": "A?"}, {"question": "B?"}]}),
-            ToolStatus::Done,
-        );
-        assert_eq!(preview(&ask, cwd), "A? (+1 more)");
         let spawn = tool(
             "spawn_agent",
             json!({"displayName": "fix-ci", "agentType": "implement"}),
@@ -580,6 +573,28 @@ mod tests {
         assert_eq!(read_range(&json!({"offset": 7})), ":7");
         assert_eq!(read_range(&json!({"limit": 3})), ":1-3");
         assert_eq!(relative_path("/etc/hosts", cwd), "/etc/hosts");
+    }
+
+    #[test]
+    fn question_previews_show_the_first_question_and_count_the_rest() {
+        let questions = ["Which project?", "Which branch?", "Run tests?"]
+            .map(|question| json!({"question": question}));
+        for (count, expected) in [
+            "",
+            "Which project?",
+            "Which project? (+1 more)",
+            "Which project? (+2 more)",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let ask = tool(
+                "ask_questions",
+                json!({"questions": &questions[..count]}),
+                ToolStatus::Running,
+            );
+            assert_eq!(preview(&ask, Path::new("/work")), expected);
+        }
     }
 
     #[test]
