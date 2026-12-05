@@ -219,19 +219,7 @@ impl ChatView {
                 }
             }
             HostEvent::Offline { attached } => {
-                let name = self.hosts.list[ix].host_id.clone();
-                let error = format!("{name} went offline before the session started.");
-                self.end_new_session_start(ix, error, cx);
-                if selected_here && attached.is_some() {
-                    self.end_turn_display();
-                    self.notice(
-                        format!(
-                            "{name} lost its link to the hub. The session keeps running there and reopens when {name} is back."
-                        ),
-                        true,
-                        cx,
-                    );
-                }
+                self.host_went_offline(ix, selected_here && attached.is_some(), cx)
             }
             HostEvent::Changed => {
                 self.reopen_running_again(ix, cx);
@@ -246,25 +234,14 @@ impl ChatView {
                 history,
                 agents,
             } => {
-                let selected = Selected {
-                    host: ix,
-                    session_id,
-                };
-                if self.selected.as_ref() == Some(&selected) {
+                if self.is_open(ix, &session_id) {
                     // Dialogs sent before this attachment, e.g. while another
                     // session was open or the link was down.
                     self.main.restore_dialogs(&dialogs);
                     self.session_attached(read_only, &history, agents, cx);
                 }
             }
-            HostEvent::AttachmentEnded { session_id } => {
-                if self.is_open(ix, &session_id) {
-                    self.end_turn_display();
-                    self.loading = false;
-                    self.worker_stopped = true;
-                    cx.notify();
-                }
-            }
+            HostEvent::AttachmentEnded { session_id } => self.attachment_ended(ix, &session_id, cx),
             HostEvent::Started { session_id } => {
                 // The command waits for this session's attachment, not another one's.
                 let command = self.pending_command.take();
@@ -280,13 +257,44 @@ impl ChatView {
                     self.open_session(ix, &session_id, cx);
                 }
             }
-            HostEvent::StartFailed(text) => {
-                self.loading = still_opening(self.loading, self.selected.as_ref());
-                if !self.end_new_session_start(ix, text.clone(), cx) {
-                    self.notice(text, true, cx);
-                }
-            }
+            HostEvent::StartFailed(text) => self.start_failed(ix, text, cx),
             HostEvent::Failed(text) => self.notice(text, true, cx),
+        }
+    }
+
+    /// A machine dropped off the hub: end its pending start, and stop showing
+    /// the open session's turn when `open_attached` is that machine's session.
+    fn host_went_offline(&mut self, ix: usize, open_attached: bool, cx: &mut Context<Self>) {
+        let name = self.hosts.list[ix].host_id.clone();
+        let error = format!("{name} went offline before the session started.");
+        self.end_new_session_start(ix, error, cx);
+        if !open_attached {
+            return;
+        }
+        self.end_turn_display();
+        self.notice(
+            format!(
+                "{name} lost its link to the hub. The session keeps running there and reopens when {name} is back."
+            ),
+            true,
+            cx,
+        );
+    }
+
+    fn attachment_ended(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
+        if !self.is_open(ix, session_id) {
+            return;
+        }
+        self.end_turn_display();
+        self.loading = false;
+        self.worker_stopped = true;
+        cx.notify();
+    }
+
+    fn start_failed(&mut self, ix: usize, text: String, cx: &mut Context<Self>) {
+        self.loading = still_opening(self.loading, self.selected.as_ref());
+        if !self.end_new_session_start(ix, text.clone(), cx) {
+            self.notice(text, true, cx);
         }
     }
 
