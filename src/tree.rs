@@ -318,6 +318,31 @@ mod tests {
     }
 
     #[test]
+    fn image_prompt_rollback_matches_the_attachment_and_ignores_extension_echoes() {
+        let prompt = |id: &str, image: &str| {
+            json!({"type": "message", "id": id, "message": {
+                "role": "user", "timestamp": 100, "content": [
+                    {"type": "text", "text": "Compare this image"},
+                    {"type": "image", "mimeType": "image/png", "data": image}
+                ]
+            }})
+        };
+        let clicked = prompt("clicked", "AQID");
+        let key = PromptKey::from_message(&clicked["message"]).unwrap();
+        let mut echo = prompt("echo", "AQID");
+        echo["message"]["inputSource"] = json!("extension");
+        let other = prompt("other-image", "BAUG");
+        let tree = [node(clicked, vec![node(other, vec![node(echo, vec![])])])];
+        assert_eq!(
+            prompt_entry(&tree, Some("echo"), &key).as_deref(),
+            Some("clicked")
+        );
+
+        let duplicate = node(prompt("duplicate", "AQID"), tree.into());
+        assert_eq!(prompt_entry(&[duplicate], Some("echo"), &key), None);
+    }
+
+    #[test]
     fn clicked_prompt_uses_active_branch_timestamp_and_content_and_rejects_ambiguity() {
         let prompt = |id: &str, at: u64, text: &str| json!({"type":"message","id":id,"message":{"role":"user","timestamp":at,"content":text}});
         let first = prompt("first", 100, "again");
