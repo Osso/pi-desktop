@@ -3,6 +3,27 @@ use serde_json::json;
 use super::{Queue, file_query, history_step, queued_text, switch_draft};
 
 #[test]
+fn queue_updates_report_only_excess_copies_in_each_delivery_mode() {
+    let previous = Queue::from_update(&json!({
+        "steering": ["review", "build", "review"], "followUp": ["publish"]
+    }));
+    let next = Queue::from_update(&json!({
+        "steering": ["build", "review", "review", "review", "check", "check"],
+        "followUp": ["review", "publish"]
+    }));
+    assert_eq!(
+        next.additions(&previous),
+        [
+            (false, "review"),
+            (false, "check"),
+            (false, "check"),
+            (true, "review")
+        ]
+    );
+    assert!(next.additions(&next).is_empty());
+}
+
+#[test]
 fn stop_takes_queued_messages_back_before_aborting() {
     let queued = Queue::from_update(&json!({
         "type": "queue_update",

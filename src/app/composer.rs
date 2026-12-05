@@ -56,11 +56,9 @@ impl Queue {
                 *counts.entry(text.as_str()).or_insert(0usize) += 1;
             }
             for text in new {
-                let count = counts.entry(text.as_str()).or_default();
-                if *count == 0 {
-                    added.push((follow_up, text.as_str()));
-                } else {
-                    *count -= 1;
+                match counts.get_mut(text.as_str()) {
+                    Some(remaining) if *remaining > 0 => *remaining -= 1,
+                    _ => added.push((follow_up, text.as_str())),
                 }
             }
         }
