@@ -60,10 +60,17 @@ impl ChatView {
     }
 
     fn finish_dialog(&mut self, response: Value, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(panel) = self.dialog.take() else {
+        let Some(panel) = &self.dialog else { return };
+        if self
+            .main
+            .active_dialog()
+            .is_none_or(|active| active.id != panel.dialog.id)
+        {
+            cx.notify();
             return;
-        };
+        }
         self.main.close_dialog(&panel.dialog.id);
+        self.dialog = None;
         self.send(response, cx);
         self.input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
@@ -333,6 +340,12 @@ mod tests {
     fn replacing_a_select_dialog_during_a_click_does_not_answer_the_new_dialog(
         cx: &mut TestAppContext,
     ) {
+        for repaint in [true, false] {
+            check_dismissed_select_click(cx, repaint);
+        }
+    }
+
+    fn check_dismissed_select_click(cx: &mut TestAppContext, repaint: bool) {
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
             chat.links.clear(); // Keep outgoing responses in the test hub.
@@ -347,19 +360,24 @@ mod tests {
         draw(cx, window);
         let mut visual = VisualTestContext::from_window(window, cx);
         let at = visual.debug_bounds("dialog-option-0").unwrap().center();
-        visual.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
-        chat.update(&mut visual, |chat, cx| {
-            chat.main.close_dialog("color");
+        let dismiss = |chat: &mut super::ChatView, cx: &mut Context<super::ChatView>| {
+            chat.apply_rpc(json!({"type":"extension_ui_dismiss", "id":"color"}), cx);
             cx.notify();
-        });
-        draw(&mut visual, window);
-        assert!(
-            visual
-                .debug_bounds("dialog-option-0")
-                .unwrap()
-                .contains(&at)
-        );
-        visual.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Default::default());
+        };
+        if repaint {
+            visual.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
+            chat.update(&mut visual, dismiss);
+            draw(&mut visual, window);
+            assert!(
+                visual
+                    .debug_bounds("dialog-option-0")
+                    .unwrap()
+                    .contains(&at)
+            );
+            visual.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Default::default());
+        } else {
+            crate::app::tests::click_before_repaint(cx, window, &chat, at, dismiss);
+        }
         chat.update(&mut visual, |chat, _| {
             assert!(
                 chat.hosts.take_outbox(0).is_empty(),
@@ -367,6 +385,7 @@ mod tests {
             );
             assert_eq!(chat.main.active_dialog().unwrap().id, "size");
         });
+        draw(&mut visual, window);
         visual.simulate_click(at, Default::default());
         chat.update(&mut visual, |chat, _| {
             let frames = chat.hosts.take_outbox(0);
