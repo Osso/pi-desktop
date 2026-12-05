@@ -9,6 +9,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -16,6 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
+use super::child_background::ChildToolTarget;
 use super::image_view::{LinkOrigin, with_image_links};
 use super::rpx;
 use super::tools;
@@ -113,6 +115,7 @@ pub(super) struct RowContext {
     pub row_times: Vec<Option<i64>>,
     pub view: WeakEntity<ChatView>,
     pub rollback_session: Option<super::hosts::Selected>,
+    pub child_tool: Option<ChildToolTarget>,
     pub expanded: HashSet<String>,
     pub slots: Vec<Option<Slot>>,
     pub cwd: PathBuf,
@@ -167,6 +170,21 @@ impl RowContext {
                 ))
             })
             .into_any_element()
+    }
+
+    fn click_background_child_tool(
+        &self,
+        target: &ChildToolTarget,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let view = self.view.clone();
+        let target = target.clone();
+        move |_, _, cx| {
+            cx.stop_propagation();
+            if let Err(error) = view.update(cx, |chat, cx| chat.background_child_tool(&target, cx))
+            {
+                log::warn!("background child tool: {error}");
+            }
+        }
     }
 
     /// Click handler toggling `key` and re-measuring `rows`.
@@ -618,6 +636,37 @@ fn entry_icon(tool: &ToolRow) -> Lucide {
     }
 }
 
+fn child_background_button(row: &Row, rcx: &RowContext) -> Option<AnyElement> {
+    let Row::Tool(tool) = row else {
+        return None;
+    };
+    let target = rcx.child_tool.as_ref()?;
+    if tool.id != target.tool_call_id {
+        return None;
+    }
+    if matches!(tool.status, ToolStatus::Done | ToolStatus::Error) {
+        return None;
+    }
+    // A held press must not transfer to another child's tool after a repaint.
+    let id = format!(
+        "background-child-tool:{:?}:{:?}:{:?}",
+        target.owner, target.agent_id, target.tool_call_id
+    );
+    Some(
+        div()
+            .debug_selector(|| "background-child-tool".into())
+            .child(
+                Button::new(id)
+                    .ghost()
+                    .xsmall()
+                    .label("Background")
+                    .tooltip("Run this tool in the background (Ctrl+B)")
+                    .on_click(rcx.click_background_child_tool(target)),
+            )
+            .into_any_element(),
+    )
+}
+
 /// One work log line: icon, "Heading - preview", facts and a chevron; its
 /// details below while expanded (and a running command's output tail).
 fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement {
@@ -734,6 +783,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
                     };
                     div().text_color(color).child(text)
                 }))
+                .children(child_background_button(row, rcx))
                 .child(
                     Icon::new(if expanded {
                         IconName::ChevronDown

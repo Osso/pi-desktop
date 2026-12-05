@@ -1621,6 +1621,7 @@ impl ChatView {
                 .selected
                 .clone()
                 .filter(|_| self.child.is_none() && !self.worker_stopped),
+            child_tool: self.child_tool_target(),
             slots: crate::worklog::slots(&rows),
             cwd: self.session_cwd().into(),
             now_ms: std::time::SystemTime::now()
