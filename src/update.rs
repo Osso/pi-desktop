@@ -141,10 +141,7 @@ fn expected_digest(sums: &str, asset: &str) -> Result<String> {
 }
 
 fn hex_digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 /// Download `update`'s `asset`, verify it against the release's
@@ -372,7 +369,7 @@ pub(crate) mod tests {
             .join(format!(".pi-desktop-update-{}", std::process::id()));
         std::fs::write(&neighbor, b"keep this file").unwrap();
         let new = b"#!/bin/sh\necho new build\n";
-        let api = release("v0.2.1", new, &hex_digest(new));
+        let api = release("v0.2.1", new, &hex_digest(new).to_ascii_uppercase());
         let update = check(&api.url, "0.2.0", ASSET).unwrap().unwrap();
         install(&update, ASSET, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), new);
