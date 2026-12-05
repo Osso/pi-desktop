@@ -54,16 +54,7 @@ impl ChatView {
             cx.open_url(url.as_str());
             return Ok(());
         }
-        let account = &self.hosts.accounts[host.account];
-        let destination = if account.hub_host_id.as_deref() == Some(&host.host_id) {
-            account.hub.clone()
-        } else if let Some((user, _)) = account.hub.split_once('@') {
-            format!("{user}@{}", host.host_id)
-        } else if host.account == 0 {
-            host.host_id.clone()
-        } else {
-            bail!("No SSH user configured for this session host");
-        };
+        let destination = pdf_host(host, &self.hosts.accounts[host.account])?;
         let path = path.to_owned();
         let download = cx
             .background_executor()
@@ -82,6 +73,19 @@ impl ChatView {
         .detach();
         Ok(())
     }
+}
+
+fn pdf_host(host: &crate::server::Host, account: &crate::server::Account) -> Result<String> {
+    if account.hub_host_id.as_deref() == Some(&host.host_id) {
+        return Ok(account.hub.clone());
+    }
+    if let Some((user, _)) = account.hub.split_once('@') {
+        return Ok(format!("{user}@{}", host.host_id));
+    }
+    if host.account == 0 {
+        return Ok(host.host_id.clone());
+    }
+    bail!("No SSH user configured for this session host")
 }
 
 fn fetch_pdf(mut ssh: Command, destination: &str, path: &str) -> Result<TempPath> {
@@ -118,16 +122,26 @@ fn show_error(error: anyhow::Error, window: &mut Window, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::LinkOrigin;
     use crate::app::tests::open_chat;
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use reqwest::Url;
     use std::os::unix::fs::PermissionsExt as _;
+    use std::process::Command;
 
     #[gpui_kit::test]
     fn remote_pdf_opens_only_complete_remote_bytes(cx: &mut TestAppContext) {
         let (window, chat) = open_chat(cx);
         let fixture = tempfile::tempdir().unwrap();
-        let local = fixture.path().join("owner's #1%.pdf");
+        let local = tempfile::Builder::new()
+            .prefix("owner's #1% ")
+            .suffix(".pdf")
+            .tempfile_in(std::env::home_dir().unwrap())
+            .unwrap()
+            .into_temp_path();
         std::fs::write(&local, b"local copy").unwrap();
+        let path = format!("~/{}", local.file_name().unwrap().to_str().unwrap());
         // Run the received command in a separate directory, as the remote SSH user.
         let remote = fixture.path().join("remote");
         std::fs::create_dir(&remote).unwrap();
@@ -146,7 +160,7 @@ mod tests {
             ]);
             cx.update_window(window, |_, window, cx| {
                 chat.update(cx, |chat, cx| {
-                    chat.open_pdf_with("~/owner's #1%.pdf", &LinkOrigin::Session, ssh, window, cx)
+                    chat.open_pdf_with(&path, &LinkOrigin::Session, ssh, window, cx)
                         .unwrap();
                 })
             })
@@ -164,7 +178,7 @@ mod tests {
             .unwrap()
             .to_file_path()
             .unwrap();
-        assert_ne!(opened, local);
+        assert_ne!(opened, local.to_path_buf());
         assert_eq!(std::fs::read(&opened).unwrap(), b"%PDF-1.4\nremote fixture");
         assert_eq!(
             std::fs::metadata(&opened).unwrap().permissions().mode() & 0o077,
