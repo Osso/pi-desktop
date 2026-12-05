@@ -1,6 +1,11 @@
 //! The image viewer and shared Markdown link handling.
 
-use std::{borrow::Cow, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -73,7 +78,7 @@ pub(super) fn sync_message_markdown(
 }
 
 pub(super) fn linkify_markdown(source: &str) -> Cow<'_, str> {
-    // A period ending a sentence cannot introduce a domain or image suffix.
+    // A period ending a sentence cannot introduce a domain or file suffix.
     let possible_link = source.match_indices('.').any(|(dot, _)| {
         source
             .as_bytes()
@@ -105,7 +110,7 @@ fn linkify_node(node: &Node, source: &str, output: &mut String, copied: &mut usi
     let raw = &source[start..end];
     match node {
         Node::Text(_) => linkify_text(raw, source, start, output, copied),
-        Node::InlineCode(code) if is_bare_image_path(&code.value) => {
+        Node::InlineCode(code) if is_bare_file_link(&code.value) => {
             output.push_str(&source[*copied..start]);
             append_link(output, raw, &code.value);
             *copied = end;
@@ -129,11 +134,21 @@ fn linkify_node(node: &Node, source: &str, output: &mut String, copied: &mut usi
     }
 }
 
-fn is_bare_image_path(text: &str) -> bool {
+fn is_pdf_path(text: &str) -> bool {
+    Path::new(text)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+}
+
+fn is_file_path(text: &str) -> bool {
     (text.starts_with('/') || text.starts_with("~/"))
         && !text.starts_with("//")
         && !text.contains(['\n', '\r'])
-        && is_image_ref(text)
+}
+
+fn is_bare_file_link(text: &str) -> bool {
+    is_file_path(text) && (is_image_ref(text) || is_pdf_path(text))
 }
 
 fn link_delimiter(ch: char) -> bool {
@@ -160,7 +175,7 @@ fn linkify_text(text: &str, source: &str, start: usize, output: &mut String, cop
 }
 
 fn bare_link_destination(text: &str) -> Option<Cow<'_, str>> {
-    if is_bare_image_path(text) {
+    if is_bare_file_link(text) {
         return Some(Cow::Borrowed(text));
     }
     let host = text.split(['/', '?', '#']).next()?;
@@ -250,6 +265,14 @@ pub(super) fn with_image_links(
     })
 }
 
+fn local_pdf_url(path: &str) -> Option<Url> {
+    let path = match path.strip_prefix("~/") {
+        Some(relative) => std::env::home_dir()?.join(relative),
+        None => PathBuf::from(path),
+    };
+    Url::from_file_path(path).ok()
+}
+
 fn open_link(
     view: &WeakEntity<ChatView>,
     origin: &LinkOrigin,
@@ -257,6 +280,14 @@ fn open_link(
     window: &mut Window,
     cx: &mut App,
 ) {
+    if is_file_path(url) && is_pdf_path(url) {
+        if let Some(file) = local_pdf_url(url) {
+            cx.open_url(file.as_str());
+        } else {
+            window.push_notification(Notification::error("Could not resolve the PDF path"), cx);
+        }
+        return;
+    }
     let Some(reference) = ImageRef::parse(url) else {
         cx.open_url(url);
         return;
@@ -667,6 +698,21 @@ mod tests {
     }
 
     #[test]
+    fn pdf_paths_in_prose_and_inline_code_are_links_not_images() {
+        let source = "Both copies identical (`5185…6077`): `/home/test/Downloads/report.pdf` and `/shared/Review copy.PDF`, 1 page. See also /tmp/third.pdf.\n\n```sh\ncat /tmp/skip.pdf\n```";
+        let paths = [
+            "/home/test/Downloads/report.pdf",
+            "/shared/Review copy.PDF",
+            "/tmp/third.pdf",
+        ];
+        assert_eq!(
+            markdown_links(source),
+            paths.map(|p| (p.to_owned(), p.to_owned()))
+        );
+        assert!(paths.iter().all(|p| !is_image_ref(p)));
+    }
+
+    #[test]
     fn sentence_endings_do_not_hide_a_later_link() {
         let prose = "First sentence. Second sentence.\nA new paragraph.\tDone.";
         assert_eq!(linkify_markdown(prose), prose);
@@ -799,6 +845,23 @@ mod tests {
                 Some([0, 0, 255, 255, 0, 255, 0, 255].as_slice())
             );
         });
+    }
+
+    #[gpui_kit::test]
+    fn clicking_a_local_pdf_code_span_opens_a_file_url(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.hosts.list[0].local = true;
+            chat.apply_rpc(json!({"type":"message_end", "message":{"role":"assistant", "content":[{"type":"text","text":"`/tmp/Review copy.PDF`"}]}}), cx);
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        click_first_text(&mut visual, "message-text-0");
+        assert_eq!(
+            cx.opened_url().as_deref(),
+            Some("file:///tmp/Review%20copy.PDF")
+        );
     }
 
     #[gpui_kit::test]
