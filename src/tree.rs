@@ -92,57 +92,67 @@ pub fn tree_items(
     let rollback_path = user_only.then(|| leaf_path(tree, leaf_id));
     // An assistant entry is visited before its tool results, which are its descendants.
     let mut calls = ToolCalls::new();
-    // (node, own gutter, gutter for its descendants); children are pushed in
-    // reverse so the first is visited first.
-    let mut stack: Vec<(&Value, String, String)> = tree
-        .iter()
-        .rev()
-        .map(|node| (node, String::new(), String::new()))
-        .collect();
-    while let Some((node, gutter, inner)) = stack.pop() {
-        let entry = &node["entry"];
+    for (entry, gutter) in entries_with_gutters(tree) {
         let id = entry["id"].as_str().unwrap_or_default();
         let is_leaf = !user_only && leaf_id == Some(id);
         if !user_only {
             record_tool_calls(&mut calls, entry);
+        } else if !is_rollback_entry(entry) {
+            continue;
         }
-        let shown = !user_only
-            || entry["type"] == "compaction"
-            || (entry["type"] == "message" && entry["message"]["role"] == "user");
-        if shown && let Some(text) = entry_text(entry, is_leaf, &calls) {
-            if is_leaf || rollback_path.as_ref().is_some_and(|path| path.contains(id)) {
-                current = Some(items.len());
-            }
-            items.push(PickerItem {
-                label: format!("{gutter}{text}"),
-                detail: if is_leaf {
-                    "current position".into()
-                } else {
-                    String::new()
-                },
-                command: if is_leaf {
-                    Value::Null
-                } else {
-                    json!({"type": "navigate_tree", "entryId": id})
-                },
-            });
+        let Some(text) = entry_text(entry, is_leaf, &calls) else {
+            continue;
+        };
+        if is_leaf || rollback_path.as_ref().is_some_and(|path| path.contains(id)) {
+            current = Some(items.len());
         }
+        let (detail, command) = if is_leaf {
+            ("current position", Value::Null)
+        } else {
+            ("", json!({"type": "navigate_tree", "entryId": id}))
+        };
+        items.push(PickerItem {
+            label: format!("{gutter}{text}"),
+            detail: detail.into(),
+            command,
+        });
+    }
+    (items, current)
+}
+
+fn is_rollback_entry(entry: &Value) -> bool {
+    entry["type"] == "compaction"
+        || (entry["type"] == "message" && entry["message"]["role"] == "user")
+}
+
+/// Visit entries in display order. Push siblings in reverse so the first is popped first.
+fn entries_with_gutters(tree: &[Value]) -> impl Iterator<Item = (&Value, String)> {
+    let mut stack: Vec<_> = tree
+        .iter()
+        .rev()
+        .map(|node| (node, String::new(), String::new()))
+        .collect();
+    std::iter::from_fn(move || {
+        let (node, gutter, inner) = stack.pop()?;
         let children = node["children"]
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let branches = children.len() > 1;
-        let last = children.len().saturating_sub(1);
-        stack.extend(children.iter().enumerate().rev().map(|(ix, child)| {
-            let (own, below) = match (branches, ix == last) {
-                (false, _) => (inner.clone(), inner.clone()),
-                (true, false) => (format!("{inner}├─ "), format!("{inner}│  ")),
-                (true, true) => (format!("{inner}└─ "), format!("{inner}   ")),
-            };
-            (child, own, below)
-        }));
-    }
-    (items, current)
+        match children {
+            [] => {}
+            [child] => stack.push((child, inner.clone(), inner)),
+            [earlier @ .., last] => {
+                stack.push((last, format!("{inner}└─ "), format!("{inner}   ")));
+                stack.extend(
+                    earlier
+                        .iter()
+                        .rev()
+                        .map(|child| (child, format!("{inner}├─ "), format!("{inner}│  "))),
+                );
+            }
+        }
+        Some((&node["entry"], gutter))
+    })
 }
 
 /// The full tree uses the original tool calls to label their result rows.
@@ -406,6 +416,32 @@ mod tests {
         );
         assert_eq!(prompt_entry(&tree, Some("abandoned"), &key), None);
         assert_eq!(prompt_entry(&tree, Some("unknown"), &key), None);
+    }
+
+    #[test]
+    fn nested_branches_keep_the_outer_guide_until_the_last_sibling() {
+        let prompt = |id: &str, children| node(message(id, "user", json!(id)), children);
+        let tree = [prompt(
+            "root",
+            vec![
+                prompt("first", vec![prompt("a", vec![]), prompt("b", vec![])]),
+                prompt("last", vec![prompt("c", vec![])]),
+            ],
+        )];
+        let (rows, current) = tree_items(&tree, Some("b"), false);
+        let labels: Vec<_> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "user: root",
+                "├─ user: first",
+                "│  ├─ user: a",
+                "│  └─ user: b",
+                "└─ user: last",
+                "   user: c"
+            ]
+        );
+        assert_eq!(current, Some(3));
     }
 
     #[test]
