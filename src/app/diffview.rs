@@ -515,8 +515,10 @@ mod tests {
         use serde_json::json;
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
-            for path in ["z.rs", "a.rs"] {
-                chat.apply_rpc(json!({"type":"tool_execution_start", "toolCallId":path, "toolName":"write", "args":{"path":path, "content":"one"}}), cx);
+            let paths = ["z.rs", "a.rs"];
+            let calls = paths.map(|path| json!({"type":"toolCall", "id":path, "name":"write", "arguments":{"path":path, "content":"one"}}));
+            chat.apply_rpc(json!({"type":"message_end", "message":{"role":"assistant", "content":calls}}), cx);
+            for path in paths {
                 chat.apply_rpc(json!({"type":"tool_execution_end", "toolCallId":path, "toolName":"write", "isError":false, "result":{"content":[]}}), cx);
             }
             chat.toggle_diff_panel(cx);
