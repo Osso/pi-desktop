@@ -261,6 +261,28 @@ fn enter_sends_a_prompt_after_completing_its_final_file_token(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn a_remote_session_sends_the_file_token_even_when_its_cwd_exists_locally(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    fixture_file(dir.path(), "report-local-only.txt");
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].local = false;
+        chat.hosts.list[0].sessions[0].cwd = dir.path().display().to_string();
+    });
+    draw(cx, window);
+    submit_text(cx, window, &chat, "Review @rep");
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    let messages: Vec<_> = frames
+        .iter()
+        .map(|frame| &frame["command"])
+        .filter(|command| command["type"] == "prompt")
+        .map(|command| command["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(messages, ["Review @rep"]);
+}
+
+#[gpui_kit::test]
 fn file_suggestions_follow_the_query_and_the_working_directory(cx: &mut TestAppContext) {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
