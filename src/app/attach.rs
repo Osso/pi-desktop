@@ -128,30 +128,37 @@ pub(super) fn message_paths(
     host: Option<&str>,
     uploads: &Uploads,
 ) -> Result<Vec<String>, String> {
-    let Some(host) = host else {
-        return files.iter().map(|path| {
-            path.to_str().map(str::to_owned).ok_or_else(|| {
-                format!("Cannot send the local attachment {path:?}: the path is not valid UTF-8. Rename the file and attach it again.")
-            })
-        }).collect();
-    };
     files
         .iter()
-        .map(|path| {
-            let name = path.display();
-            match uploads.get(path) {
-                Some(Upload { host: to, state }) if to == host => match state {
-                    UploadState::Copied(remote) => Ok(remote.clone()),
-                    UploadState::Copying(_) => Err(format!("{name} is still copying to {host}")),
-                    UploadState::Failed(error) => Err(format!("Could not copy {name}: {error}")),
-                },
-                Some(Upload { host: to, .. }) => Err(format!(
-                    "{name} was copied to {to}; attach it again for this session on {host}"
-                )),
-                None => Err(format!("{name} is not on {host}")),
-            }
+        .map(|path| match host {
+            Some(host) => uploaded_message_path(path, host, uploads),
+            None => local_message_path(path),
         })
         .collect()
+}
+
+fn local_message_path(path: &Path) -> Result<String, String> {
+    path.to_str().map(str::to_owned).ok_or_else(|| {
+        format!("Cannot send the local attachment {path:?}: the path is not valid UTF-8. Rename the file and attach it again.")
+    })
+}
+
+fn uploaded_message_path(path: &Path, host: &str, uploads: &Uploads) -> Result<String, String> {
+    let name = path.display();
+    let Some(upload) = uploads.get(path) else {
+        return Err(format!("{name} is not on {host}"));
+    };
+    if upload.host != host {
+        let to = &upload.host;
+        return Err(format!(
+            "{name} was copied to {to}; attach it again for this session on {host}"
+        ));
+    }
+    match &upload.state {
+        UploadState::Copied(remote) => Ok(remote.clone()),
+        UploadState::Copying(_) => Err(format!("{name} is still copying to {host}")),
+        UploadState::Failed(error) => Err(format!("Could not copy {name}: {error}")),
+    }
 }
 
 impl ChatView {
@@ -453,6 +460,18 @@ mod tests {
             upload(UploadState::Copied(
                 "/tmp/pi-desktop-uploads/1-clip.mp4".into(),
             )),
+        );
+        assert_eq!(
+            message_paths(&files, Some("aso"), &uploads).unwrap_err(),
+            "/tmp/shot.png is not on aso"
+        );
+        uploads.insert(
+            shot.clone(),
+            upload(UploadState::Copying("/tmp/partial".into())),
+        );
+        assert_eq!(
+            message_paths(&files, Some("aso"), &uploads).unwrap_err(),
+            "/tmp/shot.png is still copying to aso"
         );
         uploads.insert(
             shot.clone(),
