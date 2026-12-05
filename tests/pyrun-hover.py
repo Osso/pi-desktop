@@ -28,7 +28,7 @@ def start_fixture(root, executable):
     call = {'type': 'toolCall', 'id': 'call', 'name': 'pyrun_eval', 'arguments': {'code': 'import time'}}
     messages = [{'role': 'assistant', 'content': [call], 'timestamp': 1700000002000},
                 {'role': 'toolResult', 'toolCallId': 'call', 'toolName': 'pyrun_eval',
-                 'content': [{'type': 'text', 'text': 'ok'}], 'timestamp': 1700000004000}]
+                 'content': [{'type': 'text', 'text': 'ok'}], 'timestamp': '2023-11-14T16:13:24-06:00'}]
     state = root / 'fixture.json'
     state.write_text(json.dumps({'hub': machine, 'machines': {machine: {
         'sessions': [session], 'messages': {'hover': messages}}}}))

@@ -763,7 +763,8 @@ impl Transcript {
                 let id = str_field(message, "toolCallId");
                 let timing = (
                     self.tool_starts.get(id).copied(),
-                    message["timestamp"].as_u64(),
+                    crate::server::unix_millis_of(&message["timestamp"])
+                        .and_then(|ms| u64::try_from(ms).ok()),
                 );
                 self.record_result(
                     id,

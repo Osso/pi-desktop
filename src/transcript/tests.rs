@@ -615,6 +615,20 @@ fn saved_read_results_keep_the_returned_image_and_caption() {
 }
 
 #[test]
+fn a_completed_tool_keeps_its_finish_time_in_either_timestamp_format() {
+    let mut t = Transcript::default();
+    for timestamp in [json!(7025), json!("1970-01-01T01:00:07.025+01:00")] {
+        t.load_attach_history(&json!({"messages": [
+            {"role":"assistant", "timestamp":5000, "content":[{"type":"toolCall", "id":"p", "name":"pyrun_eval", "arguments":{"code":"print(1)"}}]},
+            {"role":"toolResult", "toolCallId":"p", "toolName":"pyrun_eval", "timestamp":timestamp, "content":[]}
+        ]}));
+        let tools = tool_rows(&t);
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].finished_at, Some(7025), "timestamp: {timestamp}");
+    }
+}
+
+#[test]
 fn load_messages_pairs_tool_results_from_history() {
     let mut t = Transcript::default();
     t.push_notice("old", false);
