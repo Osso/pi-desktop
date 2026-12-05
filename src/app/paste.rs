@@ -158,6 +158,8 @@ mod tests {
 
         let (_, chat) = crate::app::tests::open_chat(cx);
         chat.update(cx, |chat, cx| {
+            // Check local paste without scheduling a copy to the fixture's SSH host.
+            chat.hosts.list[0].local = true;
             cx.write_to_clipboard(ClipboardItem::new_string("paste as text".into()));
             assert!(!chat.paste_image(cx));
             assert!(chat.attachments.is_empty());
@@ -169,6 +171,10 @@ mod tests {
             let [path] = chat.attachments.as_slice() else {
                 panic!("expected one attachment")
             };
+            assert!(
+                chat.upload_state(path).is_none(),
+                "local paste scheduled an upload"
+            );
             assert!(
                 std::fs::read(path).unwrap() == bytes,
                 "pasted bytes changed"
