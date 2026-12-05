@@ -674,13 +674,6 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Option<(AnyElement, AnyElement)> {
         let view = self.sessions_view()?;
-        let theme = cx.theme();
-        let (accent, primary, primary_hover, primary_foreground) = (
-            theme.accent,
-            theme.primary,
-            theme.primary_hover,
-            theme.primary_foreground,
-        );
         let muted = tokens::muted_text(cx);
         let entries = self.matching_entries(cx);
         let shown: Vec<_> = entries
@@ -690,130 +683,22 @@ impl ChatView {
         let selected = shown
             .get(view.selected.index(&shown))
             .map(|entry| entry.key());
-        let rows = entries
-            .iter()
-            .enumerate()
-            .map(|(ix, entry)| {
-                let machine_folded = is_machine_folded(&self.toggled_groups, entry);
-                let folded = machine_folded || is_project_folded(&self.toggled_groups, entry);
-                // A machine's name above its first session, and a project's
-                // name above its first session in that machine.
-                let previous = ix.checked_sub(1).map(|ix| &entries[ix]);
-                let new_machine = previous.is_none_or(|p| p.host != entry.host);
-                let new_project = new_machine || previous.is_some_and(|p| p.cwd != entry.cwd);
-                let machine =
-                    new_machine.then(|| machine_header(entry, ix == 0, machine_folded, cx));
-                let project = (new_project && !machine_folded).then(|| {
-                    let image = self.project_icons.for_cwd(&entry.cwd);
-                    project_header(entry, image, new_machine, folded, cx)
-                });
+        let rows: Vec<_> = (0..entries.len())
+            .map(|ix| {
                 // Keep one child per match for scroll indexing, even if only its headers show.
-                let group = v_flex().children(machine).children(project);
-                if folded {
-                    return group;
+                let group = v_flex().children(self.entry_headers(&entries, ix, cx));
+                match is_folded(&self.toggled_groups, &entries[ix]) {
+                    true => group,
+                    false => group.child(self.render_entry_row(
+                        view,
+                        ix,
+                        &entries[ix],
+                        selected.as_ref(),
+                        cx,
+                    )),
                 }
-                let clicked_key = entry.key();
-                let is_selected = selected.as_ref() == Some(&clicked_key);
-                let renaming = view
-                    .rename
-                    .as_ref()
-                    .filter(|editor| is_selected && editor.key == clicked_key)
-                    .map(|editor| editor.input.clone());
-                let armed = view
-                    .armed
-                    .as_ref()
-                    .filter(|(key, _)| is_selected && *key == clicked_key)
-                    .map(|(_, removal)| *removal);
-                let title = match renaming {
-                    Some(input) => Input::new(&input).small().into_any_element(),
-                    None => div()
-                        .truncate()
-                        .child(entry.label.clone())
-                        .into_any_element(),
-                };
-                let note = armed.map(|removal| match removal {
-                    Removal::Delete => "Ctrl+D again deletes this session",
-                    Removal::Archive => "Ctrl+A again archives this session",
-                });
-                let row = h_flex()
-                    .id((SharedString::from(entry.session_id.clone()), entry.host))
-                    .debug_selector(|| format!("session-entry-{}", entry.session_id))
-                    .ml(rpx(SESSION_INDENT))
-                    .px_3()
-                    .py(rpx(1.))
-                    .gap_2()
-                    .rounded_md()
-                    .text_sm()
-                    .cursor_pointer()
-                    // The highlight color, as the sidebar's selected row.
-                    .map(|el| match is_selected {
-                        true => el
-                            .bg(primary)
-                            .text_color(primary_foreground)
-                            .hover(|el| el.bg(primary_hover)),
-                        false => el.hover(|el| el.bg(accent)),
-                    })
-                    // A click selects, and opens a running session (nothing
-                    // to resume); Enter opens any. The click takes the focus
-                    // from the search field: give it back, so typing filters.
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let entries = this.filtered_entries(cx);
-                        if let Some(index) =
-                            entries.iter().position(|e| e.matches_key(&clicked_key))
-                        {
-                            let entry = &entries[index];
-                            if entry.running {
-                                this.open_entry(entry, window, cx);
-                                return;
-                            }
-                            if let Some(view) = this.sessions_view_mut() {
-                                view.selected.select(&entries, index);
-                                view.armed = None;
-                            }
-                        }
-                        this.focus_sessions_filter(window, cx);
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(rpx(8.))
-                            .rounded_full()
-                            .when(entry.running, |el| el.bg(tokens::completed())),
-                    )
-                    .child(div().flex_1().min_w_0().child(title))
-                    .children(note.map(|note| {
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(tokens::error())
-                            .child(note)
-                    }))
-                    .child(
-                        div()
-                            .id("session-detail")
-                            .flex_none()
-                            .text_xs()
-                            .text_color(match (is_selected, entry.turn_busy) {
-                                (true, Some(false)) => primary_foreground.opacity(0.65),
-                                (true, _) => primary_foreground.opacity(0.8),
-                                (false, Some(false)) => muted.opacity(0.8),
-                                (false, _) => muted,
-                            })
-                            .child(entry.detail.clone())
-                            .when_some(entry.turn_busy, |el, busy| {
-                                el.tooltip(move |window, cx| {
-                                    Tooltip::new(turn_tooltip(busy)).build(window, cx)
-                                })
-                            }),
-                    )
-                    .map(|el| match view.archived {
-                        true => el.child(self.restore_button(ix, entry, cx)),
-                        false => el.when(is_selected, |el| el.child(self.entry_actions(entry, cx))),
-                    });
-                group.child(row)
             })
-            .collect::<Vec<_>>();
+            .collect();
         let keys = match view.archived {
             true => "Enter restore and open · Ctrl+H active · Esc close",
             false => {
@@ -850,6 +735,156 @@ impl ChatView {
                 )
                 .into_any_element(),
         ))
+    }
+
+    /// A machine's name above its first session, and a project's name above
+    /// its first session in that machine.
+    fn entry_headers(
+        &self,
+        entries: &[Entry],
+        ix: usize,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let entry = &entries[ix];
+        let machine_folded = is_machine_folded(&self.toggled_groups, entry);
+        let folded = machine_folded || is_project_folded(&self.toggled_groups, entry);
+        let previous = ix.checked_sub(1).map(|ix| &entries[ix]);
+        let new_machine = previous.is_none_or(|p| p.host != entry.host);
+        let new_project = new_machine || previous.is_some_and(|p| p.cwd != entry.cwd);
+        let machine = new_machine
+            .then(|| machine_header(entry, ix == 0, machine_folded, cx).into_any_element());
+        let project = (new_project && !machine_folded).then(|| {
+            let image = self.project_icons.for_cwd(&entry.cwd);
+            project_header(entry, image, new_machine, folded, cx).into_any_element()
+        });
+        machine.into_iter().chain(project).collect()
+    }
+
+    /// One session row: status dot, title or rename field, removal note,
+    /// detail, and the actions of the selected or archived entry.
+    fn render_entry_row(
+        &self,
+        view: &SessionsView,
+        ix: usize,
+        entry: &Entry,
+        selected: Option<&(usize, String)>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = cx.theme();
+        let (accent, primary, primary_hover, primary_foreground) = (
+            theme.accent,
+            theme.primary,
+            theme.primary_hover,
+            theme.primary_foreground,
+        );
+        let muted = tokens::muted_text(cx);
+        let clicked_key = entry.key();
+        let is_selected = selected == Some(&clicked_key);
+        let renaming = view
+            .rename
+            .as_ref()
+            .filter(|editor| is_selected && editor.key == clicked_key)
+            .map(|editor| editor.input.clone());
+        let armed = view
+            .armed
+            .as_ref()
+            .filter(|(key, _)| is_selected && *key == clicked_key)
+            .map(|(_, removal)| *removal);
+        let title = match renaming {
+            Some(input) => Input::new(&input).small().into_any_element(),
+            None => div()
+                .truncate()
+                .child(entry.label.clone())
+                .into_any_element(),
+        };
+        let note = armed.map(|removal| match removal {
+            Removal::Delete => "Ctrl+D again deletes this session",
+            Removal::Archive => "Ctrl+A again archives this session",
+        });
+        let detail_color = match (is_selected, entry.turn_busy) {
+            (true, Some(false)) => primary_foreground.opacity(0.65),
+            (true, _) => primary_foreground.opacity(0.8),
+            (false, Some(false)) => muted.opacity(0.8),
+            (false, _) => muted,
+        };
+        h_flex()
+            .id((SharedString::from(entry.session_id.clone()), entry.host))
+            .debug_selector(|| format!("session-entry-{}", entry.session_id))
+            .ml(rpx(SESSION_INDENT))
+            .px_3()
+            .py(rpx(1.))
+            .gap_2()
+            .rounded_md()
+            .text_sm()
+            .cursor_pointer()
+            // The highlight color, as the sidebar's selected row.
+            .map(|el| match is_selected {
+                true => el
+                    .bg(primary)
+                    .text_color(primary_foreground)
+                    .hover(|el| el.bg(primary_hover)),
+                false => el.hover(|el| el.bg(accent)),
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.click_session_entry(&clicked_key, window, cx)
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .size(rpx(8.))
+                    .rounded_full()
+                    .when(entry.running, |el| el.bg(tokens::completed())),
+            )
+            .child(div().flex_1().min_w_0().child(title))
+            .children(note.map(|note| {
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(tokens::error())
+                    .child(note)
+            }))
+            .child(
+                div()
+                    .id("session-detail")
+                    .flex_none()
+                    .text_xs()
+                    .text_color(detail_color)
+                    .child(entry.detail.clone())
+                    .when_some(entry.turn_busy, |el, busy| {
+                        el.tooltip(move |window, cx| {
+                            Tooltip::new(turn_tooltip(busy)).build(window, cx)
+                        })
+                    }),
+            )
+            .map(|el| match view.archived {
+                true => el.child(self.restore_button(ix, entry, cx)),
+                false => el.when(is_selected, |el| el.child(self.entry_actions(entry, cx))),
+            })
+    }
+
+    /// A click selects, and opens a running session (nothing to resume);
+    /// Enter opens any. The click takes the focus from the search field:
+    /// give it back, so typing filters.
+    fn click_session_entry(
+        &mut self,
+        clicked_key: &(usize, String),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = self.filtered_entries(cx);
+        if let Some(index) = entries.iter().position(|e| e.matches_key(clicked_key)) {
+            let entry = &entries[index];
+            if entry.running {
+                self.open_entry(entry, window, cx);
+                return;
+            }
+            if let Some(view) = self.sessions_view_mut() {
+                view.selected.select(&entries, index);
+                view.armed = None;
+            }
+        }
+        self.focus_sessions_filter(window, cx);
+        cx.notify();
     }
 
     /// Count all matches, including sessions inside folded groups.
