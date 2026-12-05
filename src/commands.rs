@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 /// Client-side commands (see `app/picker.rs` and `app/builtins.rs`).
-const BUILTINS: &[(&str, &str)] = &[
+pub(crate) const BUILTINS: &[(&str, &str)] = &[
     ("settings", "Open settings menu"),
     ("model", "Pick a model"),
     ("scoped-models", "Choose models for cycling"),
