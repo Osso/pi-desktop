@@ -15,9 +15,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
-use crate::agents::Agent;
-use crate::questions::QuestionsRequest;
-
 pub const PROTOCOL_VERSION: u64 = 1;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -29,189 +26,6 @@ pub enum Status {
     /// The hub connection failed or was lost, or the machine is not linked
     /// to the hub; the text says why.
     Offline(String),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Owner {
-    /// A worker of `pi server`: attachable while it runs.
-    Server,
-    /// A terminal (TUI) session. Running: opens in its TUI; ended: resumed
-    /// under the server when opened.
-    External,
-}
-
-/// The worker's turn state and when it began, in Unix seconds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SessionTurn {
-    pub busy: bool,
-    pub since: i64,
-}
-
-impl SessionTurn {
-    fn from_value(value: &Value) -> Option<Self> {
-        Some(Self {
-            busy: value["busy"].as_bool()?,
-            since: unix_seconds_of(&value["since"])?,
-        })
-    }
-}
-
-/// `SessionSummary` (§4), the fields pi-desktop uses.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SessionSummary {
-    pub session_id: String,
-    pub name: Option<String>,
-    /// The label to display if the session has no name.
-    first_message_line: Option<String>,
-    pub cwd: String,
-    pub owner: Owner,
-    /// `status` is `running` (a worker or a TUI process has it open).
-    pub running: bool,
-    /// Set while a server worker runs the session.
-    pub runtime_instance_id: Option<String>,
-    /// Unix milliseconds, retained for newest-first session ordering.
-    pub last_active_ms: Option<i64>,
-    /// Available on server workers that report turn state.
-    pub turn: Option<SessionTurn>,
-    pub session_path: Option<String>,
-    /// `"<provider>/<modelId>"` of the main thread; absent until the session records one.
-    pub model: Option<String>,
-    /// The session's active sub-agents; the hub omits `agents` when there are none.
-    pub agents: Vec<Agent>,
-    /// The configured Supervisor session (Ctrl+0).
-    pub supervisor: bool,
-}
-
-/// A start reply identifies the worker to attach to. Later updates for the
-/// same transcript can carry the transcript's ID instead.
-enum SessionIdSource {
-    Listed,
-    StartReply,
-}
-
-impl SessionSummary {
-    pub fn from_value(value: &Value) -> Option<Self> {
-        let text = |key: &str| {
-            let text = value[key].as_str().filter(|text| !text.trim().is_empty());
-            text.map(str::to_owned)
-        };
-        Some(Self {
-            session_id: value["sessionId"].as_str()?.to_owned(),
-            name: text("name"),
-            first_message_line: value["firstMessage"]
-                .as_str()
-                .map(label_line)
-                .filter(|line| !line.is_empty())
-                .map(str::to_owned),
-            cwd: value["cwd"].as_str().unwrap_or_default().to_owned(),
-            owner: match value["owner"].as_str() {
-                Some("server") => Owner::Server,
-                _ => Owner::External,
-            },
-            running: value["status"].as_str() == Some("running"),
-            runtime_instance_id: value["runtimeInstanceId"].as_str().map(str::to_owned),
-            last_active_ms: unix_millis_of(&value["lastActiveAt"]),
-            turn: SessionTurn::from_value(&value["turn"]),
-            session_path: value["sessionPath"].as_str().map(str::to_owned),
-            model: text("model"),
-            agents: value["agents"]
-                .as_array()
-                .map(|agents| agents.iter().filter_map(Agent::from_summary).collect())
-                .unwrap_or_default(),
-            supervisor: value["supervisor"].as_bool() == Some(true),
-        })
-    }
-
-    pub fn last_active_seconds(&self) -> Option<i64> {
-        self.last_active_ms.map(|ms| ms.div_euclid(1000))
-    }
-
-    /// A server worker runs it: it can be attached and stopped.
-    pub fn is_live(&self) -> bool {
-        self.server_runtime_id().is_some()
-    }
-
-    fn server_runtime_id(&self) -> Option<&str> {
-        match self.owner {
-            Owner::Server => self.runtime_instance_id.as_deref(),
-            Owner::External => None,
-        }
-    }
-
-    /// A TUI process runs it: it cannot be opened here.
-    pub fn in_terminal(&self) -> bool {
-        self.owner == Owner::External && self.running
-    }
-
-    /// The session name, else its first message, else a short form of its id.
-    pub fn label(&self) -> String {
-        self.name
-            .as_deref()
-            .map(label_line)
-            .or(self.first_message_line.as_deref())
-            .map_or_else(|| short_id(&self.session_id), str::to_owned)
-    }
-}
-
-/// `QuestionSummary` (§4), the fields pi-desktop uses.
-#[derive(Clone, Debug, PartialEq)]
-pub struct QuestionSummary {
-    /// `id` is the question id.
-    pub request: QuestionsRequest,
-    pub session_id: String,
-    pub agent_id: Option<String>,
-    /// Unix milliseconds.
-    pub created_at_ms: Option<i64>,
-    pub state: String,
-    pub review: String,
-}
-
-impl QuestionSummary {
-    pub fn from_value(value: &Value) -> Option<Self> {
-        let request = QuestionsRequest::from_fields(
-            value["questionId"].as_str()?,
-            &value["questions"],
-            value["toolCallId"].as_str(),
-        )?;
-        Some(Self {
-            request,
-            session_id: value["sessionId"].as_str().unwrap_or_default().to_owned(),
-            agent_id: value["agentId"].as_str().map(str::to_owned),
-            created_at_ms: unix_millis_of(&value["createdAt"]),
-            state: value["state"].as_str().unwrap_or_default().to_owned(),
-            review: value["review"].as_str().unwrap_or("none").to_owned(),
-        })
-    }
-
-    pub fn id(&self) -> &str {
-        &self.request.id
-    }
-
-    pub fn pending_from_main_session(&self, session_id: &str) -> bool {
-        self.session_id == session_id && self.agent_id.is_none() && self.state == "pending"
-    }
-
-    /// The inbox shows only questions that reach the user: asked directly
-    /// or escalated by the Supervisor, not ones a parent agent or the
-    /// Supervisor still reviews (design §6).
-    pub fn is_for_user(&self) -> bool {
-        self.state == "pending" && matches!(self.review.as_str(), "none" | "escalated")
-    }
-}
-
-/// Milliseconds since the Unix epoch, from either Pi timestamp format.
-pub(crate) fn unix_millis_of(value: &Value) -> Option<i64> {
-    match value {
-        Value::Number(ms) => ms.as_i64(),
-        Value::String(iso) => chrono::DateTime::parse_from_rfc3339(iso)
-            .ok()
-            .map(|at| at.timestamp_millis()),
-        _ => None,
-    }
-}
-
-pub(crate) fn unix_seconds_of(value: &Value) -> Option<i64> {
-    unix_millis_of(value).map(|ms| ms.div_euclid(1000))
 }
 
 /// What a line from the hub means for the view.
@@ -278,108 +92,6 @@ pub enum HostEvent {
     Unarchived { session_id: String, open: bool },
     /// A command failed; the text is for a notice.
     Failed(String),
-}
-
-/// What the target machine does with a moving session's folder (`folder`
-/// of `move_session`).
-#[derive(Clone, Debug, PartialEq)]
-pub enum FolderAction {
-    /// The target has the folder.
-    Existing,
-    /// Not a git repository: the target creates it empty.
-    Create,
-    /// The target clones `origin` to `repo_path` on `branch`.
-    Clone {
-        origin: String,
-        branch: String,
-        repo_path: String,
-    },
-    /// The target clones (or fetches) the main repository at `repo_path` and
-    /// adds the worktree on `branch`.
-    Worktree {
-        origin: String,
-        branch: String,
-        repo_path: String,
-    },
-}
-
-impl FolderAction {
-    fn from_value(value: &Value) -> Option<Self> {
-        let text = |key: &str| value[key].as_str().map(str::to_owned);
-        match value["action"].as_str()? {
-            "existing" => Some(Self::Existing),
-            "create" => Some(Self::Create),
-            "clone" => Some(Self::Clone {
-                origin: text("origin")?,
-                branch: text("branch")?,
-                repo_path: text("repoPath")?,
-            }),
-            "worktree" => Some(Self::Worktree {
-                origin: text("origin")?,
-                branch: text("branch")?,
-                repo_path: text("repoPath")?,
-            }),
-            _ => None,
-        }
-    }
-
-    /// One sentence for the confirmation: what `to` does with `cwd`.
-    pub fn describe(&self, cwd: &str, to: &str) -> String {
-        match self {
-            Self::Existing => format!("{to} has the folder {cwd}: the session uses it."),
-            Self::Create => format!("{to} has no folder {cwd}: it is created, empty."),
-            Self::Clone {
-                origin,
-                branch,
-                repo_path,
-            } => format!(
-                "{to} has no folder {cwd}: it clones {origin} to {repo_path} and checks out {branch}."
-            ),
-            Self::Worktree {
-                origin,
-                branch,
-                repo_path,
-            } => format!(
-                "{to} has no folder {cwd}: it adds the worktree on branch {branch} to {repo_path} (cloned from {origin} when missing)."
-            ),
-        }
-    }
-}
-
-/// A `move_session` plan (dry run) or result, the fields pi-desktop uses.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SessionMove {
-    pub session_id: String,
-    pub name: Option<String>,
-    /// The target machine's host id.
-    pub to: String,
-    pub cwd: String,
-    /// Over pi's full-copy limit: only the history from the latest
-    /// compaction moves.
-    pub tail: bool,
-    pub bytes: u64,
-    pub folder: FolderAction,
-    /// After the move: what the target did with the folder.
-    pub folder_message: Option<String>,
-    /// After the move: the machine that keeps the archived copy.
-    pub archived_on: Option<String>,
-}
-
-impl SessionMove {
-    fn from_value(data: &Value) -> Option<Self> {
-        let text = |value: &Value| value.as_str().map(str::to_owned);
-        Some(Self {
-            session_id: text(&data["sessionId"])?,
-            name: text(&data["name"]),
-            to: text(&data["toHostId"])?,
-            cwd: text(&data["cwd"])?,
-            tail: data["mode"] == "tail",
-            bytes: data["bytes"].as_u64().unwrap_or_default(),
-            folder: FolderAction::from_value(&data["folder"])?,
-            folder_message: text(&data["folder"]["message"]),
-            archived_on: text(&data["archivedOn"]),
-        })
-    }
 }
 
 /// The attached session on one machine.
@@ -493,24 +205,6 @@ impl Pending {
                 "Inventory response has no {field} array"
             )))
         }
-    }
-}
-
-/// A machine's load: CPU busy over the last 5 seconds and memory in use,
-/// in whole percents.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Load {
-    pub cpu: u8,
-    pub memory: u8,
-}
-
-impl Load {
-    fn from_value(value: &Value) -> Option<Self> {
-        let percent = |key: &str| value[key].as_u64().filter(|n| *n <= 100).map(|n| n as u8);
-        Some(Self {
-            cpu: percent("cpu")?,
-            memory: percent("memory")?,
-        })
     }
 }
 
@@ -2055,20 +1749,14 @@ fn at(ix: usize, events: Vec<HostEvent>) -> Vec<Event> {
     events.into_iter().map(|e| Event::Host(ix, e)).collect()
 }
 
-fn label_line(text: &str) -> &str {
-    text.trim_start()
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-}
-
-fn short_id(id: &str) -> String {
-    format!("Session {}", id.get(..8).unwrap_or(id))
-}
-
 mod inbox;
+mod summary;
 pub use inbox::{IdleSession, InboxState};
+#[cfg(test)]
+pub use summary::FolderAction;
+pub use summary::{Load, QuestionSummary, SessionMove, SessionSummary, SessionTurn};
+use summary::{SessionIdSource, short_id};
+pub(crate) use summary::{unix_millis_of, unix_seconds_of};
 
 #[cfg(test)]
 mod tests;

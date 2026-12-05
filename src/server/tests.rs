@@ -1,4 +1,5 @@
 use super::*;
+use crate::questions::QuestionsRequest;
 
 #[test]
 fn session_activity_before_the_epoch_has_the_same_date_in_both_wire_formats() {
