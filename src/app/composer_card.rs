@@ -412,11 +412,7 @@ impl ChatView {
         let primary = if main_view && running && !has_content {
             self.render_stop(cx)
         } else {
-            self.render_send(
-                has_content && self.composer_recipient_available(),
-                running,
-                cx,
-            )
+            self.render_send(has_content && self.composer_recipient_available(), cx)
         };
         h_flex()
             .px_3()
@@ -668,13 +664,20 @@ impl ChatView {
             .into_any_element()
     }
 
-    fn render_send(&self, enabled: bool, running: bool, cx: &Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let tip = match (running, self.enter_queues) {
+    fn send_tooltip(&self) -> &'static str {
+        if self.child.is_some() {
+            return "Steer (Enter)";
+        }
+        match (self.main.is_running(), self.enter_queues) {
             (true, true) => "Queue follow-up (Enter)",
             (true, false) => "Steer (Enter)",
             _ => "Send (Enter)",
-        };
+        }
+    }
+
+    fn render_send(&self, enabled: bool, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let tip = self.send_tooltip();
         // A repaint between press and release must not transfer the click to another recipient.
         let owner = self.selected.clone();
         let child = self.child.as_ref().map(|c| c.id.clone());

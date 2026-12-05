@@ -181,6 +181,37 @@ fn a_stop_click_only_aborts_the_visible_session_and_turn(cx: &mut gpui_kit::Test
 }
 
 #[gpui_kit::test]
+fn parent_queue_mode_does_not_label_or_send_child_input_as_a_follow_up(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{draw, open_chat};
+    use serde_json::json;
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.main.set_running(true);
+        chat.enter_queues = true;
+        assert_eq!(chat.send_tooltip(), "Queue follow-up (Enter)");
+        chat.agents
+            .load(&[json!({"id":"reviewer", "lifecycle":"running"})]);
+        chat.select_agent(Some("reviewer".into()), cx);
+        chat.hosts.take_outbox(0);
+        assert_eq!(chat.send_tooltip(), "Steer (Enter)");
+    });
+    draw(cx, window);
+    cx.simulate_input(window, "Check section two");
+    cx.simulate_keystrokes(window, "enter");
+    chat.update(cx, |chat, _| {
+        let frames = chat.hosts.take_outbox(0);
+        assert_eq!(frames.len(), 1, "{frames:?}");
+        let command = &frames[0]["command"];
+        assert_eq!(command["type"], "steer_agent");
+        assert_eq!(command["agentId"], "reviewer");
+        assert_eq!(command["message"], "Check section two");
+    });
+}
+
+#[gpui_kit::test]
 fn a_hidden_enter_mode_button_cannot_change_the_parent_setting(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{click_before_repaint, draw, open_chat};
     use gpui_kit::VisualTestContext;
