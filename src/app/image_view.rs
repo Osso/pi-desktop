@@ -848,20 +848,21 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn clicking_a_local_pdf_code_span_opens_a_file_url(cx: &mut TestAppContext) {
+    fn clicking_a_local_pdf_preserves_the_filename_in_the_opened_url(cx: &mut TestAppContext) {
+        let path = "/tmp/Review #1 – 50%20.PDF";
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
             chat.hosts.list[0].local = true;
-            chat.apply_rpc(json!({"type":"message_end", "message":{"role":"assistant", "content":[{"type":"text","text":"`/tmp/Review copy.PDF`"}]}}), cx);
+            chat.apply_rpc(json!({"type":"message_end", "message":{"role":"assistant", "content":[{"type":"text","text":format!("`{path}`")}]}}), cx);
             cx.notify();
         });
         draw(cx, window);
         let mut visual = VisualTestContext::from_window(window, cx);
         click_first_text(&mut visual, "message-text-0");
-        assert_eq!(
-            cx.opened_url().as_deref(),
-            Some("file:///tmp/Review%20copy.PDF")
-        );
+        let opened =
+            reqwest::Url::parse(&cx.opened_url().expect("system opener received a URL")).unwrap();
+        assert_eq!(opened.fragment(), None);
+        assert_eq!(opened.to_file_path().unwrap(), std::path::Path::new(path));
     }
 
     #[gpui_kit::test]
