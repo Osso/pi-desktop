@@ -33,7 +33,8 @@ An idle session is a server worker whose summary reports `turn.busy: false` on a
 
 ## Known gaps (current cycle)
 
-- [ ] Live check in the running Desktop window; it predates this feature.
+- [x] Live check 2026-12-05 (VERIFIED): build dc03f4d in a private display, connected through the agent-server hub, with a disposable `aso` session: the idle session was listed under the questions with the other idle sessions (badge 7 = 2 questions + 5 sessions); its row opened the panel with its last reply and the prompt box; a prompt sent there returned to the list.
+- [ ] The Stop button on an idle row and Ctrl+I were not driven live.
 
 ## Out of scope
 

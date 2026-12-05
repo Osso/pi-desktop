@@ -28,5 +28,5 @@ Wire: `{type:"detach_running_tool", id}` in the session's `session_rpc`. The run
 
 ## Known gaps (current cycle)
 
-- [ ] Live check in Desktop.
+- [x] Live check 2026-12-05 (VERIFIED): build dc03f4d in a private display, connected through the agent-server hub, with a disposable `aso` session: Background showed on the running `pyrun_eval` card; a click gave "Detached tool to background job" within 3 s and the turn went on.
 - [ ] A `bash` call under a bwrap sandbox profile cannot detach (INFERRED from the runtime code); its button gets the "No running tool" notice.
