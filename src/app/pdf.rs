@@ -139,6 +139,38 @@ mod tests {
     use std::os::unix::fs::PermissionsExt as _;
     use std::process::Command;
 
+    #[test]
+    fn pdf_ssh_destinations_distinguish_accounts_on_the_same_machines() {
+        use crate::server::{Host, Hosts};
+
+        let mut hosts = Hosts::new("primary-hub", "desktop");
+        let reviewer = hosts.add_account("reviewer@review-hub");
+        let alias_only = hosts.add_account("other-hub-alias");
+        for account in &mut hosts.accounts {
+            account.hub_host_id = Some("hub-machine".into());
+        }
+        let destination = |account, machine: &str| {
+            let mut host = Host::new(machine.into(), false);
+            host.account = account;
+            super::pdf_host(&host, &hosts.accounts[account])
+        };
+        for (account, hub, spoke) in [
+            (0, "primary-hub", "worker"),
+            (reviewer, "reviewer@review-hub", "reviewer@worker"),
+        ] {
+            assert_eq!(destination(account, "hub-machine").unwrap(), hub);
+            assert_eq!(destination(account, "worker").unwrap(), spoke);
+        }
+        assert_eq!(
+            destination(alias_only, "hub-machine").unwrap(),
+            "other-hub-alias"
+        );
+        assert!(
+            destination(alias_only, "worker").is_err(),
+            "an unknown SSH user must not default to the primary account"
+        );
+    }
+
     #[gpui_kit::test]
     fn remote_pdf_opens_only_complete_remote_bytes(cx: &mut TestAppContext) {
         let (window, chat) = open_chat(cx);
