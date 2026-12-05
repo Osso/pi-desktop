@@ -57,15 +57,22 @@ const MANUAL_DETACH_PREFIX: &str = "manual-detach-";
 enum View {
     Transcript,
     Settings,
-    /// The questions inbox, with the question whose form is open (machine
-    /// index and question id).
+    /// The inbox, with the question or idle session whose panel is open.
     Inbox {
-        open: Option<(usize, String)>,
+        open: Option<InboxOpen>,
     },
     /// Ctrl+L's list of every session.
     Sessions(sessions_view::SessionsView),
     /// The New session page (Ctrl+N, a machine's New session button).
     NewSession(Box<new_session::NewSessionPage>),
+}
+
+/// An inbox entry whose panel is open: a question's form, or an idle
+/// session's last reply and prompt box. Each holds the machine index and id.
+#[derive(Clone, Debug, PartialEq)]
+enum InboxOpen {
+    Question(usize, String),
+    Session(usize, String),
 }
 
 pub struct ChatView {
@@ -698,6 +705,10 @@ impl ChatView {
             return;
         }
         self.clear_submitted_draft(window, cx);
+        // A prompt to an idle session from the inbox goes back to the list.
+        if self.inbox_session().is_some() {
+            self.view = View::Inbox { open: None };
+        }
         if self.attachments.is_empty() && self.run_builtin(&typed, cx) {
             return;
         }
@@ -796,11 +807,29 @@ impl ChatView {
         matches!(self.view, View::Inbox { open: None })
     }
 
-    fn inbox_open(&self) -> Option<&(usize, String)> {
+    fn inbox_entry(&self) -> Option<&InboxOpen> {
         match &self.view {
             View::Inbox { open } => open.as_ref(),
             _ => None,
         }
+    }
+
+    /// The inbox question whose form is open.
+    fn inbox_open(&self) -> Option<(usize, &str)> {
+        match self.inbox_entry()? {
+            InboxOpen::Question(host, id) => Some((*host, id)),
+            InboxOpen::Session(..) => None,
+        }
+    }
+
+    /// The idle session opened from the inbox, once it is the open session.
+    fn inbox_session(&self) -> Option<&hosts::Selected> {
+        let InboxOpen::Session(host, id) = self.inbox_entry()? else {
+            return None;
+        };
+        self.selected
+            .as_ref()
+            .filter(|s| s.host == *host && s.session_id == *id)
     }
 
     fn sessions_view(&self) -> Option<&sessions_view::SessionsView> {
@@ -826,15 +855,23 @@ impl ChatView {
         )
     }
 
-    /// Clear the Inbox selection when its question closes or leaves user review.
+    /// Clear the Inbox selection when its question closes or leaves user
+    /// review, or its session's worker is gone.
     fn clear_stale_inbox_selection(&mut self) {
-        if let View::Inbox { open } = &mut self.view
-            && let Some((host, id)) = open
-            && !self
+        let View::Inbox { open } = &mut self.view else {
+            return;
+        };
+        let current = match open {
+            Some(InboxOpen::Question(host, id)) => self
                 .hosts
                 .question(*host, id)
-                .is_some_and(|q| q.is_for_user())
-        {
+                .is_some_and(|q| q.is_for_user()),
+            Some(InboxOpen::Session(host, id)) => self.hosts.list[*host]
+                .session(id)
+                .is_some_and(|s| s.is_live()),
+            None => true,
+        };
+        if !current {
             *open = None;
         }
     }
@@ -849,8 +886,8 @@ impl ChatView {
         match self.inbox_open() {
             Some((host, id)) => self
                 .hosts
-                .question(*host, id)
-                .map(|q| (Some(*host), &q.request)),
+                .question(host, id)
+                .map(|q| (Some(host), &q.request)),
             None => match self.main.active_questions() {
                 Some(request) => Some((None, request)),
                 // Asked before this client attached: answer it through the server.
@@ -1605,6 +1642,26 @@ fn rpx(px: f32) -> Rems {
 }
 
 impl ChatView {
+    /// What the transcript's rows need to render, for `rows`.
+    fn row_context(&self, rows: &[Row], cx: &mut Context<Self>) -> rows::RowContext {
+        rows::RowContext {
+            row_times: self.shown().row_times().to_vec(),
+            view: cx.entity().downgrade(),
+            expanded: self.expanded.clone(),
+            rollback_session: self
+                .selected
+                .clone()
+                .filter(|_| self.child.is_none() && !self.worker_stopped),
+            child_tools: self.child_tool_targets(),
+            slots: crate::worklog::slots(rows),
+            cwd: self.session_cwd().into(),
+            now_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
+            split_diff: self.diff.split,
+        }
+    }
+
     /// Build the scroller only when the transcript is visible.
     fn render_timeline(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.shown().rows().to_vec();
@@ -1621,22 +1678,7 @@ impl ChatView {
         }
         let markdown = self.markdown.clone();
         let heights = self.row_heights.clone();
-        let row_cx = rows::RowContext {
-            row_times: self.shown().row_times().to_vec(),
-            view: cx.entity().downgrade(),
-            expanded: self.expanded.clone(),
-            rollback_session: self
-                .selected
-                .clone()
-                .filter(|_| self.child.is_none() && !self.worker_stopped),
-            child_tools: self.child_tool_targets(),
-            slots: crate::worklog::slots(&rows),
-            cwd: self.session_cwd().into(),
-            now_ms: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as u64),
-            split_diff: self.diff.split,
-        };
+        let row_cx = self.row_context(&rows, cx);
         MessageScroller::new(
             "transcript",
             self.scroller.clone(),
@@ -1750,7 +1792,9 @@ impl ChatView {
         use crate::workflows::WidgetPlacement;
         let bottom = v_flex().gap_2();
         if self.body_view() {
-            return bottom.children(questions);
+            return bottom
+                .children(questions)
+                .children(self.render_inbox_session(show_composer, window, cx));
         }
         let bottom = bottom
             .when(self.child.is_none(), |el| {
@@ -1826,9 +1870,13 @@ impl Render for ChatView {
         let questions_visible = questions.is_some();
         // The composer belongs to a session: none open, or an inbox question
         // shown, has no prompt box.
-        let inbox_shown = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
-        let show_composer =
-            self.selected.is_some() && !inbox_shown && !self.body_view() && !self.loading;
+        let inbox_question = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
+        // An idle session opened from the inbox takes prompts there.
+        let inbox_session = self.inbox_session().is_some();
+        let show_composer = self.selected.is_some()
+            && !inbox_question
+            && (!self.body_view() || inbox_session)
+            && !self.loading;
         self.restore_focus_after_navigation(show_composer, window, cx);
         self.keep_root_focus(show_composer, questions_visible, window, cx);
         let (sessions_search, sessions_body) = self.render_sessions_view(cx).unzip();
@@ -1870,7 +1918,7 @@ impl Render for ChatView {
                             .child(transcript)
                             // The inbox and the sessions list take the whole body;
                             // only an inbox question's form shows under them.
-                            .when(!body_view || questions_visible, |el| {
+                            .when(!body_view || questions_visible || inbox_session, |el| {
                                 el.child(
                                     div().px_5().pt_2().pb_2().child(rows::column_of(
                                         composer_card::COMPOSER_WIDTH,

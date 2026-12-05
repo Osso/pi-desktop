@@ -380,7 +380,7 @@ impl ChatView {
         ) {
             self.sidebar.reveal_open_block(window);
         }
-        let pending = self.hosts.inbox_count();
+        let pending = self.inbox_badge_count();
         let theme = cx.theme();
         v_flex()
             .w(rems(SIDEBAR_WIDTH))
@@ -888,7 +888,7 @@ fn hint_row(text: &'static str, cx: &App) -> AnyElement {
 }
 
 /// A 20 px icon button inside a row.
-fn icon_button(id: impl Into<ElementId>, icon: Lucide, cx: &App) -> Stateful<Div> {
+pub(super) fn icon_button(id: impl Into<ElementId>, icon: Lucide, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     div()
         .id(id)

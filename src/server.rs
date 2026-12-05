@@ -1436,6 +1436,18 @@ pub struct InboxItem {
     pub state: InboxState,
 }
 
+/// A server worker that finished its turn and waits for a prompt, listed in
+/// the inbox under the questions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IdleSession {
+    /// Index into [`Hosts::list`].
+    pub host: usize,
+    pub host_id: String,
+    pub session_id: String,
+    pub label: String,
+    pub turn: SessionTurn,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InboxState {
     Waiting,
@@ -2113,6 +2125,40 @@ impl Hosts {
                 b.created_at_ms,
                 &b.host_id,
                 &b.question_id,
+            ))
+        });
+        items
+    }
+
+    /// Idle server workers on every online machine, idle longest first. The
+    /// Supervisor and terminal sessions are left out.
+    pub fn idle_sessions(&self) -> Vec<IdleSession> {
+        let mut items: Vec<IdleSession> = self
+            .list
+            .iter()
+            .enumerate()
+            .filter(|(_, host)| host.is_online())
+            .flat_map(|(ix, host)| {
+                host.sessions
+                    .iter()
+                    .filter(|session| session.is_live() && !session.supervisor)
+                    .filter_map(move |session| {
+                        let turn = session.turn.filter(|turn| !turn.busy)?;
+                        Some(IdleSession {
+                            host: ix,
+                            host_id: host.host_id.clone(),
+                            session_id: session.session_id.clone(),
+                            label: session.label(),
+                            turn,
+                        })
+                    })
+            })
+            .collect();
+        items.sort_by(|a, b| {
+            (a.turn.since, &a.host_id, &a.session_id).cmp(&(
+                b.turn.since,
+                &b.host_id,
+                &b.session_id,
             ))
         });
         items

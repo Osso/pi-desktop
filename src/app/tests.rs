@@ -1,4 +1,3 @@
-
 use super::{ChatView, step_option};
 use crate::server::Hosts;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, WindowOptions};

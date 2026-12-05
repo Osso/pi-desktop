@@ -1,18 +1,23 @@
-//! The questions inbox, opened from the sidebar's Inbox button in place of
-//! the transcript: open `ask_questions` requests for the user from every
-//! machine behind the hub ([`crate::server::Hosts::inbox`]). A click opens
-//! the questions form above the composer; its answer goes to the question's
-//! machine as `answer_question`, without opening the session.
+//! The inbox, opened from the sidebar's Inbox button in place of the
+//! transcript: open `ask_questions` requests for the user from every machine
+//! behind the hub ([`crate::server::Hosts::inbox`]), then idle server
+//! sessions ([`crate::server::Hosts::idle_sessions`]). A question's click
+//! opens its form; its answer goes to the question's machine as
+//! `answer_question`, without opening the session. An idle session's click
+//! opens it and shows its last reply and the prompt box; a prompt sent there
+//! returns to the list.
 
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::rpx;
-use super::{ChatView, View};
-use crate::server::InboxState;
+use super::{ChatView, InboxOpen, View};
+use crate::server::{IdleSession, InboxState};
 use crate::theme::tokens;
+use crate::transcript::Row;
 
 impl ChatView {
     /// The sidebar's Inbox button: show the inbox in place of the transcript,
@@ -45,14 +50,20 @@ impl ChatView {
         let items = self.hosts.inbox();
         let escalated_unavailable = self.hosts.question_store_offline();
         let list_error = self.hosts.question_error();
-        let empty = items.is_empty();
+        let idle = self.idle_sessions();
+        let empty = items.is_empty() && idle.is_empty();
+        let now = super::sidebar::unix_now();
+        let idle_rows: Vec<AnyElement> = idle
+            .iter()
+            .map(|item| self.render_idle_row(item, now, cx))
+            .collect();
         let rows: Vec<AnyElement> = items
             .into_iter()
             .map(|item| {
                 let theme = cx.theme();
                 let open = self
                     .inbox_open()
-                    .is_some_and(|(host, id)| *host == item.host && *id == item.question_id);
+                    .is_some_and(|(host, id)| host == item.host && id == item.question_id);
                 let unavailable =
                     matches!(item.state, InboxState::Offline | InboxState::Unavailable);
                 let source = match &item.agent_id {
@@ -80,7 +91,7 @@ impl ChatView {
                         let View::Inbox { open } = &mut this.view else {
                             return;
                         };
-                        *open = Some((host, question_id.clone()));
+                        *open = Some(InboxOpen::Question(host, question_id.clone()));
                         cx.notify();
                     }))
                     .child(
@@ -148,10 +159,21 @@ impl ChatView {
                         div()
                             .text_sm()
                             .text_color(tokens::muted_text(cx))
-                            .child("No pending questions."),
+                            .child("No questions or idle sessions."),
                     )
                 })
-                .children(rows);
+                .children(rows)
+                .when(!idle_rows.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .pt_3()
+                            .pb_1()
+                            .text_xs()
+                            .text_color(tokens::muted_text(cx))
+                            .child("Idle sessions"),
+                    )
+                    .children(idle_rows)
+                });
         Some(
             div()
                 .id("inbox-view")
@@ -165,20 +187,213 @@ impl ChatView {
         )
     }
 
-    /// Ctrl+I: open the next inbox question's form in the main panel,
-    /// cycling from the open one.
-    pub(super) fn open_next_question(&mut self, cx: &mut Context<Self>) {
-        let items = self.hosts.inbox();
-        let mut rows = items.iter();
-        let next = self.inbox_open().and_then(|(host, id)| {
-            rows.find(|item| item.host == *host && item.question_id == *id)?;
-            rows.next()
+    /// Idle sessions for the inbox and its badge. The open session counts as
+    /// busy as soon as its own turn starts, before the hub's summary says so.
+    pub(super) fn idle_sessions(&self) -> Vec<IdleSession> {
+        let busy_here = self
+            .attached_turn()
+            .filter(|(_, busy)| *busy)
+            .map(|(selected, _)| selected.clone());
+        let mut items = self.hosts.idle_sessions();
+        items.retain(|item| {
+            busy_here
+                .as_ref()
+                .is_none_or(|s| s.host != item.host || s.session_id != item.session_id)
         });
-        let open = next
-            .or_else(|| items.first())
-            .map(|item| (item.host, item.question_id.clone()));
-        self.view = View::Inbox { open };
+        items
+    }
+
+    /// The sidebar badge: open questions and idle sessions.
+    pub(super) fn inbox_badge_count(&self) -> usize {
+        self.hosts.inbox_count() + self.idle_sessions().len()
+    }
+
+    /// Every inbox entry in list order: questions, then idle sessions.
+    fn inbox_entries(&self) -> Vec<InboxOpen> {
+        let questions = self
+            .hosts
+            .inbox()
+            .into_iter()
+            .map(|item| InboxOpen::Question(item.host, item.question_id));
+        let sessions = self
+            .idle_sessions()
+            .into_iter()
+            .map(|item| InboxOpen::Session(item.host, item.session_id));
+        questions.chain(sessions).collect()
+    }
+
+    /// Ctrl+I: open the next inbox entry in the main panel, cycling from the
+    /// open one.
+    pub(super) fn open_next_question(&mut self, cx: &mut Context<Self>) {
+        let entries = self.inbox_entries();
+        let next = self
+            .inbox_entry()
+            .and_then(|open| entries.iter().position(|entry| entry == open))
+            .and_then(|ix| entries.get(ix + 1))
+            .or_else(|| entries.first())
+            .cloned();
+        match next {
+            Some(entry) => self.open_inbox_entry(entry, cx),
+            None => {
+                self.view = View::Inbox { open: None };
+                cx.notify();
+            }
+        }
+    }
+
+    /// Show `entry`'s panel; an idle session is opened (attached) first.
+    fn open_inbox_entry(&mut self, entry: InboxOpen, cx: &mut Context<Self>) {
+        if let InboxOpen::Session(host, session_id) = &entry {
+            self.open_session(*host, session_id, cx);
+        }
+        self.view = View::Inbox { open: Some(entry) };
         cx.notify();
+    }
+
+    /// A click on an idle session row, when the row still lists that session.
+    fn open_idle_session(&mut self, host: usize, session_id: &str, cx: &mut Context<Self>) {
+        let listed = self
+            .idle_sessions()
+            .iter()
+            .any(|item| item.host == host && item.session_id == session_id);
+        if self.inbox_shown() && listed {
+            self.open_inbox_entry(InboxOpen::Session(host, session_id.to_owned()), cx);
+        }
+    }
+
+    fn render_idle_row(&self, item: &IdleSession, now: i64, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let open = matches!(
+            self.inbox_entry(),
+            Some(InboxOpen::Session(host, id)) if *host == item.host && *id == item.session_id
+        );
+        let (idle, _) = crate::picker::turn_label(item.turn, None, now);
+        let (host, session_id) = (item.host, item.session_id.clone());
+        let stop_id = session_id.clone();
+        let key = format!("inbox-session-{host}-{session_id}");
+        h_flex()
+            .id(SharedString::from(key.clone()))
+            .debug_selector(move || key.clone())
+            .w_full()
+            .px_2()
+            .py_1()
+            .gap_2()
+            .items_start()
+            .rounded_md()
+            .cursor_pointer()
+            .map(|el| match open {
+                true => el.bg(theme.accent.opacity(0.55)),
+                false => el.hover(|el| el.bg(theme.accent)),
+            })
+            .on_click(
+                cx.listener(move |this, _, _, cx| this.open_idle_session(host, &session_id, cx)),
+            )
+            .child(
+                Icon::new(Lucide::MessageSquareReply)
+                    .size(rpx(14.))
+                    .mt(rpx(2.))
+                    .flex_none()
+                    .text_color(tokens::awaiting_input()),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme.foreground)
+                            .child(item.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(rems(0.75))
+                            .text_color(tokens::muted_text(cx).opacity(0.85))
+                            .child(format!("{} · {idle}", item.host_id)),
+                    ),
+            )
+            .child(
+                super::sidebar::icon_button(("inbox-stop-session", host), Lucide::CircleStop, cx)
+                    .debug_selector({
+                        let stop_id = stop_id.clone();
+                        move || format!("inbox-stop-{host}-{stop_id}")
+                    })
+                    .tooltip(|window, cx| {
+                        Tooltip::new("Stop session (ends its worker; resume it later)")
+                            .build(window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.stop_session(host, &stop_id, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// The idle session opened from the inbox: where it is, its last reply
+    /// and the prompt box.
+    pub(super) fn render_inbox_session(
+        &self,
+        show_composer: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let selected = self.inbox_session()?;
+        let host = &self.hosts.list[selected.host];
+        let label = host
+            .session(&selected.session_id)
+            .map_or_else(|| selected.session_id.clone(), |s| s.label());
+        let source = format!("From {} · {label}", host.host_id);
+        let reply = match self.loading {
+            true => None,
+            false => self.render_last_reply(cx),
+        };
+        let note = match (self.loading, reply.is_some()) {
+            (true, _) => Some("Loading…"),
+            (false, false) => Some("No reply yet."),
+            (false, true) => None,
+        };
+        Some(
+            v_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(tokens::muted_text(cx))
+                        .child(source),
+                )
+                .children(note.map(|note| {
+                    div()
+                        .text_sm()
+                        .text_color(tokens::muted_text(cx))
+                        .child(note)
+                }))
+                .children(reply.map(|reply| {
+                    div()
+                        .id("inbox-session-reply")
+                        .max_h(window.viewport_size().height * 0.4)
+                        .overflow_y_scroll()
+                        .child(reply)
+                }))
+                .children(self.render_worker_stopped(cx))
+                .when(show_composer && !self.worker_stopped, |el| {
+                    el.child(self.render_composer(window, cx))
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// The open session's last assistant text, as the transcript shows it.
+    fn render_last_reply(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let rows = self.shown().rows();
+        let ix = rows.iter().rposition(|row| matches!(row, Row::Text(_)))?;
+        let markdown = self.markdown.get(ix)?.as_ref();
+        let row_cx = self.row_context(rows, cx);
+        Some(super::rows::render_row(
+            ix, &rows[ix], markdown, &row_cx, cx,
+        ))
     }
 
     /// "From <machine> · <session>" above an inbox question's form.
@@ -243,9 +458,7 @@ mod tests {
         });
         let at = row(cx);
         gpui_kit::VisualTestContext::from_window(window, cx).simulate_click(at, Default::default());
-        chat.read_with(cx, |chat, _| {
-            assert_eq!(chat.inbox_open(), Some(&(0, "q".into())))
-        });
+        chat.read_with(cx, |chat, _| assert_eq!(chat.inbox_open(), Some((0, "q"))));
     }
 
     #[gpui_kit::test]
@@ -285,7 +498,7 @@ mod tests {
         chat.read_with(&visual, |chat, _| assert_eq!(chat.inbox_open(), None));
         visual.simulate_click(at, Default::default());
         chat.read_with(&visual, |chat, _| {
-            assert_eq!(chat.inbox_open(), Some(&(0, "replacement".into())))
+            assert_eq!(chat.inbox_open(), Some((0, "replacement")))
         });
     }
 
@@ -441,7 +654,7 @@ mod tests {
                 chat.open_next_question(cx);
                 let (host, id) = chat.inbox_open().unwrap();
                 assert_eq!(
-                    (chat.hosts.list[*host].host_id.as_str(), id.as_str()),
+                    (chat.hosts.list[host].host_id.as_str(), id),
                     (expected, "q")
                 );
             }
@@ -449,7 +662,7 @@ mod tests {
             chat.open_next_question(cx);
             let (host, id) = chat.inbox_open().unwrap();
             assert_eq!(
-                (chat.hosts.list[*host].host_id.as_str(), id.as_str()),
+                (chat.hosts.list[host].host_id.as_str(), id),
                 ("agent-server", "q")
             );
         });
