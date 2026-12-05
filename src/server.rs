@@ -944,19 +944,7 @@ impl Host {
                 ..
             } => self.on_attached(session_id, attempt, data),
             Pending::Rpc { .. } => vec![HostEvent::Rpc(data["response"].take())],
-            Pending::Answer { question_id } => {
-                self.answering.remove(&question_id);
-                if let Some(question) = QuestionSummary::from_value(&data["question"]) {
-                    self.upsert_question(question);
-                }
-                vec![
-                    HostEvent::Changed,
-                    HostEvent::Answered {
-                        question_id,
-                        delivery: data["delivery"].as_str().unwrap_or("accepted").to_owned(),
-                    },
-                ]
-            }
+            Pending::Answer { question_id } => self.on_answer_reply(question_id, data),
             Pending::ListDirectory { path } => vec![HostEvent::Listed {
                 path,
                 dirs: subdirectories(&data["entries"]),
@@ -968,6 +956,21 @@ impl Host {
             } => self.on_move_reply(&session_id, dry_run, data),
             Pending::Detach | Pending::Hello | Pending::ListMachines => Vec::new(),
         }
+    }
+
+    fn on_answer_reply(&mut self, question_id: String, data: &Value) -> Vec<HostEvent> {
+        self.answering.remove(&question_id);
+        if let Some(question) = QuestionSummary::from_value(&data["question"]) {
+            self.upsert_question(question);
+        }
+        let delivery = data["delivery"].as_str().unwrap_or("accepted").to_owned();
+        vec![
+            HostEvent::Changed,
+            HostEvent::Answered {
+                question_id,
+                delivery,
+            },
+        ]
     }
 
     fn on_start_reply(&mut self, data: &Value, open: bool) -> Vec<HostEvent> {
@@ -3810,6 +3813,66 @@ mod tests {
         assert_eq!(retry.len(), 1);
         assert_eq!(retry[0]["answers"], json!({"q7?":"yes"}));
         assert_eq!(retry[0]["hostId"], "aso");
+    }
+
+    #[test]
+    fn an_answer_receipt_does_not_clear_a_matching_question_on_another_machine() {
+        let question = question("q7", "s1", "none", "2026-11-26T10:00:00Z");
+        let mut hosts = hub(
+            json!({}),
+            vec![],
+            vec![
+                on("aso", question.clone()),
+                on("agent-server", question.clone()),
+            ],
+        );
+        let first = ix(&hosts, "aso");
+        let second = ix(&hosts, "agent-server");
+        let mut requests = Vec::new();
+        for machine in [first, second] {
+            hosts
+                .answer(
+                    machine,
+                    "q7",
+                    Map::from_iter([("q7?".into(), json!("yes"))]),
+                )
+                .unwrap();
+            requests.extend(sent(&mut hosts));
+        }
+        assert_eq!(requests.len(), 2);
+        let mut resolved = question;
+        resolved["state"] = json!("answered");
+        let events = hosts.receive(
+            0,
+            ok(
+                &requests[0]["id"],
+                "answer_question",
+                json!({"question":resolved}),
+            ),
+        );
+        assert_eq!(
+            events,
+            at(
+                first,
+                vec![
+                    HostEvent::Changed,
+                    HostEvent::Answered {
+                        question_id: "q7".into(),
+                        delivery: "accepted".into()
+                    }
+                ]
+            )
+        );
+        let inbox = hosts.inbox();
+        assert_eq!(inbox.len(), 1);
+        assert_eq!(
+            (
+                inbox[0].host,
+                inbox[0].question_id.as_str(),
+                &inbox[0].state
+            ),
+            (second, "q7", &InboxState::Sending)
+        );
     }
 
     #[test]
