@@ -140,6 +140,12 @@ fn is_pdf_path(text: &str) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
 }
 
+/// Keep a `~/` file link relative even if another slash follows the home prefix.
+pub(super) fn home_relative_path(path: &str) -> Option<&str> {
+    path.strip_prefix("~/")
+        .map(|rest| rest.trim_start_matches('/'))
+}
+
 fn is_file_path(text: &str) -> bool {
     (text.starts_with('/') || text.starts_with("~/"))
         && !text.starts_with("//")
@@ -497,7 +503,7 @@ impl ChatView {
             .selected_host()
             .ok_or_else(|| anyhow!("Open the session to view its image."))?;
         if host.local {
-            let path = if let Some(relative) = path.strip_prefix("~/") {
+            let path = if let Some(relative) = home_relative_path(path) {
                 let home = std::env::home_dir()
                     .ok_or_else(|| anyhow!("Could not find the home directory"))?;
                 home.join(relative)
@@ -920,13 +926,14 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_local_message_image_opens_and_escape_or_the_backdrop_closes_it(cx: &mut TestAppContext) {
-        let directory = tempfile::tempdir().unwrap();
+        let home = std::env::home_dir().unwrap();
+        let directory = tempfile::tempdir_in(&home).unwrap();
         let path = directory.path().join("preview.png#draft?2.PNG");
         std::fs::write(&path, STANDARD.decode(PNG).unwrap()).unwrap();
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
             chat.hosts.list[0].local = true;
-            let link = format!("`{}`", path.display());
+            let link = format!("`~//{}`", path.strip_prefix(&home).unwrap().display());
             chat.apply_rpc(
                 json!({"type": "message_end", "message": {"role": "assistant",
                 "content": [{"type": "text", "text": link}]}}),

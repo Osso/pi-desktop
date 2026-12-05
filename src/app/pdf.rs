@@ -8,7 +8,10 @@ use gpui_kit::*;
 use reqwest::Url;
 use tempfile::TempPath;
 
-use super::{ChatView, image_view::LinkOrigin};
+use super::{
+    ChatView,
+    image_view::{LinkOrigin, home_relative_path},
+};
 
 impl ChatView {
     pub(super) fn open_pdf(
@@ -51,7 +54,7 @@ impl ChatView {
             .selected_host()
             .context("Open the session to view its PDF.")?;
         if host.local {
-            let file = match home_relative_pdf(path) {
+            let file = match home_relative_path(path) {
                 Some(relative) => std::env::home_dir()
                     .context("Could not find the home directory")?
                     .join(relative),
@@ -97,15 +100,9 @@ fn pdf_host(host: &crate::server::Host, account: &crate::server::Account) -> Res
     bail!("No SSH user configured for this session host")
 }
 
-/// Keep a `~/` path relative even if another slash follows the home prefix.
-fn home_relative_pdf(path: &str) -> Option<&str> {
-    path.strip_prefix("~/")
-        .map(|rest| rest.trim_start_matches('/'))
-}
-
 fn fetch_pdf(mut ssh: Command, destination: &str, path: &str) -> Result<TempPath> {
     // An SSH command starts in the remote user's home. Quote the filename for its shell.
-    let path = home_relative_pdf(path).unwrap_or(path);
+    let path = home_relative_path(path).unwrap_or(path);
     let quoted = path.replace('\'', "'\\''");
     let copy = tempfile::Builder::new()
         .prefix("pi-desktop-")
