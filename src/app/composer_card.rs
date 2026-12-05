@@ -3,6 +3,8 @@
 //! thinking level, the Enter mode (steer or queue while a turn runs), and
 //! the round send/stop button. Above it, the "Thinking... 12s" indicator.
 
+use std::path::Path;
+
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
@@ -51,6 +53,36 @@ pub(super) fn level_title(level: &str) -> String {
                 .unwrap_or_default()
         }
     }
+}
+
+fn attachment_preview(path: &Path) -> AnyElement {
+    if attach::image_mime_type(path).is_some() {
+        return img(path.to_owned())
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element();
+    }
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    v_flex()
+        .size_full()
+        .p_1()
+        .pt(rpx(22.))
+        .items_center()
+        .gap_1()
+        .child(Icon::new(Lucide::File).size(rpx(16.)))
+        .child(
+            div()
+                .w_full()
+                .text_size(rems(0.625))
+                .text_center()
+                .truncate()
+                .child(name),
+        )
+        .into_any_element()
 }
 
 fn toolbar_model_label(
@@ -238,115 +270,81 @@ impl ChatView {
             return None;
         }
         let theme = cx.theme();
-        let chips: Vec<AnyElement> = self
-            .attachments
-            .iter()
-            .enumerate()
-            .map(|(ix, path)| {
-                let state = self.upload_state(path);
-                let copying = matches!(state, Some(UploadState::Copying(_)));
-                let content = if attach::image_mime_type(path).is_some() {
-                    img(path.clone())
-                        .size_full()
-                        .object_fit(ObjectFit::Cover)
-                        .into_any_element()
-                } else {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    v_flex()
-                        .size_full()
-                        .p_1()
-                        .pt(rpx(22.))
-                        .items_center()
-                        .gap_1()
-                        .child(Icon::new(Lucide::File).size(rpx(16.)))
-                        .child(
-                            div()
-                                .w_full()
-                                .text_size(rems(0.625))
-                                .text_center()
-                                .truncate()
-                                .child(name),
-                        )
-                        .into_any_element()
-                };
-                let owner = self.draft_owner.clone();
-                let file = std::sync::Arc::<std::path::Path>::from(path.as_path());
-                div()
-                    .id(file.clone())
-                    .relative()
-                    .size(rpx(64.))
-                    .overflow_hidden()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(match state {
-                        Some(UploadState::Failed(_)) => theme.danger,
-                        _ => theme.border.opacity(0.8),
-                    })
-                    .bg(theme.background)
-                    .tooltip({
-                        let tip = match state {
-                            Some(UploadState::Failed(error)) => {
-                                format!("{}\n{error}", path.display())
-                            }
-                            Some(UploadState::Copying(_)) => {
-                                format!("{}\nCopying...", path.display())
-                            }
-                            _ => path.display().to_string(),
-                        };
-                        move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(tip.clone())
-                                .build(window, cx)
+        let chips = self.attachments.iter().enumerate().map(|(ix, path)| {
+            let state = self.upload_state(path);
+            let copying = matches!(state, Some(UploadState::Copying(_)));
+            let owner = self.draft_owner.clone();
+            let file = std::sync::Arc::<std::path::Path>::from(path.as_path());
+            div()
+                .id(file.clone())
+                .relative()
+                .size(rpx(64.))
+                .overflow_hidden()
+                .rounded_lg()
+                .border_1()
+                .border_color(match state {
+                    Some(UploadState::Failed(_)) => theme.danger,
+                    _ => theme.border.opacity(0.8),
+                })
+                .bg(theme.background)
+                .tooltip({
+                    let tip = match state {
+                        Some(UploadState::Failed(error)) => {
+                            format!("{}\n{error}", path.display())
                         }
-                    })
-                    // Dimmed with a spinner over it while copying.
-                    .child(
+                        Some(UploadState::Copying(_)) => {
+                            format!("{}\nCopying...", path.display())
+                        }
+                        _ => path.display().to_string(),
+                    };
+                    move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    }
+                })
+                // Dimmed with a spinner over it while copying.
+                .child(
+                    div()
+                        .size_full()
+                        .when(copying, |el| el.opacity(0.5))
+                        .child(attachment_preview(path)),
+                )
+                .when(copying, |el| {
+                    el.child(
                         div()
-                            .size_full()
-                            .when(copying, |el| el.opacity(0.5))
-                            .child(content),
-                    )
-                    .when(copying, |el| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(Spinner::new().color(theme.foreground)),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id("remove-attachment")
-                            .debug_selector(|| format!("remove-attachment-{ix}"))
                             .absolute()
-                            .top_1()
-                            .right_1()
-                            .size(rpx(20.))
+                            .inset_0()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_md()
-                            .bg(theme.background.opacity(0.8))
-                            .hover(|el| el.bg(theme.background.opacity(0.9)))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !this.body_view()
-                                    && this.draft_owner == owner
-                                    && this.selected == owner
-                                {
-                                    this.remove_attachment(&file, cx);
-                                }
-                            }))
-                            .child(Icon::new(Lucide::X).size(rpx(12.))),
+                            .child(Spinner::new().color(theme.foreground)),
                     )
-                    .into_any_element()
-            })
-            .collect();
+                })
+                .child(
+                    div()
+                        .id("remove-attachment")
+                        .debug_selector(|| format!("remove-attachment-{ix}"))
+                        .absolute()
+                        .top_1()
+                        .right_1()
+                        .size(rpx(20.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .bg(theme.background.opacity(0.8))
+                        .hover(|el| el.bg(theme.background.opacity(0.9)))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.body_view()
+                                && this.draft_owner == owner
+                                && this.selected == owner
+                            {
+                                this.remove_attachment(&file, cx);
+                            }
+                        }))
+                        .child(Icon::new(Lucide::X).size(rpx(12.))),
+                )
+        });
         Some(
             h_flex()
                 .id(SharedString::from(format!(
