@@ -59,7 +59,7 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 /// One listed session.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(super) struct Entry {
     pub host: usize,
     pub session_id: String,
@@ -454,10 +454,8 @@ impl ChatView {
     }
 
     /// Restore an archived session; `open` opens it once restored.
-    fn restore_entry(&mut self, entry: &Entry, open: bool, cx: &mut Context<Self>) {
-        let restored = self
-            .hosts
-            .unarchive_session(entry.host, &entry.session_id, open);
+    fn restore_entry(&mut self, host: usize, session_id: &str, open: bool, cx: &mut Context<Self>) {
+        let restored = self.hosts.unarchive_session(host, session_id, open);
         self.after_request(restored, cx);
         cx.notify();
     }
@@ -465,7 +463,8 @@ impl ChatView {
     fn selected_entry(&self, cx: &App) -> Option<Entry> {
         let view = self.sessions_view()?;
         let entries = self.filtered_entries(cx);
-        entries.get(view.selected.index(&entries)).cloned()
+        let index = view.selected.index(&entries);
+        entries.into_iter().nth(index)
     }
 
     fn open_selected_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -480,7 +479,7 @@ impl ChatView {
         self.close_sessions_view(window, cx);
         match archived {
             // It opens once restored (HostEvent::Unarchived).
-            true => self.restore_entry(entry, true, cx),
+            true => self.restore_entry(entry.host, &entry.session_id, true, cx),
             false => self.open_session(entry.host, &entry.session_id, cx),
         }
     }
@@ -902,7 +901,7 @@ impl ChatView {
     /// An archived entry's Restore button: restores that entry, which
     /// stays closed.
     fn restore_button(&self, ix: usize, entry: &Entry, cx: &mut Context<Self>) -> impl IntoElement {
-        let entry = entry.clone();
+        let (host, session_id) = entry.key();
         action_button(
             ("entry-restore", ix),
             Lucide::ArchiveRestore,
@@ -913,7 +912,7 @@ impl ChatView {
             cx.stop_propagation();
             // The click took the focus from the search field: give it back.
             this.focus_sessions_filter(window, cx);
-            this.restore_entry(&entry, false, cx);
+            this.restore_entry(host, &session_id, false, cx);
         }))
     }
 }
