@@ -14,6 +14,8 @@ use crate::transcript::{Splice, Transcript};
 pub(super) struct ChildView {
     pub id: String,
     pub transcript: Transcript,
+    /// Context usage from this child's last accepted transcript reply.
+    pub context_percent: Option<f64>,
     /// The `get_agent_messages` request whose response this view can accept.
     pending_request: Option<String>,
     /// The agent changed while loading; reload when the response arrives.
@@ -141,6 +143,7 @@ impl ChatView {
             let error = event["error"].as_str().unwrap_or("unknown error");
             self.notice(format!("get_agent_messages failed: {error}"), true, cx);
         } else if let Some(messages) = event["data"]["messages"].as_array() {
+            child.context_percent = event["data"]["contextUsage"]["percent"].as_f64();
             let splices = child.transcript.load_messages(messages);
             self.sync_rows(splices, cx);
         } else {
@@ -218,6 +221,7 @@ impl ChatView {
         self.child = id.map(|id| ChildView {
             id,
             transcript: Transcript::default(),
+            context_percent: None,
             pending_request: None,
             stale: false,
         });

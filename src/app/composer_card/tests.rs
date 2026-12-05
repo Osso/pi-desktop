@@ -219,7 +219,20 @@ fn context_percentage_belongs_to_the_displayed_transcript(cx: &mut gpui_kit::Tes
         assert_eq!(chat.context_label().as_deref(), Some("71% context"));
         chat.select_agent(Some("one".into()), cx);
         assert_eq!(chat.context_label(), None);
+        let request = chat.hosts.take_outbox(0).pop().unwrap()["command"]["id"].clone();
+        let reply = |id, usage| {
+            json!({"type":"response", "command":"get_agent_messages", "id":id, "success":true,
+            "data":{"messages":[],"contextUsage":usage}})
+        };
+        chat.apply_rpc(reply(request.clone(), json!({"percent":12.0})), cx);
+        assert_eq!(chat.context_label().as_deref(), Some("12% context"));
         chat.apply_rpc(stats(78), cx);
+        assert_eq!(chat.context_label().as_deref(), Some("12% context"));
+        chat.select_agent(Some("two".into()), cx);
+        chat.apply_rpc(reply(request, json!({"percent":33.0})), cx);
+        assert_eq!(chat.context_label(), None);
+        let second = chat.hosts.take_outbox(0).pop().unwrap()["command"]["id"].clone();
+        chat.apply_rpc(reply(second, serde_json::Value::Null), cx);
         assert_eq!(chat.context_label(), None);
         chat.select_main(cx);
         assert_eq!(chat.context_label().as_deref(), Some("78% context"));

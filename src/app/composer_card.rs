@@ -621,12 +621,11 @@ impl ChatView {
 
     /// Context usage for the toolbar, e.g. `30% context`.
     fn context_label(&self) -> Option<String> {
-        if self.child.is_some() {
-            return None;
-        }
-        self.footer
-            .context_percent()
-            .map(|p| format!("{p:.0}% context"))
+        let percent = match &self.child {
+            Some(child) => child.context_percent,
+            None => self.footer.context_percent(),
+        }?;
+        Some(format!("{percent:.0}% context"))
     }
 
     fn primary_button(id: impl Into<ElementId>, selector: &'static str) -> Stateful<Div> {
