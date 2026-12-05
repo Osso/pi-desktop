@@ -639,7 +639,8 @@ impl ChatView {
                     gpui_kit::component::tooltip::Tooltip::new("Stop (Esc)").build(window, cx)
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.selected == session
+                    if !this.body_view()
+                        && this.selected == session
                         && this.child.is_none()
                         && this.main.is_running()
                         && this.run_started == started
@@ -660,7 +661,11 @@ impl ChatView {
             .when(enabled, |el| {
                 el.cursor_pointer()
                     .hover(|el| el.bg(theme.primary))
-                    .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if !this.body_view() {
+                            this.submit(window, cx);
+                        }
+                    }))
             })
             .tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
@@ -804,15 +809,17 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_stop_click_drawn_for_another_session_or_turn_aborts_nothing(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    fn a_stop_click_only_aborts_the_visible_session_and_turn(cx: &mut gpui_kit::TestAppContext) {
         use crate::app::tests::{click_before_repaint, draw, open_chat};
         use gpui_kit::VisualTestContext;
         use serde_json::json;
         type Change = fn(&mut super::ChatView, &mut gpui_kit::Context<super::ChatView>);
-        let changes: [Option<Change>; 4] = [
+        let changes: [Option<Change>; 5] = [
             None,
+            Some(|chat, cx| {
+                chat.view = crate::app::View::Inbox { open: None };
+                cx.notify();
+            }),
             Some(|chat, cx| {
                 chat.apply_rpc(json!({"type":"agent_settled"}), cx);
                 chat.apply_rpc(json!({"type":"agent_start"}), cx);
@@ -875,6 +882,39 @@ mod tests {
     /// A send (Enter or the Send button) that lands after another session
     /// attached but before the composer was redrawn sends nothing there; the
     /// text goes back to the draft of the session it was typed in.
+    #[gpui_kit::test]
+    fn opening_the_inbox_during_a_send_click_preserves_the_draft(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::{
+            View,
+            tests::{click_before_repaint, draw, open_chat},
+        };
+        use gpui_kit::VisualTestContext;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, _| {
+            chat.links.clear();
+            chat.hosts.take_outbox(0);
+        });
+        draw(cx, window);
+        cx.simulate_input(window, "Keep this draft");
+        draw(cx, window);
+        let at = VisualTestContext::from_window(window, cx)
+            .debug_bounds("composer-send")
+            .expect("Send button")
+            .center();
+        click_before_repaint(cx, window, &chat, at, |chat, cx| {
+            chat.view = View::Inbox { open: None };
+            cx.notify();
+        });
+        chat.update(cx, |chat, cx| {
+            let sent = chat.hosts.take_outbox(0);
+            assert!(sent.is_empty(), "stale Send sent {sent:?}");
+            assert_eq!(chat.input.read(cx).value(), "Keep this draft");
+            assert!(chat.inbox_shown());
+        });
+    }
+
     #[gpui_kit::test]
     fn a_send_before_the_switch_is_redrawn_keeps_the_text_with_its_session(
         cx: &mut gpui_kit::TestAppContext,
