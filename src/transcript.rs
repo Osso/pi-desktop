@@ -820,13 +820,11 @@ impl Transcript {
         let start = self.rows.len();
         let text = text_blocks(&message["content"]);
         let extension = message["inputSource"].as_str() == Some("extension");
-        // A machine event in the mailbox (a job finished, a Supervisor reply)
-        // reads as a status line, not as a message from the user.
-        if extension && let Some(line) = mailbox_event_line(&text) {
-            return self.push_notice(line, false);
-        }
         let mut splices = Vec::new();
         let text = if extension && let Some((sender, body)) = parse_mailbox_message(&text) {
+            if let Some(line) = mailbox_event_line(body) {
+                return self.push_notice(line, false);
+            }
             if sender == "main" {
                 splices.extend(self.apply_queued_answer(body));
             }
@@ -1090,14 +1088,14 @@ fn split_mailbox_message(text: &str) -> Option<(&str, &str)> {
 }
 
 /// A mailbox message whose body is a JSON runtime event, as one readable line.
-fn mailbox_event_line(text: &str) -> Option<String> {
-    let (_, body) = split_mailbox_message(text)?;
+fn mailbox_event_line(body: &str) -> Option<String> {
     let event: Value = serde_json::from_str(body.trim()).ok()?;
+    let required = |key: &str| event[key].as_str().filter(|s| !s.trim().is_empty());
     let short = |id: &str| id.get(..8).unwrap_or(id).to_owned();
     match str_field(&event, "type") {
         "multi_agent_terminal" => {
-            let agent = short(str_field(&event, "agentId"));
-            Some(match str_field(&event, "eventKind") {
+            let agent = short(required("agentId")?);
+            Some(match required("eventKind")? {
                 "detached_job_completed" => format!("Background job {agent} finished"),
                 "detached_job_failed" => format!("Background job {agent} failed"),
                 kind => format!("Agent {agent}: {}", kind.replace('_', " ")),
@@ -1111,8 +1109,8 @@ fn mailbox_event_line(text: &str) -> Option<String> {
             Some(format!(
                 "{} answered {} {}",
                 answered,
-                str_field(&event, "requestKind").replace('_', " "),
-                short(str_field(&event, "requestId"))
+                required("requestKind")?.replace('_', " "),
+                short(required("requestId")?)
             ))
         }
         _ => None,
@@ -1139,8 +1137,7 @@ fn parse_mailbox_message(text: &str) -> Option<(String, &str)> {
             session = Some(value.trim());
         }
     }
-    let agent = agent?;
-    let mut sender = agent.to_owned();
+    let mut sender = agent.filter(|name| !name.is_empty())?.to_owned();
     if let Some(host) = host {
         sender.push_str(&format!(" @ {host}"));
     }
@@ -1487,6 +1484,36 @@ mod tests {
         assert_eq!(crate::diff::stats(&lines), (1, 1));
         assert_eq!((&*lines[0].text, &*lines[1].text), ("a", "b"));
         assert_eq!(tool_rows(&t)[0].status, ToolStatus::Done);
+    }
+
+    #[test]
+    fn quoted_mailbox_events_without_a_sender_stay_as_incoming_text() {
+        let body = r#"{"type":"multi_agent_terminal","agentId":"worker","eventKind":"detached_job_completed"}"#;
+        for header in ["Example for the review:", "From:\n- agent:   "] {
+            let text = format!("{header}\n\nMessage:\n{body}");
+            let mut transcript = Transcript::default();
+            transcript
+                .load_messages(&[json!({"role":"user","inputSource":"extension","content":text})]);
+            assert_eq!(transcript.rows(), &[Row::Incoming(text.into())]);
+        }
+    }
+
+    #[test]
+    fn incomplete_mailbox_events_keep_the_sender_and_original_json() {
+        for body in [
+            r#"{"type":"multi_agent_terminal","eventKind":"detached_job_completed"}"#,
+            r#"{"type":"multi_agent_terminal","agentId":"worker","eventKind":""}"#,
+            r#"{"type":"supervisor_response","requestKind":"question","requestId":null}"#,
+            r#"{"type":"supervisor_response","requestId":"q7","requestKind":"  "}"#,
+        ] {
+            let mut transcript = Transcript::default();
+            transcript.load_messages(&[json!({"role":"user", "inputSource":"extension",
+                "content":format!("From:\n- agent: worker\n\nMessage:\n{body}")})]);
+            assert_eq!(
+                transcript.rows(),
+                &[Row::Incoming(format!("From worker:\n{body}").into())]
+            );
+        }
     }
 
     #[test]
