@@ -55,13 +55,10 @@ fn icon_name<'a>(names: &'a [String], cwd: &str) -> Option<&'a str> {
         let component = component.as_os_str().to_str()?;
         names
             .iter()
-            .find(|name| *name == component)
-            .or_else(|| {
-                names.iter().find(|name| {
-                    component
-                        .strip_prefix(name.as_str())
-                        .is_some_and(|rest| rest.starts_with('-'))
-                })
+            .find(|name| {
+                component
+                    .strip_prefix(name.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
             })
             .map(String::as_str)
     })
@@ -128,6 +125,10 @@ mod tests {
             icon("/home/osso/Repos/pi").as_deref(),
             Some("/icons/pi.png")
         );
-        assert_eq!(icon("/home/osso/claude"), None);
+        assert_eq!(icon("/home/osso/Repos/pilot"), None);
+        assert_eq!(
+            icon("/home/osso/Repos/pi-desktop").as_deref(),
+            Some("/icons/pi-desktop.png")
+        );
     }
 }
