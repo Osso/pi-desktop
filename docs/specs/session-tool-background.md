@@ -28,4 +28,5 @@ Wire: `{type:"detach_running_tool", id}` in the session's `session_rpc`. The run
 ## Known gaps (current cycle)
 
 - [ ] Live check in Desktop.
+- [ ] A collapsed work-log group shows only its last six entries; a running call above them shows its button only after "Show more" (Ctrl+B still works). Child Background buttons have the same limit.
 - [ ] A `bash` call under a bwrap sandbox profile cannot detach (INFERRED from the runtime code); its button gets the "No running tool" notice.
