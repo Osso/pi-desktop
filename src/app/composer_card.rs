@@ -594,13 +594,21 @@ impl ChatView {
         level: &str,
         cx: &mut Context<Self>,
     ) {
-        if self.selected.as_ref() != owner || self.child.as_ref().map(|c| c.id.as_str()) != child {
+        if !self.composer_targets(owner, child) {
             return;
         }
         match child {
             Some(id) => self.set_child_effort(id, level, cx),
             None => self.set_thinking_level(level, cx),
         }
+    }
+
+    fn composer_targets(
+        &self,
+        owner: Option<&super::hosts::Selected>,
+        child: Option<&str>,
+    ) -> bool {
+        self.selected.as_ref() == owner && self.child.as_ref().map(|c| c.id.as_str()) == child
     }
 
     /// Context usage for the toolbar, e.g. `30% context`.
@@ -610,10 +618,10 @@ impl ChatView {
             .map(|p| format!("{p:.0}% context"))
     }
 
-    fn primary_button(id: &'static str) -> Stateful<Div> {
+    fn primary_button(id: impl Into<ElementId>, selector: &'static str) -> Stateful<Div> {
         div()
             .id(id)
-            .debug_selector(move || id.into())
+            .debug_selector(move || selector.into())
             .size(rpx(32.))
             .flex_none()
             .flex()
@@ -626,7 +634,7 @@ impl ChatView {
     fn render_stop(&self, cx: &Context<Self>) -> AnyElement {
         let session = self.selected.clone();
         let started = self.run_started;
-        Self::primary_button("composer-stop")
+        Self::primary_button("composer-stop", "composer-stop")
             .bg(tokens::stop())
             .cursor_pointer()
             .hover(|el| el.bg(tokens::stop().opacity(1.0)))
@@ -654,14 +662,20 @@ impl ChatView {
             (true, false) => "Steer (Enter)",
             _ => "Send (Enter)",
         };
-        Self::primary_button("composer-send")
+        // A repaint between press and release must not transfer the click to another recipient.
+        let owner = self.selected.clone();
+        let child = self.child.as_ref().map(|c| c.id.clone());
+        let id = SharedString::from(format!("composer-send:{owner:?}:{child:?}"));
+        Self::primary_button(id, "composer-send")
             .bg(theme.primary.opacity(0.9))
             .when(!enabled, |el| el.opacity(0.3))
             .when(enabled, |el| {
                 el.cursor_pointer()
                     .hover(|el| el.bg(theme.primary))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if !this.body_view() {
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if !this.body_view()
+                            && this.composer_targets(owner.as_ref(), child.as_deref())
+                        {
                             this.submit(window, cx);
                         }
                     }))
@@ -881,6 +895,78 @@ mod tests {
     /// A send (Enter or the Send button) that lands after another session
     /// attached but before the composer was redrawn sends nothing there; the
     /// text goes back to the draft of the session it was typed in.
+    #[gpui_kit::test]
+    fn changing_agents_during_a_send_click_keeps_the_draft_until_a_fresh_click(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        use gpui_kit::VisualTestContext;
+        use serde_json::json;
+        for (from, to, repaint) in [
+            (None, Some("b"), false),
+            (Some("a"), None, false),
+            (Some("a"), Some("b"), false),
+            (Some("a"), Some("b"), true),
+        ] {
+            let (window, chat) = open_chat(cx);
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.agents.load(&[
+                    json!({"id":"a","lifecycle":"running"}),
+                    json!({"id":"b","lifecycle":"running"}),
+                ]);
+                chat.select_agent(from.map(str::to_owned), cx);
+                chat.hosts.take_outbox(0);
+            });
+            draw(cx, window);
+            cx.simulate_input(window, "Review my notes");
+            draw(cx, window);
+            let at = VisualTestContext::from_window(window, cx)
+                .debug_bounds("composer-send")
+                .unwrap()
+                .center();
+            let switch = |chat: &mut super::ChatView,
+                          cx: &mut gpui_kit::Context<super::ChatView>| {
+                chat.select_agent(to.map(str::to_owned), cx);
+                chat.hosts.take_outbox(0);
+            };
+            if repaint {
+                let mut visual = VisualTestContext::from_window(window, cx);
+                visual.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
+                chat.update(&mut visual, switch);
+                draw(&mut visual, window);
+                visual.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Default::default());
+            } else {
+                click_before_repaint(cx, window, &chat, at, switch);
+            }
+            chat.update(cx, |chat, cx| {
+                let sent = chat.hosts.take_outbox(0);
+                assert!(
+                    sent.is_empty(),
+                    "stale Send from {from:?} to {to:?}: {sent:?}"
+                );
+                assert_eq!(chat.input.read(cx).value(), "Review my notes");
+            });
+            draw(cx, window);
+            let mut visual = VisualTestContext::from_window(window, cx);
+            let at = visual.debug_bounds("composer-send").unwrap().center();
+            visual.simulate_click(at, Default::default());
+            let sent = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            let command = &sent[0]["command"];
+            assert_eq!(
+                command["type"],
+                if to.is_some() {
+                    "steer_agent"
+                } else {
+                    "prompt"
+                }
+            );
+            assert_eq!(command["agentId"].as_str(), to);
+            assert_eq!(command["message"], "Review my notes");
+        }
+    }
+
     #[gpui_kit::test]
     fn opening_the_inbox_during_a_send_click_preserves_the_draft(
         cx: &mut gpui_kit::TestAppContext,
