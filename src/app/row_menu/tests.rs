@@ -1,4 +1,3 @@
-
 use super::{
     AfterStop, Agent, Change, Host, Hosts, Instant, RemoteExecutionTarget, RowAction, RowTarget,
     SessionSummary, StopStep, StopThen, after_stop_step, agent_actions, session_actions,

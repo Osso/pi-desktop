@@ -1,4 +1,3 @@
-
 use super::{
     OpenBlock, SidebarState, needs_reveal, reveal_scroll_top, running_sessions, session_trailing,
     shortcut_numbers, summary_agent_rows,

@@ -1,4 +1,3 @@
-
 use super::{Selected, opening_on_resume, reconnect_delay, still_opening};
 use std::time::Duration;
 
