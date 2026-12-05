@@ -280,14 +280,16 @@ fn enter_sends_a_prompt_after_completing_its_final_file_token(cx: &mut TestAppCo
         chat.hosts.list[0].sessions[0].cwd = dir.path().display().to_string();
     });
     draw(cx, window);
-    submit_text(cx, window, &chat, "Review:\n  @rep");
-    chat.read_with(cx, |chat, cx| {
-        assert_eq!(chat.input.read(cx).value(), "Review:\n  @report.txt ")
+    cx.simulate_input(window, "Review:\n  @rep");
+    cx.simulate_keystrokes(window, "enter");
+    chat.update(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "Review:\n  @report.txt ");
+        assert!(
+            chat.hosts.take_outbox(0).is_empty(),
+            "completion sent a request"
+        );
     });
-    cx.update_window(window, |_, window, cx| {
-        chat.update(cx, |chat, cx| chat.submit(window, cx))
-    })
-    .unwrap();
+    cx.simulate_keystrokes(window, "enter");
     let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
     let prompts: Vec<_> = frames
         .iter()
@@ -308,7 +310,8 @@ fn a_remote_session_sends_the_file_token_even_when_its_cwd_exists_locally(cx: &m
         chat.hosts.list[0].sessions[0].cwd = dir.path().display().to_string();
     });
     draw(cx, window);
-    submit_text(cx, window, &chat, "Review @rep");
+    cx.simulate_input(window, "Review @rep");
+    cx.simulate_keystrokes(window, "enter");
     let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
     let messages: Vec<_> = frames
         .iter()
