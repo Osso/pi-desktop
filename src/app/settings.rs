@@ -1,5 +1,5 @@
 //! The settings panel the sidebar's Settings entry opens above the composer:
-//! RPC-controlled retry, compaction and thinking settings, plus bundled themes.
+//! Session thinking level and auto-compaction, plus local appearance settings.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{
@@ -164,6 +164,7 @@ impl ChatView {
                 } = option;
                 div()
                     .id(SharedString::from(format!("{id}-{index}")))
+                    .debug_selector(|| format!("{id}-{index}"))
                     .h(rpx(22.))
                     .px_2()
                     .flex()
@@ -202,4 +203,49 @@ fn boolean_choices(command: &str, current: Option<bool>) -> Vec<Choice> {
             command: json!({"type": command, "enabled": enabled}),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::tests::{draw, open_chat};
+    use gpui_kit::{TestAppContext, VisualTestContext};
+    use serde_json::json;
+
+    #[gpui_kit::test]
+    fn session_settings_send_their_command_then_reload_the_state(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.footer.apply(&json!({"type":"response", "command":"get_state", "success":true,
+                "data":{"model":{"id":"m", "reasoning":true}, "thinkingLevel":"low", "autoCompactionEnabled":true}}));
+            chat.view = super::super::View::Settings;
+            chat.hosts.take_outbox(0);
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        for (selector, expected) in [
+            (
+                "setting-thinking-4",
+                json!({"type":"set_thinking_level", "level":"high"}),
+            ),
+            (
+                "setting-compaction-1",
+                json!({"type":"set_auto_compaction", "enabled":false}),
+            ),
+        ] {
+            let at = visual.debug_bounds(selector).expect(selector).center();
+            visual.simulate_click(at, Default::default());
+            let frames = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
+            let commands: Vec<_> = frames
+                .iter()
+                .map(|frame| {
+                    let mut command = frame["command"].clone();
+                    command.as_object_mut().unwrap().remove("id");
+                    command
+                })
+                .collect();
+            assert_eq!(commands, [expected, json!({"type":"get_state"})]);
+        }
+    }
 }
