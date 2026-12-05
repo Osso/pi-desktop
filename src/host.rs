@@ -664,7 +664,7 @@ mod tests {
                 session_id: "live".into(),
                 read_only: false,
                 dialogs: Vec::new(),
-                history: Value::Null,
+                history: json!({"messages": [{"role": "user", "content": [{"type": "text", "text": "earlier on aso"}]}]}),
                 agents: Value::Null,
             }
         )));
