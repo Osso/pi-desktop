@@ -16,12 +16,13 @@ pub struct CustomMessage {
 
 /// The card for a custom message of type `custom_type` with text `text`.
 pub fn custom_message(custom_type: &str, text: &str) -> CustomMessage {
+    let text = text.trim();
     let text = match custom_type {
-        "supervisor" => strip_instruction_wrapper(text),
+        "supervisor" => strip_instruction_wrapper(text).trim(),
         _ => text,
     };
     let label = label(custom_type);
-    let text = strip_repeated_label(text.trim(), &label);
+    let text = strip_repeated_label(text, &label);
     let request = match custom_type {
         "supervisor_request" => supervisor_request(text),
         _ => None,
@@ -69,10 +70,20 @@ fn strip_repeated_label<'a>(text: &'a str, label: &str) -> &'a str {
 /// A Supervisor request: instructions for the model, then `Request:` and a
 /// JSON object. The summary is its kind and objective; the body, the request.
 fn supervisor_request(text: &str) -> Option<(String, String)> {
-    let (_, json) = text.split_once("\nRequest:\n")?;
+    let (_, json) = text
+        .split_once("\nRequest:\n")
+        .or_else(|| text.split_once("\nRequest:\r\n"))?;
     let request: Value = serde_json::from_str(json.trim()).ok()?;
     let kind = request["kind"].as_str()?.replace('_', " ");
     let summary = match request["payload"]["objective"].as_str() {
+        Some(objective) if objective.contains(['\r', '\n']) => {
+            let lines: Vec<_> = objective
+                .split(['\r', '\n'])
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect();
+            format!("{kind} · {}", lines.join(" "))
+        }
         Some(objective) => format!("{kind} · {objective}"),
         None => kind,
     };
@@ -86,11 +97,34 @@ mod tests {
 
     #[test]
     fn a_supervisor_request_shows_its_kind_and_objective_with_the_request_below() {
-        let text = "[Supervisor request] Call supervisor_response with kind complete. Policy: see prompt.\nRequest:\n{\"kind\": \"goal_idle_review\", \"payload\": {\"objective\": \"Improve GC\"}}";
-        let message = custom_message("supervisor_request", text);
-        assert_eq!(message.label, "Supervisor request");
-        assert_eq!(message.summary, "goal idle review · Improve GC");
-        assert!(message.body.contains("\"kind\": \"goal_idle_review\""));
+        let request =
+            serde_json::json!({"kind": "goal_idle_review", "payload": {"objective": "Improve GC"}});
+        for newline in ["\n", "\r\n"] {
+            let text =
+                format!("[Supervisor request] Review the goal.{newline}Request:{newline}{request}");
+            let message = custom_message("supervisor_request", &text);
+            assert_eq!(message.label, "Supervisor request");
+            assert_eq!(message.summary, "goal idle review · Improve GC");
+            assert_eq!(
+                serde_json::from_str::<Value>(&message.body).unwrap(),
+                request
+            );
+        }
+    }
+
+    #[test]
+    fn a_multiline_objective_stays_intact_in_the_body_but_fits_one_summary_line() {
+        let objective = "Review the build.\r\n\n  Check the test output.";
+        let request = serde_json::json!({"kind":"goal_review", "payload":{"objective":objective}});
+        let card = custom_message(
+            "supervisor_request",
+            &format!("Review requested.\nRequest:\n{request}"),
+        );
+        assert_eq!(
+            card.summary,
+            "goal review · Review the build. Check the test output."
+        );
+        assert_eq!(serde_json::from_str::<Value>(&card.body).unwrap(), request);
     }
 
     #[test]
@@ -116,6 +150,14 @@ mod tests {
                 body: "Ask with ask_questions.".into(),
             }
         );
+    }
+
+    #[test]
+    fn whitespace_outside_a_supervisor_wrapper_does_not_become_card_content() {
+        let text = "\r\n  <supervisor-instruction>\r\nCheck the build.\r\nKeep the log.\r\n</supervisor-instruction>\r\n";
+        let message = custom_message("supervisor", text);
+        assert_eq!(message.summary, "Check the build.");
+        assert_eq!(message.body, "Keep the log.");
     }
 
     #[test]
