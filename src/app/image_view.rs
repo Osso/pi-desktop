@@ -948,19 +948,53 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn an_inbox_pdf_opens_only_for_the_selected_session(cx: &mut TestAppContext) {
+        for (session, expected) in [("s2", None), ("s1", Some("file:///tmp/review.pdf"))] {
+            let (window, chat) = open_chat(cx);
+            chat.update(cx, |chat, cx| {
+                chat.hosts.list[0].local = true;
+                show_inbox_link(chat, cx, session, "`/tmp/review.pdf`");
+            });
+            draw(cx, window);
+            let mut visual = VisualTestContext::from_window(window, cx);
+            click_first_text(&mut visual, "question-text-0");
+            assert_eq!(
+                cx.opened_url().as_deref(),
+                expected,
+                "question from {session}"
+            );
+            visual.update(|window, cx| {
+                assert_eq!(
+                    window.notifications(cx).len(),
+                    usize::from(expected.is_none())
+                )
+            });
+        }
+    }
+
+    fn show_inbox_link(
+        chat: &mut ChatView,
+        cx: &mut gpui_kit::Context<ChatView>,
+        session: &str,
+        link: &str,
+    ) {
+        let question = json!({"questionId": format!("{session}:q1"), "sessionId": session, "state": "pending",
+            "questions": [{"question": link, "options": [{"label": "Done"}]}]});
+        let message = json!({"type": "question_updated", "revision": 10, "question": question});
+        for event in chat.hosts.receive(0, message) {
+            chat.on_hub_event(0, event, cx);
+        }
+        chat.open_next_question(cx);
+    }
+
+    #[gpui_kit::test]
     fn an_unopened_inbox_session_cannot_read_an_image_from_the_open_session(
         cx: &mut TestAppContext,
     ) {
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
             chat.links.clear();
-            let question = json!({"questionId": "s2:q1", "sessionId": "s2", "state": "pending",
-                "questions": [{"question": "[Review the screenshot](/tmp/preview.png)", "options": [{"label": "Done"}]}]});
-            let message = json!({"type": "question_updated", "revision": 10, "question": question});
-            for event in chat.hosts.receive(0, message) {
-                chat.on_hub_event(0, event, cx);
-            }
-            chat.open_next_question(cx);
+            show_inbox_link(chat, cx, "s2", "[Review the screenshot](/tmp/preview.png)");
         });
         draw(cx, window);
         let mut visual = VisualTestContext::from_window(window, cx);
