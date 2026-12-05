@@ -1,6 +1,6 @@
+use super::thread_rows::{session_trailing, summary_agent_rows};
 use super::{
-    OpenBlock, SidebarState, needs_reveal, reveal_scroll_top, running_sessions, session_trailing,
-    shortcut_numbers, summary_agent_rows,
+    OpenBlock, SidebarState, needs_reveal, reveal_scroll_top, running_sessions, shortcut_numbers,
 };
 use crate::server::{Host, SessionSummary};
 use gpui_kit::px;
