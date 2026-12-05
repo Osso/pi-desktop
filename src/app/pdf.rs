@@ -225,6 +225,18 @@ mod tests {
             std::fs::metadata(&opened).unwrap().permissions().mode() & 0o077,
             0
         );
-        assert_eq!(std::fs::read(local).unwrap(), b"local copy");
+        drop(chat);
+        cx.update_window(window, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            std::fs::metadata(&opened).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        assert_eq!(std::fs::read(&local).unwrap(), b"local copy");
+        assert_eq!(
+            std::fs::read(remote_file).unwrap(),
+            b"%PDF-1.4\nremote fixture"
+        );
     }
 }
