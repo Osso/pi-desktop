@@ -282,72 +282,49 @@ fn escape_closes_filtered_model_picker_without_interrupting_turn(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn composer_model_picker_uses_child_id_and_filter_from_rpc_response(cx: &mut TestAppContext) {
+fn enter_in_a_filtered_model_picker_sends_the_choice_to_its_target(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
-    let request_id = chat.update(cx, |chat, cx| {
+    chat.update(cx, |chat, cx| {
         chat.links.clear();
-        chat.agents.load(&[json!({
-            "id": "agent_7",
-            "displayName": "helper",
-            "agentType": "implement",
-            "lifecycle": "running",
-            "model": {"providerId": "proxy", "modelId": "gpt-6-luna"}
-        })]);
+        chat.agents.load(&[json!({"id":"agent_7", "displayName":"helper", "agentType":"implement", "lifecycle":"running"})]);
         chat.select_agent(Some("agent_7".into()), cx);
         chat.hosts.take_outbox(0);
         chat.request_composer_model_picker("astra", cx);
-        let sent = chat.hosts.take_outbox(0);
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0]["command"]["type"], "get_available_models");
-        sent[0]["command"]["id"].as_str().unwrap().to_owned()
     });
-    assert_eq!(request_id, "agent-models:agent_7:astra");
+    let child = pick_filtered_model(cx, window, &chat);
+    assert_eq!(child["type"], "call_tool");
+    assert_eq!(child["toolName"], "set_agent_model");
+    assert_eq!(
+        child["params"],
+        json!({"agentId":"agent_7", "provider":"proxy", "modelId":"gpt-6-astra"})
+    );
 
+    chat.update(cx, |chat, cx| chat.request_model_picker("astra", cx));
+    let main = pick_filtered_model(cx, window, &chat);
+    assert_eq!(main["type"], "set_model");
+    assert_eq!(main["provider"], "proxy");
+    assert_eq!(main["modelId"], "gpt-6-astra");
+}
+
+fn pick_filtered_model(
+    cx: &mut TestAppContext,
+    window: gpui_kit::AnyWindowHandle,
+    chat: &gpui_kit::Entity<super::ChatView>,
+) -> serde_json::Value {
     chat.update(cx, |chat, cx| {
-        let response = json!({
-            "type": "response",
-            "id": request_id,
-            "command": "get_available_models",
-            "success": true,
-            "data": {"models": [
-                {"provider": "proxy", "id": "gpt-6-luna", "name": "Luna"},
-                {"provider": "proxy", "id": "gpt-6-astra", "name": "Astra"}
-            ]}
-        });
-        assert!(chat.on_picker_event(&response, cx));
+        let frames = chat.hosts.take_outbox(0);
+        assert_eq!(frames.len(), 1);
+        let request = &frames[0]["command"];
+        assert_eq!(request["type"], "get_available_models");
+        chat.apply_rpc(json!({"type":"response", "id":request["id"], "command":"get_available_models", "success":true,
+            "data":{"models":[{"provider":"proxy", "id":"gpt-6-luna"}, {"provider":"proxy", "id":"gpt-6-astra"}]}}), cx);
         assert_eq!(chat.picker_labels(), ["proxy/gpt-6-astra"]);
-        let Some(super::PickerState::Pending(picker)) = chat.picker.as_mut() else {
-            panic!("model picker should be pending");
-        };
-        assert_eq!(
-            picker.chosen().unwrap().command,
-            json!({"type": "call_tool", "toolName": "set_agent_model",
-                "params": {"agentId": "agent_7", "provider": "proxy", "modelId": "gpt-6-astra"}})
-        );
-
-        chat.request_model_picker("", cx);
-        let main_request = chat.hosts.take_outbox(0).remove(0);
-        let main_request_id = main_request["command"]["id"].as_str().unwrap();
-        assert!(!main_request_id.starts_with("agent-models:"));
-        let main_response = json!({
-            "type": "response",
-            "id": main_request_id,
-            "command": "get_available_models",
-            "success": true,
-            "data": {"models": [
-                {"provider": "proxy", "id": "gpt-6-astra", "name": "Astra"}
-            ]}
-        });
-        assert!(chat.on_picker_event(&main_response, cx));
-        let Some(super::PickerState::Pending(picker)) = chat.picker.as_ref() else {
-            panic!("main model picker should be pending");
-        };
-        assert_eq!(
-            picker.chosen().unwrap().command,
-            json!({"type": "set_model", "provider": "proxy", "modelId": "gpt-6-astra"})
-        );
     });
     draw(cx, window);
+    cx.simulate_keystrokes(window, "enter");
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert_eq!(frames.len(), 1);
+    frames[0]["command"].clone()
 }
 
 #[gpui_kit::test]
