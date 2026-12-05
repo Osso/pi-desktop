@@ -130,12 +130,13 @@ fn is_newer(candidate: &str, current: &str) -> Result<bool> {
     Ok(parse_version(candidate)? > parse_version(current)?)
 }
 
-/// `asset`'s hex digest in a `sha256sum` listing (`<hex>  <name>`).
+/// `sha256sum` separates the digest and filename with a space and a mode marker.
 fn expected_digest(sums: &str, asset: &str) -> Result<String> {
     sums.lines()
         .find_map(|line| {
-            let (digest, name) = line.split_once(char::is_whitespace)?;
-            (name.trim_start().trim_start_matches('*') == asset).then(|| digest.to_lowercase())
+            let (digest, marked_name) = line.split_once(' ')?;
+            let name = marked_name.strip_prefix([' ', '*'])?;
+            (name == asset).then(|| digest.to_ascii_lowercase())
         })
         .with_context(|| format!("{SUMS_ASSET} lists no {asset}"))
 }
@@ -402,6 +403,21 @@ pub(crate) mod tests {
         assert_eq!(mode & 0o777, 0o755);
         let out = std::process::Command::new(&exe).output().unwrap();
         assert_eq!(out.stdout, b"new build\n");
+    }
+
+    #[test]
+    fn checksum_lookup_preserves_the_filename_after_the_mode_marker() {
+        let plain = hex_digest(b"plain");
+        let star = hex_digest(b"star");
+        let space = hex_digest(b"space");
+        for mode in [' ', '*'] {
+            let others = format!("{star} {mode}*note\n{space} {mode} note\n");
+            assert!(expected_digest(&others, "note").is_err());
+            let sums = format!("{others}{plain} {mode}note\n");
+            assert_eq!(expected_digest(&sums, "note").unwrap(), plain);
+            assert_eq!(expected_digest(&sums, "*note").unwrap(), star);
+            assert_eq!(expected_digest(&sums, " note").unwrap(), space);
+        }
     }
 
     #[test]
