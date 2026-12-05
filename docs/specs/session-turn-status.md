@@ -15,7 +15,7 @@ The sidebar and Ctrl+L session list show whether a server worker is working or i
 
 ## Implementation inventory
 
-- `src/server.rs`: session summary parsing.
+- `src/server/summary.rs`: session summary parsing.
 - `src/picker.rs`: turn label and tooltip.
 - `src/app/sidebar.rs`, `src/app/sessions_view.rs`: session row details.
 - `src/app/hosts.rs`: the attached client's turn state.
