@@ -217,8 +217,8 @@ impl ChatView {
         let selected = self
             .diff
             .file
-            .clone()
-            .filter(|path| files.iter().any(|f| &f.path == path));
+            .as_deref()
+            .and_then(|path| files.iter().find(|file| file.path == path));
         let chip = |id: SharedString,
                     label: String,
                     stats: Option<(usize, usize)>,
@@ -286,7 +286,7 @@ impl ChatView {
                 SharedString::from(format!("diff-chip:{path}")),
                 name,
                 Some((file.added, file.removed)),
-                selected.as_deref() == Some(path.as_str()),
+                selected.is_some_and(|current| current.path == path),
                 cx,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -344,10 +344,7 @@ impl ChatView {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_diff_panel(cx))),
                     ),
             );
-        let shown: Vec<&EditedFile> = files
-            .iter()
-            .filter(|f| selected.as_ref().is_none_or(|path| &f.path == path))
-            .collect();
+        let shown = selected.map_or(files.as_slice(), std::slice::from_ref);
         let body = if shown.is_empty() {
             div()
                 .flex_1()
@@ -370,7 +367,7 @@ impl ChatView {
                 .bg(theme.background.opacity(0.94))
                 .children(
                     shown
-                        .into_iter()
+                        .iter()
                         .map(|file| self.render_diff_file(file, &cwd, cx)),
                 )
                 .into_any_element()
@@ -409,6 +406,10 @@ impl ChatView {
             .child(
                 h_flex()
                     .id(SharedString::from(format!("diff-file:{path}")))
+                    .debug_selector({
+                        let path = path.clone();
+                        move || format!("diff-file:{path}")
+                    })
                     .h(rpx(34.))
                     .px_2()
                     .gap_2()
@@ -504,6 +505,38 @@ pub(super) struct DiffPanel {
 #[cfg(test)]
 mod tests {
     use super::split_path;
+
+    #[gpui_kit::test]
+    fn diff_panel_shows_the_selected_file_or_all_files_in_edit_order(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use gpui_kit::VisualTestContext;
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            for path in ["z.rs", "a.rs"] {
+                chat.apply_rpc(json!({"type":"tool_execution_start", "toolCallId":path, "toolName":"write", "args":{"path":path, "content":"one"}}), cx);
+                chat.apply_rpc(json!({"type":"tool_execution_end", "toolCallId":path, "toolName":"write", "isError":false, "result":{"content":[]}}), cx);
+            }
+            chat.toggle_diff_panel(cx);
+        });
+        for selection in [Some("a.rs"), Some("gone.rs"), None] {
+            chat.update(cx, |chat, cx| {
+                chat.diff.file = selection.map(str::to_owned);
+                cx.notify();
+            });
+            draw(cx, window);
+            let mut visual = VisualTestContext::from_window(window, cx);
+            let second = visual.debug_bounds("diff-file:a.rs").unwrap();
+            let first = visual.debug_bounds("diff-file:z.rs");
+            if selection == Some("a.rs") {
+                assert!(first.is_none());
+            } else {
+                assert!(first.unwrap().top() < second.top());
+            }
+        }
+    }
 
     #[test]
     fn paths_split_into_directory_and_name() {
