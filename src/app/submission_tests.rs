@@ -575,7 +575,7 @@ fn attachment_delivery_keeps_the_recipient_selected_at_submit(cx: &mut TestAppCo
             ]);
             chat.select_agent(from.map(str::to_owned), cx);
             simulate_upload(chat, file, UploadState::Copying("/remote/notes.txt".into()));
-            chat.selected.clone()
+            chat.selected.clone().unwrap()
         });
         draw(cx, window);
         submit_text(cx, window, &chat, "Review");
@@ -596,7 +596,7 @@ fn attachment_delivery_keeps_the_recipient_selected_at_submit(cx: &mut TestAppCo
                     .iter()
                     .all(|f| f["command"]["type"] == "get_agent_messages")
             );
-            chat.finish_upload(owner.as_ref(), file, "/remote/notes.txt".into(), Ok(()), cx);
+            chat.finish_upload(&owner, file, "/remote/notes.txt".into(), Ok(()), cx);
             let sent = chat.hosts.take_outbox(0);
             assert_eq!(sent.len(), 1);
             let command = &sent[0]["command"];
@@ -718,8 +718,8 @@ fn a_childs_acknowledgement_keeps_another_childs_upload_of_the_same_file(cx: &mu
     chat.update(cx, |chat, cx| {
         assert!(chat.hosts.take_outbox(0).is_empty());
         chat.apply_rpc(json!({"type":"response", "command":"steer_agent", "id":first["command"]["id"], "success":true}), cx);
-        let owner = chat.selected.clone();
-        chat.finish_upload(owner.as_ref(), file, "/remote/second.txt".into(), Ok(()), cx);
+        let owner = chat.selected.clone().unwrap();
+        chat.finish_upload(&owner, file, "/remote/second.txt".into(), Ok(()), cx);
         let sent = chat.hosts.take_outbox(0);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0]["command"]["agentId"], "b");
@@ -1103,12 +1103,12 @@ fn copies_finishing_on_either_side_of_a_draft_switch_stay_with_their_files(
         simulate_upload(chat, before, UploadState::Copying("/uploaded/first".into()));
         simulate_upload(chat, after, UploadState::Copying("/uploaded/second".into()));
         chat.leave_session(cx);
-        chat.finish_upload(Some(&owner), before, "/uploaded/first".into(), Ok(()), cx);
+        chat.finish_upload(&owner, before, "/uploaded/first".into(), Ok(()), cx);
         owner
     });
     draw(cx, window);
     chat.update(cx, |chat, cx| {
-        chat.finish_upload(Some(&owner), after, "/uploaded/second".into(), Ok(()), cx);
+        chat.finish_upload(&owner, after, "/uploaded/second".into(), Ok(()), cx);
         assert!(chat.attachments.is_empty());
     });
     switch_session_and_render(cx, window, &chat, "s1", "r1");
@@ -1134,11 +1134,11 @@ fn a_removed_upload_cannot_release_a_prompt_waiting_for_its_replacement(cx: &mut
         simulate_upload(chat, file, UploadState::Copying("/old/report.txt".into()));
         chat.remove_attachment(file, cx);
         simulate_upload(chat, file, UploadState::Copying("/new/report.txt".into()));
-        chat.selected.clone()
+        chat.selected.clone().unwrap()
     });
     submit_text(cx, window, &chat, "Use the replacement");
     chat.update(cx, |chat, cx| {
-        chat.finish_upload(owner.as_ref(), file, "/old/report.txt".into(), Ok(()), cx);
+        chat.finish_upload(&owner, file, "/old/report.txt".into(), Ok(()), cx);
         assert!(
             !chat
                 .hosts
@@ -1146,7 +1146,7 @@ fn a_removed_upload_cannot_release_a_prompt_waiting_for_its_replacement(cx: &mut
                 .iter()
                 .any(|f| f["command"]["type"] == "prompt")
         );
-        chat.finish_upload(owner.as_ref(), file, "/new/report.txt".into(), Ok(()), cx);
+        chat.finish_upload(&owner, file, "/new/report.txt".into(), Ok(()), cx);
         let frames = chat.hosts.take_outbox(0);
         let prompts: Vec<_> = frames
             .iter()

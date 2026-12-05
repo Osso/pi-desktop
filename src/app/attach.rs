@@ -276,7 +276,7 @@ impl ChatView {
         cx.spawn(async move |this, cx| {
             let result = copying.await;
             let _ = this.update(cx, |this, cx| {
-                this.finish_upload(Some(&owner), &path, remote, result, cx)
+                this.finish_upload(&owner, &path, remote, result, cx)
             });
         })
         .detach();
@@ -286,20 +286,20 @@ impl ChatView {
     /// of the composer. Route the copy to the draft that owns the file.
     pub(super) fn finish_upload(
         &mut self,
-        owner: Option<&Selected>,
+        owner: &Selected,
         path: &Path,
         remote: String,
         result: Result<()>,
         cx: &mut Context<Self>,
     ) {
-        let uploads = if owner == self.draft_owner.as_ref() {
-            Some(&mut self.uploads)
+        let upload = if self.draft_owner.as_ref() == Some(owner) {
+            self.uploads.get_mut(path)
         } else {
-            owner
-                .and_then(|s| self.drafts.get_mut(s))
-                .map(|d| &mut d.uploads)
+            self.drafts
+                .get_mut(owner)
+                .and_then(|draft| draft.uploads.get_mut(path))
         };
-        let Some(upload) = uploads.and_then(|files| files.get_mut(path)) else {
+        let Some(upload) = upload else {
             return;
         };
         if !matches!(&upload.state, UploadState::Copying(target) if *target == remote) {
@@ -309,7 +309,7 @@ impl ChatView {
             Ok(()) => UploadState::Copied(remote),
             Err(error) => UploadState::Failed(format!("{error:#}")),
         };
-        if owner == self.selected.as_ref() {
+        if self.selected.as_ref() == Some(owner) {
             if let UploadState::Failed(error) = &upload.state {
                 let notice = format!("Could not copy {}: {error}", path.display());
                 self.notice(notice, true, cx);
