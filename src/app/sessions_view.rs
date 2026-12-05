@@ -407,11 +407,12 @@ impl ChatView {
 
     /// Fold or unfold a machine or project.
     fn toggle_group(&mut self, group: Group, cx: &mut Context<Self>) {
+        let Some(view) = self.sessions_view_mut() else {
+            return;
+        };
+        view.armed = None;
         if !self.toggled_groups.remove(&group) {
             self.toggled_groups.insert(group);
-        }
-        if let Some(view) = self.sessions_view_mut() {
-            view.armed = None;
         }
         cx.notify();
     }

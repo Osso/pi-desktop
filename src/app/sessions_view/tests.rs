@@ -394,6 +394,37 @@ fn dismissed_search_rows_cannot_open_or_restore_a_session(cx: &mut gpui_kit::Tes
 }
 
 #[gpui_kit::test]
+fn dismissed_group_headers_do_not_hide_rows_on_the_next_search(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::View;
+    use crate::app::tests::{click_before_repaint, draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    cx.update(crate::app::picker::bind_keys);
+    chat.update(cx, |chat, _| chat.links.clear());
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-l");
+    for header in [
+        "machine-header-agent-server",
+        "project-header-agent-server-/p",
+    ] {
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        let at = visual.debug_bounds(header).unwrap().center();
+        click_before_repaint(cx, window, &chat, at, |chat, cx| {
+            chat.view = View::Transcript;
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-l");
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        assert!(
+            visual.debug_bounds("session-entry-s1").is_some(),
+            "{header} folded after dismissal"
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn session_list_page_keys_scroll_and_select_with_search_focused(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
     let (window, chat) = open_chat(cx);
