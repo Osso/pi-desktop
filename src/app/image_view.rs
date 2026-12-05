@@ -875,6 +875,33 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    #[ignore = "requires two different test PDFs at PI_DESKTOP_TEST_PDF on this computer and agent-server"]
+    fn clicking_remote_pdf_over_ssh_opens_the_remote_fixture(cx: &mut TestAppContext) {
+        let path = std::env::var("PI_DESKTOP_TEST_PDF").unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"%PDF-1.4\nlocal test fixture\n"
+        );
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.apply_rpc(json!({"type":"message_end", "message":{"role":"assistant", "content":[{"type":"text","text":format!("`{path}`")}]}}), cx);
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        click_first_text(&mut visual, "message-text-0");
+        let opened = reqwest::Url::parse(&cx.opened_url().expect("remote copy opened"))
+            .unwrap()
+            .to_file_path()
+            .unwrap();
+        assert_ne!(opened, std::path::Path::new(&path));
+        assert_eq!(
+            std::fs::read(&opened).unwrap(),
+            b"%PDF-1.4\nremote test fixture\n"
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_local_message_image_opens_and_escape_or_the_backdrop_closes_it(cx: &mut TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("preview.png#draft?2.PNG");
