@@ -55,7 +55,7 @@ fn display_lines(diff: &str) -> impl Iterator<Item = (LineKind, Option<usize>, &
             .unwrap_or(rest.len());
         let number = rest[..digits].parse().ok()?;
         // One space separates the number from the text.
-        let text = rest[digits..].strip_prefix(' ').unwrap_or(&rest[digits..]);
+        let text = rest[digits..].strip_prefix(' ')?;
         Some((kind, Some(number), text))
     })
 }
@@ -278,6 +278,19 @@ mod tests {
         let diff = "+  1 \tnew\r\n- 10 old\n   ...\n-not numbered\n+999999999999999999999999999 out of range\n+  2 ...\n 11 unchanged";
         assert_eq!(display_stats(diff), (2, 1));
         assert_eq!(stats(&parse_display_diff(diff)), (2, 1));
+    }
+
+    #[test]
+    fn numbered_rows_require_a_separator_even_when_the_source_line_is_empty() {
+        let diff = "+12oops\n-12\tbad\n+12\n+12 \n 13  indented";
+        assert_eq!(display_stats(diff), (1, 0));
+        assert_eq!(
+            parse_display_diff(diff),
+            [
+                line(LineKind::Added, None, Some(12), ""),
+                line(LineKind::Context, Some(13), Some(14), " indented"),
+            ]
+        );
     }
 
     #[test]
