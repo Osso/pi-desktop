@@ -264,14 +264,6 @@ pub(super) fn with_image_links(
     })
 }
 
-fn local_pdf_url(path: &str) -> Option<Url> {
-    let path = match path.strip_prefix("~/") {
-        Some(relative) => std::env::home_dir()?.join(relative),
-        None => PathBuf::from(path),
-    };
-    Url::from_file_path(path).ok()
-}
-
 fn open_link(
     view: &WeakEntity<ChatView>,
     origin: &LinkOrigin,
@@ -280,10 +272,8 @@ fn open_link(
     cx: &mut App,
 ) {
     if is_file_path(url) && is_pdf_path(url) {
-        if let Some(file) = local_pdf_url(url) {
-            cx.open_url(file.as_str());
-        } else {
-            window.push_notification(Notification::error("Could not resolve the PDF path"), cx);
+        if let Err(err) = view.update(cx, |chat, cx| chat.open_pdf(url, origin, window, cx)) {
+            log::warn!("Could not open PDF link: {err}");
         }
         return;
     }
@@ -499,7 +489,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Result<(ImageSource, Option<PendingRead>)> {
         if let LinkOrigin::Inbox { host, question_id } = origin
-            && !self.inbox_image_session_open(*host, question_id)
+            && !self.inbox_session_open(*host, question_id)
         {
             bail!("Open the question's session to view its image.");
         }
@@ -530,7 +520,7 @@ impl ChatView {
         ))
     }
 
-    fn inbox_image_session_open(&self, host: usize, question_id: &str) -> bool {
+    pub(super) fn inbox_session_open(&self, host: usize, question_id: &str) -> bool {
         let Some(question) = self.hosts.question(host, question_id) else {
             return false;
         };

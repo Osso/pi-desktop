@@ -16,6 +16,7 @@ mod message_rollback;
 mod move_session;
 pub mod new_session;
 mod paste;
+mod pdf;
 pub mod picker;
 mod row_menu;
 mod rows;
@@ -179,6 +180,8 @@ pub struct ChatView {
     /// Form for the transcript's active `ask_questions` request.
     questions: Option<QuestionsPanel>,
     image_viewer: image_view::ImageViewer,
+    /// Keep downloaded PDFs available to the external viewer until Desktop closes.
+    pdf_copies: Vec<tempfile::TempPath>,
     workflows: crate::workflows::Workflows,
     /// Keeps the window's shortcuts working while no composer is shown.
     root_focus: FocusHandle,
@@ -324,6 +327,7 @@ impl ChatView {
             dialog: None,
             questions: None,
             image_viewer: image_view::ImageViewer::new(cx),
+            pdf_copies: Vec::new(),
             workflows: crate::workflows::Workflows::default(),
             _subscriptions: vec![subscription],
         };
