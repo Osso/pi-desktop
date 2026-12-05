@@ -10,7 +10,8 @@
 //! trailing `/`; a click picks. Enter otherwise, or Create, starts the
 //! session: the page waits with a spinner and takes no input until it
 //! opens, or shows why it did not start. Esc or Cancel returns to the
-//! previous view (a start keeps going and opens the session).
+//! previous view (a start keeps going and opens the session). A Cancel click
+//! delivered after the page closes leaves the current view alone.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -325,9 +326,10 @@ impl ChatView {
 
     /// Esc or Cancel: back to the view the page replaced.
     pub(super) fn close_new_session_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let View::NewSession(page) = std::mem::replace(&mut self.view, View::Transcript) {
-            self.view = *page.previous;
-        }
+        let Some(page) = self.new_session_page_mut() else {
+            return;
+        };
+        self.view = std::mem::replace(&mut *page.previous, View::Transcript);
         if !self.focus_sessions_filter(window, cx) && !self.focus_dialog(window, cx) {
             self.input.update(cx, |input, cx| input.focus(window, cx));
         }
@@ -765,6 +767,7 @@ impl ChatView {
                             .gap_2()
                             .child(
                                 Button::new("new-session-cancel")
+                                    .debug_selector(|| "new-session-cancel".into())
                                     .label("Cancel")
                                     .ghost()
                                     .small()
@@ -884,6 +887,47 @@ mod tests {
         hosts.receive(0, ok(&lists[0]["id"], "list_machines", machines));
         hosts.take_outbox(0);
         hosts
+    }
+
+    #[gpui_kit::test]
+    fn cancel_only_closes_a_new_session_page_that_is_still_open(cx: &mut TestAppContext) {
+        use crate::app::View;
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        let open_page = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                chat.update(cx, |chat, cx| {
+                    chat.open_new_session_page(Some(0), window, cx)
+                });
+            })
+            .unwrap();
+            draw(cx, window);
+            gpui_kit::VisualTestContext::from_window(window, cx)
+                .debug_bounds("new-session-cancel")
+                .expect("Cancel button")
+                .center()
+        };
+        chat.update(cx, |chat, _| chat.links.clear());
+        let cancel = open_page(cx);
+        click_before_repaint(cx, window, &chat, cancel, |chat, cx| {
+            chat.view = View::Settings;
+            cx.notify();
+        });
+        chat.read_with(cx, |chat, _| {
+            assert!(
+                matches!(chat.view, View::Settings),
+                "stale Cancel closed Settings"
+            )
+        });
+        let cancel = open_page(cx);
+        gpui_kit::VisualTestContext::from_window(window, cx)
+            .simulate_click(cancel, Default::default());
+        chat.read_with(cx, |chat, _| {
+            assert!(
+                matches!(chat.view, View::Settings),
+                "Cancel must restore the previous view"
+            )
+        });
     }
 
     #[gpui_kit::test]
