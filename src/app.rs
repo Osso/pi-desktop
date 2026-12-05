@@ -3,6 +3,7 @@
 mod agents;
 mod attach;
 mod builtins;
+mod child_background;
 mod composer;
 mod composer_card;
 mod dialog;
@@ -506,11 +507,15 @@ impl ChatView {
     /// job, as the TUI's `app.tool.background` does.
     fn background_running_tool(&mut self, cx: &mut Context<Self>) {
         if self.child.is_some() {
-            self.notice(
-                "This runtime cannot background a child agent’s tool through Desktop.".into(),
-                false,
-                cx,
-            );
+            if let Some(target) = self.child_tool_target() {
+                self.background_child_tool(&target, cx);
+            } else if !self.body_view() {
+                self.notice(
+                    "No detachable tool was reported for this child.".into(),
+                    false,
+                    cx,
+                );
+            }
             return;
         }
         if self.selected.is_none() || !self.main.is_running() {

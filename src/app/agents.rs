@@ -16,6 +16,7 @@ pub(super) struct ChildView {
     pub transcript: Transcript,
     /// Context usage from this child's last accepted transcript reply.
     pub context_percent: Option<f64>,
+    pub background: super::child_background::ChildBackground,
     /// The `get_agent_messages` request whose response this view can accept.
     pending_request: Option<String>,
     /// The agent changed while loading; reload when the response arrives.
@@ -59,6 +60,10 @@ impl ChatView {
 
     fn on_agent_response(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
         let command = event["command"].as_str().unwrap_or_default();
+        if command == "detach_agent_tool" {
+            self.child_background_reply(event, cx);
+            return true;
+        }
         if !matches!(
             command,
             "get_agents" | "get_agent_messages" | "steer_agent" | "call_tool"
@@ -143,6 +148,7 @@ impl ChatView {
             return;
         }
         child.pending_request = None;
+        child.background.call_id = None;
         let reload = std::mem::take(&mut child.stale);
         if event["success"] != true {
             let error = event["error"].as_str().unwrap_or("unknown error");
@@ -150,6 +156,9 @@ impl ChatView {
         } else if let Some(messages) = event["data"]["messages"].as_array() {
             child.context_percent = event["data"]["contextUsage"]["percent"].as_f64();
             let splices = child.transcript.load_messages(messages);
+            child
+                .background
+                .read_target(&event["data"], &child.transcript);
             self.sync_rows(splices, cx);
         } else {
             self.notice(
@@ -227,6 +236,7 @@ impl ChatView {
             id,
             transcript: Transcript::default(),
             context_percent: None,
+            background: Default::default(),
             pending_request: None,
             stale: false,
         });
