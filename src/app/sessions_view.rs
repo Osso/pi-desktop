@@ -1281,11 +1281,14 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_removal_key_pressed_while_running_cannot_confirm_a_later_removal(
+    fn removal_requires_two_matching_shortcuts_while_the_session_is_ended(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         use crate::app::tests::{draw, open_chat};
-        for (key, command) in [("ctrl-d", "delete_session"), ("ctrl-a", "archive_session")] {
+        for (key, other_key, command) in [
+            ("ctrl-d", "ctrl-a", "delete_session"),
+            ("ctrl-a", "ctrl-d", "archive_session"),
+        ] {
             let (window, chat) = open_chat(cx);
             cx.update(crate::app::picker::bind_keys);
             cx.update(super::bind_keys);
@@ -1307,9 +1310,12 @@ mod tests {
                 cx.notify();
             });
             draw(cx, window);
-            cx.simulate_keystrokes(window, key);
-            let first = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
-            assert!(first.is_empty(), "first eligible {key} sent {first:?}");
+            // Switching to the other operation replaces the pending confirmation.
+            for shortcut in [key, other_key, key] {
+                cx.simulate_keystrokes(window, shortcut);
+                let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+                assert!(sent.is_empty(), "unconfirmed {shortcut} sent {sent:?}");
+            }
             cx.simulate_keystrokes(window, key);
             let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
             assert_eq!(sent.len(), 1);
