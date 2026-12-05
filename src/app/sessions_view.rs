@@ -547,8 +547,22 @@ impl ChatView {
         view.scroll.scroll_to_item(items[next]);
     }
 
-    fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entry) = self.selected_entry(cx).filter(|_| !self.archived_shown()) else {
+    /// Keyboard actions use the current selection. A button also has to match its drawn row.
+    fn selected_action_entry(&self, drawn: Option<&(usize, String)>, cx: &App) -> Option<Entry> {
+        if self.archived_shown() {
+            return None;
+        }
+        self.selected_entry(cx)
+            .filter(|entry| drawn.is_none_or(|key| entry.matches_key(key)))
+    }
+
+    fn start_rename(
+        &mut self,
+        drawn: Option<&(usize, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(entry) = self.selected_action_entry(drawn, cx) else {
             return;
         };
         if let Some(editor) = self.sessions_view().and_then(|view| view.rename.as_ref())
@@ -607,8 +621,13 @@ impl ChatView {
 
     /// The first press arms a delete or archive of the selected entry; the
     /// same key again does it.
-    fn remove_selected(&mut self, removal: Removal, cx: &mut Context<Self>) {
-        let Some(entry) = self.selected_entry(cx).filter(|_| !self.archived_shown()) else {
+    fn remove_selected(
+        &mut self,
+        removal: Removal,
+        drawn: Option<&(usize, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(entry) = self.selected_action_entry(drawn, cx) else {
             return;
         };
         let Some(view) = self.sessions_view_mut() else {
@@ -632,14 +651,14 @@ impl ChatView {
     /// Session shortcuts must enclose both the header search field and the list body.
     pub(super) fn bind_sessions_actions(body: Div, cx: &mut Context<Self>) -> Div {
         body.key_context(SESSIONS_CONTEXT)
-            .on_action(
-                cx.listener(|this, _: &RenameSelected, window, cx| this.start_rename(window, cx)),
-            )
+            .on_action(cx.listener(|this, _: &RenameSelected, window, cx| {
+                this.start_rename(None, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &DeleteSelected, _, cx| {
-                this.remove_selected(Removal::Delete, cx)
+                this.remove_selected(Removal::Delete, None, cx)
             }))
             .on_action(cx.listener(|this, _: &ArchiveSelected, _, cx| {
-                this.remove_selected(Removal::Archive, cx)
+                this.remove_selected(Removal::Archive, None, cx)
             }))
             .on_action(
                 cx.listener(|this, _: &ToggleArchived, window, cx| {
@@ -864,32 +883,37 @@ impl ChatView {
     /// Rename, archive and delete buttons for the selected entry; an entry
     /// that runs can only be renamed.
     fn entry_actions(&self, entry: &Entry, cx: &mut Context<Self>) -> impl IntoElement {
-        let button = |id, icon, tip| action_button(id, icon, tip, cx);
+        let rename = entry.key();
+        let button = |id: &'static str, icon, tip| {
+            action_button(id, icon, tip, cx).debug_selector(|| id.to_owned())
+        };
         h_flex()
             .flex_none()
             .gap_1()
             .child(
                 button("entry-rename", Lucide::Pencil, "Rename (Ctrl+R)").on_click(cx.listener(
-                    |this, _, window, cx| {
+                    move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.start_rename(window, cx);
+                        this.start_rename(Some(&rename), window, cx);
                     },
                 )),
             )
             .when(!entry.running, |el| {
+                let archive = entry.key();
+                let delete = entry.key();
                 el.child(
                     button("entry-archive", Lucide::Archive, "Archive (Ctrl+A, twice)").on_click(
-                        cx.listener(|this, _, _, cx| {
+                        cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.remove_selected(Removal::Archive, cx);
+                            this.remove_selected(Removal::Archive, Some(&archive), cx);
                         }),
                     ),
                 )
                 .child(
                     button("entry-delete", Lucide::Trash, "Delete (Ctrl+D, twice)").on_click(
-                        cx.listener(|this, _, _, cx| {
+                        cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.remove_selected(Removal::Delete, cx);
+                            this.remove_selected(Removal::Delete, Some(&delete), cx);
                         }),
                     ),
                 )
@@ -1098,6 +1122,63 @@ mod tests {
             .map(|s| SessionSummary::from_value(s).unwrap())
             .collect();
         host
+    }
+
+    #[gpui_kit::test]
+    fn a_session_action_click_cannot_target_a_replacement_search_row(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update(crate::app::picker::bind_keys);
+        chat.update(cx, |chat, _| chat.links.clear());
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-l");
+        for button in ["entry-rename", "entry-archive", "entry-delete"] {
+            chat.update(cx, |chat, cx| {
+                chat.hosts.list[0].sessions = host(
+                    "hub",
+                    &[
+                        json!({"sessionId":"original", "name":"Original", "cwd":"/a"}),
+                        json!({"sessionId":"replacement", "name":"Replacement", "cwd":"/b"}),
+                    ],
+                )
+                .sessions;
+                cx.notify();
+            });
+            draw(cx, window);
+            let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+            let at = visual.debug_bounds(button).expect(button).center();
+            click_before_repaint(cx, window, &chat, at, |chat, cx| {
+                chat.hosts.list[0]
+                    .sessions
+                    .retain(|s| s.session_id != "original");
+                cx.notify();
+            });
+            chat.read_with(cx, |chat, cx| {
+                assert_eq!(chat.selected_entry(cx).unwrap().session_id, "replacement");
+                let view = chat.sessions_view().unwrap();
+                assert!(
+                    view.rename.is_none() && view.armed.is_none(),
+                    "{button} acted on the replacement"
+                );
+            });
+            draw(cx, window);
+            let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+            let at = visual.debug_bounds(button).expect(button).center();
+            visual.simulate_click(at, Default::default());
+            chat.update(&mut visual, |chat, _| {
+                let view = chat.sessions_view_mut().unwrap();
+                let key = (0, "replacement".to_owned());
+                match button {
+                    "entry-rename" => assert_eq!(view.rename.take().unwrap().key, key),
+                    "entry-archive" => {
+                        assert_eq!(view.armed.take(), Some((key, super::Removal::Archive)))
+                    }
+                    _ => assert_eq!(view.armed.take(), Some((key, super::Removal::Delete))),
+                }
+            });
+        }
     }
 
     #[gpui_kit::test]
