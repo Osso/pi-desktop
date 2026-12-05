@@ -776,7 +776,8 @@ impl ChatView {
                     ..Default::default()
                 };
                 let depth = agents::depth(agent, self.agents.list());
-                let row = agent_row(format!("agent:{id}"), agent, depth, look, cx);
+                let row_id = format!("live-agent:{}:{}:{id}", owner.host, owner.session_id);
+                let row = agent_row(row_id, agent, depth, look, cx);
                 let actions = agent_actions(true, agent);
                 let menu = (!actions.is_empty()).then(|| {
                     self.row_menu(
@@ -788,8 +789,11 @@ impl ChatView {
                         cx,
                     )
                 });
+                let owner = owner.clone();
                 let row = row.on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_agent_transcript(Some(id.clone()), cx)
+                    if this.selected.as_ref() == Some(&owner) {
+                        this.open_agent_transcript(Some(id.clone()), cx);
+                    }
                 }));
                 match menu {
                     Some(menu) => row.context_menu(menu).into_any_element(),
@@ -853,7 +857,8 @@ fn agent_row(id: String, agent: &Agent, depth: usize, look: RowLook, cx: &App) -
         Some(model) => format!("{} · {}", agent.agent_type, model_name(model)),
         None => agent.agent_type.clone(),
     };
-    thread_row(id.into(), look, label, trailing, cx)
+    thread_row(id.clone().into(), look, label, trailing, cx)
+        .debug_selector(move || id.clone())
         .cursor_pointer()
         .pl(rpx(8. + 12. * (1 + depth) as f32))
 }
@@ -1266,6 +1271,47 @@ mod tests {
         hosts[1].account = 1;
         let theirs: Vec<(usize, &SessionSummary)> = vec![(1, &sessions[2]), (0, &sessions[0])];
         assert_eq!(shortcut_numbers(&theirs, &hosts), [Some(1), Some(2)]);
+    }
+
+    #[gpui_kit::test]
+    fn held_agent_click_does_not_open_the_same_child_id_in_another_session(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        use gpui_kit::VisualTestContext;
+        let (window, chat) = open_chat(cx);
+        let child = json!({"id":"agent_1", "displayName":"worker", "lifecycle":"running"});
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let mut second = chat.hosts.list[0].sessions[0].clone();
+            second.session_id = "s2".into();
+            chat.hosts.list[0].sessions.push(second);
+            chat.agents.load(std::slice::from_ref(&child));
+            cx.notify();
+        });
+        draw(cx, window);
+        let at = VisualTestContext::from_window(window, cx)
+            .debug_bounds("live-agent:0:s1:agent_1")
+            .unwrap()
+            .center();
+        click_before_repaint(cx, window, &chat, at, |chat, cx| {
+            chat.open_session(0, "s2", cx);
+            chat.agents.load(std::slice::from_ref(&child));
+        });
+        chat.read_with(cx, |chat, _| {
+            assert!(chat.is_open(0, "s2"));
+            assert!(chat.child.is_none(), "the stale row opened s2's agent_1");
+        });
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let at = visual
+            .debug_bounds("live-agent:0:s2:agent_1")
+            .unwrap()
+            .center();
+        visual.simulate_click(at, Default::default());
+        chat.read_with(&visual, |chat, _| {
+            assert_eq!(chat.child.as_ref().unwrap().id, "agent_1")
+        });
     }
 
     #[test]
