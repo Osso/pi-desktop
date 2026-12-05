@@ -756,18 +756,7 @@ mod tests {
             }),
             Some(|chat, cx| chat.apply_rpc(json!({"type":"agent_settled"}), cx)),
             Some(|chat, cx| {
-                chat.open_session(0, "s2", cx);
-                let attach = chat
-                    .hosts
-                    .take_outbox(0)
-                    .into_iter()
-                    .find(|f| f["type"] == "attach_session")
-                    .unwrap();
-                let response = json!({"type":"response", "id":attach["id"], "command":"attach_session", "success":true,
-                    "data":{"mode":"control", "runtimeInstanceId":"r2", "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}}});
-                for event in chat.hosts.receive(0, response) {
-                    chat.on_hub_event(0, event, cx);
-                }
+                attach_test_session(chat, "s2", "r2", cx);
                 chat.main.set_running(true);
             }),
         ];
@@ -798,6 +787,70 @@ mod tests {
                 .any(|frame| frame["command"]["type"] == "abort");
             assert_eq!(aborted, change.is_none());
         }
+    }
+
+    fn attach_test_session(
+        chat: &mut super::ChatView,
+        id: &str,
+        runtime: &str,
+        cx: &mut gpui_kit::Context<super::ChatView>,
+    ) {
+        chat.open_session(0, id, cx);
+        let attach = chat
+            .hosts
+            .take_outbox(0)
+            .into_iter()
+            .find(|frame| frame["type"] == "attach_session")
+            .expect("attach request");
+        let response = serde_json::json!({"type":"response", "id":attach["id"], "command":"attach_session", "success":true,
+            "data":{"mode":"control", "runtimeInstanceId":runtime, "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}}});
+        for event in chat.hosts.receive(0, response) {
+            chat.on_hub_event(0, event, cx);
+        }
+    }
+
+    /// A send (Enter or the Send button) that lands after another session
+    /// attached but before the composer was redrawn sends nothing there; the
+    /// text goes back to the draft of the session it was typed in.
+    #[gpui_kit::test]
+    fn a_send_before_the_switch_is_redrawn_keeps_the_text_with_its_session(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use gpui_kit::VisualTestContext;
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let second = json!({"sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"});
+            chat.hosts.list[0].sessions.push(crate::server::SessionSummary::from_value(&second).unwrap());
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.simulate_input(window, "for s1 only");
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        chat.update_in(&mut visual, |chat, window, cx| {
+            attach_test_session(chat, "s2", "r2", cx);
+            chat.hosts.take_outbox(0);
+            chat.submit(window, cx);
+        });
+        visual.run_until_parked();
+        draw(&mut visual, window);
+        chat.update(&mut visual, |chat, cx| {
+            let sent = chat.hosts.take_outbox(0);
+            assert!(
+                sent.iter().all(|f| f["command"]["type"] != "prompt"),
+                "{sent:?}"
+            );
+            assert_eq!(chat.input.read(cx).value(), "");
+            attach_test_session(chat, "s1", "r1", cx);
+            cx.notify();
+        });
+        draw(&mut visual, window);
+        chat.read_with(&visual, |chat, cx| {
+            assert_eq!(chat.input.read(cx).value(), "for s1 only");
+        });
     }
 
     #[gpui_kit::test]
