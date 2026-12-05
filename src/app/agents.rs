@@ -58,57 +58,51 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Handle a response to an agent command; false when `event` is not one.
     fn on_agent_response(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
         let command = event["command"].as_str().unwrap_or_default();
-        if command == "detach_agent_tool" {
-            self.child_background_reply(event, cx);
-            return true;
-        }
-        if !matches!(
-            command,
-            "get_agents" | "get_agent_messages" | "steer_agent" | "call_tool"
-        ) {
-            return false;
-        }
-        if command == "get_agent_messages" {
-            self.child_loaded(event, cx);
-            return true;
-        }
-        let pending_agent = match command {
-            "get_agents" => self.pending_agent.take(),
-            _ => None,
-        };
-        if event["success"].as_bool() != Some(true) {
-            let error = event["error"].as_str().unwrap_or("unknown error");
-            self.clear_superseded_child_read(pending_agent.as_deref());
-            self.notice(format!("{command} failed: {error}"), true, cx);
-            return true;
-        }
-        if command == "call_tool" {
-            let (text, error) = tool_result_text(&event["data"]["result"]);
-            self.notice(text, error, cx);
-            return true;
-        }
-        if command == "get_agents" {
-            let Some(agents) = event["data"]["agents"].as_array() else {
-                self.clear_superseded_child_read(pending_agent.as_deref());
-                self.notice("get_agents returned no agents array".into(), true, cx);
-                return true;
-            };
-            let shown_changed = self.load_agent_list(agents);
-            if let Some(target) = pending_agent {
-                match self.agents.get(&target) {
-                    Some(_) => self.select_pending_child(target, cx),
-                    None => {
-                        self.select_main(cx);
-                        self.notice(format!("Agent {target} is no longer listed."), false, cx);
-                    }
+        match command {
+            "detach_agent_tool" => self.child_background_reply(event, cx),
+            "get_agent_messages" => self.child_loaded(event, cx),
+            "get_agents" => self.on_agent_list(event, cx),
+            "steer_agent" | "call_tool" => {
+                if let Some(error) = response_error(event) {
+                    self.notice(format!("{command} failed: {error}"), true, cx);
+                } else if command == "call_tool" {
+                    let (text, error) = tool_result_text(&event["data"]["result"]);
+                    self.notice(text, error, cx);
                 }
-            } else if shown_changed {
-                self.refresh_child(cx);
             }
+            _ => return false,
         }
         true
+    }
+
+    /// Load a `get_agents` list, then open the child a click or recovery was waiting for.
+    fn on_agent_list(&mut self, event: &Value, cx: &mut Context<Self>) {
+        let pending_agent = self.pending_agent.take();
+        if let Some(error) = response_error(event) {
+            self.clear_superseded_child_read(pending_agent.as_deref());
+            self.notice(format!("get_agents failed: {error}"), true, cx);
+            return;
+        }
+        let Some(agents) = event["data"]["agents"].as_array() else {
+            self.clear_superseded_child_read(pending_agent.as_deref());
+            self.notice("get_agents returned no agents array".into(), true, cx);
+            return;
+        };
+        let shown_changed = self.load_agent_list(agents);
+        if let Some(target) = pending_agent {
+            match self.agents.get(&target) {
+                Some(_) => self.select_pending_child(target, cx),
+                None => {
+                    self.select_main(cx);
+                    self.notice(format!("Agent {target} is no longer listed."), false, cx);
+                }
+            }
+        } else if shown_changed {
+            self.refresh_child(cx);
+        }
     }
 
     /// Apply older updates before the list replaces membership. Only refresh a retained child.
@@ -388,6 +382,12 @@ pub(super) fn set_agent_thinking_command(agent_id: &str, level: &str) -> Value {
 
 pub(super) fn close_agent_command(agent_id: &str) -> Value {
     agent_tool_command("close_agent", json!({"agentId": agent_id}))
+}
+
+/// The error of a failed response, "unknown error" when it names none.
+fn response_error(event: &Value) -> Option<&str> {
+    (event["success"].as_bool() != Some(true))
+        .then(|| event["error"].as_str().unwrap_or("unknown error"))
 }
 
 /// A `call_tool` result's text, and whether the tool failed.

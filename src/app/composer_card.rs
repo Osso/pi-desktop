@@ -380,28 +380,7 @@ impl ChatView {
             .disabled(self.composer_pending())
             .tooltip("Attach files (or drop them on the window)")
             .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)));
-        let queue = self.enter_queues;
-        let mode = Button::new("composer-enter-mode")
-            .ghost()
-            .small()
-            .icon(Icon::new(if queue {
-                Lucide::ListEnd
-            } else {
-                Lucide::CornerDownRight
-            }))
-            .label(if queue { "Queue" } else { "Steer" })
-            .text_color(muted)
-            .tooltip(if queue {
-                "While a turn runs, Enter queues a follow-up. Click to steer instead."
-            } else {
-                "While a turn runs, Enter steers it. Click to queue follow-ups instead."
-            })
-            .on_click(cx.listener(|this, _, _, cx| {
-                if this.child.is_none() && !this.body_view() {
-                    this.enter_queues = !this.enter_queues;
-                    cx.notify();
-                }
-            }));
+        let mode = self.render_enter_mode(muted, cx);
         let main_view = self.child.is_none();
         let primary = if main_view && running && !has_content {
             self.render_stop(cx)
@@ -450,6 +429,36 @@ impl ChatView {
                     })
                     .child(primary),
             )
+    }
+
+    /// What Enter does while a turn runs: steer it or queue a follow-up.
+    fn render_enter_mode(&self, color: Hsla, cx: &mut Context<Self>) -> Button {
+        let (icon, label, tip) = if self.enter_queues {
+            (
+                Lucide::ListEnd,
+                "Queue",
+                "While a turn runs, Enter queues a follow-up. Click to steer instead.",
+            )
+        } else {
+            (
+                Lucide::CornerDownRight,
+                "Steer",
+                "While a turn runs, Enter steers it. Click to queue follow-ups instead.",
+            )
+        };
+        Button::new("composer-enter-mode")
+            .ghost()
+            .small()
+            .icon(Icon::new(icon))
+            .label(label)
+            .text_color(color)
+            .tooltip(tip)
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.child.is_none() && !this.body_view() {
+                    this.enter_queues = !this.enter_queues;
+                    cx.notify();
+                }
+            }))
     }
 
     fn render_effort_selector(&self, cx: &Context<Self>) -> Option<AnyElement> {
