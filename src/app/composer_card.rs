@@ -407,9 +407,15 @@ impl ChatView {
                 cx.notify();
             }));
         let main_view = self.child.is_none();
-        let stop = main_view && running && !has_content;
-        let enabled = has_content && self.composer_recipient_available();
-        let primary = self.render_primary(stop, enabled, running, cx);
+        let primary = if main_view && running && !has_content {
+            self.render_stop(cx)
+        } else {
+            self.render_send(
+                has_content && self.composer_recipient_available(),
+                running,
+                cx,
+            )
+        };
         h_flex()
             .px_3()
             .pb_2()
@@ -604,21 +610,8 @@ impl ChatView {
             .map(|p| format!("{p:.0}% context"))
     }
 
-    /// The round send (primary) or stop (rose) button.
-    fn render_primary(
-        &self,
-        stop: bool,
-        enabled: bool,
-        running: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = cx.theme();
-        let id = if stop {
-            "composer-stop"
-        } else {
-            "composer-send"
-        };
-        let base = div()
+    fn primary_button(id: &'static str) -> Stateful<Div> {
+        div()
             .id(id)
             .debug_selector(move || id.into())
             .size(rpx(32.))
@@ -627,36 +620,42 @@ impl ChatView {
             .items_center()
             .justify_center()
             .rounded_full()
-            .text_color(gpui_kit::white());
-        if stop {
-            let session = self.selected.clone();
-            let started = self.run_started;
-            return base
-                .bg(tokens::stop())
-                .cursor_pointer()
-                .hover(|el| el.bg(tokens::stop().opacity(1.0)))
-                .tooltip(|window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new("Stop (Esc)").build(window, cx)
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.body_view()
-                        && this.selected == session
-                        && this.child.is_none()
-                        && this.main.is_running()
-                        && this.run_started == started
-                    {
-                        this.abort(cx);
-                    }
-                }))
-                .child(Icon::new(Lucide::Square).size(rpx(14.)))
-                .into_any_element();
-        }
+            .text_color(gpui_kit::white())
+    }
+
+    fn render_stop(&self, cx: &Context<Self>) -> AnyElement {
+        let session = self.selected.clone();
+        let started = self.run_started;
+        Self::primary_button("composer-stop")
+            .bg(tokens::stop())
+            .cursor_pointer()
+            .hover(|el| el.bg(tokens::stop().opacity(1.0)))
+            .tooltip(|window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new("Stop (Esc)").build(window, cx)
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.body_view()
+                    && this.selected == session
+                    && this.child.is_none()
+                    && this.main.is_running()
+                    && this.run_started == started
+                {
+                    this.abort(cx);
+                }
+            }))
+            .child(Icon::new(Lucide::Square).size(rpx(14.)))
+            .into_any_element()
+    }
+
+    fn render_send(&self, enabled: bool, running: bool, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
         let tip = match (running, self.enter_queues) {
             (true, true) => "Queue follow-up (Enter)",
             (true, false) => "Steer (Enter)",
             _ => "Send (Enter)",
         };
-        base.bg(theme.primary.opacity(0.9))
+        Self::primary_button("composer-send")
+            .bg(theme.primary.opacity(0.9))
             .when(!enabled, |el| el.opacity(0.3))
             .when(enabled, |el| {
                 el.cursor_pointer()
