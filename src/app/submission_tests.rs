@@ -50,6 +50,30 @@ fn typing_a_command_prefix_then_down_and_tab_completes_the_highlighted_command(
 }
 
 #[gpui_kit::test]
+fn enter_completes_the_highlighted_extension_instead_of_running_the_exact_builtin(
+    cx: &mut TestAppContext,
+) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.commands.load(&[json!({"name":"model-info"})]);
+    });
+    draw(cx, window);
+    cx.simulate_input(window, "/model");
+    cx.simulate_keystrokes(window, "down enter");
+    chat.update(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "/model-info ");
+        assert!(chat.picker.is_none());
+        assert!(chat.hosts.take_outbox(0).is_empty());
+    });
+    cx.simulate_keystrokes(window, "enter");
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(frames[0]["command"]["type"], "prompt");
+    assert_eq!(frames[0]["command"]["message"], "/model-info");
+}
+
+#[gpui_kit::test]
 fn submitting_slash_commands_keeps_local_arguments_and_extension_prompts(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| chat.links.clear());
