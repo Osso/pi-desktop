@@ -40,9 +40,14 @@ impl DiffLine {
 fn display_lines(diff: &str) -> impl Iterator<Item = (LineKind, Option<usize>, &str)> {
     diff.lines().filter_map(|raw| {
         let mut chars = raw.chars();
-        let marker = chars.next()?;
+        let kind = match chars.next()? {
+            '+' => LineKind::Added,
+            '-' => LineKind::Removed,
+            ' ' => LineKind::Context,
+            _ => return None,
+        };
         let rest = chars.as_str().trim_start();
-        if rest == "..." {
+        if kind == LineKind::Context && rest == "..." {
             return Some((LineKind::Gap, None, ""));
         }
         let digits = rest
@@ -51,11 +56,6 @@ fn display_lines(diff: &str) -> impl Iterator<Item = (LineKind, Option<usize>, &
         let number = rest[..digits].parse().ok()?;
         // One space separates the number from the text.
         let text = rest[digits..].strip_prefix(' ').unwrap_or(&rest[digits..]);
-        let kind = match marker {
-            '+' => LineKind::Added,
-            '-' => LineKind::Removed,
-            _ => LineKind::Context,
-        };
         Some((kind, Some(number), text))
     })
 }
@@ -278,6 +278,18 @@ mod tests {
         let diff = "+  1 \tnew\r\n- 10 old\n   ...\n-not numbered\n+999999999999999999999999999 out of range\n+  2 ...\n 11 unchanged";
         assert_eq!(display_stats(diff), (2, 1));
         assert_eq!(stats(&parse_display_diff(diff)), (2, 1));
+    }
+
+    #[test]
+    fn invalid_markers_do_not_create_context_or_gap_rows() {
+        let lines = parse_display_diff("?17 not source\n? ...\n+ ...\n- ...\n 17 ...\n    ...");
+        assert_eq!(
+            lines,
+            [
+                line(LineKind::Context, Some(17), Some(17), "..."),
+                DiffLine::gap()
+            ]
+        );
     }
 
     #[test]
