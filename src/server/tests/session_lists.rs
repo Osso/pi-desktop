@@ -1,0 +1,436 @@
+use super::*;
+
+#[test]
+fn session_activity_before_the_epoch_has_the_same_date_in_both_wire_formats() {
+    for at in [json!("1969-12-31T23:59:59.999Z"), json!(-1)] {
+        let summary =
+            SessionSummary::from_value(&json!({"sessionId": "s1", "lastActiveAt": at})).unwrap();
+        assert_eq!(
+            crate::picker::age(summary.last_active_seconds(), 700_000),
+            "1969-12-31"
+        );
+    }
+}
+
+#[test]
+fn session_turn_parses_busy_and_since_only_when_both_are_valid() {
+    let mut summary = json!({"sessionId": "s1", "status": "running", "owner": "server"});
+    assert_eq!(SessionSummary::from_value(&summary).unwrap().turn, None);
+    for (busy, iso, since) in [
+        (false, "1970-01-01T00:05:00.000Z", 300),
+        (true, "1970-01-01T00:05:01.000Z", 301),
+    ] {
+        summary["turn"] = json!({"busy": busy, "since": iso});
+        assert_eq!(
+            SessionSummary::from_value(&summary).unwrap().turn,
+            Some(SessionTurn { busy, since })
+        );
+    }
+    for turn in [
+        json!({"since": "1970-01-01T00:05:00Z"}),
+        json!({"busy": false, "since": "invalid"}),
+    ] {
+        summary["turn"] = turn;
+        assert_eq!(SessionSummary::from_value(&summary).unwrap().turn, None);
+    }
+}
+
+#[test]
+fn a_summary_lists_its_active_agents_and_none_without_the_field() {
+    let summary = |extra: Value| {
+        let mut value = json!({"sessionId": "s1", "cwd": "/p", "status": "running",
+                "owner": "server", "runtimeInstanceId": "rt-1"});
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        SessionSummary::from_value(&value).unwrap()
+    };
+    assert_eq!(summary(json!({})).agents, []);
+
+    let with_agents = summary(json!({"agents": [
+        {"id": "agent_1", "parentId": null, "displayName": "fix-footer",
+         "agentType": "implement", "lifecycle": "running", "activity": "bash: cargo test"},
+        {"id": "agent_2", "parentId": "agent_1", "displayName": "Explore",
+         "agentType": "explore", "lifecycle": "waiting_for_input", "activity": "thinking"},
+    ]}));
+    let agents: Vec<_> = with_agents
+        .agents
+        .iter()
+        .map(|a| {
+            (
+                a.id.as_str(),
+                a.parent_id.as_deref(),
+                a.name.as_str(),
+                a.agent_type.as_str(),
+                a.lifecycle.as_str(),
+                a.activity.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        agents,
+        [
+            (
+                "agent_1",
+                None,
+                "fix-footer",
+                "implement",
+                "running",
+                "bash: cargo test"
+            ),
+            (
+                "agent_2",
+                Some("agent_1"),
+                "Explore",
+                "explore",
+                "waiting_for_input",
+                "thinking"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn an_unnamed_session_is_labelled_by_its_first_message() {
+    let summary = |name: Value, first: Value| {
+        SessionSummary::from_value(&json!({"sessionId": "0123456789", "cwd": "/p",
+                "status": "ended", "owner": "external", "name": name, "firstMessage": first}))
+        .unwrap()
+        .label()
+    };
+    assert_eq!(
+        summary(json!("Sidebar work"), json!("fix it")),
+        "Sidebar work"
+    );
+    assert_eq!(
+        summary(json!(null), json!("fix the sidebar\nplease")),
+        "fix the sidebar"
+    );
+    assert_eq!(
+        summary(json!(null), json!(" \r\n\t\n  Review chapter 2  \nNotes")),
+        "Review chapter 2"
+    );
+    assert_eq!(summary(json!(null), json!(" \r\n\t")), "Session 01234567");
+    assert_eq!(summary(json!(null), json!(null)), "Session 01234567");
+}
+
+#[test]
+fn only_running_tui_sessions_stay_in_their_terminal() {
+    let tui = |status: &str| {
+        SessionSummary::from_value(&json!({"sessionId": "t1", "cwd": "/p",
+                "status": status, "owner": "external", "attachment": "terminal"}))
+        .unwrap()
+    };
+    assert!(tui("running").in_terminal());
+    let ended = tui("ended");
+    assert!(!ended.in_terminal());
+    assert!(
+        !ended.is_live(),
+        "an ended TUI session is resumed, not attached"
+    );
+}
+
+#[test]
+fn delete_removes_an_ended_session_on_its_machine_and_refuses_a_running_one() {
+    let mut ended = session("old", "/p", None);
+    ended["status"] = json!("ended");
+    let mut hosts = hub(
+        json!({}),
+        vec![
+            on("aso", ended),
+            on("aso", session("live", "/p", Some("r1"))),
+        ],
+        vec![],
+    );
+    let aso = ix(&hosts, "aso");
+    assert_eq!(
+        hosts.delete_session(aso, "live"),
+        Err("Stop the session before you delete it".to_owned())
+    );
+    hosts.delete_session(aso, "old").unwrap();
+    let command = sent(&mut hosts).remove(0);
+    assert_eq!(
+        (&command["type"], &command["hostId"], &command["sessionId"]),
+        (&json!("delete_session"), &json!("aso"), &json!("old"))
+    );
+    let events = hosts.receive(
+        0,
+        on(
+            "aso",
+            ok(
+                &command["id"],
+                "delete_session",
+                json!({"sessionId": "old"}),
+            ),
+        ),
+    );
+    assert_eq!(events, [Event::Host(aso, HostEvent::Changed)]);
+    assert!(hosts.list[aso].session("old").is_none());
+    assert!(hosts.list[aso].session("live").is_some());
+}
+
+#[test]
+fn rename_names_a_session_and_archive_removes_an_ended_one() {
+    let mut ended = session("old", "/p", None);
+    ended["status"] = json!("ended");
+    let mut hosts = hub(json!({}), vec![on("aso", ended)], vec![]);
+    let aso = ix(&hosts, "aso");
+    hosts.rename_session(aso, "old", " Footer fix ").unwrap();
+    let command = sent(&mut hosts).remove(0);
+    assert_eq!(
+        (&command["type"], &command["sessionId"], &command["name"]),
+        (
+            &json!("rename_session"),
+            &json!("old"),
+            &json!("Footer fix")
+        )
+    );
+    hosts.receive(
+        0,
+        on(
+            "aso",
+            ok(
+                &command["id"],
+                "rename_session",
+                json!({"sessionId": "old", "name": "Footer fix"}),
+            ),
+        ),
+    );
+    assert_eq!(
+        hosts.list[aso].session("old").unwrap().name.as_deref(),
+        Some("Footer fix")
+    );
+    hosts.archive_session(aso, "old").unwrap();
+    let command = sent(&mut hosts).remove(0);
+    assert_eq!(command["type"], "archive_session");
+    hosts.receive(
+        0,
+        on(
+            "aso",
+            ok(
+                &command["id"],
+                "archive_session",
+                json!({"sessionId": "old"}),
+            ),
+        ),
+    );
+    assert!(hosts.list[aso].session("old").is_none());
+}
+
+#[test]
+fn archived_sessions_are_listed_per_online_machine_and_restored_into_the_list() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let (aso, laptop) = (ix(&hosts, "aso"), ix(&hosts, "travel-laptop"));
+    hosts.list_archived_sessions().unwrap();
+    let commands = sent(&mut hosts);
+    let targets: Vec<_> = commands
+        .iter()
+        .map(|c| (c["type"].as_str().unwrap(), c["hostId"].as_str().unwrap()))
+        .collect();
+    // travel-laptop is offline: it is not asked.
+    assert_eq!(
+        targets,
+        [
+            ("list_archived_sessions", "agent-server"),
+            ("list_archived_sessions", "aso")
+        ]
+    );
+    let mut old = session("old", "/p", None);
+    old["status"] = json!("ended");
+    old["owner"] = json!("external");
+    old["firstMessage"] = json!("fix the footer");
+    let events = hosts.receive(
+        0,
+        on(
+            "aso",
+            ok(
+                &commands[1]["id"],
+                "list_archived_sessions",
+                json!({"sessions": [old.clone()]}),
+            ),
+        ),
+    );
+    assert_eq!(events, [Event::Host(aso, HostEvent::Changed)]);
+    let archived: Vec<_> = hosts.list[aso].archived.iter().map(|s| s.label()).collect();
+    assert_eq!(archived, ["fix the footer"]);
+    assert!(
+        hosts.list[aso].session("old").is_none(),
+        "not an active session"
+    );
+
+    assert!(hosts.unarchive_session(aso, "other", false).is_err());
+    assert!(hosts.unarchive_session(laptop, "old", false).is_err());
+    hosts.unarchive_session(aso, "old", true).unwrap();
+    let command = sent(&mut hosts).remove(0);
+    assert_eq!(
+        command,
+        json!({"type": "unarchive_session", "sessionId": "old", "id": command["id"], "hostId": "aso"})
+    );
+    let events = hosts.receive(
+        0,
+        on(
+            "aso",
+            ok(&command["id"], "unarchive_session", json!({"session": old})),
+        ),
+    );
+    assert_eq!(
+        events,
+        [
+            Event::Host(aso, HostEvent::Changed),
+            Event::Host(
+                aso,
+                HostEvent::Unarchived {
+                    session_id: "old".into(),
+                    open: true
+                }
+            ),
+        ]
+    );
+    assert!(hosts.list[aso].archived.is_empty());
+    let restored = hosts.list[aso].session("old").unwrap();
+    assert!(!restored.running && !restored.is_live());
+
+    // A refused restore is a notice; nothing changes.
+    hosts.list[aso].archived = vec![
+        SessionSummary::from_value(&json!(
+            {"sessionId": "gone", "cwd": "/p", "status": "ended"}))
+        .unwrap(),
+    ];
+    hosts.unarchive_session(aso, "gone", false).unwrap();
+    let command = sent(&mut hosts).remove(0);
+    let refused = json!({"type": "response", "id": command["id"], "command": "unarchive_session",
+            "success": false, "error": {"code": "not_found", "message": "No archived session has this ID"}});
+    assert_eq!(
+        hosts.receive(0, refused),
+        [Event::Host(
+            aso,
+            HostEvent::Failed(
+                "Could not restore the session on aso: No archived session has this ID (not_found)"
+                    .into()
+            )
+        )]
+    );
+    assert_eq!(hosts.list[aso].archived.len(), 1);
+}
+
+#[test]
+fn incomplete_session_events_do_not_hide_valid_updates_at_the_same_revision() {
+    for incomplete in [
+        json!({"type":"session_updated", "revision":6, "session":{"cwd":"/bad"}}),
+        json!({"type":"session_removed", "revision":6}),
+    ] {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        let aso = ix(&hosts, "aso");
+        hosts.receive(0, on("aso", incomplete));
+        hosts.receive(0, on("aso", json!({"type":"session_updated", "revision":6, "session":session("s1", "/project", None)})));
+        assert_eq!(
+            hosts.list[aso].session("s1").map(|s| s.cwd.as_str()),
+            Some("/project")
+        );
+    }
+}
+
+#[test]
+fn stop_targets_only_the_listed_server_worker() {
+    let mut terminal = session("terminal", "/p", Some("external-runtime"));
+    terminal["owner"] = json!("external");
+    let mut hosts = hub(
+        json!({}),
+        vec![
+            on("aso", terminal),
+            on("aso", session("saved", "/p", None)),
+            on("aso", session("live", "/p", Some("worker-2"))),
+        ],
+        vec![],
+    );
+    let aso = ix(&hosts, "aso");
+    for id in ["terminal", "saved"] {
+        assert!(hosts.stop_session(aso, id).is_err());
+    }
+    assert!(sent(&mut hosts).is_empty());
+    hosts.stop_session(aso, "live").unwrap();
+    let frames = sent(&mut hosts);
+    let [stop] = frames.as_slice() else {
+        panic!("expected one stop request: {frames:?}")
+    };
+    assert_eq!(stop["type"], "stop_session");
+    assert_eq!(stop["hostId"], "aso");
+    assert_eq!(stop["sessionId"], "live");
+    assert_eq!(stop["runtimeInstanceId"], "worker-2");
+}
+
+#[test]
+fn start_response_and_update_for_the_same_transcript_keep_one_sidebar_session() {
+    let summary = |id| {
+        let mut row = session(id, "/p", Some("runtime"));
+        row["sessionPath"] = json!("/sessions/actual.jsonl");
+        row
+    };
+    for update_first in [false, true] {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        let aso = ix(&hosts, "aso");
+        hosts.start_session(aso, "/p", None).unwrap();
+        let start = sent(&mut hosts).remove(0);
+        assert_eq!(
+            (&start["type"], &start["hostId"]),
+            (&json!("start_session"), &json!("aso"))
+        );
+        let reply = ok(
+            &start["id"],
+            "start_session",
+            json!({"session":summary("reserved-id")}),
+        );
+        let update = on(
+            "aso",
+            json!({"type":"session_updated", "revision":1, "session":summary("actual-id")}),
+        );
+        let frames = if update_first {
+            [update, reply]
+        } else {
+            [reply, update]
+        };
+        let events: Vec<_> = frames
+            .into_iter()
+            .flat_map(|frame| hosts.receive(0, frame))
+            .collect();
+        assert!(events.contains(&Event::Host(
+            aso,
+            HostEvent::Started {
+                session_id: "reserved-id".into()
+            }
+        )));
+        assert_eq!(hosts.list[aso].sessions.len(), 1);
+        assert_eq!(
+            hosts.list[aso].sessions[0].session_id, "reserved-id",
+            "update_first={update_first}"
+        );
+    }
+}
+
+#[test]
+fn idle_sessions_leave_out_machines_that_are_offline() {
+    let idle = |host: &str, id: &str| {
+        let mut value = on(host, session(id, "/p", Some(&format!("r-{id}"))));
+        value["turn"] = json!({"busy": false, "since": "2026-11-26T10:00:00.000Z"});
+        value
+    };
+    let mut hosts = hub(
+        json!({}),
+        vec![idle("aso", "on-aso"), idle("travel-laptop", "on-laptop")],
+        vec![],
+    );
+    let listed = |hosts: &Hosts| -> Vec<String> {
+        hosts
+            .idle_sessions()
+            .into_iter()
+            .map(|item| format!("{}:{}", item.host_id, item.session_id))
+            .collect()
+    };
+    assert_eq!(listed(&hosts), ["aso:on-aso"]);
+    hosts.receive(
+        0,
+        json!({"type": "machine_updated", "machine": {"hostId": "aso", "status": "offline"}}),
+    );
+    assert_eq!(listed(&hosts), Vec::<String>::new());
+}
