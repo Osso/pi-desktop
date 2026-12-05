@@ -366,11 +366,11 @@ pub fn git_branch(dir: &Path) -> Option<String> {
         .find(|p| p.exists())?;
     let git_dir = if dot_git.is_file() {
         // A worktree: `.git` holds `gitdir: <path>`.
-        let link = std::fs::read_to_string(&dot_git).ok()?;
-        let target = link
-            .strip_prefix("gitdir: ")?
-            .trim_end_matches(['\r', '\n']);
-        dot_git.parent()?.join(target)
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+        let link = std::fs::read(&dot_git).ok()?;
+        let target = link.strip_prefix(b"gitdir: ")?;
+        let last = target.iter().rposition(|b| !matches!(b, b'\r' | b'\n'))?;
+        dot_git.parent()?.join(OsStr::from_bytes(&target[..=last]))
     } else {
         dot_git
     };
@@ -626,10 +626,12 @@ mod tests {
     }
 
     #[test]
-    fn git_branch_preserves_spaces_in_a_separate_git_directory() {
+    fn git_branch_preserves_path_bytes_in_a_separate_git_directory() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+
         let root = tempfile::tempdir().unwrap();
         let work = root.path().join("checkout");
-        let metadata = root.path().join("metadata ");
+        let metadata = root.path().join(OsStr::from_bytes(b"metadata-\xff "));
         let init = std::process::Command::new("git")
             .args([
                 "init",
@@ -646,6 +648,13 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&init.stderr)
         );
+        let branch = std::process::Command::new("git")
+            .args(["branch", "--show-current"])
+            .current_dir(&work)
+            .output()
+            .unwrap();
+        assert!(branch.status.success());
+        assert_eq!(branch.stdout, b"topic\n");
         assert_eq!(git_branch(&work).as_deref(), Some("topic"));
     }
 
