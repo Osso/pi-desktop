@@ -231,7 +231,6 @@ impl ChatView {
     }
 }
 
-/// One compact card: a small title and the status text.
 /// A `goal` / `mission` footer status: `goal: <objective>` or
 /// `goal paused: <reason>` (the goal extension's `goalFooterStatus`).
 #[derive(Debug, PartialEq)]
@@ -242,23 +241,21 @@ struct WorkflowStatus<'a> {
 
 impl<'a> WorkflowStatus<'a> {
     fn parse(command: &str, status: &'a str) -> Self {
-        let rest = status
-            .get(..command.len())
-            .filter(|head| head.eq_ignore_ascii_case(command))
-            .map(|_| &status[command.len()..]);
-        match rest {
-            Some(rest) if rest.starts_with(" paused:") => WorkflowStatus {
-                paused: true,
-                text: rest[" paused:".len()..].trim_start(),
-            },
-            Some(rest) if rest.starts_with(':') => WorkflowStatus {
-                paused: false,
-                text: rest[1..].trim_start(),
-            },
-            _ => WorkflowStatus {
-                paused: false,
-                text: status,
-            },
+        if let Some((label, text)) = status.split_once(':') {
+            let (name, paused) = match label.strip_suffix(" paused") {
+                Some(name) => (name, true),
+                None => (label, false),
+            };
+            if name.eq_ignore_ascii_case(command) {
+                return Self {
+                    paused,
+                    text: text.trim_start(),
+                };
+            }
+        }
+        Self {
+            paused: false,
+            text: status,
         }
     }
 }
@@ -278,10 +275,10 @@ mod tests {
             }
         );
         assert_eq!(
-            parse("goal", "goal paused: waiting on review"),
+            parse("goal", "GOAL paused:   Review: café"),
             WorkflowStatus {
                 paused: true,
-                text: "waiting on review"
+                text: "Review: café"
             }
         );
         assert_eq!(
