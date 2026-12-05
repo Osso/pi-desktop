@@ -1666,8 +1666,9 @@ impl ChatView {
     }
 }
 
-impl Render for ChatView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl ChatView {
+    /// Bring the frame's state up to date before anything reads it.
+    fn sync_before_render(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // gpui-kit does not tie the rem size to the theme's text size: without
         // this, every rem-based size stays at 16 px whatever the zoom.
         window.set_rem_size(cx.theme().font_size);
@@ -1681,91 +1682,97 @@ impl Render for ChatView {
         self.swap_draft(window, cx);
         self.apply_composer_restore(window, cx);
         self.refresh_file_matches(cx);
-        // Keep the transcript's answer draft, but don't show it on the Inbox list.
-        let questions = if self.inbox_list_only() {
-            None
-        } else {
-            self.render_questions(window.viewport_size().height * 0.6, cx)
-        };
-        let questions_visible = questions.is_some();
-        // The composer belongs to a session: none open, or an inbox question
-        // shown, has no prompt box. The root then keeps the keyboard shortcuts.
-        let inbox_shown = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
-        let show_composer =
-            self.selected.is_some() && !inbox_shown && !self.body_view() && !self.loading;
-        self.restore_focus_after_navigation(show_composer, window, cx);
-        // An open picker or page input owns the keyboard: it is not in the
-        // focus tree until this frame is drawn, so it would look unfocused here.
-        if !show_composer
-            && !questions_visible
-            && self.sessions_view().is_none()
-            && !self.new_session_shown()
-            && self.picker.is_none()
-            && !self.image_viewer.is_open()
-            && (self.inbox_list_only() || !self.root_focus.contains_focused(window, cx))
-        {
+    }
+
+    /// With no prompt box, the root keeps the keyboard shortcuts. An open
+    /// picker or page input owns the keyboard: it is not in the focus tree
+    /// until this frame is drawn, so it would look unfocused here.
+    fn keep_root_focus(
+        &mut self,
+        show_composer: bool,
+        questions_visible: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input_owns_keyboard = show_composer
+            || questions_visible
+            || self.sessions_view().is_some()
+            || self.new_session_shown()
+            || self.picker.is_some()
+            || self.image_viewer.is_open();
+        let root_lost_focus =
+            self.inbox_list_only() || !self.root_focus.contains_focused(window, cx);
+        if !input_owns_keyboard && root_lost_focus {
             self.root_focus.focus(window, cx);
         }
-        let (sessions_search, sessions_body) = self.render_sessions_view(cx).unzip();
-        let transcript = if let Some(sessions) = sessions_body {
-            sessions
-        } else if let Some(page) = self.render_new_session_page(cx) {
-            page
-        } else if let Some(inbox) = self.render_inbox_view(cx) {
-            inbox
-        } else if self.loading && self.child.is_none() {
-            self.render_loading(cx).into_any_element()
-        } else if self.shown().rows().is_empty() && self.child.is_none() {
-            self.render_empty_state(cx).into_any_element()
-        } else {
-            div()
-                .flex_1()
-                .min_h_0()
-                .pt_2()
-                .flex()
-                .flex_col()
-                .child(self.render_timeline(cx))
-                .into_any_element()
-        };
-        let sidebar = self
-            .sidebar
-            .is_shown(window.viewport_size().width)
-            .then(|| self.render_sidebar(window, cx));
-        let diff_panel = self.diff.open.then(|| self.render_diff_panel(cx));
-        // The inbox and the sessions list take the full height: under them
-        // only the form of the inbox question being answered.
-        let body_view = self.body_view();
+    }
+
+    /// The main body: a page shown in place of the transcript, or the transcript.
+    fn render_body(
+        &mut self,
+        sessions_body: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if let Some(sessions) = sessions_body {
+            return sessions;
+        }
+        if let Some(page) = self.render_new_session_page(cx) {
+            return page;
+        }
+        if let Some(inbox) = self.render_inbox_view(cx) {
+            return inbox;
+        }
+        if self.loading && self.child.is_none() {
+            return self.render_loading(cx).into_any_element();
+        }
+        if self.shown().rows().is_empty() && self.child.is_none() {
+            return self.render_empty_state(cx).into_any_element();
+        }
+        div()
+            .flex_1()
+            .min_h_0()
+            .pt_2()
+            .flex()
+            .flex_col()
+            .child(self.render_timeline(cx))
+            .into_any_element()
+    }
+
+    /// What shows under the body. The inbox and the sessions list take the
+    /// full height: under them only the form of the inbox question being answered.
+    fn render_bottom(
+        &mut self,
+        questions: Option<AnyElement>,
+        show_composer: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use crate::workflows::WidgetPlacement;
         let bottom = v_flex().gap_2();
-        let bottom = if body_view {
-            bottom.children(questions)
-        } else {
-            use crate::workflows::WidgetPlacement;
-            let bottom = bottom
-                .when(self.child.is_none(), |el| {
-                    el.children(self.render_working(cx).map(rows::column))
-                })
-                .children(self.render_settings(cx))
-                .children(questions)
-                .children(self.render_dialog(cx))
-                .children(self.render_picker(cx))
-                .children(self.render_widgets(WidgetPlacement::AboveEditor, cx))
-                .children(self.render_above_composer(cx))
-                .children(self.render_worker_stopped(cx));
-            match show_composer && !self.worker_stopped {
-                true => bottom.child(self.render_composer(window, cx)),
-                false => bottom,
-            }
-            .children(self.render_widgets(WidgetPlacement::BelowEditor, cx))
-        };
-        v_flex()
-            .relative()
-            .size_full()
-            .key_context(picker::CHAT_CONTEXT)
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                this.attach_files(paths.paths(), cx)
-            }))
-            .track_focus(&self.root_focus)
-            .on_action(cx.listener(Self::cycle_thinking))
+        if self.body_view() {
+            return bottom.children(questions);
+        }
+        let bottom = bottom
+            .when(self.child.is_none(), |el| {
+                el.children(self.render_working(cx).map(rows::column))
+            })
+            .children(self.render_settings(cx))
+            .children(questions)
+            .children(self.render_dialog(cx))
+            .children(self.render_picker(cx))
+            .children(self.render_widgets(WidgetPlacement::AboveEditor, cx))
+            .children(self.render_above_composer(cx))
+            .children(self.render_worker_stopped(cx));
+        match show_composer && !self.worker_stopped {
+            true => bottom.child(self.render_composer(window, cx)),
+            false => bottom,
+        }
+        .children(self.render_widgets(WidgetPlacement::BelowEditor, cx))
+    }
+
+    /// The window-wide keyboard actions.
+    fn bind_chat_actions(root: Div, cx: &mut Context<Self>) -> Div {
+        root.on_action(cx.listener(Self::cycle_thinking))
             .on_action(cx.listener(|this, _: &picker::QueueFollowUp, window, cx| {
                 this.submit_follow_up(window, cx)
             }))
@@ -1804,6 +1811,44 @@ impl Render for ChatView {
                     cx.stop_propagation();
                 }
             }))
+    }
+}
+
+impl Render for ChatView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_before_render(window, cx);
+        // Keep the transcript's answer draft, but don't show it on the Inbox list.
+        let questions = if self.inbox_list_only() {
+            None
+        } else {
+            self.render_questions(window.viewport_size().height * 0.6, cx)
+        };
+        let questions_visible = questions.is_some();
+        // The composer belongs to a session: none open, or an inbox question
+        // shown, has no prompt box.
+        let inbox_shown = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
+        let show_composer =
+            self.selected.is_some() && !inbox_shown && !self.body_view() && !self.loading;
+        self.restore_focus_after_navigation(show_composer, window, cx);
+        self.keep_root_focus(show_composer, questions_visible, window, cx);
+        let (sessions_search, sessions_body) = self.render_sessions_view(cx).unzip();
+        let transcript = self.render_body(sessions_body, cx);
+        let sidebar = self
+            .sidebar
+            .is_shown(window.viewport_size().width)
+            .then(|| self.render_sidebar(window, cx));
+        let diff_panel = self.diff.open.then(|| self.render_diff_panel(cx));
+        let body_view = self.body_view();
+        let bottom = self.render_bottom(questions, show_composer, window, cx);
+        let root = v_flex()
+            .relative()
+            .size_full()
+            .key_context(picker::CHAT_CONTEXT)
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.attach_files(paths.paths(), cx)
+            }))
+            .track_focus(&self.root_focus);
+        Self::bind_chat_actions(root, cx)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(
