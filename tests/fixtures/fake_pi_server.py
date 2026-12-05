@@ -155,8 +155,9 @@ class Machine:
         mode = cmd.get("mode", "observe")
         self.attached[session["sessionId"]] = {"runtime": session["runtimeInstanceId"], "mode": mode}
         first = self.sequence.get(session["sessionId"], 0) + 1
+        snapshot = {kind: self.inner_data(session, {"type": kind}) for kind in ("get_messages", "get_state")}
         self.ok(cmd, {"session": session, "runtimeInstanceId": session["runtimeInstanceId"],
-                      "firstSequence": first, "mode": mode})
+                      "firstSequence": first, "mode": mode, "snapshot": snapshot})
 
     def detach_session(self, cmd):
         self.attached.pop(cmd.get("sessionId"), None)

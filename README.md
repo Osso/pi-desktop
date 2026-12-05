@@ -99,6 +99,8 @@ Not yet: `/tree` compaction-summary editing.
 
 ## Tests
 
+On Linux, run `PYTHONPATH=<desktop-control/scripts> python3 tests/pyrun-hover.py <pi-desktop-binary>` to check the collapsed Pyrun row on a private display. The test hovers the `import` preview and checks the visible finish time against a fixed UTC fixture. It does not use the open Desktop window.
+
 `cargo test` includes round trips through `tests/fixtures/fake_pi_server.py`, a fake `pi server` hub with two spokes that speaks the section 4 and 7 protocol (in-memory sessions and questions per machine, an echo instead of a model, and a fake-only `fake_link` command that takes a spoke offline): routing by `hostId`, a spoke going offline and back, the merged inbox. It also serves visual checks: on a computer named like the hub file's name, `PI_DESKTOP_PI=tests/fixtures/fake_pi_server.py` runs it as the hub (default state: hub agent-server, spokes aso and travel-laptop, the laptop offline).
 
 ## Updates
