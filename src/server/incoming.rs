@@ -1,0 +1,511 @@
+//! Host replies and events from the hub.
+
+use super::*;
+
+impl Host {
+    /// Apply an event the hub tagged with this machine.
+    pub(super) fn receive(&mut self, message: Value) -> Vec<HostEvent> {
+        match message["type"].as_str() {
+            Some("session_event") => self.on_session_event(message),
+            Some("session_updated") => self.on_session_updated(&message),
+            Some("session_removed") => self.on_session_removed(&message),
+            Some("question_updated") => self.on_question_updated(&message),
+            Some("resync_required") => self.on_resync(&message),
+            other => {
+                log::warn!("{}: unknown message type {other:?}", self.host_id);
+                Vec::new()
+            }
+        }
+    }
+
+    pub(super) fn on_data(&mut self, pending: Pending, data: &mut Value) -> Vec<HostEvent> {
+        match pending {
+            Pending::ListSessions => {
+                self.sessions_revision = data["revision"].as_u64();
+                self.sessions = parse_list(&data["sessions"], SessionSummary::from_value);
+                let mut events = vec![HostEvent::Changed];
+                events.extend(self.check_attachment());
+                events
+            }
+            Pending::ListQuestions => {
+                self.questions_revision = data["revision"].as_u64();
+                self.questions =
+                    parse_questions(data["questions"].as_array().into_iter().flatten());
+                vec![HostEvent::Changed]
+            }
+            Pending::Start { open, .. } => self.on_start_reply(data, open),
+            Pending::Stop => {
+                let mut events = vec![HostEvent::Changed];
+                if let Some(session) = SessionSummary::from_value(&data["session"]) {
+                    self.upsert_session(session, SessionIdSource::Listed);
+                    events.extend(self.check_attachment());
+                }
+                events
+            }
+            Pending::Remove { session_id, .. } => {
+                self.sessions.retain(|s| s.session_id != session_id);
+                vec![HostEvent::Changed]
+            }
+            Pending::Rename { session_id } => {
+                let name = data["name"].as_str().map(str::to_owned);
+                if let Some(session) = self
+                    .sessions
+                    .iter_mut()
+                    .find(|s| s.session_id == session_id)
+                {
+                    session.name = name;
+                }
+                vec![HostEvent::Changed]
+            }
+            Pending::ListArchived => {
+                self.archived = parse_list(&data["sessions"], SessionSummary::from_value);
+                vec![HostEvent::Changed]
+            }
+            Pending::Unarchive { session_id, open } => {
+                self.archived.retain(|s| s.session_id != session_id);
+                if let Some(session) = SessionSummary::from_value(&data["session"]) {
+                    self.upsert_session(session, SessionIdSource::Listed);
+                }
+                vec![
+                    HostEvent::Changed,
+                    HostEvent::Unarchived { session_id, open },
+                ]
+            }
+            Pending::Attach {
+                session_id,
+                attempt,
+                ..
+            } => self.on_attached(session_id, attempt, data),
+            Pending::Rpc { .. } => vec![HostEvent::Rpc(data["response"].take())],
+            Pending::Answer { question_id } => self.on_answer_reply(question_id, data),
+            Pending::ListDirectory { path } => vec![HostEvent::Listed {
+                path,
+                dirs: subdirectories(&data["entries"]),
+            }],
+            Pending::Move {
+                session_id,
+                dry_run,
+                ..
+            } => self.on_move_reply(&session_id, dry_run, data),
+            Pending::Detach | Pending::Hello | Pending::ListMachines => Vec::new(),
+        }
+    }
+
+    fn on_answer_reply(&mut self, question_id: String, data: &Value) -> Vec<HostEvent> {
+        self.answering.remove(&question_id);
+        if let Some(question) = QuestionSummary::from_value(&data["question"]) {
+            self.upsert_question(question);
+        }
+        let delivery = data["delivery"].as_str().unwrap_or("accepted").to_owned();
+        vec![
+            HostEvent::Changed,
+            HostEvent::Answered {
+                question_id,
+                delivery,
+            },
+        ]
+    }
+
+    fn on_start_reply(&mut self, data: &Value, open: bool) -> Vec<HostEvent> {
+        let Some(session) = SessionSummary::from_value(&data["session"]) else {
+            if open {
+                return vec![HostEvent::StartFailed(
+                    "start_session answered without a session".into(),
+                )];
+            }
+            log::warn!("resume of the previous session answered without a session");
+            return Vec::new();
+        };
+        let started = open.then(|| HostEvent::Started {
+            session_id: session.session_id.clone(),
+        });
+        self.upsert_session(session, SessionIdSource::StartReply);
+        let mut events = vec![HostEvent::Changed];
+        events.extend(started);
+        events
+    }
+
+    fn on_move_reply(&mut self, session_id: &str, dry_run: bool, data: &Value) -> Vec<HostEvent> {
+        let Some(moved) = SessionMove::from_value(data) else {
+            return vec![HostEvent::Failed(
+                "move_session answered without a plan".into(),
+            )];
+        };
+        if dry_run {
+            return vec![HostEvent::MovePlanned(Box::new(moved))];
+        }
+        self.sessions
+            .retain(|session| session.session_id != session_id);
+        // Handle the move before the list refresh treats the open session as deleted.
+        vec![HostEvent::Moved(Box::new(moved)), HostEvent::Changed]
+    }
+
+    pub(super) fn on_failure(&mut self, pending: Pending, error: &Value) -> Vec<HostEvent> {
+        let code = error["code"].as_str().unwrap_or_default();
+        let text = error_text(error);
+        let machine = self.host_id.clone();
+        match pending {
+            Pending::Attach {
+                session_id,
+                observe,
+                attempt,
+            } => self.on_attach_failure(session_id, observe, attempt, code, &text),
+            Pending::Rpc {
+                session_id,
+                command,
+                attempt,
+                ..
+            } => self.on_rpc_failure(session_id, command, attempt, code, text),
+            Pending::Answer { question_id } => {
+                self.answering.remove(&question_id);
+                if matches!(code, "already_resolved" | "not_found") {
+                    self.questions.remove(&question_id);
+                }
+                vec![
+                    HostEvent::Changed,
+                    HostEvent::Failed(format!("The answer was not taken by {machine}: {text}")),
+                ]
+            }
+            Pending::Start { open: false, .. } => {
+                log::warn!("Could not resume the previous session on {machine}: {text}");
+                Vec::new()
+            }
+            Pending::Start { .. } => vec![HostEvent::StartFailed(format!(
+                "Could not start a session on {machine}: {text}"
+            ))],
+            Pending::Stop => vec![HostEvent::Failed(format!(
+                "Could not stop the session on {machine}: {text}"
+            ))],
+            Pending::Remove { verb, .. } => vec![HostEvent::Failed(format!(
+                "Could not {verb} the session on {machine}: {text}"
+            ))],
+            Pending::Rename { .. } => vec![HostEvent::Failed(format!(
+                "Could not rename the session on {machine}: {text}"
+            ))],
+            Pending::ListArchived => vec![HostEvent::Failed(format!(
+                "Could not list the archived sessions of {machine}: {text}"
+            ))],
+            Pending::Unarchive { .. } => vec![HostEvent::Failed(format!(
+                "Could not restore the session on {machine}: {text}"
+            ))],
+            Pending::Move { to, .. } => vec![HostEvent::Failed(format!(
+                "Could not move the session from {machine} to {to}: {text}"
+            ))],
+            Pending::ListDirectory { path } => {
+                // Typing passes through paths that do not exist yet.
+                if !matches!(code, "not_found" | "not_a_directory") {
+                    log::warn!("{machine}: list_directory {path}: {text}");
+                }
+                vec![HostEvent::Listed {
+                    path,
+                    dirs: Vec::new(),
+                }]
+            }
+            // Not attached (any more): what the detach was for.
+            Pending::Detach if matches!(code, "not_attached" | "stale_runtime") => Vec::new(),
+            Pending::ListSessions
+            | Pending::ListQuestions
+            | Pending::Detach
+            | Pending::Hello
+            | Pending::ListMachines => vec![HostEvent::Failed(format!("{machine}: {text}"))],
+        }
+    }
+
+    fn on_attach_failure(
+        &mut self,
+        session_id: String,
+        observe: bool,
+        attempt: u64,
+        code: &str,
+        text: &str,
+    ) -> Vec<HostEvent> {
+        let wanted = self.attaching.as_ref().map(|(id, _)| id) == Some(&session_id);
+        if attempt != self.attach_attempt || !wanted {
+            return Vec::new();
+        }
+        if code == "controller_busy" && !observe {
+            self.request_attach(&session_id, true);
+            return Vec::new();
+        }
+        self.attaching = None;
+        if code == "not_running" {
+            return vec![HostEvent::AttachmentEnded { session_id }];
+        }
+        vec![HostEvent::Failed(format!(
+            "Could not open the session: {text}"
+        ))]
+    }
+
+    fn on_rpc_failure(
+        &mut self,
+        session_id: String,
+        command: Value,
+        attempt: RpcAttempt,
+        code: &str,
+        text: String,
+    ) -> Vec<HostEvent> {
+        match (code, attempt) {
+            ("not_attached", RpcAttempt::AttachRead(_)) => {
+                // The next attachment supplies a fresh read.
+                self.reattach();
+                Vec::new()
+            }
+            ("not_attached", RpcAttempt::Initial) => {
+                self.reattach();
+                self.outbox.push((session_id, command, RpcAttempt::Retry));
+                Vec::new()
+            }
+            _ => vec![HostEvent::Rpc(json!({
+                "type": "response",
+                "id": command["id"],
+                "command": command["type"],
+                "success": false,
+                "error": text,
+            }))],
+        }
+    }
+
+    fn on_attached(
+        &mut self,
+        session_id: String,
+        attempt: u64,
+        data: &mut Value,
+    ) -> Vec<HostEvent> {
+        let runtime = data["runtimeInstanceId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if self.open_session_id() != Some(session_id.as_str()) {
+            // The user moved on while this attach was in flight.
+            self.send_detach(&session_id, &runtime);
+            return Vec::new();
+        }
+        if attempt < self.last_applied_attach {
+            // Detaching here would also remove the newer attachment to this session.
+            return Vec::new();
+        }
+        self.last_applied_attach = attempt;
+        let early = self
+            .attaching
+            .take()
+            .map(|(_, early)| early)
+            .unwrap_or_default();
+        if let Some(session) = SessionSummary::from_value(&data["session"]) {
+            self.upsert_session(session, SessionIdSource::Listed);
+        }
+        let read_only = data["mode"] == "observe";
+        self.attached = Some(Attachment {
+            session_id: session_id.clone(),
+            runtime_instance_id: runtime,
+            read_only,
+            next_sequence: data["firstSequence"].as_u64().unwrap_or(0),
+        });
+        let mut events = vec![
+            HostEvent::Changed,
+            HostEvent::Attached {
+                session_id,
+                read_only,
+                history: data["snapshot"]["get_messages"].take(),
+                agents: data["snapshot"]["get_agents"].take(),
+                dialogs: match data["snapshot"]["pending_dialogs"].take() {
+                    Value::Array(dialogs) => dialogs,
+                    _ => Vec::new(),
+                },
+            },
+        ];
+        for message in early {
+            events.extend(self.on_session_event(message));
+        }
+        let waiting = std::mem::take(&mut self.outbox);
+        for (target, command, attempt) in waiting {
+            let attached = self.attached.as_ref().map(|a| a.session_id.as_str());
+            if attached == Some(target.as_str())
+                && let Err(error) = self.send_rpc(command, attempt)
+            {
+                log::warn!("{}: queued command not sent: {error}", self.host_id);
+            }
+        }
+        events
+    }
+
+    fn on_session_event(&mut self, mut message: Value) -> Vec<HostEvent> {
+        if !message["event"]["type"].is_string() {
+            log::warn!("{}: session_event without an event type", self.host_id);
+            return Vec::new();
+        }
+        let session_id = message["sessionId"].as_str().unwrap_or_default();
+        if let Some((pending, early)) = self.attaching.as_mut()
+            && pending == session_id
+        {
+            early.push(message);
+            return Vec::new();
+        }
+        let Some(attached) = self.attached.as_mut() else {
+            return Vec::new();
+        };
+        if attached.session_id != session_id
+            || message["runtimeInstanceId"].as_str() != Some(&attached.runtime_instance_id)
+        {
+            return Vec::new();
+        }
+        if let Some(sequence) = message["sequence"].as_u64() {
+            if sequence < attached.next_sequence {
+                return Vec::new();
+            }
+            attached.next_sequence = sequence + 1;
+        }
+        vec![HostEvent::Rpc(message["event"].take())]
+    }
+
+    fn on_session_updated(&mut self, message: &Value) -> Vec<HostEvent> {
+        let Some(session) = SessionSummary::from_value(&message["session"]) else {
+            log::warn!("{}: session_updated without a session id", self.host_id);
+            return Vec::new();
+        };
+        if !accept_revision(&mut self.sessions_revision, message) {
+            return Vec::new();
+        }
+        self.upsert_session(session, SessionIdSource::Listed);
+        let mut events = vec![HostEvent::Changed];
+        events.extend(self.check_attachment());
+        events
+    }
+
+    fn on_session_removed(&mut self, message: &Value) -> Vec<HostEvent> {
+        let Some(session_id) = message["sessionId"].as_str() else {
+            log::warn!("{}: session_removed without a session id", self.host_id);
+            return Vec::new();
+        };
+        if !accept_revision(&mut self.sessions_revision, message) {
+            return Vec::new();
+        }
+        self.sessions.retain(|s| s.session_id != session_id);
+        let mut events = vec![HostEvent::Changed];
+        events.extend(self.check_attachment());
+        events
+    }
+
+    fn on_question_updated(&mut self, message: &Value) -> Vec<HostEvent> {
+        let Some(question) = QuestionSummary::from_value(&message["question"]) else {
+            log::warn!(
+                "{}: question_updated without a valid question",
+                self.host_id
+            );
+            return Vec::new();
+        };
+        if !accept_revision(&mut self.questions_revision, message) {
+            return Vec::new();
+        }
+        self.upsert_question(question);
+        vec![HostEvent::Changed]
+    }
+
+    fn on_resync(&mut self, message: &Value) -> Vec<HostEvent> {
+        match message["scope"].as_str() {
+            Some("sessions") => self.request_sessions(),
+            Some("questions") => self.request_questions(),
+            Some("session") => {
+                let session_id = message["sessionId"].as_str();
+                if self.attached.as_ref().map(|a| a.session_id.as_str()) == session_id {
+                    self.reattach();
+                }
+            }
+            other => log::warn!("{}: resync of unknown scope {other:?}", self.host_id),
+        }
+        Vec::new()
+    }
+
+    /// After an inventory change: a stopped or removed attached session ends
+    /// the attachment; a new worker generation is attached again.
+    fn check_attachment(&mut self) -> Vec<HostEvent> {
+        let Some(attached) = self.attached.as_ref() else {
+            return Vec::new();
+        };
+        let runtime = self
+            .session(&attached.session_id)
+            .and_then(SessionSummary::server_runtime_id);
+        match runtime {
+            Some(runtime) if runtime == attached.runtime_instance_id => Vec::new(),
+            Some(_) => {
+                self.reattach();
+                Vec::new()
+            }
+            None => {
+                let session_id = self.attached.take().expect("checked above").session_id;
+                vec![HostEvent::AttachmentEnded { session_id }]
+            }
+        }
+    }
+
+    /// Attach the attached session again (the hub lost the attachment, or
+    /// a new worker runs it); commands meanwhile wait in the outbox.
+    fn reattach(&mut self) {
+        if let Some(attached) = self.attached.take() {
+            self.attaching = Some((attached.session_id.clone(), Vec::new()));
+            self.request_attach(&attached.session_id, attached.read_only);
+        }
+    }
+
+    fn upsert_session(&mut self, mut session: SessionSummary, id_source: SessionIdSource) {
+        let existing = self.sessions.iter_mut().find(|existing| {
+            existing.session_id == session.session_id
+                || matches!(
+                    (&existing.session_path, &session.session_path),
+                    (Some(existing), Some(incoming)) if existing == incoming
+                )
+        });
+        match existing {
+            Some(existing) => {
+                if matches!(id_source, SessionIdSource::Listed) {
+                    session.session_id = std::mem::take(&mut existing.session_id);
+                }
+                *existing = session;
+            }
+            None => self.sessions.push(session),
+        }
+    }
+
+    /// Terminal states leave the open-question list.
+    fn upsert_question(&mut self, question: QuestionSummary) {
+        if matches!(
+            question.state.as_str(),
+            "answered" | "cancelled" | "interrupted"
+        ) {
+            self.questions.remove(question.id());
+        } else {
+            self.questions.insert(question.id().to_owned(), question);
+        }
+    }
+}
+
+/// Apply an event's revision: false when it is not newer than the snapshot.
+fn accept_revision(current: &mut Option<u64>, message: &Value) -> bool {
+    match (message["revision"].as_u64(), *current) {
+        (Some(revision), Some(seen)) if revision <= seen => false,
+        (Some(revision), _) => {
+            *current = Some(revision);
+            true
+        }
+        (None, _) => true,
+    }
+}
+
+fn parse_list<T>(value: &Value, parse: impl Fn(&Value) -> Option<T>) -> Vec<T> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(parse)
+        .collect()
+}
+
+/// The names of the directories among `list_directory` entries `{name, dir}`.
+fn subdirectories(entries: &Value) -> Vec<String> {
+    entries
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["dir"] == true)
+        .filter_map(|entry| entry["name"].as_str().map(str::to_owned))
+        .collect()
+}
