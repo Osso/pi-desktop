@@ -19,7 +19,16 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         let mut ssh = Command::new("ssh");
-        ssh.args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--"]);
+        ssh.args([
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "ControlPath=~/.ssh/pi-desktop-%C",
+            "--",
+        ]);
         if let Err(error) = self.open_pdf_with(path, origin, ssh, window, cx) {
             show_error(error, window, cx);
         }
