@@ -40,8 +40,7 @@ impl<'a> ImageRef<'a> {
             let format = image_format(url.path())?;
             return Some(Self::Web(url, format));
         }
-        let path = reference.split(['?', '#']).next()?;
-        Some(Self::File(path, image_format(path)?))
+        Some(Self::File(reference, image_format(reference)?))
     }
 }
 
@@ -868,7 +867,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_local_message_image_opens_and_escape_or_the_backdrop_closes_it(cx: &mut TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("preview.PNG");
+        let path = directory.path().join("preview.png#draft?2.PNG");
         std::fs::write(&path, STANDARD.decode(PNG).unwrap()).unwrap();
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {

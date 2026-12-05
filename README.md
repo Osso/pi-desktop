@@ -78,7 +78,7 @@ The working directory is the project a new session starts in when you type with 
 - Extension dialogs (tool approval, `/approvals`, `/sandbox`, extension `select`/`confirm`/`input`/`editor`) open a panel above the composer: ↑/↓ or 1–9 pick an option, Enter answers, Esc cancels, y/n answer a confirmation, Ctrl+Enter submits an editor. If the server dismisses a dialog while a mouse button is down, releasing the button sends no answer.
 - `ask_questions` opens a panel above the composer: pick options or type in the text field, Enter or Answer sends, Cancel cancels. It closes by itself when pi withdraws the questions (abort, Supervisor answer).
 
-In chat messages, absolute PDF paths and `~/` PDF paths are clickable, including paths shown as inline code. Use inline code for paths that contain spaces. Code blocks are not changed.
+In chat messages, absolute PDF paths and `~/` PDF paths are clickable, including paths shown as inline code. Use inline code for paths that contain spaces. In image and PDF file paths, `#` and `?` are filename characters. Code blocks are not changed.
 
 ## Status
 
