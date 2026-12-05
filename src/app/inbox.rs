@@ -245,6 +245,8 @@ impl ChatView {
     fn open_inbox_entry(&mut self, entry: InboxOpen, cx: &mut Context<Self>) {
         if let InboxOpen::Session(host, session_id) = &entry {
             self.open_session(*host, session_id, cx);
+            // The prompt box takes the keyboard once the session shows.
+            self.focus_after_navigation = true;
         }
         self.view = View::Inbox { open: Some(entry) };
         cx.notify();
@@ -665,6 +667,194 @@ mod tests {
                 (chat.hosts.list[host].host_id.as_str(), id),
                 ("agent-server", "q")
             );
+        });
+    }
+
+    /// A running server session; `turn` is `(busy, since)`.
+    fn listed(
+        id: &str,
+        turn: Option<(bool, &str)>,
+        extra: serde_json::Value,
+    ) -> crate::server::SessionSummary {
+        let mut summary = serde_json::json!({"sessionId": id, "name": id, "cwd": "/p",
+            "status": "running", "owner": "server", "attachment": "rpc",
+            "runtimeInstanceId": if id == "s1" { "r1".to_owned() } else { format!("r-{id}") }});
+        if let Some((busy, since)) = turn {
+            summary["turn"] = serde_json::json!({"busy": busy, "since": since});
+        }
+        for (key, value) in extra.as_object().into_iter().flatten() {
+            summary[key] = value.clone();
+        }
+        crate::server::SessionSummary::from_value(&summary).unwrap()
+    }
+
+    fn open_inbox(chat: &mut super::ChatView, cx: &mut gpui_kit::Context<super::ChatView>) {
+        chat.links.clear();
+        chat.view = super::View::Inbox { open: None };
+        cx.notify();
+    }
+
+    #[gpui_kit::test]
+    fn an_idle_session_takes_a_prompt_in_the_inbox_and_returns_to_the_list(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.hosts.list[0].sessions = vec![listed(
+                "s1",
+                Some((false, "2026-11-28T10:00:00Z")),
+                json!({}),
+            )];
+            for text in ["First reply", "Build passed"] {
+                chat.apply_rpc(
+                    json!({"type": "message_end", "message": {"role": "assistant",
+                        "content": [{"type": "text", "text": text}]}}),
+                    cx,
+                );
+            }
+            open_inbox(chat, cx);
+        });
+        let last = chat.read_with(cx, |chat, _| chat.shown().rows().len() - 1);
+        let (last_text, earlier_text) = (
+            format!("message-text-{last}").leak() as &'static str,
+            format!("message-text-{}", last - 1).leak() as &'static str,
+        );
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        assert!(visual.debug_bounds(last_text).is_none());
+        let row = visual
+            .debug_bounds("inbox-session-0-s1")
+            .expect("idle row")
+            .center();
+        visual.simulate_click(row, Default::default());
+        assert!(
+            visual.debug_bounds(last_text).is_some(),
+            "the panel shows the last reply"
+        );
+        assert!(visual.debug_bounds(earlier_text).is_none());
+        visual.simulate_keystrokes("h i enter");
+        chat.update(&mut visual, |chat, _| {
+            let frames = chat.hosts.take_outbox(0);
+            let prompts: Vec<_> = frames
+                .iter()
+                .filter(|f| f["type"] == "session_rpc" && f["command"]["type"] == "prompt")
+                .collect();
+            assert_eq!(prompts.len(), 1, "{frames:?}");
+            assert_eq!(prompts[0]["sessionId"], "s1");
+            assert_eq!(prompts[0]["command"]["message"], "hi");
+            assert!(matches!(chat.view, super::View::Inbox { open: None }));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_inbox_badge_and_ctrl_i_take_questions_then_sessions_idle_longest(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::InboxOpen;
+        use serde_json::json;
+        let (_, chat) = crate::app::tests::open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.hosts.list[0].sessions = vec![
+                listed("s1", Some((false, "2026-11-28T10:05:00Z")), json!({})),
+                listed("s2", Some((false, "2026-11-28T10:00:00Z")), json!({})),
+                listed("busy", Some((true, "2026-11-28T09:00:00Z")), json!({})),
+                listed("sup", Some((false, "2026-11-28T09:00:00Z")), json!({"supervisor": true})),
+                listed("tui", Some((false, "2026-11-28T09:00:00Z")), json!({"owner": "external"})),
+                listed("old", None, json!({})),
+            ];
+            chat.hosts.receive(0, json!({"type":"question_updated", "hostId":"agent-server", "revision":10,
+                "question":{"questionId":"q", "sessionId":"s1", "state":"pending", "questions":[{"question":"Target?"}]}}));
+            assert_eq!(chat.inbox_badge_count(), 3);
+            let mut seen = Vec::new();
+            for _ in 0..4 {
+                chat.open_next_question(cx);
+                seen.push(chat.inbox_entry().cloned().unwrap());
+            }
+            assert_eq!(
+                seen,
+                [
+                    InboxOpen::Question(0, "q".into()),
+                    InboxOpen::Session(0, "s2".into()),
+                    InboxOpen::Session(0, "s1".into()),
+                    InboxOpen::Question(0, "q".into()),
+                ]
+            );
+            let attaches: Vec<_> = chat
+                .hosts
+                .take_outbox(0)
+                .into_iter()
+                .filter(|f| f["type"] == "attach_session")
+                .map(|f| f["sessionId"].clone())
+                .collect();
+            assert_eq!(attaches, [json!("s2"), json!("s1")]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_idle_rows_stop_ends_only_that_worker_without_opening_it(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.hosts.list[0].sessions = vec![
+                listed("s1", Some((false, "2026-11-28T10:00:00Z")), json!({})),
+                listed("s2", Some((false, "2026-11-28T10:05:00Z")), json!({})),
+            ];
+            open_inbox(chat, cx);
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        let stop = visual
+            .debug_bounds("inbox-stop-0-s2")
+            .expect("stop button")
+            .center();
+        visual.simulate_click(stop, Default::default());
+        chat.update(&mut visual, |chat, _| {
+            let stops: Vec<_> = chat
+                .hosts
+                .take_outbox(0)
+                .into_iter()
+                .filter(|f| f["type"] == "stop_session" || f["type"] == "attach_session")
+                .collect();
+            assert_eq!(stops.len(), 1, "{stops:?}");
+            assert_eq!(stops[0]["type"], "stop_session");
+            assert_eq!(stops[0]["sessionId"], "s2");
+            assert_eq!(stops[0]["runtimeInstanceId"], "r-s2");
+            assert!(matches!(chat.view, super::View::Inbox { open: None }));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_held_click_on_a_session_that_started_working_does_not_open_it(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.hosts.list[0].sessions = vec![
+                listed("s1", Some((false, "2026-11-28T10:00:00Z")), json!({})),
+                listed("s2", Some((false, "2026-11-28T10:05:00Z")), json!({})),
+            ];
+            open_inbox(chat, cx);
+        });
+        draw(cx, window);
+        let row = gpui_kit::VisualTestContext::from_window(window, cx)
+            .debug_bounds("inbox-session-0-s2")
+            .expect("idle row")
+            .center();
+        click_before_repaint(cx, window, &chat, row, |chat, _| {
+            chat.hosts.list[0].sessions[1] =
+                listed("s2", Some((true, "2026-11-28T10:06:00Z")), json!({}));
+        });
+        chat.read_with(cx, |chat, _| {
+            assert!(chat.inbox_entry().is_none());
+            assert_eq!(chat.selected.as_ref().unwrap().session_id, "s1");
         });
     }
 }

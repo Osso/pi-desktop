@@ -1383,6 +1383,17 @@ impl ChatView {
         }
     }
 
+    /// The composer belongs to a session: none open, or an inbox question
+    /// shown, has no prompt box. An idle session opened from the inbox takes
+    /// prompts there.
+    fn composer_visible(&self) -> bool {
+        let inbox_question = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
+        self.selected.is_some()
+            && !inbox_question
+            && (!self.body_view() || self.inbox_session().is_some())
+            && !self.loading
+    }
+
     /// Typing while the keyboard is elsewhere (the transcript, a click on
     /// the window) goes to the prompt box, which takes the focus. Panels
     /// with their own fields (questions, dialogs, pickers) keep it.
@@ -1399,11 +1410,9 @@ impl ChatView {
         if m.control || m.alt || m.platform || text.chars().any(char::is_control) {
             return false;
         }
-        let composer_shown = self.selected.is_some()
+        let composer_shown = self.composer_visible()
             && !self.worker_stopped
             && !self.composer_pending()
-            && !self.body_view()
-            && !self.loading
             && self.questions.is_none()
             && self.dialog.is_none()
             && self.picker.is_none();
@@ -1868,15 +1877,8 @@ impl Render for ChatView {
             self.render_questions(window.viewport_size().height * 0.6, cx)
         };
         let questions_visible = questions.is_some();
-        // The composer belongs to a session: none open, or an inbox question
-        // shown, has no prompt box.
-        let inbox_question = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
-        // An idle session opened from the inbox takes prompts there.
         let inbox_session = self.inbox_session().is_some();
-        let show_composer = self.selected.is_some()
-            && !inbox_question
-            && (!self.body_view() || inbox_session)
-            && !self.loading;
+        let show_composer = self.composer_visible();
         self.restore_focus_after_navigation(show_composer, window, cx);
         self.keep_root_focus(show_composer, questions_visible, window, cx);
         let (sessions_search, sessions_body) = self.render_sessions_view(cx).unzip();
