@@ -226,22 +226,7 @@ impl ChatView {
         if open == self.draft_owner {
             return;
         }
-        // Messages still waiting for their copies were for the session left:
-        // their text goes back to its draft, their files to the attachments.
-        let mut texts = Vec::new();
-        let mut files = Vec::new();
-        for waiting in self.waiting.drain(..) {
-            texts.push(waiting.typed);
-            files = merge_attachments(files, waiting.files);
-        }
-        self.attachments = merge_attachments(files, std::mem::take(&mut self.attachments));
-        texts.push(self.input.read(cx).value().to_string());
-        texts.retain(|t| !t.is_empty());
-        let current = Draft {
-            text: texts.join("\n\n"),
-            files: std::mem::take(&mut self.attachments),
-            uploads: std::mem::take(&mut self.uploads),
-        };
+        let current = self.take_current_draft(cx);
         let owner = std::mem::replace(&mut self.draft_owner, open.clone());
         let draft = switch_draft(&mut self.drafts, owner, open, current);
         self.attachments = draft.files;
@@ -249,6 +234,23 @@ impl ChatView {
         self.input.update(cx, |input, cx| {
             set_value_at_end(input, draft.text, window, cx)
         });
+    }
+
+    /// Messages waiting for file copies belong before the current input in the outgoing draft.
+    fn take_current_draft(&mut self, cx: &App) -> Draft {
+        let mut texts = Vec::new();
+        let mut files = Vec::new();
+        for waiting in self.waiting.drain(..) {
+            texts.push(waiting.typed);
+            files = merge_attachments(files, waiting.files);
+        }
+        texts.push(self.input.read(cx).value().to_string());
+        texts.retain(|t| !t.is_empty());
+        Draft {
+            text: texts.join("\n\n"),
+            files: merge_attachments(files, std::mem::take(&mut self.attachments)),
+            uploads: std::mem::take(&mut self.uploads),
+        }
     }
 
     pub(super) fn apply_composer_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
