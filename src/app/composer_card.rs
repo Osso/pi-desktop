@@ -634,7 +634,9 @@ impl ChatView {
     fn render_stop(&self, cx: &Context<Self>) -> AnyElement {
         let session = self.selected.clone();
         let started = self.run_started;
-        Self::primary_button("composer-stop", "composer-stop")
+        // Preserve a held click across repaints of this turn, but not across turns or sessions.
+        let id = SharedString::from(format!("composer-stop:{session:?}:{started:?}"));
+        Self::primary_button(id, "composer-stop")
             .bg(tokens::stop())
             .cursor_pointer()
             .hover(|el| el.bg(tokens::stop().opacity(1.0)))
@@ -870,6 +872,50 @@ mod tests {
                 .any(|frame| frame["command"]["type"] == "abort");
             assert_eq!(aborted, change.is_none());
         }
+    }
+
+    #[gpui_kit::test]
+    fn repainting_stop_for_a_new_turn_does_not_transfer_the_held_click(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use gpui_kit::{MouseButton, VisualTestContext};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.apply_rpc(json!({"type":"agent_start"}), cx);
+            chat.hosts.take_outbox(0);
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let at = visual
+            .debug_bounds("composer-stop")
+            .expect("first turn's Stop")
+            .center();
+        visual.simulate_mouse_down(at, MouseButton::Left, Default::default());
+        chat.update(&mut visual, |chat, cx| {
+            chat.apply_rpc(json!({"type":"agent_settled"}), cx);
+            chat.apply_rpc(json!({"type":"agent_start"}), cx);
+        });
+        draw(&mut visual, window);
+        let next = visual
+            .debug_bounds("composer-stop")
+            .expect("second turn's Stop");
+        assert!(next.contains(&at));
+        visual.simulate_mouse_up(at, MouseButton::Left, Default::default());
+        let sent = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
+        assert!(
+            !sent.iter().any(|frame| frame["command"]["type"] == "abort"),
+            "old click aborted the new turn: {sent:?}"
+        );
+        visual.simulate_mouse_down(next.center(), MouseButton::Left, Default::default());
+        draw(&mut visual, window);
+        visual.simulate_mouse_up(next.center(), MouseButton::Left, Default::default());
+        let sent = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["command"]["type"], "abort");
     }
 
     fn attach_test_session(
