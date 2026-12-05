@@ -857,4 +857,34 @@ mod tests {
             assert_eq!(chat.selected.as_ref().unwrap().session_id, "s1");
         });
     }
+
+    #[gpui_kit::test]
+    fn an_opened_idle_session_whose_worker_ended_closes_its_panel(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.hosts.list[0].sessions = vec![listed(
+                "s1",
+                Some((false, "2026-11-28T10:00:00Z")),
+                json!({}),
+            )];
+            open_inbox(chat, cx);
+            chat.open_next_question(cx);
+            assert!(chat.inbox_session().is_some());
+        });
+        draw(cx, window);
+        chat.update(cx, |chat, cx| {
+            let ended = json!({"sessionId": "s1", "cwd": "/p", "status": "ended"});
+            chat.hosts.list[0].sessions =
+                vec![crate::server::SessionSummary::from_value(&ended).unwrap()];
+            cx.notify();
+        });
+        draw(cx, window);
+        chat.read_with(cx, |chat, _| {
+            assert!(matches!(chat.view, super::View::Inbox { open: None }));
+        });
+    }
 }
