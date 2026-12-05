@@ -83,6 +83,10 @@ struct Listing {
 }
 
 impl Listing {
+    fn matches(&self, host: usize, dir: &str) -> bool {
+        self.host == host && self.dir == dir
+    }
+
     /// Read local names now. Wait for typing to settle before asking a remote machine.
     fn new(host: usize, dir: String, local: bool, cx: &mut Context<ChatView>) -> Self {
         let (names, delay) = if local {
@@ -449,15 +453,11 @@ impl ChatView {
         }
     }
 
-    /// Whether the page still completes `dir` on machine `ix`.
-    fn wants_listing(&self, ix: usize, dir: &str) -> bool {
-        self.new_session_page()
-            .and_then(|page| page.listing.as_ref())
-            .is_some_and(|listing| listing.host == ix && listing.dir == dir)
-    }
-
     fn request_listing(&mut self, ix: usize, dir: &str, cx: &mut Context<Self>) {
-        if !self.wants_listing(ix, dir) {
+        let listing = self
+            .new_session_page()
+            .and_then(|page| page.listing.as_ref());
+        if !listing.is_some_and(|listing| listing.matches(ix, dir)) {
             return;
         }
         match self.hosts.list_directory(ix, dir) {
@@ -475,12 +475,10 @@ impl ChatView {
         names: Vec<String>,
         cx: &mut Context<Self>,
     ) {
-        if !self.wants_listing(ix, dir) {
-            return;
-        }
         if let Some(listing) = self
             .new_session_page_mut()
             .and_then(|page| page.listing.as_mut())
+            .filter(|listing| listing.matches(ix, dir))
         {
             listing.names = names;
             cx.notify();
@@ -500,7 +498,7 @@ impl ChatView {
         let listed = |dir: &str| {
             page.listing
                 .as_ref()
-                .filter(|listing| listing.host == ix && listing.dir == dir)
+                .filter(|listing| listing.matches(ix, dir))
                 .map(|listing| listing.names.as_slice())
         };
         let projects = self.machine_projects(ix, home.as_deref());
@@ -984,6 +982,34 @@ mod tests {
             .map(|f| f["path"].as_str().unwrap())
             .collect();
         assert_eq!(paths, ["/home/ana/Projects/"]);
+    }
+
+    #[gpui_kit::test]
+    fn late_directory_replies_do_not_replace_the_current_machines_suggestions(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.hosts = hub_with_this_computer();
+                chat.open_new_session_page(Some(0), window, cx);
+            });
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_input(window, "/work/");
+        chat.update(cx, |chat, cx| {
+            for (host, path, child) in [
+                (0, "/work/", "current"),
+                (1, "/work/", "other-machine"),
+                (0, "/old/", "other-path"),
+            ] {
+                chat.directory_listed(host, path, vec![child.to_owned()], cx);
+                assert_eq!(chat.new_session_suggestions(cx).0, ["/work/current"]);
+            }
+        });
     }
 
     #[gpui_kit::test]
