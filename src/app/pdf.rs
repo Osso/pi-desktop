@@ -51,7 +51,7 @@ impl ChatView {
             .selected_host()
             .context("Open the session to view its PDF.")?;
         if host.local {
-            let file = match path.strip_prefix("~/") {
+            let file = match home_relative_pdf(path) {
                 Some(relative) => std::env::home_dir()
                     .context("Could not find the home directory")?
                     .join(relative),
@@ -97,9 +97,15 @@ fn pdf_host(host: &crate::server::Host, account: &crate::server::Account) -> Res
     bail!("No SSH user configured for this session host")
 }
 
+/// Keep a `~/` path relative even if another slash follows the home prefix.
+fn home_relative_pdf(path: &str) -> Option<&str> {
+    path.strip_prefix("~/")
+        .map(|rest| rest.trim_start_matches('/'))
+}
+
 fn fetch_pdf(mut ssh: Command, destination: &str, path: &str) -> Result<TempPath> {
     // An SSH command starts in the remote user's home. Quote the filename for its shell.
-    let path = path.strip_prefix("~/").unwrap_or(path);
+    let path = home_relative_pdf(path).unwrap_or(path);
     let quoted = path.replace('\'', "'\\''");
     let copy = tempfile::Builder::new()
         .prefix("pi-desktop-")
@@ -182,7 +188,7 @@ mod tests {
             .unwrap()
             .into_temp_path();
         std::fs::write(&local, b"local copy").unwrap();
-        let path = format!("~/{}", local.file_name().unwrap().to_str().unwrap());
+        let path = format!("~//{}", local.file_name().unwrap().to_str().unwrap());
         // Run the received command in a separate directory, as the remote SSH user.
         let remote = fixture.path().join("remote");
         std::fs::create_dir(&remote).unwrap();
