@@ -17,7 +17,7 @@ Pi Desktop updates itself from this repository's GitHub Releases on Linux x86_64
 
 ## Tests asserting this spec
 
-- `src/update.rs`: against a local HTTP server: a newer release is an update and an equal or older one is not; a bad checksum leaves the executable unchanged; a verified download replaces it and runs.
+- `src/update.rs`: against a local HTTP server: a newer release is an update and an equal or older one is not. If the binary or `SHA256SUMS` returns HTTP 404, the installer reports the failed URL and leaves the executable unchanged. A checksum mismatch also leaves it unchanged. A verified download replaces it and runs.
 
 ## Release acceptance — 2026-12-01
 

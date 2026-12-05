@@ -347,6 +347,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn missing_downloads_report_the_failed_url_and_preserve_the_executable() {
+        let api = release("v0.2.1", b"new build", &hex_digest(b"new build"));
+        let offer = check(&api.url, "0.2.0", ASSET).unwrap().unwrap();
+        for missing in [SUMS_ASSET, ASSET] {
+            let dir = tempfile::tempdir().unwrap();
+            let exe = installed(dir.path());
+            let missing_url = format!("http://{}/withdrawn/{missing}", api.addr);
+            let mut update = offer.clone();
+            if missing == SUMS_ASSET {
+                update.sums_url = missing_url.clone();
+            } else {
+                update.binary_url = missing_url.clone();
+            }
+
+            let err = install(&update, ASSET, &exe).unwrap_err();
+            let detail = format!("{err:#}");
+            assert!(detail.contains(&missing_url), "{detail}");
+            let http_error = err.downcast_ref::<reqwest::Error>().unwrap();
+            assert_eq!(http_error.status(), Some(reqwest::StatusCode::NOT_FOUND));
+            assert_eq!(std::fs::read(exe).unwrap(), b"old build");
+        }
+    }
+
+    #[test]
     fn a_bad_checksum_leaves_the_installed_executable_unchanged() {
         let dir = tempfile::tempdir().unwrap();
         let exe = installed(dir.path());
