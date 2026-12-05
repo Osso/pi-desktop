@@ -29,7 +29,9 @@ Wire: the selected child's `get_agent_messages` reply may include `data.detachab
 
 ## Known gaps (current cycle)
 
-- [ ] Verify a disposable child tool against a runtime that implements checked detachment.
+- [x] Runtime wire on `aso` (Pi Rust 0ad4dec73), checked with a disposable child's `pyrun_eval` call (verified: 2026-12-05): the call was listed, a wrong ID and a repeat were refused, and the detach returned the background-job result at once.
+- [ ] Drive the Desktop button and Ctrl+B against a live child; the open Desktop window predates this feature.
+- [ ] Bash calls in a server child: one probe saw no listed call within 120 s; the tool the child used was not recorded.
 
 ## Out of scope
 
