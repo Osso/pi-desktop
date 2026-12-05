@@ -197,15 +197,13 @@ impl ChatView {
         placement: WidgetPlacement,
         cx: &App,
     ) -> Option<AnyElement> {
-        let widgets: Vec<_> = self.workflows.widgets(placement).collect();
-        if widgets.is_empty() {
-            return None;
-        }
+        let mut widgets = self.workflows.widgets(placement).peekable();
+        widgets.peek()?;
         let theme = cx.theme();
         Some(
             v_flex()
                 .gap_2()
-                .children(widgets.into_iter().map(|widget| {
+                .children(widgets.map(|widget| {
                     v_flex()
                         .id(format!("extension-widget-{}", widget.key))
                         .gap_1()

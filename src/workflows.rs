@@ -78,7 +78,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn widgets_update_clear_and_keep_placement() {
+    fn updating_widget_placement_moves_it_and_clear_only_removes_that_key() {
         let mut workflows = Workflows::default();
         workflows.apply(&json!({
             "type":"extension_ui_request", "method":"setWidget",
@@ -91,10 +91,28 @@ mod tests {
             .unwrap();
         assert_eq!(widget.lines, ["step 1", "step 2"]);
         assert_eq!(workflows.widgets(WidgetPlacement::AboveEditor).count(), 0);
+        for (key, text) in [("notes", "keep me"), ("build", "finished")] {
+            workflows.apply(&json!({
+                "type":"extension_ui_request", "method":"setWidget",
+                "widgetKey": key, "widgetLines": [text]
+            }));
+        }
+        let above = |state: &Workflows| {
+            state
+                .widgets(WidgetPlacement::AboveEditor)
+                .map(|widget| (widget.key.clone(), widget.lines.clone()))
+                .collect::<Vec<_>>()
+        };
+        let notes = (String::from("notes"), vec![String::from("keep me")]);
+        assert_eq!(
+            above(&workflows),
+            [("build".into(), vec!["finished".into()]), notes.clone()]
+        );
+        assert_eq!(workflows.widgets(WidgetPlacement::BelowEditor).count(), 0);
         workflows.apply(&json!({
             "type":"extension_ui_request", "method":"setWidget",
             "widgetKey":"build", "widgetLines":null
         }));
-        assert_eq!(workflows.widgets(WidgetPlacement::BelowEditor).count(), 0);
+        assert_eq!(above(&workflows), [notes]);
     }
 }
