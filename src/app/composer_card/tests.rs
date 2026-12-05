@@ -181,6 +181,28 @@ fn a_stop_click_only_aborts_the_visible_session_and_turn(cx: &mut gpui_kit::Test
 }
 
 #[gpui_kit::test]
+fn context_percentage_belongs_to_the_displayed_transcript(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::open_chat;
+    use serde_json::json;
+    let (_, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let stats = |percent| {
+            json!({"type":"response", "command":"get_session_stats", "success":true,
+            "data":{"contextUsage":{"percent":percent,"contextWindow":100000}}})
+        };
+        chat.apply_rpc(stats(71), cx);
+        assert_eq!(chat.context_label().as_deref(), Some("71% context"));
+        chat.select_agent(Some("one".into()), cx);
+        assert_eq!(chat.context_label(), None);
+        chat.apply_rpc(stats(78), cx);
+        assert_eq!(chat.context_label(), None);
+        chat.select_main(cx);
+        assert_eq!(chat.context_label().as_deref(), Some("78% context"));
+    });
+}
+
+#[gpui_kit::test]
 fn repainting_stop_for_a_new_turn_does_not_transfer_the_held_click(
     cx: &mut gpui_kit::TestAppContext,
 ) {

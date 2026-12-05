@@ -613,6 +613,9 @@ impl ChatView {
 
     /// Context usage for the toolbar, e.g. `30% context`.
     fn context_label(&self) -> Option<String> {
+        if self.child.is_some() {
+            return None;
+        }
         self.footer
             .context_percent()
             .map(|p| format!("{p:.0}% context"))
