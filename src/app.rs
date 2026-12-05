@@ -248,18 +248,12 @@ impl ChatView {
                 .submit_on_enter(true)
                 .placeholder("Ask anything, or / for commands")
         });
-        let subscription =
-            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                match event {
-                    InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
-                    // Re-render the command suggestions.
-                    InputEvent::Change => {
-                        this.suggestion = None;
-                        cx.notify()
-                    }
-                    _ => {}
-                }
-            });
+        let subscription = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.suggestion = None;
+                cx.notify();
+            }
+        });
         input.update(cx, |input, cx| input.focus(window, cx));
         cx.on_app_quit(|this: &mut Self, _| {
             this.pasted_images.remove_all();

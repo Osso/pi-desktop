@@ -189,9 +189,11 @@ impl ChatView {
             .on_action(cx.listener(|this, _: &ExternalEditor, window, cx| {
                 this.open_external_editor(window, cx);
             }))
-            .capture_action(cx.listener(|this, enter: &Enter, _, cx| {
-                if !enter.shift && !this.composer_recipient_available() {
+            // Complete or submit the original draft before the textarea can insert a newline.
+            .capture_action(cx.listener(|this, enter: &Enter, window, cx| {
+                if !enter.shift {
                     cx.stop_propagation();
+                    this.submit(window, cx);
                 }
             }))
             .capture_action(cx.listener(|this, _: &Paste, _, cx| {
