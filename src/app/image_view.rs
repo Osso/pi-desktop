@@ -361,6 +361,15 @@ fn decode_read_response(response: &Value, format: ImageFormat) -> Result<(Vec<u8
     let content = result["content"]
         .as_array()
         .ok_or_else(|| anyhow!("the session did not return image content"))?;
+    let first_text = || content.iter().find_map(|block| block["text"].as_str());
+    if result["isError"] == true {
+        bail!(
+            "{}",
+            first_text()
+                .filter(|text| !text.is_empty())
+                .unwrap_or("the session could not read the file")
+        );
+    }
     if let Some(image) = content.iter().find(|block| block["type"] == "image") {
         return decode_image_block(image);
     }
@@ -369,7 +378,7 @@ fn decode_read_response(response: &Value, format: ImageFormat) -> Result<(Vec<u8
         if result["details"]["truncation"]["truncated"] == true {
             bail!("the SVG exceeds the session's read limit");
         }
-        if let Some(text) = content.iter().find_map(|block| block["text"].as_str()) {
+        if let Some(text) = first_text() {
             return Ok((text.as_bytes().to_vec(), format));
         }
     }
@@ -762,6 +771,17 @@ mod tests {
             markdown_links(source),
             vec![("example.com".into(), "http://example.net".into())]
         );
+    }
+
+    #[test]
+    fn a_failed_remote_read_reports_the_tool_error_instead_of_decoding_it() {
+        let response = json!({"success": true, "data": {"result": {
+            "isError": true, "content": [{"type": "text", "text": "Permission denied: preview"}]
+        }}});
+        for format in [gpui_kit::ImageFormat::Svg, gpui_kit::ImageFormat::Png] {
+            let error = super::decode_read_response(&response, format).unwrap_err();
+            assert_eq!(error.to_string(), "Permission denied: preview");
+        }
     }
 
     #[test]
