@@ -10,6 +10,7 @@ Wire: `{type:"detach_running_tool", id}` in the session's `session_rpc`. The run
 - [x] A click sends one `detach_running_tool` to that session. A held click on a call that finished, or on another session's call after a switch, sends nothing.
 - [x] The reply shows "Detached tool to background job", or "No running tool could move to the background" when the runtime moved nothing (Ctrl+B shows the same).
 - [x] A child transcript shows only the child's own Background buttons.
+- [x] A collapsed work-log group, which shows its last six entries, also shows its running calls, so their Background buttons stay reachable (user decision 2026-12-05).
 
 ## How it works
 
@@ -23,10 +24,9 @@ Wire: `{type:"detach_running_tool", id}` in the session's `session_rpc`. The run
 
 ## Tests asserting this spec
 
-- `src/app/parent_background/tests.rs`: click on a Pyrun card next to a running `read`, two running calls, a held click on a finished call, and a reply that moved nothing.
+- `src/app/parent_background/tests.rs`: click on a Pyrun card next to a running `read`, two running calls, a held click on a finished call, a reply that moved nothing, and a running call above a collapsed group's last entries.
 
 ## Known gaps (current cycle)
 
 - [ ] Live check in Desktop.
-- [ ] A collapsed work-log group shows only its last six entries; a running call above them shows its button only after "Show more" (Ctrl+B still works). Child Background buttons have the same limit.
 - [ ] A `bash` call under a bwrap sandbox profile cannot detach (INFERRED from the runtime code); its button gets the "No running tool" notice.

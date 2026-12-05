@@ -1,7 +1,7 @@
 //! The work log, as T3 Code's timeline groups agent activity
 //! (`apps/web/src/components/chat/MessagesTimeline.tsx`): consecutive tool
 //! calls and thinking blocks form one group, which shows its last
-//! [`MAX_VISIBLE_ENTRIES`] entries until expanded. Each entry reads
+//! [`MAX_VISIBLE_ENTRIES`] entries, plus any running call, until expanded. Each entry reads
 //! "Heading - preview"; [`meta`] adds what the TUI shows on the tool's card
 //! (elapsed time, exit code, diff stats, line counts).
 //!
