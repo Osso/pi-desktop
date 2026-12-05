@@ -671,142 +671,202 @@ fn child_background_button(row: &Row, rcx: &RowContext) -> Option<AnyElement> {
     )
 }
 
-/// One work log line: icon, "Heading - preview", facts and a chevron; its
-/// details below while expanded (and a running command's output tail).
-fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let (icon, heading, preview, meta, key, error) = match row {
+/// What a work log line shows for a thinking block or a tool call.
+struct EntryParts {
+    icon: Lucide,
+    heading: String,
+    preview: String,
+    meta: Vec<(String, Tone)>,
+    /// Expansion key: the tool call ID, or the thinking row's position.
+    key: String,
+    error: bool,
+}
+
+fn entry_parts(ix: usize, row: &Row, rcx: &RowContext) -> Option<EntryParts> {
+    match row {
         Row::Thinking(text) => {
             let first = text.lines().map(str::trim).find(|l| !l.is_empty());
-            (
-                Lucide::Bot,
-                "Thinking".to_owned(),
-                first.unwrap_or_default().to_owned(),
-                Vec::new(),
-                format!("thinking:{ix}"),
-                false,
-            )
+            Some(EntryParts {
+                icon: Lucide::Bot,
+                heading: "Thinking".to_owned(),
+                preview: first.unwrap_or_default().to_owned(),
+                meta: Vec::new(),
+                key: format!("thinking:{ix}"),
+                error: false,
+            })
         }
-        Row::Tool(tool) => (
-            entry_icon(tool),
-            worklog::heading(tool),
-            worklog::preview(tool, &rcx.cwd),
-            worklog::meta(tool, rcx.now_ms),
-            tool.id.clone(),
-            tool.status == ToolStatus::Error,
-        ),
-        _ => return div().into_any_element(),
-    };
-    let expanded = rcx.expanded.contains(&key);
-    let running = matches!(row, Row::Tool(t) if t.status == ToolStatus::Running);
-    let text_color = if error {
-        tokens::error()
-    } else {
-        tokens::muted_text(cx).opacity(0.85)
-    };
-    // Grey while running, green once done, red on failure.
-    let icon_color = match row {
+        Row::Tool(tool) => Some(EntryParts {
+            icon: entry_icon(tool),
+            heading: worklog::heading(tool),
+            preview: worklog::preview(tool, &rcx.cwd),
+            meta: worklog::meta(tool, rcx.now_ms),
+            key: tool.id.clone(),
+            error: tool.status == ToolStatus::Error,
+        }),
+        _ => None,
+    }
+}
+
+/// Grey while running, green once done, red on failure.
+fn entry_icon_color(row: &Row, cx: &App) -> Hsla {
+    match row {
         Row::Tool(t) => match t.status {
             ToolStatus::Done => tokens::completed(),
             ToolStatus::Error => tokens::error(),
             ToolStatus::Running | ToolStatus::Pending => tokens::muted_text(cx),
         },
-        _ => theme.foreground.opacity(0.92),
-    };
+        _ => cx.theme().foreground.opacity(0.92),
+    }
+}
+
+/// A tool's start and finish times, else when the row was recorded.
+fn with_entry_tooltip(
+    line: Stateful<Div>,
+    ix: usize,
+    row: &Row,
+    rcx: &RowContext,
+) -> Stateful<Div> {
     let timing = match row {
         Row::Tool(t) => worklog::timing_tooltip(t.started_at, t.finished_at),
         _ => None,
     };
+    if let Some(timing) = timing {
+        line.tooltip(move |window, cx| Tooltip::new(timing()).build(window, cx))
+    } else if let Some(label) = recorded_time(rcx.row_times[ix]) {
+        line.tooltip(move |window, cx| Tooltip::new(label()).build(window, cx))
+    } else {
+        line
+    }
+}
+
+/// "Heading - preview", in red on failure; commands use a larger size.
+fn render_entry_text(row: &Row, parts: &EntryParts, cx: &App) -> Div {
     let is_command = matches!(row, Row::Tool(t) if t.name == "bash");
+    let (heading_color, preview_color) = match parts.error {
+        true => (tokens::error(), tokens::error()),
+        false => (
+            tokens::muted_text(cx).opacity(0.85),
+            tokens::muted_text(cx).opacity(0.75),
+        ),
+    };
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .text_size(rpx(if is_command { 13. } else { 12.5 }))
+        .line_height(rpx(22.))
+        .child(
+            div()
+                .flex_none()
+                .text_color(heading_color)
+                .child(parts.heading.clone()),
+        )
+        .when(!parts.preview.is_empty(), |el| {
+            el.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(preview_color)
+                    .child(format!(" - {}", parts.preview)),
+            )
+        })
+}
+
+/// Facts, the child Background button, and the chevron.
+fn render_entry_meta(
+    ix: usize,
+    row: &Row,
+    meta: Vec<(String, Tone)>,
+    expanded: bool,
+    rcx: &RowContext,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let chevron = match expanded {
+        true => IconName::ChevronDown,
+        false => IconName::ChevronRight,
+    };
+    h_flex()
+        .id(("work-meta", ix))
+        .flex_none()
+        .gap_1p5()
+        .text_size(rems(0.8125))
+        .children(meta.into_iter().map(|(text, tone)| {
+            let color = match tone {
+                Tone::Muted => tokens::muted_text(cx).opacity(0.75),
+                Tone::Added => theme.success_foreground,
+                Tone::Removed => theme.danger_foreground,
+                Tone::Error => tokens::error(),
+            };
+            div().text_color(color).child(text)
+        }))
+        .children(child_background_button(row, rcx))
+        .child(
+            Icon::new(chevron)
+                .size(rpx(12.))
+                .text_color(tokens::muted_text(cx).opacity(0.65)),
+        )
+}
+
+/// One work log line: icon, "Heading - preview", facts and a chevron; its
+/// details below while expanded (and a running command's output tail).
+fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement {
+    let Some(mut parts) = entry_parts(ix, row, rcx) else {
+        return div().into_any_element();
+    };
+    let expanded = rcx.expanded.contains(&parts.key);
     let asking = matches!(row, Row::Tool(t) if t.name == "ask_questions");
+    let icon = div()
+        .size(rpx(20.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            Icon::new(parts.icon)
+                .size(rpx(13.))
+                .text_color(entry_icon_color(row, cx)),
+        );
     let line = h_flex()
         .id(("work-entry", ix))
-        .debug_selector(move || format!("work-entry-{ix}"))
-        .map(|line| {
-            if let Some(timing) = timing {
-                line.tooltip(move |window, cx| Tooltip::new(timing()).build(window, cx))
-            } else if let Some(label) = recorded_time(rcx.row_times[ix]) {
-                line.tooltip(move |window, cx| Tooltip::new(label()).build(window, cx))
-            } else {
-                line
-            }
-        })
+        .debug_selector(move || format!("work-entry-{ix}"));
+    let line = with_entry_tooltip(line, ix, row, rcx)
         .gap_2()
         .px_1()
         .py(rpx(2.))
         .rounded_lg()
         .cursor_pointer()
-        .hover(|el| el.bg(theme.accent))
+        .hover(|el| el.bg(cx.theme().accent))
         .map(|line| match asking {
-            true => line.on_click(rcx.click_asking(ix..ix + 1, key)),
-            false => line.on_click(rcx.toggle(ix..ix + 1, key)),
+            true => line.on_click(rcx.click_asking(ix..ix + 1, parts.key.clone())),
+            false => line.on_click(rcx.toggle(ix..ix + 1, parts.key.clone())),
         })
-        .child(
-            div()
-                .size(rpx(20.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Icon::new(icon).size(rpx(13.)).text_color(icon_color)),
-        )
-        .child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .text_size(rpx(if is_command { 13. } else { 12.5 }))
-                .line_height(rpx(22.))
-                .child(div().flex_none().text_color(text_color).child(heading))
-                .when(!preview.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(if error {
-                                tokens::error()
-                            } else {
-                                tokens::muted_text(cx).opacity(0.75)
-                            })
-                            .child(format!(" - {preview}")),
-                    )
-                }),
-        )
-        .child(
-            h_flex()
-                .id(("work-meta", ix))
-                .flex_none()
-                .gap_1p5()
-                .text_size(rems(0.8125))
-                .children(meta.into_iter().map(|(text, tone)| {
-                    let color = match tone {
-                        Tone::Muted => tokens::muted_text(cx).opacity(0.75),
-                        Tone::Added => theme.success_foreground,
-                        Tone::Removed => theme.danger_foreground,
-                        Tone::Error => tokens::error(),
-                    };
-                    div().text_color(color).child(text)
-                }))
-                .children(child_background_button(row, rcx))
-                .child(
-                    Icon::new(if expanded {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .size(rpx(12.))
-                    .text_color(tokens::muted_text(cx).opacity(0.65)),
-                ),
-        );
-    let details = match row {
-        Row::Thinking(text) if expanded => Some(tools::render_thinking(text, cx)),
-        Row::Tool(tool) if expanded || (running && tool.name == "bash") => {
-            Some(tools::render_details(tool, expanded, rcx, cx))
-        }
-        _ => None,
-    };
+        .child(icon)
+        .child(render_entry_text(row, &parts, cx))
+        .child(render_entry_meta(
+            ix,
+            row,
+            std::mem::take(&mut parts.meta),
+            expanded,
+            rcx,
+            cx,
+        ));
     v_flex()
         .child(line)
-        .children(details.map(|d| div().pl(rpx(28.)).pr_1().pt_1().pb_1p5().child(d)))
+        .children(entry_details(row, expanded, rcx, cx))
         .into_any_element()
+}
+
+/// An expanded entry's details, or a running command's output tail.
+fn entry_details(row: &Row, expanded: bool, rcx: &RowContext, cx: &App) -> Option<Div> {
+    let details = match row {
+        Row::Thinking(text) if expanded => tools::render_thinking(text, cx),
+        Row::Tool(tool)
+            if expanded || (tool.status == ToolStatus::Running && tool.name == "bash") =>
+        {
+            tools::render_details(tool, expanded, rcx, cx)
+        }
+        _ => return None,
+    };
+    Some(div().pl(rpx(28.)).pr_1().pt_1().pb_1p5().child(details))
 }
