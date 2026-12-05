@@ -900,24 +900,7 @@ impl Host {
                     parse_questions(data["questions"].as_array().into_iter().flatten());
                 vec![HostEvent::Changed]
             }
-            Pending::Start { open, .. } => match SessionSummary::from_value(&data["session"]) {
-                Some(session) => {
-                    let session_id = session.session_id.clone();
-                    self.upsert_session(session, SessionIdSource::StartReply);
-                    let mut events = vec![HostEvent::Changed];
-                    if open {
-                        events.push(HostEvent::Started { session_id });
-                    }
-                    events
-                }
-                None if open => vec![HostEvent::StartFailed(
-                    "start_session answered without a session".into(),
-                )],
-                None => {
-                    log::warn!("resume of the previous session answered without a session");
-                    Vec::new()
-                }
-            },
+            Pending::Start { open, .. } => self.on_start_reply(data, open),
             Pending::Stop => {
                 let mut events = vec![HostEvent::Changed];
                 if let Some(session) = SessionSummary::from_value(&data["session"]) {
@@ -985,6 +968,25 @@ impl Host {
             } => self.on_move_reply(&session_id, dry_run, data),
             Pending::Detach | Pending::Hello | Pending::ListMachines => Vec::new(),
         }
+    }
+
+    fn on_start_reply(&mut self, data: &Value, open: bool) -> Vec<HostEvent> {
+        let Some(session) = SessionSummary::from_value(&data["session"]) else {
+            if open {
+                return vec![HostEvent::StartFailed(
+                    "start_session answered without a session".into(),
+                )];
+            }
+            log::warn!("resume of the previous session answered without a session");
+            return Vec::new();
+        };
+        let started = open.then(|| HostEvent::Started {
+            session_id: session.session_id.clone(),
+        });
+        self.upsert_session(session, SessionIdSource::StartReply);
+        let mut events = vec![HostEvent::Changed];
+        events.extend(started);
+        events
     }
 
     fn on_move_reply(&mut self, session_id: &str, dry_run: bool, data: &Value) -> Vec<HostEvent> {
@@ -4317,6 +4319,29 @@ mod tests {
             .filter(|c| c["type"] == "session_rpc")
             .map(|c| &c["command"]["type"])
             .collect()
+    }
+
+    #[test]
+    fn a_missing_session_in_a_start_reply_only_reports_failure_for_the_current_request() {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        let machine = ix(&hosts, "aso");
+        hosts
+            .start_session(machine, "/previous", Some("old"))
+            .unwrap();
+        let previous = sent(&mut hosts).remove(0);
+        hosts.start_session(machine, "/current", None).unwrap();
+        let current = sent(&mut hosts).remove(0);
+        let reply = |request: &Value| ok(&request["id"], "start_session", json!({}));
+        assert!(hosts.receive(0, reply(&previous)).is_empty());
+        assert_eq!(
+            hosts.receive(0, reply(&current)),
+            [Event::Host(
+                machine,
+                HostEvent::StartFailed("start_session answered without a session".into())
+            )]
+        );
+        assert!(hosts.list[machine].sessions.is_empty());
+        assert!(sent(&mut hosts).is_empty());
     }
 
     #[test]
