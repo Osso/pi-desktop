@@ -250,6 +250,39 @@ fn late_directory_replies_do_not_replace_the_current_machines_suggestions(cx: &m
 }
 
 #[gpui_kit::test]
+fn a_machine_going_offline_during_a_click_does_not_redirect_the_open_form(cx: &mut TestAppContext) {
+    use crate::app::tests::{click_before_repaint, draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.hosts = hub_with_this_computer();
+            chat.open_new_session_page(Some(0), window, cx);
+        });
+    })
+    .unwrap();
+    draw(cx, window);
+    cx.simulate_input(window, "/work/current");
+    draw(cx, window);
+    let at = gpui_kit::VisualTestContext::from_window(window, cx)
+        .debug_bounds("new-session-machine-1")
+        .expect("online machine's New session button")
+        .center();
+    click_before_repaint(cx, window, &chat, at, |chat, cx| {
+        let update =
+            json!({"type":"machine_updated", "machine":{"hostId":"aso","status":"offline"}});
+        for event in chat.hosts.receive(0, update) {
+            chat.on_hub_event(0, event, cx);
+        }
+        assert!(!chat.hosts.list[1].is_online());
+    });
+    cx.simulate_keystrokes(window, "enter");
+    let start = take_only_start(&chat, cx);
+    assert_eq!(start["hostId"], "agent-server");
+    assert_eq!(start["cwd"], "/work/current");
+}
+
+#[gpui_kit::test]
 fn a_remote_machine_coming_back_lists_the_current_directory(cx: &mut TestAppContext) {
     use crate::app::tests::{draw, open_chat};
     let (window, chat) = open_chat(cx);

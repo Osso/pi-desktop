@@ -371,7 +371,7 @@ impl ChatView {
     }
 
     fn choose_machine(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.new_session_starting() {
+        if self.new_session_starting() || !self.hosts.list.get(ix).is_some_and(Host::is_online) {
             return;
         }
         let Some(page) = self.new_session_page_mut() else {

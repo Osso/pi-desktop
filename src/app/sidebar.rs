@@ -613,6 +613,7 @@ impl ChatView {
             .when(online, |el| {
                 el.child(
                     icon_button(("new-session-machine", ix), Lucide::SquarePen, cx)
+                        .debug_selector(move || format!("new-session-machine-{ix}"))
                         .tooltip(|window, cx| {
                             Tooltip::new("New session on this machine").build(window, cx)
                         })
