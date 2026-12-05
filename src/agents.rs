@@ -1,6 +1,6 @@
 //! Child agents of the pi session, from `get_agents` and `agent_updated`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -94,16 +94,15 @@ fn activity(snapshot: &Value) -> String {
 
 /// Nesting level of `agent` under the other agents of `list`.
 pub fn depth(agent: &Agent, list: &[Agent]) -> usize {
-    let mut depth = 0;
+    let mut ancestors = HashSet::new();
     let mut parent = agent.parent_id.as_deref();
     while let Some(found) = parent.and_then(|id| list.iter().find(|a| a.id == id)) {
-        depth += 1;
-        parent = found.parent_id.as_deref();
-        if depth > list.len() {
+        if found.id == agent.id || !ancestors.insert(found.id.as_str()) {
             break;
         }
+        parent = found.parent_id.as_deref();
     }
-    depth
+    ancestors.len()
 }
 
 /// Agents in creation order.
@@ -188,6 +187,22 @@ mod tests {
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
         value
+    }
+
+    #[test]
+    fn depth_counts_distinct_ancestors_without_counting_the_agent_itself() {
+        let rows = [
+            ("self", "self"),
+            ("a", "b"),
+            ("b", "a"),
+            ("leaf", "a"),
+            ("child", "root"),
+            ("root", "absent"),
+            ("grandchild", "child"),
+        ]
+        .map(|(id, parent)| Agent::from_summary(&json!({"id":id, "parentId":parent})).unwrap());
+        let depths = rows.each_ref().map(|agent| depth(agent, &rows));
+        assert_eq!(depths, [0, 1, 1, 2, 1, 0, 2]);
     }
 
     #[test]
