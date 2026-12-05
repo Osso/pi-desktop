@@ -117,6 +117,8 @@ pub(super) struct RowContext {
     pub rollback_session: Option<super::hosts::Selected>,
     /// The shown child's detachable calls; each row shows Background only for its own.
     pub child_tools: Vec<ChildToolTarget>,
+    /// The open session's one running detachable call, which shows Background.
+    pub parent_tool: Option<super::parent_background::ParentToolTarget>,
     pub expanded: HashSet<String>,
     pub slots: Vec<Option<Slot>>,
     pub cwd: PathBuf,
@@ -184,6 +186,21 @@ impl RowContext {
             if let Err(error) = view.update(cx, |chat, cx| chat.background_child_tool(&target, cx))
             {
                 log::warn!("background child tool: {error}");
+            }
+        }
+    }
+
+    fn click_background_parent_tool(
+        &self,
+        target: &super::parent_background::ParentToolTarget,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let view = self.view.clone();
+        let target = target.clone();
+        move |_, _, cx| {
+            cx.stop_propagation();
+            if let Err(error) = view.update(cx, |chat, cx| chat.background_parent_tool(&target, cx))
+            {
+                log::warn!("background tool: {error}");
             }
         }
     }
@@ -637,6 +654,38 @@ fn entry_icon(tool: &ToolRow) -> Lucide {
     }
 }
 
+/// Background on the open session's one running detachable call.
+fn parent_background_button(row: &Row, rcx: &RowContext) -> Option<AnyElement> {
+    let Row::Tool(tool) = row else {
+        return None;
+    };
+    let target = rcx
+        .parent_tool
+        .as_ref()
+        .filter(|target| target.tool_call_id == tool.id)?;
+    // A held press must not transfer to another session's tool after a repaint.
+    let id = format!(
+        "background-tool:{:?}:{:?}",
+        target.owner, target.tool_call_id
+    );
+    Some(
+        div()
+            .debug_selector({
+                let call = target.tool_call_id.clone();
+                move || format!("background-tool:{call}")
+            })
+            .child(
+                Button::new(id)
+                    .ghost()
+                    .xsmall()
+                    .label("Background")
+                    .tooltip("Run this tool in the background (Ctrl+B)")
+                    .on_click(rcx.click_background_parent_tool(target)),
+            )
+            .into_any_element(),
+    )
+}
+
 fn child_background_button(row: &Row, rcx: &RowContext) -> Option<AnyElement> {
     let Row::Tool(tool) = row else {
         return None;
@@ -801,6 +850,7 @@ fn render_entry_meta(
             div().text_color(color).child(text)
         }))
         .children(child_background_button(row, rcx))
+        .children(parent_background_button(row, rcx))
         .child(
             Icon::new(chevron)
                 .size(rpx(12.))

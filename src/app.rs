@@ -16,6 +16,7 @@ mod inbox;
 mod message_rollback;
 mod move_session;
 pub mod new_session;
+mod parent_background;
 mod paste;
 mod pdf;
 pub mod picker;
@@ -531,6 +532,11 @@ impl ChatView {
         if self.selected.is_none() || !self.main.is_running() {
             return;
         }
+        self.detach_parent_tool(cx);
+    }
+
+    /// Ask the open session to move its running tool call to a background job.
+    fn detach_parent_tool(&mut self, cx: &mut Context<Self>) {
         self.manual_detach_sequence += 1;
         let id = format!("{MANUAL_DETACH_PREFIX}{}", self.manual_detach_sequence);
         self.send(json!({"type": "detach_running_tool", "id": id}), cx);
@@ -549,7 +555,7 @@ impl ChatView {
         } else if event["data"]["detached"] == true {
             ("Detached tool to background job".into(), false)
         } else {
-            return;
+            ("No running tool could move to the background".into(), false)
         };
         if self.child.is_none() {
             self.notice(text, error, cx);
@@ -1672,6 +1678,7 @@ impl ChatView {
                 .clone()
                 .filter(|_| self.child.is_none() && !self.worker_stopped),
             child_tools: self.child_tool_targets(),
+            parent_tool: self.parent_tool_target(),
             slots: crate::worklog::slots(rows),
             cwd: self.session_cwd().into(),
             now_ms: std::time::SystemTime::now()
