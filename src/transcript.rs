@@ -1721,6 +1721,40 @@ mod tests {
     }
 
     #[test]
+    fn an_early_tool_result_waits_for_its_own_call_row() {
+        let mut transcript = Transcript::default();
+        feed(
+            &mut transcript,
+            &[
+                json!({"type":"tool_execution_start", "toolCallId":"second", "toolName":"read", "startedAt":1000}),
+                json!({"type":"tool_execution_end", "toolCallId":"second", "toolName":"read", "finishedAt":1120,
+                "isError":true, "result":{"content":[{"type":"text","text":"not found"}]}}),
+            ],
+        );
+        assert!(transcript.rows().is_empty());
+
+        let call = |id, path| json!({"type":"toolCall", "id":id, "name":"read", "arguments":{"path":path}});
+        let calls = json!([call("first", "present.txt"), call("second", "missing.txt")]);
+        transcript.apply(&json!({"type":"message_end", "message":assistant(calls)}));
+        let rows = tool_rows(&transcript);
+        let [first, second] = rows.as_slice() else {
+            panic!("expected two read calls")
+        };
+        assert_eq!(
+            (first.id.as_str(), first.status, first.output.as_str()),
+            ("first", ToolStatus::Pending, "")
+        );
+        assert_eq!(
+            (second.id.as_str(), second.status, second.output.as_str()),
+            ("second", ToolStatus::Error, "not found")
+        );
+        assert_eq!(
+            (second.started_at, second.finished_at),
+            (Some(1000), Some(1120))
+        );
+    }
+
+    #[test]
     fn streaming_turn_with_tool_call_builds_rows_in_order() {
         let mut t = Transcript::default();
         let user = json!({"role": "user", "content": "list files"});
