@@ -1,5 +1,6 @@
 //! The settings panel the sidebar's Settings entry opens above the composer:
 //! Session thinking level and auto-compaction, plus local appearance settings.
+//! Clicks delivered after leaving Settings do not apply changes or close the new view.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{
@@ -16,6 +17,9 @@ use crate::theme::tokens;
 impl ChatView {
     /// Send a settings command, then reload the state the panel shows.
     fn change_setting(&mut self, command: Value, cx: &mut Context<Self>) {
+        if !matches!(self.view, super::View::Settings) {
+            return;
+        }
         let name = command["name"].as_str().unwrap_or_default();
         let applied = match command["type"].as_str() {
             Some("select_theme") => ("Theme", crate::theme::set_theme(name, cx)),
@@ -116,12 +120,15 @@ impl ChatView {
                         )
                         .child(
                             Button::new("settings-close")
+                                .debug_selector(|| "settings-close".into())
                                 .label("Done")
                                 .ghost()
                                 .xsmall()
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.view = super::View::Transcript;
-                                    cx.notify();
+                                    if matches!(this.view, super::View::Settings) {
+                                        this.view = super::View::Transcript;
+                                        cx.notify();
+                                    }
                                 })),
                         ),
                 )
@@ -210,6 +217,34 @@ mod tests {
     use crate::app::tests::{draw, open_chat};
     use gpui_kit::{TestAppContext, VisualTestContext};
     use serde_json::json;
+
+    #[gpui_kit::test]
+    fn dismissed_settings_controls_leave_the_inbox_and_session_unchanged(cx: &mut TestAppContext) {
+        use crate::app::{View, tests::click_before_repaint};
+        let (window, chat) = open_chat(cx);
+        for selector in ["setting-compaction-1", "settings-close"] {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.hosts.take_outbox(0);
+                chat.view = View::Settings;
+                cx.notify();
+            });
+            draw(cx, window);
+            let at = VisualTestContext::from_window(window, cx)
+                .debug_bounds(selector)
+                .expect(selector)
+                .center();
+            click_before_repaint(cx, window, &chat, at, |chat, cx| {
+                chat.view = View::Inbox { open: None };
+                cx.notify();
+            });
+            chat.update(cx, |chat, _| {
+                let frames = chat.hosts.take_outbox(0);
+                assert!(frames.is_empty(), "{selector} sent {frames:?}");
+                assert!(chat.inbox_shown(), "{selector} closed the inbox");
+            });
+        }
+    }
 
     #[gpui_kit::test]
     fn session_settings_send_their_command_then_reload_the_state(cx: &mut TestAppContext) {
