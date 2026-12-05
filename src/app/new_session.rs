@@ -836,6 +836,20 @@ mod tests {
         assert_eq!(names, ["folder", "linked folder"]);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn local_directory_listing_never_substitutes_a_different_path_for_invalid_utf8() {
+        use std::{ffi::OsStr, fs, os::unix::ffi::OsStrExt};
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        fs::create_dir(path.join(OsStr::from_bytes(b"project-\xff"))).unwrap();
+        assert!(super::read_subdirs(path.to_str().unwrap()).is_empty());
+
+        fs::create_dir(path.join("project-�")).unwrap();
+        assert_eq!(super::read_subdirs(path.to_str().unwrap()), ["project-�"]);
+    }
+
     #[track_caller]
     fn take_only_start(chat: &gpui_kit::Entity<ChatView>, cx: &mut TestAppContext) -> Value {
         let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
