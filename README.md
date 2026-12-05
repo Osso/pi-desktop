@@ -82,7 +82,7 @@ The working directory is the project a new session starts in when you type with 
 
 Milestone 1: transcript (user, streamed markdown, thinking, tool calls with output tail), prompt, steer, abort, history load via `get_messages`.
 Milestone 2 and TUI gaps, need the pi fork's RPC additions (`clear_queue` for Alt+Up, `navigate_tree` for `/tree`):
-- `ask_questions` panel (`questions` extension UI method, `extension_ui_dismiss`).
+- The `ask_questions` panel ignores Ctrl+Enter and Esc on a live question the server has already withdrawn. Neither key answers or cancels its replacement, and Esc does not stop the turn.
 - Agents sidebar: list and lifecycle from `get_agents`/`agent_updated`, a child agent's transcript from `get_agent_messages` (updates are applied, and the shown agent reloaded, at most every 3 s), steering with `steer_agent`. Without a Supervisor (`--no-supervisor`) the sidebar stays hidden and a notice explains why.
 - Extension dialogs, which carry tool approval and the RPC `/approvals` and `/sandbox` selectors.
 - Agent mailbox headers accept Unix and Windows line endings. A runtime event appears as a status line only when the header names a sender and the body identifies the job or request. Quoted examples and incomplete events stay visible as messages.
