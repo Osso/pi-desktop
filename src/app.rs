@@ -528,15 +528,19 @@ impl ChatView {
         if !manual {
             return;
         }
-        if event["success"] == false {
+        let (text, error) = if event["success"] == false {
             let reason = event["error"].as_str().unwrap_or("unknown error");
-            self.notice(
-                format!("Could not move tool to background: {reason}"),
-                true,
-                cx,
-            );
+            (format!("Could not move tool to background: {reason}"), true)
         } else if event["data"]["detached"] == true {
-            self.notice("Detached tool to background job".into(), false, cx);
+            ("Detached tool to background job".into(), false)
+        } else {
+            return;
+        };
+        if self.child.is_none() {
+            self.notice(text, error, cx);
+        } else {
+            log::warn!("{text}");
+            self.main.push_notice(text, error);
         }
     }
 
