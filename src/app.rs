@@ -152,6 +152,8 @@ pub struct ChatView {
     run_started: Option<std::time::Instant>,
     /// Submitted messages stay in the composer until pi displays or rejects them.
     sending: Vec<composer::Submission>,
+    /// Sends of sessions left before pi answered: a rejection returns them to their draft.
+    left_sends: Vec<composer::Submission>,
     next_submission: u64,
     /// Dismissed question IDs by storage machine. They remain in the Inbox.
     closed_questions: std::collections::HashMap<usize, std::collections::HashSet<String>>,
@@ -312,6 +314,7 @@ impl ChatView {
             enter_queues: false,
             run_started: None,
             sending: Vec::new(),
+            left_sends: Vec::new(),
             next_submission: 0,
             closed_questions: Default::default(),
             working_message: None,

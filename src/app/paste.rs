@@ -122,9 +122,12 @@ impl ChatView {
             Ok((id, text))
         });
         match sent {
-            Ok((id, text)) => self
-                .sending
-                .push(super::composer::Submission { id, text, message }),
+            Ok((id, text)) => self.sending.push(super::composer::Submission {
+                id,
+                owner: self.selected.clone(),
+                text,
+                message,
+            }),
             Err(error) => {
                 self.notice(error, true, cx);
                 self.restore_submission(message);

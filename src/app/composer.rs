@@ -96,6 +96,8 @@ pub(super) fn queued_text(data: &Value) -> String {
 
 pub(super) struct Submission {
     pub id: String,
+    /// The session it was sent to; a reply after leaving it returns the text there.
+    pub owner: Option<Selected>,
     pub text: String,
     pub message: super::attach::WaitingSend,
 }
@@ -173,6 +175,27 @@ impl ChatView {
         }
     }
 
+    /// pi answered a send after its session was left: a rejection returns the
+    /// text and files to that session's draft.
+    pub(super) fn left_send_answered(&mut self, response: &Value) {
+        let Some(ix) = self.left_sends.iter().position(|s| response["id"] == s.id) else {
+            return;
+        };
+        let send = self.left_sends.remove(ix);
+        let Some(owner) = send.owner.filter(|_| response["success"] != true) else {
+            return;
+        };
+        let message = send.message;
+        if self.draft_owner.as_ref() == Some(&owner) {
+            self.attachments =
+                merge_attachments(message.files, std::mem::take(&mut self.attachments));
+        } else {
+            let draft = self.drafts.entry(owner.clone()).or_default();
+            draft.files = merge_attachments(message.files, std::mem::take(&mut draft.files));
+        }
+        self.restore_to_draft(Some(owner), message.typed);
+    }
+
     /// `queue_update` and the `get_commands` response; false for other events.
     pub(super) fn on_composer_event(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
         match (event["type"].as_str(), event["command"].as_str()) {
@@ -208,10 +231,14 @@ impl ChatView {
 
     /// Put `text` in front of the composer's text at the next render (needs the window).
     pub(super) fn restore_to_composer(&mut self, text: String) {
+        self.restore_to_draft(self.selected.clone(), text);
+    }
+
+    /// Put `text` in front of `owner`'s draft when that draft next renders.
+    fn restore_to_draft(&mut self, owner: Option<Selected>, text: String) {
         if text.is_empty() {
             return;
         }
-        let owner = self.selected.clone();
         let pending = self.composer_restores.entry(owner).or_default();
         if !pending.is_empty() {
             pending.push_str("\n\n");

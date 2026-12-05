@@ -240,6 +240,8 @@ pub enum HostEvent {
     Offline { attached: Option<String> },
     /// An RPC event or response of the attached session, unwrapped.
     Rpc(Value),
+    /// The response to a command of a session left before it answered.
+    LeftRpc(Value),
     /// Sessions or questions changed.
     Changed,
     Attached {
@@ -452,6 +454,20 @@ enum RpcAttempt {
     AttachRead(u64),
     /// Consume the receipt without retrying a transcript the user left.
     LeftChild,
+}
+
+/// The inner response of a left session's command; a hub failure becomes a
+/// failed response with the command's id. It is never retried there.
+fn left_rpc_response(pending: Pending, message: Value) -> Value {
+    let Pending::Rpc { command, .. } = &pending else {
+        return Value::Null;
+    };
+    let (id, kind) = (command["id"].clone(), command["type"].clone());
+    match pending.response_data(message) {
+        Ok(mut data) => data["response"].take(),
+        Err(error) => json!({"type": "response", "id": id, "command": kind,
+            "success": false, "error": error_text(&error)}),
+    }
 }
 
 impl Pending {
@@ -1874,7 +1890,10 @@ impl Hosts {
                 return Vec::new();
             }
             if machine.visit != *visit || machine.open_session_id() != Some(session_id.as_str()) {
-                return Vec::new();
+                return at(
+                    ix,
+                    vec![HostEvent::LeftRpc(left_rpc_response(pending, message))],
+                );
             }
         }
         let result = pending.response_data(message);
@@ -4564,23 +4583,25 @@ mod tests {
             ),
             [Event::Host(machine, HostEvent::Rpc(current_state))]
         );
-        assert!(
-            hosts
-                .receive(
-                    0,
-                    ok(
-                        &earlier[0]["id"],
-                        "session_rpc",
-                        json!({"response":state(&earlier[0], "maple")})
-                    )
+        // Late replies reach the app only as replies of a left session.
+        let late_state = state(&earlier[0], "maple");
+        assert_eq!(
+            hosts.receive(
+                0,
+                ok(
+                    &earlier[0]["id"],
+                    "session_rpc",
+                    json!({"response":late_state.clone()})
                 )
-                .is_empty()
+            ),
+            [Event::Host(machine, HostEvent::LeftRpc(late_state))]
         );
-        assert!(
-            hosts
-                .receive(0, failed(&earlier[1]["id"], "session_rpc", "not_attached"))
-                .is_empty()
-        );
+        let events = hosts.receive(0, failed(&earlier[1]["id"], "session_rpc", "not_attached"));
+        let [Event::Host(_, HostEvent::LeftRpc(rejected))] = events.as_slice() else {
+            panic!("an old rejection must not reach the reopened session: {events:?}");
+        };
+        assert_eq!(rejected["id"], earlier[1]["command"]["id"]);
+        assert_eq!(rejected["success"], false);
         assert!(
             sent(&mut hosts).is_empty(),
             "an old rejection must not reopen the attachment"

@@ -211,6 +211,7 @@ impl ChatView {
                     self.apply_rpc(event, cx);
                 }
             }
+            HostEvent::LeftRpc(response) => self.left_send_answered(&response),
             HostEvent::Online => {
                 // Reopen the session that was open when the machine or the
                 // hub went away.
@@ -680,7 +681,7 @@ impl ChatView {
         self.queue = Default::default();
         self.workflows = Default::default();
         self.run_started = None;
-        self.sending.clear();
+        self.left_sends.append(&mut self.sending);
         self.working_message = None;
         self.worker_stopped = false;
         self.summarizing = false;

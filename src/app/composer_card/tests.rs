@@ -531,6 +531,83 @@ fn a_send_before_the_switch_is_redrawn_keeps_the_text_with_its_session(
     });
 }
 
+/// A prompt Pi rejects after the user opened another session goes back to
+/// the draft of the session it was typed in.
+#[gpui_kit::test]
+fn a_prompt_rejected_after_switching_sessions_returns_to_its_draft(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{draw, open_chat};
+    use gpui_kit::VisualTestContext;
+    use serde_json::json;
+    for (rejected, back_first) in [(true, false), (true, true), (false, false)] {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let second = json!({"sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"});
+            chat.hosts.list[0].sessions.push(crate::server::SessionSummary::from_value(&second).unwrap());
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.simulate_input(window, "keep this text");
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let prompt = chat.update_in(&mut visual, |chat, window, cx| {
+            chat.submit(window, cx);
+            let sent = chat.hosts.take_outbox(0);
+            let prompt = sent
+                .into_iter()
+                .find(|f| f["command"]["type"] == "prompt")
+                .expect("prompt sent");
+            attach_test_session(chat, "s2", "r2", cx);
+            chat.hosts.take_outbox(0);
+            prompt
+        });
+        if back_first {
+            chat.update(&mut visual, |chat, cx| {
+                attach_test_session(chat, "s1", "r1", cx)
+            });
+            draw(&mut visual, window);
+        }
+        chat.update(&mut visual, |chat, cx| {
+            let response = match rejected {
+                true => json!({"type":"response", "id":prompt["command"]["id"], "command":"prompt",
+                    "success":false, "error":"Agent is busy"}),
+                false => json!({"type":"response", "id":prompt["command"]["id"], "command":"prompt", "success":true}),
+            };
+            let reply = json!({"type":"response", "command":"session_rpc", "id":prompt["id"], "success":true,
+                "data":{"response":response}});
+            for event in chat.hosts.receive(0, reply) {
+                chat.on_hub_event(0, event, cx);
+            }
+            cx.notify();
+        });
+        draw(&mut visual, window);
+        if !back_first {
+            chat.read_with(&visual, |chat, cx| {
+                assert_eq!(
+                    chat.input.read(cx).value(),
+                    "",
+                    "s2 shows only its own draft"
+                )
+            });
+            chat.update(&mut visual, |chat, cx| {
+                attach_test_session(chat, "s1", "r1", cx);
+                cx.notify();
+            });
+            draw(&mut visual, window);
+        }
+        let expected = if rejected { "keep this text" } else { "" };
+        chat.read_with(&visual, |chat, cx| {
+            assert_eq!(
+                chat.input.read(cx).value(),
+                expected,
+                "rejected={rejected} back_first={back_first}"
+            )
+        });
+    }
+}
+
 #[gpui_kit::test]
 fn a_child_missing_from_the_agent_list_cannot_show_the_parent_stop_button(
     cx: &mut gpui_kit::TestAppContext,
