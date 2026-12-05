@@ -955,33 +955,65 @@ mod tests {
         visual.update(|window, cx| assert_eq!(window.notifications(cx).len(), 1));
     }
 
-    #[gpui_kit::test]
-    fn a_remote_message_image_uses_the_open_sessions_read_tool(cx: &mut TestAppContext) {
-        let (window, chat) = open_chat(cx);
-        chat.update(cx, |chat, _| chat.links.clear());
-        draw(cx, window);
-        // The name suggests SVG, but the remote read returns PNG bytes and a text note.
-        invoke_message_link(cx, window, &chat, "~/remote.svg");
+    fn deliver_remote_read(
+        cx: &mut TestAppContext,
+        chat: &Entity<ChatView>,
+        request: &serde_json::Value,
+        result: serde_json::Value,
+    ) {
+        let reply = json!({"type":"response", "command":"call_tool", "id":request["command"]["id"],
+            "success":true, "data":{"result":result}});
+        let response = json!({"type":"response", "command":"session_rpc", "id":request["id"],
+            "success":true, "data":{"response":reply}});
         chat.update(cx, |chat, cx| {
-            let requests = chat.hosts.take_outbox(0);
-            assert_eq!(requests.len(), 1);
-            let request = &requests[0];
-            assert_eq!(request["type"], "session_rpc");
-            assert_eq!(request["sessionId"], "s1");
-            let command = &request["command"];
-            assert_eq!(command["toolName"], "read");
-            assert_eq!(command["params"]["path"], "~/remote.svg");
-            let content = json!([{"type": "text", "text": "Read image file [image/png]"},
-                {"type": "image", "mimeType": "image/png", "data": PNG}]);
-            let tool_response = json!({"type": "response", "id": command["id"], "command": "call_tool",
-                "success": true, "data": {"result": {"content": content}}});
-            let response = json!({"type": "response", "id": request["id"], "command": "session_rpc",
-                "success": true, "data": {"response": tool_response}});
             for event in chat.hosts.receive(0, response) {
                 chat.on_hub_event(0, event, cx);
             }
         });
         cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn a_remote_image_preview_accepts_only_its_own_read_reply(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, _| chat.links.clear());
+        draw(cx, window);
+        invoke_message_link(cx, window, &chat, "~/first.png");
+        let [first]: [serde_json::Value; 1] = chat
+            .update(cx, |chat, _| chat.hosts.take_outbox(0))
+            .try_into()
+            .unwrap();
+        invoke_message_link(cx, window, &chat, "~/remote.svg");
+        let [request]: [serde_json::Value; 1] = chat
+            .update(cx, |chat, _| chat.hosts.take_outbox(0))
+            .try_into()
+            .unwrap();
+        assert_eq!(request["type"], "session_rpc");
+        assert_eq!(request["sessionId"], "s1");
+        let command = &request["command"];
+        assert_eq!(command["toolName"], "read");
+        assert_eq!(command["params"]["path"], "~/remote.svg");
+        deliver_remote_read(
+            cx,
+            &chat,
+            &first,
+            json!({"isError":true,"content":[{"type":"text","text":"first.png is missing"}]}),
+        );
+        assert!(chat.read_with(cx, |chat, _| chat.image_viewer.is_open()));
+        cx.update_window(window, |_, window, cx| {
+            assert!(window.notifications(cx).is_empty())
+        })
+        .unwrap();
+        // The second path suggests SVG, but its read returns PNG bytes and a text note.
+        deliver_remote_read(
+            cx,
+            &chat,
+            &request,
+            json!({"content":[
+                {"type":"text", "text":"Read image file [image/png]"},
+                {"type":"image", "mimeType":"image/png", "data":PNG}
+            ]}),
+        );
         assert_decoded(&chat, cx);
     }
 }
