@@ -37,15 +37,35 @@ fn load_tool(
     advertise: bool,
     cx: &mut Context<ChatView>,
 ) {
+    let advertised = advertise.then_some(call);
+    load_child(chat, agent, call, advertised, false, cx);
+}
+
+/// A child transcript with `call`, optionally finished, and the call ID the runtime reports.
+fn load_child(
+    chat: &mut ChatView,
+    agent: &str,
+    call: &str,
+    advertised: Option<&str>,
+    finished: bool,
+    cx: &mut Context<ChatView>,
+) {
     let frames = chat.hosts.take_outbox(0);
     let request = frames
         .iter()
         .find(|frame| frame["command"]["type"] == "get_agent_messages")
         .expect("child transcript request");
     assert_eq!(request["command"]["agentId"], agent);
-    let mut data = json!({"messages":[tool_message(call)]});
-    if advertise {
-        data["detachableToolCallId"] = json!(call);
+    let mut messages = vec![tool_message(call)];
+    if finished {
+        messages.push(
+            json!({"role":"toolResult", "toolCallId":call, "toolName":"bash",
+            "content":[{"type":"text", "text":"done"}], "isError":false}),
+        );
+    }
+    let mut data = json!({"messages":messages});
+    if let Some(advertised) = advertised {
+        data["detachableToolCallId"] = json!(advertised);
     }
     rpc_reply(
         chat,
@@ -63,6 +83,15 @@ fn load_tool(
 }
 
 fn running_child(cx: &mut TestAppContext, advertise: bool) -> (AnyWindowHandle, Entity<ChatView>) {
+    let advertised = advertise.then_some("cedar-call");
+    running_child_with(cx, advertised, false)
+}
+
+fn running_child_with(
+    cx: &mut TestAppContext,
+    advertised: Option<&str>,
+    finished: bool,
+) -> (AnyWindowHandle, Entity<ChatView>) {
     let (window, chat) = open_chat(cx);
     cx.update(crate::app::picker::bind_keys);
     chat.update(cx, |chat, cx| {
@@ -75,7 +104,7 @@ fn running_child(cx: &mut TestAppContext, advertise: bool) -> (AnyWindowHandle, 
         assert!(matches!(chat.main.rows(), [Row::Tool(tool)] if tool.id == "parent-call" && tool.status == ToolStatus::Running));
         chat.apply_rpc(agents(1), cx);
         chat.select_agent(Some("cedar".into()), cx);
-        load_tool(chat, "cedar", "cedar-call", advertise, cx);
+        load_child(chat, "cedar", "cedar-call", advertised, finished, cx);
     });
     draw(cx, window);
     (window, chat)
@@ -158,59 +187,89 @@ fn a_held_background_click_cannot_detach_a_replacement_call(cx: &mut TestAppCont
     }
 }
 
+fn detach_response(request: &Value, success: bool) -> Value {
+    let id = &request["command"]["id"];
+    match success {
+        true => json!({"type":"response", "command":"detach_agent_tool", "id":id,
+            "success":true, "data":{"detached":true}}),
+        false => json!({"type":"response", "command":"detach_agent_tool", "id":id,
+            "success":false, "error":"The requested child tool already finished"}),
+    }
+}
+
+/// Leave cedar for the parent, or for its sibling maple with its own running call.
+fn leave_cedar(chat: &mut ChatView, sibling: bool, cx: &mut Context<ChatView>) {
+    if sibling {
+        chat.select_agent(Some("maple".into()), cx);
+        load_tool(chat, "maple", "maple-call", true, cx);
+    } else {
+        chat.select_main(cx);
+    }
+}
+
+/// A reply to the shown child's own request does reach its transcript.
+fn detach_maple_and_see_its_notice(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    chat: &Entity<ChatView>,
+) {
+    draw(cx, window);
+    click_background(cx, window);
+    chat.update(cx, |chat, cx| {
+        let request = take_detach(chat, "maple", "maple-call");
+        rpc_reply(chat, &request, detach_response(&request, true), cx);
+        assert!(matches!(chat.shown().rows().last(), Some(Row::Notice { text, error: false }) if text.contains("background")));
+    });
+}
+
 #[gpui_kit::test]
 fn late_child_detach_replies_do_not_change_parent_or_sibling_transcripts(cx: &mut TestAppContext) {
-    for sibling in [false, true] {
-        for success in [false, true] {
-            let (window, chat) = running_child(cx, true);
-            click_background(cx, window);
-            chat.update(cx, |chat, cx| {
-                let request = take_detach(chat, "cedar", "cedar-call");
-                let parent = chat.main.rows().to_vec();
-                if sibling {
-                    chat.select_agent(Some("maple".into()), cx);
-                    load_tool(chat, "maple", "maple-call", true, cx);
-                } else {
-                    chat.select_main(cx);
-                }
-                let shown = chat.shown().rows().to_vec();
-                let mut response = json!({"type":"response", "command":"detach_agent_tool",
-                    "id":request["command"]["id"], "success":success});
-                if success {
-                    response["data"] = json!({"detached":true});
-                } else {
-                    response["error"] = json!("The requested child tool already finished");
-                }
-                rpc_reply(chat, &request, response, cx);
-                assert_eq!(
-                    chat.shown().rows(),
-                    shown,
-                    "late reply reached the shown transcript"
-                );
-                assert_eq!(
-                    chat.main.rows(),
-                    parent,
-                    "late reply reached the parent transcript"
-                );
-                assert!(chat.main.is_running());
-            });
-            if sibling {
-                draw(cx, window);
-                click_background(cx, window);
-                chat.update(cx, |chat, cx| {
-                    let request = take_detach(chat, "maple", "maple-call");
-                    rpc_reply(
-                        chat,
-                        &request,
-                        json!({"type":"response", "command":"detach_agent_tool", "id":request["command"]["id"],
-                            "success":true, "data":{"detached":true}}),
-                        cx,
-                    );
-                    // A current reply does reach its own transcript.
-                    assert!(matches!(chat.shown().rows().last(), Some(Row::Notice { text, error: false }) if text.contains("background")));
-                });
-            }
+    for (sibling, success) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (window, chat) = running_child(cx, true);
+        click_background(cx, window);
+        chat.update(cx, |chat, cx| {
+            let request = take_detach(chat, "cedar", "cedar-call");
+            let parent = chat.main.rows().to_vec();
+            leave_cedar(chat, sibling, cx);
+            let shown = chat.shown().rows().to_vec();
+            rpc_reply(chat, &request, detach_response(&request, success), cx);
+            assert_eq!(
+                chat.shown().rows(),
+                shown,
+                "late reply reached the shown transcript"
+            );
+            assert_eq!(
+                chat.main.rows(),
+                parent,
+                "late reply reached the parent transcript"
+            );
+            assert!(chat.main.is_running());
+        });
+        if sibling {
+            detach_maple_and_see_its_notice(cx, window, &chat);
         }
+    }
+}
+
+/// The reported ID must name an unfinished row of the shown child transcript.
+#[gpui_kit::test]
+fn a_mismatched_or_finished_call_cannot_be_backgrounded(cx: &mut TestAppContext) {
+    for (advertised, finished) in [("other-call", false), ("cedar-call", true)] {
+        let (window, chat) = running_child_with(cx, Some(advertised), finished);
+        assert!(
+            VisualTestContext::from_window(window, cx)
+                .debug_bounds("background-child-tool")
+                .is_none()
+        );
+        cx.simulate_keystrokes(window, "ctrl-b");
+        chat.update(cx, |chat, _| {
+            let sent = chat.hosts.take_outbox(0);
+            assert!(
+                sent.is_empty(),
+                "{advertised} finished={finished} sent {sent:?}"
+            );
+            assert!(chat.main.is_running());
+        });
     }
 }
 
