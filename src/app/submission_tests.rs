@@ -800,6 +800,54 @@ fn a_childs_acknowledgement_keeps_another_childs_upload_of_the_same_file(cx: &mu
 }
 
 #[gpui_kit::test]
+fn a_remote_prompt_keeps_its_draft_until_the_image_can_be_read(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let notes = fixture_file(dir.path(), "notes.txt");
+    let image = fixture_file(dir.path(), "chart.png");
+    let (window, chat) = open_chat(cx);
+    draw(cx, window);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        simulate_upload(
+            chat,
+            &notes,
+            UploadState::Copied("/remote/notes.txt".into()),
+        );
+        simulate_upload(
+            chat,
+            &image,
+            UploadState::Copied("/remote/chart.png".into()),
+        );
+        chat.hosts.take_outbox(0);
+    });
+    std::fs::remove_file(&image).unwrap();
+    cx.simulate_input(window, "Review both");
+    cx.simulate_keystrokes(window, "enter");
+    draw(cx, window);
+    chat.update(cx, |chat, cx| {
+        assert!(chat.hosts.take_outbox(0).is_empty());
+        assert_eq!(chat.input.read(cx).value(), "Review both");
+        assert_eq!(chat.attachments, [notes, image.clone()]);
+        let error = format!("Could not read {}:", image.display());
+        assert!(chat.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error: true } if text.starts_with(&error))));
+    });
+    std::fs::write(&image, b"chart.png").unwrap();
+    cx.simulate_keystrokes(window, "enter");
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    let command = &frames[0]["command"];
+    assert_eq!(command["type"], "prompt");
+    assert_eq!(
+        command["message"],
+        "Review both\n/remote/notes.txt\n/remote/chart.png"
+    );
+    assert_eq!(
+        command["images"],
+        json!([{"type":"image", "mimeType":"image/png", "data":"Y2hhcnQucG5n"}])
+    );
+}
+
+#[gpui_kit::test]
 fn remote_child_uses_the_uploaded_image_after_the_local_file_is_removed(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let file = fixture_file(dir.path(), "chart.png");
