@@ -241,14 +241,11 @@ pub fn session_items<'a>(
         .into_iter()
         .map(|l| {
             let state = if l.session.is_live() { "running" } else { "ended" };
+            let age = age(l.session.last_active_seconds(), now);
+            let separator = if age.is_empty() { "" } else { "  " };
             PickerItem {
                 label: l.session.label(),
-                detail: format!(
-                    "{}  {state}  {}:{}",
-                    age(l.session.last_active_seconds(), now),
-                    l.machine,
-                    l.session.cwd
-                ),
+                detail: format!("{age}{separator}{state}  {}:{}", l.machine, l.session.cwd),
                 command: serde_json::json!({"type": "open_session", "host": l.host, "sessionId": l.session.session_id}),
             }
         })
@@ -387,6 +384,10 @@ mod tests {
             .unwrap()
         };
         let sessions = [
+            SessionSummary::from_value(&json!({
+                "sessionId": "past", "cwd": "/p", "status": "ended"
+            }))
+            .unwrap(),
             session(
                 "new1",
                 None,
@@ -435,6 +436,7 @@ mod tests {
             [
                 ("Bug hunt", "5h  ended  agent-server:/p"),
                 ("Session new1", "1h  running  agent-server:/p"),
+                ("Session past", "ended  agent-server:/p"),
             ]
         );
         assert_eq!(
