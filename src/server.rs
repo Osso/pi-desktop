@@ -1032,27 +1032,7 @@ impl Host {
                 command,
                 attempt,
                 ..
-            } => {
-                if code == "not_attached" && matches!(attempt, RpcAttempt::AttachRead(_)) {
-                    self.reattach();
-                    return Vec::new();
-                }
-                if code == "not_attached" && attempt == RpcAttempt::Initial {
-                    // The hub dropped the attachment (it or the machine
-                    // restarted): attach again (once) and resend.
-                    self.reattach();
-                    self.outbox.push((session_id, command, RpcAttempt::Retry));
-                    return Vec::new();
-                }
-                // The shape of an RPC failure, so the usual handlers report it.
-                vec![HostEvent::Rpc(json!({
-                    "type": "response",
-                    "id": command["id"],
-                    "command": command["type"],
-                    "success": false,
-                    "error": text,
-                }))]
-            }
+            } => self.on_rpc_failure(session_id, command, attempt, code, text),
             Pending::Answer { question_id } => {
                 self.answering.remove(&question_id);
                 if matches!(code, "already_resolved" | "not_found") {
@@ -1105,6 +1085,35 @@ impl Host {
             | Pending::Detach
             | Pending::Hello
             | Pending::ListMachines => vec![HostEvent::Failed(format!("{machine}: {text}"))],
+        }
+    }
+
+    fn on_rpc_failure(
+        &mut self,
+        session_id: String,
+        command: Value,
+        attempt: RpcAttempt,
+        code: &str,
+        text: String,
+    ) -> Vec<HostEvent> {
+        match (code, attempt) {
+            ("not_attached", RpcAttempt::AttachRead(_)) => {
+                // The next attachment supplies a fresh read.
+                self.reattach();
+                Vec::new()
+            }
+            ("not_attached", RpcAttempt::Initial) => {
+                self.reattach();
+                self.outbox.push((session_id, command, RpcAttempt::Retry));
+                Vec::new()
+            }
+            _ => vec![HostEvent::Rpc(json!({
+                "type": "response",
+                "id": command["id"],
+                "command": command["type"],
+                "success": false,
+                "error": text,
+            }))],
         }
     }
 
