@@ -838,6 +838,17 @@ mod tests {
         assert_eq!(names, ["folder", "linked folder"]);
     }
 
+    #[track_caller]
+    fn take_only_start(chat: &gpui_kit::Entity<ChatView>, cx: &mut TestAppContext) -> Value {
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let mut starts = frames
+            .into_iter()
+            .filter(|frame| frame["type"] == "start_session");
+        let first = starts.next().expect("no start_session request");
+        assert!(starts.next().is_none(), "duplicate start_session request");
+        first
+    }
+
     fn ok(id: &Value, command: &str, data: Value) -> Value {
         json!({"type": "response", "id": id, "command": command, "success": true, "data": data})
     }
@@ -1118,11 +1129,7 @@ mod tests {
         });
         draw(cx, window);
         cx.simulate_keystrokes(window, "enter");
-        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
-        let start = frames
-            .iter()
-            .find(|f| f["type"] == "start_session")
-            .unwrap();
+        let start = take_only_start(&chat, cx);
         assert_eq!(start["cwd"], "/work/two");
     }
 
@@ -1153,11 +1160,7 @@ mod tests {
                 visual.simulate_click(at, Default::default());
             }
             cx.simulate_keystrokes(window, "enter");
-            let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
-            let start = frames
-                .iter()
-                .find(|f| f["type"] == "start_session")
-                .unwrap();
+            let start = take_only_start(&chat, cx);
             requested.push(start["cwd"].as_str().unwrap().to_owned());
         }
         assert_eq!(requested, [path, path]);
@@ -1192,11 +1195,7 @@ mod tests {
         });
         crate::app::tests::draw(cx, window);
         cx.simulate_keystrokes(window, "enter");
-        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
-        let start = frames
-            .iter()
-            .find(|frame| frame["type"] == "start_session")
-            .expect("start requested");
+        let start = take_only_start(&chat, cx);
         assert_eq!(start["cwd"], "/work/two");
     }
 
@@ -1233,12 +1232,37 @@ mod tests {
         .unwrap();
         draw(cx, window);
         cx.simulate_keystrokes(window, "enter");
-        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
-        let start = frames
-            .iter()
-            .find(|f| f["type"] == "start_session")
-            .unwrap();
+        let start = take_only_start(&chat, cx);
         assert_eq!(start["cwd"], "/work/one");
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_start_keeps_the_directory_and_accepts_one_retry(cx: &mut TestAppContext) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.open_new_session_page(Some(0), window, cx);
+            })
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_input(window, "/work/retry");
+        cx.simulate_keystrokes(window, "enter enter");
+        let first = take_only_start(&chat, cx);
+        assert_eq!(first["cwd"], "/work/retry");
+        chat.update(cx, |chat, cx| {
+            let reply = json!({"type":"response", "command":"start_session", "id":first["id"], "success":false, "error":{"code":"not_found","message":"No such directory"}});
+            for event in chat.hosts.receive(0, reply) { chat.on_hub_event(0, event, cx); }
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        assert!(visual.debug_bounds("new-session-note-Could not start a session on agent-server: No such directory (not_found)").is_some());
+        cx.simulate_keystrokes(window, "enter");
+        let retry = take_only_start(&chat, cx);
+        assert_eq!(retry["cwd"], "/work/retry");
+        assert_ne!(retry["id"], first["id"]);
     }
 
     #[gpui_kit::test]
@@ -1270,11 +1294,7 @@ mod tests {
             );
         });
         cx.simulate_keystrokes(window, "enter");
-        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
-        let start = frames
-            .iter()
-            .find(|f| f["type"] == "start_session")
-            .unwrap();
+        let start = take_only_start(&chat, cx);
         assert_eq!(start["cwd"], "/work/café");
     }
 
@@ -1345,11 +1365,7 @@ mod tests {
             assert_eq!(found, [child.to_str().unwrap()]);
         });
         cx.simulate_keystrokes(window, "enter");
-        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
-        let start = frames
-            .iter()
-            .find(|f| f["type"] == "start_session")
-            .expect("start requested");
+        let start = take_only_start(&chat, cx);
         assert_eq!(start["cwd"], dir.path().to_str().unwrap());
     }
 
