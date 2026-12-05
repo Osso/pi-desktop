@@ -215,7 +215,8 @@ fn context_percentage_belongs_to_the_displayed_transcript(cx: &mut gpui_kit::Tes
         let mut visual = VisualTestContext::from_window(window, cx);
         assert_eq!(
             visual.debug_bounds("composer-context").is_some(),
-            expected.is_some()
+            expected.is_some(),
+            "rendered badge for {expected:?}"
         );
         chat.read_with(cx, |chat, _| {
             assert_eq!(chat.context_label().as_deref(), expected)
@@ -229,31 +230,32 @@ fn context_percentage_belongs_to_the_displayed_transcript(cx: &mut gpui_kit::Tes
         json!({"type":"response", "command":"get_agent_messages", "id":id, "success":true,
         "data":{"messages":[],"contextUsage":usage}})
     };
-    chat.update(cx, |chat, cx| {
-        chat.links.clear();
-        chat.apply_rpc(stats(71), cx);
-    });
+    chat.update(cx, |chat, _| chat.links.clear());
+    let deliver = |cx: &mut gpui_kit::TestAppContext, event| {
+        chat.update(cx, |chat, cx| {
+            chat.apply_rpc(event, cx);
+            // The hub receiver notifies the window after each batch of RPC events.
+            cx.notify();
+        });
+    };
+    deliver(cx, stats(71));
     badge(cx, Some("71% context"));
     let first = chat.update(cx, |chat, cx| {
         chat.select_agent(Some("one".into()), cx);
         chat.hosts.take_outbox(0).pop().unwrap()["command"]["id"].clone()
     });
     badge(cx, None);
-    chat.update(cx, |chat, cx| {
-        chat.apply_rpc(reply(first.clone(), json!({"percent":12.0})), cx)
-    });
+    deliver(cx, reply(first.clone(), json!({"percent":12.0})));
     badge(cx, Some("12% context"));
-    chat.update(cx, |chat, cx| chat.apply_rpc(stats(78), cx));
+    deliver(cx, stats(78));
     badge(cx, Some("12% context"));
     let second = chat.update(cx, |chat, cx| {
         chat.select_agent(Some("two".into()), cx);
-        chat.apply_rpc(reply(first, json!({"percent":33.0})), cx);
         chat.hosts.take_outbox(0).pop().unwrap()["command"]["id"].clone()
     });
+    deliver(cx, reply(first, json!({"percent":33.0})));
     badge(cx, None);
-    chat.update(cx, |chat, cx| {
-        chat.apply_rpc(reply(second, serde_json::Value::Null), cx)
-    });
+    deliver(cx, reply(second, serde_json::Value::Null));
     badge(cx, None);
     chat.update(cx, |chat, cx| chat.select_main(cx));
     badge(cx, Some("78% context"));
