@@ -123,35 +123,12 @@ impl Footer {
             event["command"].as_str(),
         ) {
             (Some("extension_ui_request"), Some("setStatus"), _) => {
-                let key = event["statusKey"].as_str().unwrap_or_default().to_owned();
-                match event["statusText"]
-                    .as_str()
-                    .map(sanitize)
-                    .filter(|t| !t.is_empty())
-                {
-                    Some(text) => self.statuses.insert(key, text),
-                    None => self.statuses.remove(&key),
-                };
+                let key = event["statusKey"].as_str().unwrap_or_default();
+                self.set_extension_status(key, event["statusText"].as_str());
                 true
             }
             (Some("response"), _, Some("get_state")) => {
-                let data = &event["data"];
-                let model = &data["model"];
-                self.model = model["id"].as_str().map(str::to_owned);
-                self.provider = model["provider"].as_str().map(str::to_owned);
-                self.fast_mode_supported = self.model.is_some() && model_supports_fast_mode(model);
-                // A late attach gets the statuses set before it here; setStatus updates them.
-                if let Some(statuses) = data["extensionStatuses"].as_object() {
-                    self.statuses = statuses
-                        .iter()
-                        .filter_map(|(key, text)| Some((key.clone(), sanitize(text.as_str()?))))
-                        .filter(|(_, text)| !text.is_empty())
-                        .collect();
-                }
-                self.thinking = data["thinkingLevel"].as_str().map(str::to_owned);
-                self.session_file = data["sessionFile"].as_str().map(str::to_owned);
-                self.thinking_levels = thinking_levels(model);
-                self.auto_compaction = data["autoCompactionEnabled"].as_bool();
+                self.apply_session_state(&event["data"]);
                 true
             }
             // `/effort` and other extension changes of the thinking level.
@@ -169,6 +146,34 @@ impl Footer {
                 true
             }
             _ => false,
+        }
+    }
+
+    fn set_extension_status(&mut self, key: &str, text: Option<&str>) {
+        if let Some(text) = text.map(sanitize).filter(|text| !text.is_empty()) {
+            self.statuses.insert(key.to_owned(), text);
+        } else {
+            self.statuses.remove(key);
+        }
+    }
+
+    fn apply_session_state(&mut self, data: &Value) {
+        let model = &data["model"];
+        self.model = model["id"].as_str().map(str::to_owned);
+        self.provider = model["provider"].as_str().map(str::to_owned);
+        self.fast_mode_supported = self.model.is_some() && model_supports_fast_mode(model);
+        self.thinking_levels = thinking_levels(model);
+        self.thinking = data["thinkingLevel"].as_str().map(str::to_owned);
+        self.session_file = data["sessionFile"].as_str().map(str::to_owned);
+        self.auto_compaction = data["autoCompactionEnabled"].as_bool();
+
+        // Preserve live statuses when the snapshot does not include them.
+        if let Some(statuses) = data["extensionStatuses"].as_object() {
+            self.statuses = statuses
+                .iter()
+                .filter_map(|(key, text)| Some((key.clone(), sanitize(text.as_str()?))))
+                .filter(|(_, text)| !text.is_empty())
+                .collect();
         }
     }
 
@@ -444,6 +449,18 @@ mod tests {
         footer.apply(&status("effort", Some("  ")));
         assert_eq!(footer.status_line().as_deref(), Some("bwrap: read-only"));
         assert_eq!(footer.goal(), None);
+    }
+
+    #[test]
+    fn omitted_statuses_keep_the_live_badge_but_an_empty_snapshot_clears_it() {
+        let mut footer = Footer::default();
+        footer.apply(&status("ci", Some("CI: running")));
+        let snapshot =
+            |data| json!({"type":"response", "command":"get_state", "success":true, "data":data});
+        footer.apply(&snapshot(json!({"thinkingLevel":"high"})));
+        assert_eq!(footer.status_line().as_deref(), Some("CI: running"));
+        footer.apply(&snapshot(json!({"extensionStatuses":{}})));
+        assert_eq!(footer.status_line(), None);
     }
 
     fn fast_mode_snapshot(model: Value, statuses: Value) -> Value {
