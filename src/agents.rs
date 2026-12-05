@@ -76,7 +76,10 @@ fn activity(snapshot: &Value) -> String {
         Some("thinking") => return "thinking".to_owned(),
         Some("tool") => {
             let tool = current["toolName"].as_str().unwrap_or("tool");
-            return match current["detail"].as_str() {
+            return match current["detail"]
+                .as_str()
+                .filter(|text| !text.trim().is_empty())
+            {
                 Some(detail) => format!("{tool}: {detail}"),
                 None => tool.to_owned(),
             };
@@ -333,6 +336,27 @@ mod tests {
             agents.get("agent_3").unwrap().model.as_deref(),
             Some("anthropic/claude-opus")
         );
+    }
+
+    #[test]
+    fn tool_activity_adds_a_separator_only_for_a_visible_detail() {
+        let mut agents = Agents::default();
+        for (detail, expected) in [
+            (Value::Null, "read"),
+            (json!(""), "read"),
+            (json!("  \t"), "read"),
+            (json!("report notes.md"), "read: report notes.md"),
+        ] {
+            agents.update(&snapshot(
+                "reader",
+                1,
+                "running",
+                json!({"currentActivity": {
+                    "phase":"tool", "toolName":"read", "detail":detail
+                }}),
+            ));
+            assert_eq!(agents.get("reader").unwrap().activity, expected);
+        }
     }
 
     #[test]
