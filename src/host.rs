@@ -90,20 +90,48 @@ const STDERR_TAIL_LINES: usize = 5;
 /// Copy stderr to ours with `prefix` and return its last lines once it closes.
 fn forward_stderr(stderr: impl Read, prefix: &str, out: &mut impl Write) -> VecDeque<String> {
     let mut tail = VecDeque::with_capacity(STDERR_TAIL_LINES);
-    for line in BufReader::new(stderr).lines() {
-        let line = match line {
-            Ok(line) => line,
-            Err(err) => format!("read stderr: {err}"),
-        };
-        if let Err(err) = writeln!(out, "{prefix}{line}") {
-            log::warn!("forward server stderr: {err}");
+    let mut reader = BufReader::new(stderr);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let result = reader.read_until(b'\n', &mut buf);
+        if !buf.is_empty() {
+            let line = buf
+                .strip_suffix(b"\r\n")
+                .or_else(|| buf.strip_suffix(b"\n"))
+                .unwrap_or(&buf);
+            forward_stderr_line(
+                String::from_utf8_lossy(line).into_owned(),
+                prefix,
+                out,
+                &mut tail,
+            );
         }
-        if tail.len() == STDERR_TAIL_LINES {
-            tail.pop_front();
+        match result {
+            Ok(0) => break,
+            Ok(_) => continue,
+            Err(err) => {
+                forward_stderr_line(format!("read stderr: {err}"), prefix, out, &mut tail);
+                break;
+            }
         }
-        tail.push_back(line);
     }
     tail
+}
+
+fn forward_stderr_line(
+    line: String,
+    prefix: &str,
+    out: &mut impl Write,
+    tail: &mut VecDeque<String>,
+) {
+    if let Err(err) = writeln!(out, "{prefix}{line}") {
+        log::warn!("forward server stderr: {err}");
+    }
+    if tail.len() == STDERR_TAIL_LINES {
+        tail.pop_front();
+    }
+    tail.push_back(line);
 }
 
 // Reuse large buffers across consecutive snapshots, not across idle traffic.
@@ -191,7 +219,7 @@ mod tests {
         let argv = vec![
             "python3".into(),
             "-c".into(),
-            "import sys; print('bash: /nonexistent/pi: No such file or directory', file=sys.stderr); sys.exit(127)".into(),
+            r"import os, sys; os.write(2, b'cannot open /demo/\xff.log\r\n'); sys.exit(127)".into(),
         ];
         let (conn, mut lines) = HostConnection::spawn("agent-server", &argv).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -210,8 +238,39 @@ mod tests {
         hosts.connected(0);
         hosts.disconnected(0, reason.clone());
         assert_eq!(hosts.accounts[0].status, Status::Offline(reason.clone()));
-        assert!(reason.contains("No such file or directory"));
+        assert_eq!(reason, "the connection closed:\ncannot open /demo/�.log");
         drop(conn);
+    }
+
+    #[test]
+    fn stderr_read_error_preserves_the_partial_line_and_stops_forwarding() {
+        struct BrokenPipe {
+            failed: bool,
+        }
+        impl Read for BrokenPipe {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                assert!(!self.failed, "read again after a terminal error");
+                self.failed = true;
+                Err(std::io::Error::other("pipe failed"))
+            }
+        }
+        let source = b"connected\r\nread failed at byte 9"
+            .as_slice()
+            .chain(BrokenPipe { failed: false });
+        let mut forwarded = Vec::new();
+        let tail = forward_stderr(source, "[hub] ", &mut forwarded);
+        assert_eq!(
+            Vec::from(tail),
+            [
+                "connected",
+                "read failed at byte 9",
+                "read stderr: pipe failed"
+            ]
+        );
+        assert_eq!(
+            forwarded,
+            b"[hub] connected\n[hub] read failed at byte 9\n[hub] read stderr: pipe failed\n"
+        );
     }
 
     #[test]

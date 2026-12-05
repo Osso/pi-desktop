@@ -32,6 +32,8 @@ pi-desktop opens one connection, to the hub (docs/pi-server-design.md section 7)
 
 ## Session opening timings
 
+If a hub disconnects, its offline reason includes the last five lines of its error output, or all lines if there are fewer. Invalid UTF-8 bytes appear as `�` without hiding the rest of the line.
+
 The debug service logs to `/tmp/pi-desktop.log`. Its `session open` line reports the time from a successful attach request to receipt of the snapshot, and the time to build transcript rows from that snapshot. These timings do not measure first paint. After a large snapshot or session list, the hub reader releases its large input buffer when a frame smaller than 1 MiB arrives. This is not a limit on frame size. When Desktop reattaches, it requests fresh metadata for the new snapshot instead of retrying the previous snapshot’s reads. Desktop applies agent updates already queued for display before it loads the replacement list. Events replayed after the snapshot can still add agents. Leaving a child transcript also retires its pending history read: a late rejection cannot reopen the parent or retry that read.
 
 ## Frame benchmark
