@@ -22,7 +22,7 @@ An idle session is a server worker whose summary reports `turn.busy: false` on a
 
 ## Implementation inventory
 
-- `src/server.rs`: `Hosts::idle_sessions` filters and orders the listed sessions.
+- `src/server/inbox.rs`: `Hosts::idle_sessions` filters and orders the listed sessions.
 - `src/app/inbox.rs`: rows, Stop, the session panel, Ctrl+I and the badge count.
 - `src/app.rs`: `InboxOpen`, `composer_visible`, and the return to the list after a prompt.
 
