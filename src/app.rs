@@ -389,7 +389,7 @@ impl ChatView {
 
     /// Re-render the shown transcript's running tool calls and review countdown.
     fn refresh_running_tools(&mut self, cx: &mut Context<Self>) {
-        let running: Vec<usize> = self
+        let splices = self
             .shown()
             .rows()
             .iter()
@@ -399,11 +399,7 @@ impl ChatView {
                 Row::Supervisor { review_at, .. } => review_at.is_some(),
                 _ => false,
             })
-            .map(|(ix, _)| ix)
-            .collect();
-        let splices = running
-            .into_iter()
-            .map(|ix| Splice {
+            .map(|(ix, _)| Splice {
                 range: ix..ix + 1,
                 count: 1,
             })
