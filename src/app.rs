@@ -424,13 +424,7 @@ impl ChatView {
             // Attached mid-turn: the turn is already running.
             Some("response") if event["command"] == "get_state" && event["success"] == true => {
                 let streaming = event["data"]["isStreaming"] == true;
-                self.main.set_running(streaming);
-                match streaming {
-                    true => {
-                        self.run_started.get_or_insert_with(std::time::Instant::now);
-                    }
-                    false => self.run_started = None,
-                }
+                self.apply_turn_snapshot(streaming);
             }
             _ => {}
         }
@@ -462,6 +456,15 @@ impl ChatView {
             self.show_loaded_history(splices, cx);
         } else if self.child.is_none() {
             self.sync_rows(splices, cx);
+        }
+    }
+
+    fn apply_turn_snapshot(&mut self, streaming: bool) {
+        self.main.set_running(streaming);
+        if streaming {
+            self.run_started.get_or_insert_with(std::time::Instant::now);
+        } else {
+            self.run_started = None;
         }
     }
 

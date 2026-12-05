@@ -741,6 +741,28 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn refreshing_a_running_turn_preserves_its_timer_until_an_idle_snapshot(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use serde_json::json;
+        let (_, chat) = crate::app::tests::open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            let state = |streaming| json!({"type":"response", "command":"get_state", "success":true, "data":{"isStreaming":streaming}});
+            chat.apply_rpc(state(true), cx);
+            let start = chat.run_started.expect("mid-turn attach starts the timer");
+            assert!(chat.main.is_running());
+            chat.apply_rpc(state(true), cx);
+            assert_eq!(chat.run_started, Some(start));
+            chat.apply_rpc(json!({"type":"response", "command":"get_state", "success":false, "error":"unavailable"}), cx);
+            assert!(chat.main.is_running());
+            assert_eq!(chat.run_started, Some(start));
+            chat.apply_rpc(state(false), cx);
+            assert!(!chat.main.is_running());
+            assert_eq!(chat.run_started, None);
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_stop_click_drawn_for_another_session_or_turn_aborts_nothing(
         cx: &mut gpui_kit::TestAppContext,
     ) {
