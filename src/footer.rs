@@ -169,11 +169,10 @@ impl Footer {
 
         // Preserve live statuses when the snapshot does not include them.
         if let Some(statuses) = data["extensionStatuses"].as_object() {
-            self.statuses = statuses
-                .iter()
-                .filter_map(|(key, text)| Some((key.clone(), sanitize(text.as_str()?))))
-                .filter(|(_, text)| !text.is_empty())
-                .collect();
+            self.statuses.clear();
+            for (key, text) in statuses {
+                self.set_extension_status(key, text.as_str());
+            }
         }
     }
 
@@ -452,13 +451,19 @@ mod tests {
     }
 
     #[test]
-    fn omitted_statuses_keep_the_live_badge_but_an_empty_snapshot_clears_it() {
+    fn snapshots_replace_live_badges_only_when_the_status_map_is_present() {
         let mut footer = Footer::default();
         footer.apply(&status("ci", Some("CI: running")));
         let snapshot =
             |data| json!({"type":"response", "command":"get_state", "success":true, "data":data});
         footer.apply(&snapshot(json!({"thinkingLevel":"high"})));
         assert_eq!(footer.status_line().as_deref(), Some("CI: running"));
+        footer.apply(&snapshot(json!({"extensionStatuses": {
+            "build": "\u{1b}[32mBuild: passed\u{1b}[0m", "goal": "\u{1b}[0m", "mission": false
+        }})));
+        assert_eq!(footer.status_line().as_deref(), Some("Build: passed"));
+        assert_eq!(footer.goal(), None);
+        assert_eq!(footer.mission(), None);
         footer.apply(&snapshot(json!({"extensionStatuses":{}})));
         assert_eq!(footer.status_line(), None);
     }
