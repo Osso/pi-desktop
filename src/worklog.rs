@@ -333,7 +333,7 @@ pub fn meta(tool: &ToolRow, now_ms: u64) -> Vec<(String, Tone)> {
             ]
         }
         "write" => {
-            let lines = str_field(&tool.args, "content").lines().count();
+            let lines = diff::file_lines(str_field(&tool.args, "content")).count();
             vec![(format!("+{lines}"), Tone::Added)]
         }
         "read" if tool.status == ToolStatus::Done => {
@@ -668,9 +668,10 @@ mod tests {
         );
         let write = tool(
             "write",
-            json!({"path": "/w/b.rs", "content": "1\n2\n3"}),
+            json!({"path": "/w/b.rs", "content": "1\r2\r\n3"}),
             ToolStatus::Done,
         );
+        assert_eq!(meta(&write, 0), [("+3".to_owned(), Tone::Added)]);
         let rewrite = tool(
             "write",
             json!({"path": "/w/z.rs", "content": "done\n"}),

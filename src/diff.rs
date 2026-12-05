@@ -111,7 +111,7 @@ fn edit_replacements(args: &Value) -> impl Iterator<Item = (&str, &str)> {
 }
 
 /// Pi treats CRLF, lone CR and LF as one line break each.
-fn replacement_lines(mut text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn file_lines(mut text: &str) -> impl Iterator<Item = &str> {
     std::iter::from_fn(move || {
         if text.is_empty() {
             return None;
@@ -129,8 +129,8 @@ fn replacement_lines(mut text: &str) -> impl Iterator<Item = &str> {
 pub fn edit_arg_stats(args: &Value) -> (usize, usize) {
     edit_replacements(args).fold((0, 0), |(added, removed), (old, new)| {
         (
-            added + replacement_lines(new).count(),
-            removed + replacement_lines(old).count(),
+            added + file_lines(new).count(),
+            removed + file_lines(old).count(),
         )
     })
 }
@@ -144,7 +144,7 @@ pub fn diff_from_edit_args(args: &Value) -> Vec<DiffLine> {
             lines.push(DiffLine::gap());
         }
         for (kind, text) in [(LineKind::Removed, old), (LineKind::Added, new)] {
-            lines.extend(replacement_lines(text).map(|line| DiffLine {
+            lines.extend(file_lines(text).map(|line| DiffLine {
                 kind,
                 old: None,
                 new: None,
@@ -162,7 +162,7 @@ pub fn added_lines(content: &str) -> Vec<DiffLine> {
 
 /// The visible added lines and the number of file lines after them.
 pub fn added_preview(content: &str, limit: usize) -> (Vec<DiffLine>, usize) {
-    let mut lines = content.lines();
+    let mut lines = file_lines(content);
     let visible = lines
         .by_ref()
         .take(limit)
@@ -409,7 +409,7 @@ mod tests {
 
     #[test]
     fn write_preview_reports_hidden_lines_without_changing_the_full_diff() {
-        let content = "one\r\n\ttwo\n\nlast\n";
+        let content = "one\r\ttwo\r\n\nlast\r";
         let (shown, hidden) = added_preview(content, 2);
         assert_eq!(
             shown,
