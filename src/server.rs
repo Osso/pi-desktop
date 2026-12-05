@@ -1008,25 +1008,7 @@ impl Host {
                 session_id,
                 observe,
                 attempt,
-            } => {
-                let wanted = self.attaching.as_ref().map(|(id, _)| id) == Some(&session_id);
-                if attempt != self.attach_attempt || !wanted {
-                    return Vec::new();
-                }
-                if code == "controller_busy" && !observe {
-                    // Another client controls it: watch instead.
-                    self.request_attach(&session_id, true);
-                    return Vec::new();
-                }
-                self.attaching = None;
-                if code == "not_running" {
-                    // Its worker ended while the link was down: it resumes on a click.
-                    return vec![HostEvent::AttachmentEnded { session_id }];
-                }
-                vec![HostEvent::Failed(format!(
-                    "Could not open the session: {text}"
-                ))]
-            }
+            } => self.on_attach_failure(session_id, observe, attempt, code, &text),
             Pending::Rpc {
                 session_id,
                 command,
@@ -1086,6 +1068,31 @@ impl Host {
             | Pending::Hello
             | Pending::ListMachines => vec![HostEvent::Failed(format!("{machine}: {text}"))],
         }
+    }
+
+    fn on_attach_failure(
+        &mut self,
+        session_id: String,
+        observe: bool,
+        attempt: u64,
+        code: &str,
+        text: &str,
+    ) -> Vec<HostEvent> {
+        let wanted = self.attaching.as_ref().map(|(id, _)| id) == Some(&session_id);
+        if attempt != self.attach_attempt || !wanted {
+            return Vec::new();
+        }
+        if code == "controller_busy" && !observe {
+            self.request_attach(&session_id, true);
+            return Vec::new();
+        }
+        self.attaching = None;
+        if code == "not_running" {
+            return vec![HostEvent::AttachmentEnded { session_id }];
+        }
+        vec![HostEvent::Failed(format!(
+            "Could not open the session: {text}"
+        ))]
     }
 
     fn on_rpc_failure(
@@ -2864,6 +2871,30 @@ mod tests {
                 ]
             )
         );
+    }
+
+    #[test]
+    fn a_rejected_observer_request_reports_the_error_without_another_attach() {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        let machine = ix(&hosts, "aso");
+        hosts.attach(machine, "s1").unwrap();
+        for mode in ["control", "observe"] {
+            let frames = sent(&mut hosts);
+            assert_eq!(frames.len(), 1);
+            let request = &frames[0];
+            assert_eq!(request["mode"], mode);
+            let response = json!({"type":"response", "id":request["id"], "command":"attach_session", "success":false,
+                "error":{"code":"controller_busy", "message":"session busy"}});
+            let events = hosts.receive(0, response);
+            if mode == "control" {
+                assert!(events.is_empty());
+            } else {
+                assert!(
+                    matches!(events.as_slice(), [Event::Host(host, HostEvent::Failed(reason))] if *host == machine && reason.contains("session busy"))
+                );
+            }
+        }
+        assert!(sent(&mut hosts).is_empty());
     }
 
     #[test]
