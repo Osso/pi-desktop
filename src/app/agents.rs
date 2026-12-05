@@ -148,7 +148,7 @@ impl ChatView {
             return;
         }
         child.pending_request = None;
-        child.background.call_id = None;
+        child.background.call_ids.clear();
         let reload = std::mem::take(&mut child.stale);
         if event["success"] != true {
             let error = event["error"].as_str().unwrap_or("unknown error");
@@ -158,7 +158,7 @@ impl ChatView {
             let splices = child.transcript.load_messages(messages);
             child
                 .background
-                .read_target(&event["data"], &child.transcript);
+                .read_targets(&event["data"], &child.transcript);
             self.sync_rows(splices, cx);
         } else {
             self.notice(

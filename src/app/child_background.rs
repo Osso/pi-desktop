@@ -8,7 +8,8 @@ use crate::transcript::{Row, ToolStatus, Transcript};
 
 #[derive(Default)]
 pub(super) struct ChildBackground {
-    pub call_id: Option<String>,
+    /// Detachable calls the runtime reported for this child, oldest first.
+    pub call_ids: Vec<String>,
     /// Request ID and the tool call the user chose before sending it.
     pending_request: Option<(String, String)>,
 }
@@ -21,34 +22,50 @@ pub(super) struct ChildToolTarget {
 }
 
 impl ChildBackground {
-    pub(super) fn read_target(&mut self, data: &Value, transcript: &Transcript) {
-        self.call_id = data["detachableToolCallId"]
-            .as_str()
-            .filter(|id| {
-                !id.is_empty()
-                    && transcript.rows().iter().rev().any(|row| match row {
-                        Row::Tool(tool) => {
-                            tool.id == *id
-                                && matches!(tool.status, ToolStatus::Running | ToolStatus::Pending)
-                        }
-                        _ => false,
-                    })
-            })
-            .map(str::to_owned);
+    /// Keep only reported calls that are unfinished rows of this transcript.
+    pub(super) fn read_targets(&mut self, data: &Value, transcript: &Transcript) {
+        let reported = data["detachableToolCallIds"]
+            .as_array()
+            .into_iter()
+            .flatten();
+        self.call_ids = reported
+            .filter_map(Value::as_str)
+            .filter(|id| is_unfinished_call(transcript, id))
+            .map(str::to_owned)
+            .collect();
     }
 }
 
-impl ChatView {
-    pub(super) fn child_tool_target(&self) -> Option<ChildToolTarget> {
-        let child = self.child.as_ref()?;
-        if self.body_view() || self.worker_stopped || child.background.pending_request.is_some() {
-            return None;
-        }
-        Some(ChildToolTarget {
-            owner: self.selected.clone()?,
-            agent_id: child.id.clone(),
-            tool_call_id: child.background.call_id.clone()?,
+fn is_unfinished_call(transcript: &Transcript, id: &str) -> bool {
+    let unfinished =
+        |status: ToolStatus| matches!(status, ToolStatus::Running | ToolStatus::Pending);
+    !id.is_empty()
+        && transcript.rows().iter().any(|row| match row {
+            Row::Tool(tool) => tool.id == id && unfinished(tool.status),
+            _ => false,
         })
+}
+
+impl ChatView {
+    /// Every call of the shown child that a click may detach now.
+    pub(super) fn child_tool_targets(&self) -> Vec<ChildToolTarget> {
+        let (Some(child), Some(owner)) = (self.child.as_ref(), self.selected.as_ref()) else {
+            return Vec::new();
+        };
+        if self.body_view() || self.worker_stopped || child.background.pending_request.is_some() {
+            return Vec::new();
+        }
+        let target = |id: &String| ChildToolTarget {
+            owner: owner.clone(),
+            agent_id: child.id.clone(),
+            tool_call_id: id.clone(),
+        };
+        child.background.call_ids.iter().map(target).collect()
+    }
+
+    /// Ctrl+B detaches the newest reported call, as the TUI does.
+    pub(super) fn child_tool_target(&self) -> Option<ChildToolTarget> {
+        self.child_tool_targets().pop()
     }
 
     pub(super) fn background_child_tool(
@@ -56,7 +73,7 @@ impl ChatView {
         target: &ChildToolTarget,
         cx: &mut Context<Self>,
     ) {
-        if self.child_tool_target().as_ref() != Some(target) {
+        if !self.child_tool_targets().contains(target) {
             return;
         }
         self.manual_detach_sequence += 1;
@@ -74,26 +91,21 @@ impl ChatView {
 
     pub(super) fn child_background_reply(&mut self, event: &Value, cx: &mut Context<Self>) {
         let Some(child) = &mut self.child else { return };
-        let Some((pending, call)) = &child.background.pending_request else {
+        let Some((pending, call)) = child.background.pending_request.take() else {
             return;
         };
-        if event["id"].as_str() != Some(pending) {
+        if event["id"].as_str() != Some(pending.as_str()) {
+            child.background.pending_request = Some((pending, call));
             return;
         }
-        if child.background.call_id.as_ref() == Some(call) {
-            child.background.call_id = None;
-        }
-        child.background.pending_request = None;
-        let (text, error) = if event["success"] != true {
-            let reason = event["error"].as_str().unwrap_or("unknown error");
-            (
-                format!("Could not move child tool to background: {reason}"),
-                true,
-            )
-        } else if event["data"]["detached"] == true {
-            ("Detached child tool to background job".into(), false)
-        } else {
-            ("The child tool was not detached.".into(), false)
+        child.background.call_ids.retain(|id| *id != call);
+        let (text, error) = match event["success"] == true {
+            true => ("Detached child tool to background job".to_owned(), false),
+            false => {
+                let reason = event["error"].as_str().unwrap_or("unknown error");
+                let text = format!("Could not move child tool to background: {reason}");
+                (text, true)
+            }
         };
         self.notice(text, error, cx);
     }

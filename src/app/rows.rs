@@ -115,7 +115,8 @@ pub(super) struct RowContext {
     pub row_times: Vec<Option<i64>>,
     pub view: WeakEntity<ChatView>,
     pub rollback_session: Option<super::hosts::Selected>,
-    pub child_tool: Option<ChildToolTarget>,
+    /// The shown child's detachable calls; each row shows Background only for its own.
+    pub child_tools: Vec<ChildToolTarget>,
     pub expanded: HashSet<String>,
     pub slots: Vec<Option<Slot>>,
     pub cwd: PathBuf,
@@ -640,10 +641,10 @@ fn child_background_button(row: &Row, rcx: &RowContext) -> Option<AnyElement> {
     let Row::Tool(tool) = row else {
         return None;
     };
-    let target = rcx.child_tool.as_ref()?;
-    if tool.id != target.tool_call_id {
-        return None;
-    }
+    let target = rcx
+        .child_tools
+        .iter()
+        .find(|target| target.tool_call_id == tool.id)?;
     if matches!(tool.status, ToolStatus::Done | ToolStatus::Error) {
         return None;
     }
@@ -654,7 +655,10 @@ fn child_background_button(row: &Row, rcx: &RowContext) -> Option<AnyElement> {
     );
     Some(
         div()
-            .debug_selector(|| "background-child-tool".into())
+            .debug_selector({
+                let call = target.tool_call_id.clone();
+                move || format!("background-child-tool:{call}")
+            })
             .child(
                 Button::new(id)
                     .ghost()

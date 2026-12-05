@@ -7,10 +7,12 @@ use crate::app::{
 };
 use crate::transcript::{Row, ToolStatus};
 
-fn tool_message(id: &str) -> Value {
-    json!({"role":"assistant", "content":[{
-        "type":"toolCall", "id":id, "name":"bash", "arguments":{"command":"sleep 30"}
-    }]})
+fn tool_message(ids: &[&str]) -> Value {
+    let calls: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({"type":"toolCall", "id":id, "name":"bash", "arguments":{"command":"sleep 30"}}))
+        .collect();
+    json!({"role":"assistant", "content":calls})
 }
 
 fn agents(revision: u64) -> Value {
@@ -29,93 +31,119 @@ fn rpc_reply(chat: &mut ChatView, request: &Value, response: Value, cx: &mut Con
     cx.notify();
 }
 
-/// The transcript reply must match the outstanding read of this child.
-fn load_tool(
-    chat: &mut ChatView,
-    agent: &str,
-    call: &str,
-    advertise: bool,
-    cx: &mut Context<ChatView>,
-) {
-    let advertised = advertise.then_some(call);
-    load_child(chat, agent, call, advertised, false, cx);
+/// The shown child's transcript: `calls`, the first `finished` of them done,
+/// and the IDs the runtime reports as detachable (`None`: an older runtime).
+struct ChildHistory<'a> {
+    agent: &'a str,
+    calls: &'a [&'a str],
+    finished: usize,
+    advertised: Option<&'a [&'a str]>,
 }
 
-/// A child transcript with `call`, optionally finished, and the call ID the runtime reports.
-fn load_child(
-    chat: &mut ChatView,
-    agent: &str,
-    call: &str,
-    advertised: Option<&str>,
-    finished: bool,
-    cx: &mut Context<ChatView>,
-) {
-    let frames = chat.hosts.take_outbox(0);
-    let request = frames
-        .iter()
-        .find(|frame| frame["command"]["type"] == "get_agent_messages")
-        .expect("child transcript request");
-    assert_eq!(request["command"]["agentId"], agent);
-    let mut messages = vec![tool_message(call)];
-    if finished {
-        messages.push(
+impl ChildHistory<'_> {
+    fn data(&self) -> Value {
+        let results = self.calls[..self.finished].iter().map(|call| {
             json!({"role":"toolResult", "toolCallId":call, "toolName":"bash",
-            "content":[{"type":"text", "text":"done"}], "isError":false}),
-        );
+                "content":[{"type":"text", "text":"done"}], "isError":false})
+        });
+        let messages: Vec<Value> = std::iter::once(tool_message(self.calls))
+            .chain(results)
+            .collect();
+        let mut data = json!({"messages":messages});
+        if let Some(advertised) = self.advertised {
+            data["detachableToolCallIds"] = json!(advertised);
+        }
+        data
     }
-    let mut data = json!({"messages":messages});
-    if let Some(advertised) = advertised {
-        data["detachableToolCallId"] = json!(advertised);
-    }
-    rpc_reply(
-        chat,
-        request,
-        json!({"type":"response", "command":"get_agent_messages", "id":request["command"]["id"],
-            "success":true, "data":data}),
-        cx,
-    );
-    assert!(
-        chat.shown()
+
+    /// Answer the outstanding transcript read of this child.
+    fn load(&self, chat: &mut ChatView, cx: &mut Context<ChatView>) {
+        let frames = chat.hosts.take_outbox(0);
+        let request = frames
+            .iter()
+            .find(|frame| frame["command"]["type"] == "get_agent_messages")
+            .expect("child transcript request");
+        assert_eq!(request["command"]["agentId"], self.agent);
+        let response = json!({"type":"response", "command":"get_agent_messages",
+            "id":request["command"]["id"], "success":true, "data":self.data()});
+        rpc_reply(chat, request, response, cx);
+        let shown_calls = chat
+            .shown()
             .rows()
             .iter()
-            .any(|row| matches!(row, Row::Tool(tool) if tool.id == call))
-    );
+            .filter(|row| matches!(row, Row::Tool(_)))
+            .count();
+        assert_eq!(shown_calls, self.calls.len());
+    }
 }
 
-fn running_child(cx: &mut TestAppContext, advertise: bool) -> (AnyWindowHandle, Entity<ChatView>) {
-    let advertised = advertise.then_some("cedar-call");
-    running_child_with(cx, advertised, false)
+fn load_tool(chat: &mut ChatView, agent: &str, call: &str, cx: &mut Context<ChatView>) {
+    let calls = [call];
+    let history = ChildHistory {
+        agent,
+        calls: &calls,
+        finished: 0,
+        advertised: Some(&calls),
+    };
+    history.load(chat, cx);
 }
 
+/// The parent runs its own tool while child cedar's history loads.
 fn running_child_with(
     cx: &mut TestAppContext,
-    advertised: Option<&str>,
-    finished: bool,
+    history: &ChildHistory,
 ) -> (AnyWindowHandle, Entity<ChatView>) {
     let (window, chat) = open_chat(cx);
     cx.update(crate::app::picker::bind_keys);
     chat.update(cx, |chat, cx| {
         chat.links.clear();
         chat.apply_rpc(json!({"type":"agent_start"}), cx);
-        chat.apply_rpc(json!({"type":"message_end", "message":tool_message("parent-call")}), cx);
+        chat.apply_rpc(json!({"type":"message_end", "message":tool_message(&["parent-call"])}), cx);
         chat.apply_rpc(json!({"type":"tool_execution_start", "toolCallId":"parent-call", "toolName":"bash",
             "args":{"command":"sleep 30"}}), cx);
         assert!(chat.main.is_running());
         assert!(matches!(chat.main.rows(), [Row::Tool(tool)] if tool.id == "parent-call" && tool.status == ToolStatus::Running));
         chat.apply_rpc(agents(1), cx);
         chat.select_agent(Some("cedar".into()), cx);
-        load_child(chat, "cedar", "cedar-call", advertised, finished, cx);
+        history.load(chat, cx);
     });
     draw(cx, window);
     (window, chat)
 }
 
-fn click_background(cx: &mut TestAppContext, window: AnyWindowHandle) {
+fn running_child(cx: &mut TestAppContext, advertise: bool) -> (AnyWindowHandle, Entity<ChatView>) {
+    let calls = ["cedar-call"];
+    let advertised = advertise.then_some(&calls[..]);
+    running_child_with(
+        cx,
+        &ChildHistory {
+            agent: "cedar",
+            calls: &calls,
+            finished: 0,
+            advertised,
+        },
+    )
+}
+
+/// GPUI looks up debug selectors by `&'static str`; these are the calls the tests use.
+fn button(call: &str) -> &'static str {
+    match call {
+        "cedar-call" => "background-child-tool:cedar-call",
+        "maple-call" => "background-child-tool:maple-call",
+        "build-call" => "background-child-tool:build-call",
+        "test-call" => "background-child-tool:test-call",
+        "replacement-call" => "background-child-tool:replacement-call",
+        "other-call" => "background-child-tool:other-call",
+        _ => panic!("no selector for {call}"),
+    }
+}
+
+fn click_background(cx: &mut TestAppContext, window: AnyWindowHandle, call: &str) {
     let mut visual = VisualTestContext::from_window(window, cx);
-    let button = visual
-        .debug_bounds("background-child-tool")
+    let bounds = visual
+        .debug_bounds(button(call))
         .expect("advertised child tool has a background button");
-    visual.simulate_click(button.center(), Default::default());
+    visual.simulate_click(bounds.center(), Default::default());
 }
 
 fn take_detach(chat: &mut ChatView, agent: &str, call: &str) -> Value {
@@ -140,7 +168,7 @@ fn child_background_button_and_ctrl_b_target_only_the_child_tool(cx: &mut TestAp
         if keyboard {
             cx.simulate_keystrokes(window, "ctrl-b");
         } else {
-            click_background(cx, window);
+            click_background(cx, window, "cedar-call");
         }
         chat.update(cx, |chat, _| {
             take_detach(chat, "cedar", "cedar-call");
@@ -150,17 +178,43 @@ fn child_background_button_and_ctrl_b_target_only_the_child_tool(cx: &mut TestAp
     }
 }
 
+/// Parallel tool calls: each row detaches itself; Ctrl+B takes the newest, as the TUI.
+#[gpui_kit::test]
+fn each_reported_parallel_call_has_its_own_background_action(cx: &mut TestAppContext) {
+    let calls = ["build-call", "test-call"];
+    for (action, expected) in [
+        ("build", "build-call"),
+        ("test", "test-call"),
+        ("ctrl-b", "test-call"),
+    ] {
+        let history = ChildHistory {
+            agent: "cedar",
+            calls: &calls,
+            finished: 0,
+            advertised: Some(&calls),
+        };
+        let (window, chat) = running_child_with(cx, &history);
+        match action {
+            "ctrl-b" => cx.simulate_keystrokes(window, "ctrl-b"),
+            _ => click_background(cx, window, expected),
+        }
+        chat.update(cx, |chat, _| {
+            take_detach(chat, "cedar", expected);
+        });
+    }
+}
+
 #[gpui_kit::test]
 fn a_held_background_click_cannot_detach_a_replacement_call(cx: &mut TestAppContext) {
     for repaint in [false, true] {
         let (window, chat) = running_child(cx, true);
         let at = VisualTestContext::from_window(window, cx)
-            .debug_bounds("background-child-tool")
+            .debug_bounds(button("cedar-call"))
             .expect("first call's background button")
             .center();
         let replace = |chat: &mut ChatView, cx: &mut Context<ChatView>| {
             chat.apply_rpc(agents(2), cx);
-            load_tool(chat, "cedar", "replacement-call", true, cx);
+            load_tool(chat, "cedar", "replacement-call", cx);
         };
         if repaint {
             let mut visual = VisualTestContext::from_window(window, cx);
@@ -168,7 +222,7 @@ fn a_held_background_click_cannot_detach_a_replacement_call(cx: &mut TestAppCont
             chat.update(&mut visual, replace);
             draw(&mut visual, window);
             let next = visual
-                .debug_bounds("background-child-tool")
+                .debug_bounds(button("replacement-call"))
                 .expect("replacement call's background button");
             assert!(next.contains(&at));
             visual.simulate_mouse_up(at, MouseButton::Left, Default::default());
@@ -180,20 +234,20 @@ fn a_held_background_click_cannot_detach_a_replacement_call(cx: &mut TestAppCont
             assert!(sent.is_empty(), "stale click sent a request: {sent:?}");
         });
         draw(cx, window);
-        click_background(cx, window);
+        click_background(cx, window, "replacement-call");
         chat.update(cx, |chat, _| {
             take_detach(chat, "cedar", "replacement-call");
         });
     }
 }
 
+/// The runtime answers success without data, or an error with no fallback.
 fn detach_response(request: &Value, success: bool) -> Value {
     let id = &request["command"]["id"];
     match success {
-        true => json!({"type":"response", "command":"detach_agent_tool", "id":id,
-            "success":true, "data":{"detached":true}}),
+        true => json!({"type":"response", "command":"detach_agent_tool", "id":id, "success":true}),
         false => json!({"type":"response", "command":"detach_agent_tool", "id":id,
-            "success":false, "error":"The requested child tool already finished"}),
+            "success":false, "error":"No active detachable call with that toolCallId"}),
     }
 }
 
@@ -201,7 +255,7 @@ fn detach_response(request: &Value, success: bool) -> Value {
 fn leave_cedar(chat: &mut ChatView, sibling: bool, cx: &mut Context<ChatView>) {
     if sibling {
         chat.select_agent(Some("maple".into()), cx);
-        load_tool(chat, "maple", "maple-call", true, cx);
+        load_tool(chat, "maple", "maple-call", cx);
     } else {
         chat.select_main(cx);
     }
@@ -214,11 +268,12 @@ fn detach_maple_and_see_its_notice(
     chat: &Entity<ChatView>,
 ) {
     draw(cx, window);
-    click_background(cx, window);
+    click_background(cx, window, "maple-call");
     chat.update(cx, |chat, cx| {
         let request = take_detach(chat, "maple", "maple-call");
         rpc_reply(chat, &request, detach_response(&request, true), cx);
-        assert!(matches!(chat.shown().rows().last(), Some(Row::Notice { text, error: false }) if text.contains("background")));
+        let last = chat.shown().rows().last();
+        assert!(matches!(last, Some(Row::Notice { text, error: false }) if text == "Detached child tool to background job"));
     });
 }
 
@@ -226,7 +281,7 @@ fn detach_maple_and_see_its_notice(
 fn late_child_detach_replies_do_not_change_parent_or_sibling_transcripts(cx: &mut TestAppContext) {
     for (sibling, success) in [(false, false), (false, true), (true, false), (true, true)] {
         let (window, chat) = running_child(cx, true);
-        click_background(cx, window);
+        click_background(cx, window, "cedar-call");
         chat.update(cx, |chat, cx| {
             let request = take_detach(chat, "cedar", "cedar-call");
             let parent = chat.main.rows().to_vec();
@@ -251,16 +306,46 @@ fn late_child_detach_replies_do_not_change_parent_or_sibling_transcripts(cx: &mu
     }
 }
 
-/// The reported ID must name an unfinished row of the shown child transcript.
+/// A refusal is shown in the child transcript and the call is no longer offered.
+#[gpui_kit::test]
+fn a_refused_child_detach_reports_the_runtime_error(cx: &mut TestAppContext) {
+    let (window, chat) = running_child(cx, true);
+    click_background(cx, window, "cedar-call");
+    chat.update(cx, |chat, cx| {
+        let request = take_detach(chat, "cedar", "cedar-call");
+        rpc_reply(chat, &request, detach_response(&request, false), cx);
+        let last = chat.shown().rows().last();
+        let expected = "Could not move child tool to background: No active detachable call with that toolCallId";
+        assert!(matches!(last, Some(Row::Notice { text, error: true }) if text == expected));
+    });
+    draw(cx, window);
+    assert!(
+        VisualTestContext::from_window(window, cx)
+            .debug_bounds(button("cedar-call"))
+            .is_none()
+    );
+}
+
+/// A reported ID must name an unfinished row of the shown child transcript.
 #[gpui_kit::test]
 fn a_mismatched_or_finished_call_cannot_be_backgrounded(cx: &mut TestAppContext) {
-    for (advertised, finished) in [("other-call", false), ("cedar-call", true)] {
-        let (window, chat) = running_child_with(cx, Some(advertised), finished);
-        assert!(
-            VisualTestContext::from_window(window, cx)
-                .debug_bounds("background-child-tool")
-                .is_none()
-        );
+    for (advertised, finished) in [("other-call", 0), ("cedar-call", 1)] {
+        let calls = ["cedar-call"];
+        let reported = [advertised];
+        let history = ChildHistory {
+            agent: "cedar",
+            calls: &calls,
+            finished,
+            advertised: Some(&reported),
+        };
+        let (window, chat) = running_child_with(cx, &history);
+        for call in [advertised, "cedar-call"] {
+            assert!(
+                VisualTestContext::from_window(window, cx)
+                    .debug_bounds(button(call))
+                    .is_none()
+            );
+        }
         cx.simulate_keystrokes(window, "ctrl-b");
         chat.update(cx, |chat, _| {
             let sent = chat.hosts.take_outbox(0);
@@ -277,10 +362,11 @@ fn a_mismatched_or_finished_call_cannot_be_backgrounded(cx: &mut TestAppContext)
 fn a_runtime_without_detachable_tool_metadata_sends_no_detach(cx: &mut TestAppContext) {
     let (window, chat) = running_child(cx, false);
     let parent = chat.read_with(cx, |chat, _| chat.main.rows().to_vec());
-    let mut visual = VisualTestContext::from_window(window, cx);
-    if let Some(button) = visual.debug_bounds("background-child-tool") {
-        visual.simulate_click(button.center(), Default::default());
-    }
+    assert!(
+        VisualTestContext::from_window(window, cx)
+            .debug_bounds(button("cedar-call"))
+            .is_none()
+    );
     cx.simulate_keystrokes(window, "ctrl-b");
     chat.update(cx, |chat, _| {
         let sent = chat.hosts.take_outbox(0);
