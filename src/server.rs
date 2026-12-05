@@ -982,21 +982,24 @@ impl Host {
                 session_id,
                 dry_run,
                 ..
-            } => match SessionMove::from_value(data) {
-                Some(plan) if dry_run => vec![HostEvent::MovePlanned(Box::new(plan))],
-                Some(moved) => {
-                    // Archived here: it leaves this machine's list.
-                    self.sessions.retain(|s| s.session_id != session_id);
-                    // Moved first: it leaves the open session before Changed
-                    // would close it as deleted.
-                    vec![HostEvent::Moved(Box::new(moved)), HostEvent::Changed]
-                }
-                None => vec![HostEvent::Failed(
-                    "move_session answered without a plan".into(),
-                )],
-            },
+            } => self.on_move_reply(&session_id, dry_run, data),
             Pending::Detach | Pending::Hello | Pending::ListMachines => Vec::new(),
         }
+    }
+
+    fn on_move_reply(&mut self, session_id: &str, dry_run: bool, data: &Value) -> Vec<HostEvent> {
+        let Some(moved) = SessionMove::from_value(data) else {
+            return vec![HostEvent::Failed(
+                "move_session answered without a plan".into(),
+            )];
+        };
+        if dry_run {
+            return vec![HostEvent::MovePlanned(Box::new(moved))];
+        }
+        self.sessions
+            .retain(|session| session.session_id != session_id);
+        // Handle the move before the list refresh treats the open session as deleted.
+        vec![HostEvent::Moved(Box::new(moved)), HostEvent::Changed]
     }
 
     fn on_failure(&mut self, pending: Pending, error: &Value) -> Vec<HostEvent> {
@@ -4166,6 +4169,29 @@ mod tests {
             ]
         );
         assert!(hosts.list[aso].session("s1").is_none(), "archived on aso");
+    }
+
+    #[test]
+    fn a_move_reply_without_a_plan_keeps_the_source_session_listed() {
+        let mut hosts = hub(
+            json!({}),
+            vec![on("aso", session("s1", "/p", Some("rt-1")))],
+            vec![],
+        );
+        let source = ix(&hosts, "aso");
+        hosts
+            .move_session(source, "s1", "agent-server", false)
+            .unwrap();
+        let command = sent(&mut hosts).remove(0);
+        let events = hosts.receive(0, on("aso", ok(&command["id"], "move_session", json!({}))));
+        assert_eq!(
+            events,
+            [Event::Host(
+                source,
+                HostEvent::Failed("move_session answered without a plan".into())
+            )]
+        );
+        assert!(hosts.list[source].session("s1").is_some());
     }
 
     #[test]
