@@ -72,6 +72,7 @@ pub struct ChatView {
     hosts: Hosts,
     /// A newer release and its install progress (`app/update.rs`).
     update_state: crate::update::UpdateState,
+    update_offer_id: usize,
     local_server_error: Option<String>,
     /// The sidebar's project images (see [`crate::project_icons`]).
     project_icons: crate::project_icons::ProjectIcons,
@@ -263,6 +264,7 @@ impl ChatView {
         let mut view = Self {
             hosts: Hosts::new("", ""),
             update_state: Default::default(),
+            update_offer_id: 0,
             local_server_error: None,
             project_icons: crate::project_icons::ProjectIcons::load(),
             toggled_groups: Default::default(),

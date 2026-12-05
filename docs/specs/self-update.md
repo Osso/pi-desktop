@@ -27,4 +27,4 @@ Pi Desktop updates itself from this repository's GitHub Releases on Linux x86_64
 
 ## Sidebar regression coverage
 
-- `src/app/update.rs`: a window test shows the update entry after a newer release, keeps it after an HTTP error, and hides it when a successful check finds no newer release.
+- `src/app/update.rs`: window tests show the update entry after a newer release, keep it after an HTTP error, and hide it when a successful check finds no newer release. If a check replaces the offer while the mouse button is down, releasing it does not install either offer. A fresh click starts the replacement download.
