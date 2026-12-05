@@ -418,15 +418,14 @@ impl ChatView {
 
     /// Every entry matching the search, folded ones too (their headers show).
     fn matching_entries(&self, cx: &App) -> Vec<Entry> {
-        let (query, archived) = self
-            .sessions_view()
-            .map(|view| (view.filter.read(cx).value().to_string(), view.archived))
-            .unwrap_or_default();
+        let Some(view) = self.sessions_view() else {
+            return Vec::new();
+        };
         session_entries(
             &self.hosts.list,
-            &query,
+            &view.filter.read(cx).value(),
             super::sidebar::unix_now(),
-            archived,
+            view.archived,
             self.attached_turn(),
         )
     }
@@ -936,6 +935,9 @@ impl ChatView {
         .debug_selector(|| format!("restore-session-{host}-{session_id}"))
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
+            if !this.archived_shown() {
+                return;
+            }
             // The click took the focus from the search field: give it back.
             this.focus_sessions_filter(window, cx);
             this.restore_entry(host, &session_id, false, cx);

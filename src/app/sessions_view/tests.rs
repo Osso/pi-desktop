@@ -350,6 +350,50 @@ fn clicking_a_running_search_result_opens_that_row_not_the_highlight(
 }
 
 #[gpui_kit::test]
+fn dismissed_search_rows_cannot_open_or_restore_a_session(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::View;
+    use crate::app::tests::{click_before_repaint, draw, open_chat};
+    for archived in [false, true] {
+        let (window, chat) = open_chat(cx);
+        cx.update(crate::app::picker::bind_keys);
+        cx.update(super::bind_keys);
+        chat.update(cx, |chat, _| chat.links.clear());
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-l");
+        if archived {
+            cx.simulate_keystrokes(window, "ctrl-h");
+        }
+        chat.update(cx, |chat, cx| {
+            let machine = &mut chat.hosts.list[0];
+            if archived {
+                machine.archived = host("hub", &[json!({"sessionId":"old", "cwd":"/p", "status":"ended"})]).sessions;
+            } else {
+                machine.sessions.extend(host("hub", &[json!({"sessionId":"live", "cwd":"/p", "status":"running", "owner":"server", "attachment":"rpc", "runtimeInstanceId":"r2"})]).sessions);
+            }
+            chat.hosts.take_outbox(0);
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        let selector = if archived {
+            "restore-session-0-old"
+        } else {
+            "session-entry-live"
+        };
+        let point = visual.debug_bounds(selector).unwrap().center();
+        click_before_repaint(cx, window, &chat, point, |chat, cx| {
+            chat.view = View::Settings;
+            cx.notify();
+        });
+        chat.update(cx, |chat, _| {
+            let sent = chat.hosts.take_outbox(0);
+            assert!(sent.is_empty(), "{selector}: {sent:?}");
+            assert!(matches!(chat.view, View::Settings));
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn session_list_page_keys_scroll_and_select_with_search_focused(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
     let (window, chat) = open_chat(cx);
