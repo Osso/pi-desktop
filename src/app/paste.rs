@@ -151,23 +151,32 @@ mod tests {
     use super::{PastedImages, image_contents, save_pasted_image, with_attachments};
 
     #[gpui_kit::test]
-    fn clipboard_paste_leaves_text_for_the_composer_and_attaches_image_bytes(
+    fn pasting_text_and_an_image_sends_one_local_path_with_the_prompt(
         cx: &mut gpui_kit::TestAppContext,
     ) {
+        use crate::app::tests::{draw, open_chat};
         use gpui_kit::{ClipboardItem, Image, ImageFormat};
 
-        let (_, chat) = crate::app::tests::open_chat(cx);
-        chat.update(cx, |chat, cx| {
-            // Check local paste without scheduling a copy to the fixture's SSH host.
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, _| {
+            chat.links.clear();
             chat.hosts.list[0].local = true;
-            cx.write_to_clipboard(ClipboardItem::new_string("paste as text".into()));
-            assert!(!chat.paste_image(cx));
+            chat.hosts.take_outbox(0);
+        });
+        draw(cx, window);
+        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("Review this".into())));
+        cx.simulate_keystrokes(window, "secondary-v");
+        chat.read_with(cx, |chat, cx| {
+            assert_eq!(chat.input.read(cx).value(), "Review this");
             assert!(chat.attachments.is_empty());
+        });
 
-            let bytes = b"\x89PNG\r\n\x1a\npaste fixture";
-            let image = Image::from_bytes(ImageFormat::Png, bytes.to_vec());
-            cx.write_to_clipboard(ClipboardItem::new_image(&image));
-            assert!(chat.paste_image(cx));
+        let bytes = b"\x89PNG\r\n\x1a\npaste fixture";
+        let image = Image::from_bytes(ImageFormat::Png, bytes.to_vec());
+        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&image)));
+        cx.simulate_keystrokes(window, "secondary-v");
+        let path = chat.read_with(cx, |chat, cx| {
+            assert_eq!(chat.input.read(cx).value(), "Review this");
             let [path] = chat.attachments.as_slice() else {
                 panic!("expected one attachment")
             };
@@ -179,7 +188,18 @@ mod tests {
                 std::fs::read(path).unwrap() == bytes,
                 "pasted bytes changed"
             );
+            path.clone()
         });
+        cx.simulate_keystrokes(window, "enter");
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert_eq!(frames.len(), 1, "{frames:?}");
+        let command = &frames[0]["command"];
+        assert_eq!(command["type"], "prompt");
+        assert_eq!(
+            command["message"],
+            format!("Review this\n{}", path.display())
+        );
+        assert!(command.get("images").is_none());
     }
 
     #[test]
