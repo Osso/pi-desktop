@@ -1383,26 +1383,8 @@ impl ChatView {
         if self.on_sessions_key(keystroke, window, cx)
             || (escape && self.close_body_view(window, cx))
             || self.on_questions_key(keystroke, window, cx)
+            || (escape && self.on_escape(window, cx))
         {
-            return true;
-        }
-        if escape && self.dialog.is_some() {
-            self.cancel_dialog(window, cx);
-            return true;
-        }
-        if escape && self.picker.is_some() {
-            self.close_picker(window, cx);
-            return true;
-        }
-        if escape && self.summarizing {
-            self.send(json!({"type": "abort_branch_summary"}), cx);
-            return true;
-        }
-        if escape && self.main.is_running() {
-            self.abort(cx);
-            return true;
-        }
-        if escape && self.on_idle_escape(cx) {
             return true;
         }
         self.select_slot(keystroke, cx)
@@ -1410,6 +1392,23 @@ impl ChatView {
             || self.on_model_key(keystroke, cx)
             || self.on_page_key(keystroke, window, cx)
             || self.type_into_composer(keystroke, window, cx)
+    }
+
+    /// Esc after the window-level views: cancel the dialog, close the picker,
+    /// abort the branch summary or the turn, else the idle action.
+    fn on_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.dialog.is_some() {
+            self.cancel_dialog(window, cx);
+        } else if self.picker.is_some() {
+            self.close_picker(window, cx);
+        } else if self.summarizing {
+            self.send(json!({"type": "abort_branch_summary"}), cx);
+        } else if self.main.is_running() {
+            self.abort(cx);
+        } else {
+            return self.on_idle_escape(cx);
+        }
+        true
     }
 
     /// Stop (Esc or the Stop button): the queued messages come back to the
