@@ -333,7 +333,10 @@ impl ChatView {
                             .hover(|el| el.bg(theme.background.opacity(0.9)))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if this.draft_owner == owner && this.selected == owner {
+                                if !this.body_view()
+                                    && this.draft_owner == owner
+                                    && this.selected == owner
+                                {
                                     this.remove_attachment(&file, cx);
                                 }
                             }))
@@ -738,6 +741,44 @@ mod tests {
             };
             chat.read_with(&visual, |chat, _| assert_eq!(chat.attachments, expected));
         }
+    }
+
+    #[gpui_kit::test]
+    fn an_attachment_remove_click_cannot_edit_a_draft_hidden_by_the_inbox(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::{
+            View,
+            tests::{click_before_repaint, draw, open_chat},
+        };
+        use gpui_kit::VisualTestContext;
+        let (window, chat) = open_chat(cx);
+        draw(cx, window);
+        chat.update(cx, |chat, cx| {
+            chat.attachments.push("report.txt".into());
+            cx.notify();
+        });
+        draw(cx, window);
+        let at = VisualTestContext::from_window(window, cx)
+            .debug_bounds("remove-attachment-0")
+            .unwrap()
+            .center();
+        click_before_repaint(cx, window, &chat, at, |chat, cx| {
+            chat.view = View::Inbox { open: None };
+            cx.notify();
+        });
+        chat.read_with(cx, |chat, _| {
+            assert!(chat.inbox_shown());
+            assert_eq!(chat.attachments, [std::path::PathBuf::from("report.txt")]);
+        });
+        cx.simulate_keystrokes(window, "escape");
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let chip = visual
+            .debug_bounds("remove-attachment-0")
+            .expect("attachment must survive the inbox visit");
+        visual.simulate_click(chip.center(), Default::default());
+        chat.read_with(&visual, |chat, _| assert!(chat.attachments.is_empty()));
     }
 
     #[gpui_kit::test]
