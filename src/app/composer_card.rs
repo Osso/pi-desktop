@@ -452,6 +452,7 @@ impl ChatView {
                     .when_some(self.context_label(), |el, label| {
                         el.child(
                             div()
+                                .debug_selector(|| "composer-context".into())
                                 .text_size(rems(0.75))
                                 .text_color(tokens::muted_text(cx).opacity(0.8))
                                 .child(label),

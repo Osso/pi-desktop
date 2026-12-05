@@ -206,37 +206,57 @@ fn a_hidden_enter_mode_button_cannot_change_the_parent_setting(cx: &mut gpui_kit
 
 #[gpui_kit::test]
 fn context_percentage_belongs_to_the_displayed_transcript(cx: &mut gpui_kit::TestAppContext) {
-    use crate::app::tests::open_chat;
+    use crate::app::tests::{draw, open_chat};
+    use gpui_kit::VisualTestContext;
     use serde_json::json;
-    let (_, chat) = open_chat(cx);
+    let (window, chat) = open_chat(cx);
+    let badge = |cx: &mut gpui_kit::TestAppContext, expected: Option<&str>| {
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        assert_eq!(
+            visual.debug_bounds("composer-context").is_some(),
+            expected.is_some()
+        );
+        chat.read_with(cx, |chat, _| {
+            assert_eq!(chat.context_label().as_deref(), expected)
+        });
+    };
+    let stats = |percent| {
+        json!({"type":"response", "command":"get_session_stats", "success":true,
+        "data":{"contextUsage":{"percent":percent,"contextWindow":100000}}})
+    };
+    let reply = |id, usage| {
+        json!({"type":"response", "command":"get_agent_messages", "id":id, "success":true,
+        "data":{"messages":[],"contextUsage":usage}})
+    };
     chat.update(cx, |chat, cx| {
         chat.links.clear();
-        let stats = |percent| {
-            json!({"type":"response", "command":"get_session_stats", "success":true,
-            "data":{"contextUsage":{"percent":percent,"contextWindow":100000}}})
-        };
         chat.apply_rpc(stats(71), cx);
-        assert_eq!(chat.context_label().as_deref(), Some("71% context"));
-        chat.select_agent(Some("one".into()), cx);
-        assert_eq!(chat.context_label(), None);
-        let request = chat.hosts.take_outbox(0).pop().unwrap()["command"]["id"].clone();
-        let reply = |id, usage| {
-            json!({"type":"response", "command":"get_agent_messages", "id":id, "success":true,
-            "data":{"messages":[],"contextUsage":usage}})
-        };
-        chat.apply_rpc(reply(request.clone(), json!({"percent":12.0})), cx);
-        assert_eq!(chat.context_label().as_deref(), Some("12% context"));
-        chat.apply_rpc(stats(78), cx);
-        assert_eq!(chat.context_label().as_deref(), Some("12% context"));
-        chat.select_agent(Some("two".into()), cx);
-        chat.apply_rpc(reply(request, json!({"percent":33.0})), cx);
-        assert_eq!(chat.context_label(), None);
-        let second = chat.hosts.take_outbox(0).pop().unwrap()["command"]["id"].clone();
-        chat.apply_rpc(reply(second, serde_json::Value::Null), cx);
-        assert_eq!(chat.context_label(), None);
-        chat.select_main(cx);
-        assert_eq!(chat.context_label().as_deref(), Some("78% context"));
     });
+    badge(cx, Some("71% context"));
+    let first = chat.update(cx, |chat, cx| {
+        chat.select_agent(Some("one".into()), cx);
+        chat.hosts.take_outbox(0).pop().unwrap()["command"]["id"].clone()
+    });
+    badge(cx, None);
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(reply(first.clone(), json!({"percent":12.0})), cx)
+    });
+    badge(cx, Some("12% context"));
+    chat.update(cx, |chat, cx| chat.apply_rpc(stats(78), cx));
+    badge(cx, Some("12% context"));
+    let second = chat.update(cx, |chat, cx| {
+        chat.select_agent(Some("two".into()), cx);
+        chat.apply_rpc(reply(first, json!({"percent":33.0})), cx);
+        chat.hosts.take_outbox(0).pop().unwrap()["command"]["id"].clone()
+    });
+    badge(cx, None);
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(reply(second, serde_json::Value::Null), cx)
+    });
+    badge(cx, None);
+    chat.update(cx, |chat, cx| chat.select_main(cx));
+    badge(cx, Some("78% context"));
 }
 
 #[gpui_kit::test]
