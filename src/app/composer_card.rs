@@ -85,19 +85,18 @@ fn attachment_preview(path: &Path) -> AnyElement {
         .into_any_element()
 }
 
-fn toolbar_model_label(
-    child_selected: bool,
-    child_model: Option<&str>,
-    main_model: Option<String>,
-) -> String {
-    if child_selected {
-        child_model.unwrap_or("No model").to_owned()
-    } else {
-        main_model.unwrap_or_else(|| "No model".to_owned())
-    }
-}
-
 impl ChatView {
+    fn toolbar_model_label(&self) -> String {
+        let model = match &self.child {
+            Some(child) => self
+                .agents
+                .get(&child.id)
+                .and_then(|agent| agent.model.clone()),
+            None => self.footer.model_label(),
+        };
+        model.unwrap_or_else(|| "No model".into())
+    }
+
     pub(super) fn set_thinking_level(&mut self, level: &str, cx: &mut Context<Self>) {
         self.send(json!({"type": "set_thinking_level", "level": level}), cx);
         self.send(json!({"type": "get_state"}), cx);
@@ -364,15 +363,10 @@ impl ChatView {
         let has_content =
             !self.input.read(cx).value().trim().is_empty() || !self.attachments.is_empty();
         let muted = tokens::muted_text(cx).opacity(0.85);
-        let model = toolbar_model_label(
-            self.child.is_some(),
-            self.shown_agent().and_then(|agent| agent.model.as_deref()),
-            self.footer.model_label(),
-        );
         let model_button = Button::new("composer-model")
             .ghost()
             .small()
-            .label(model)
+            .label(self.toolbar_model_label())
             .dropdown_caret(true)
             .text_color(muted)
             .tooltip("Pick a model (Ctrl+M)")

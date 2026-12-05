@@ -1,4 +1,4 @@
-use super::{level_title, toolbar_model_label, working_timer};
+use super::{level_title, working_timer};
 
 #[test]
 fn working_timer_matches_t3_code() {
@@ -9,25 +9,29 @@ fn working_timer_matches_t3_code() {
     assert_eq!(working_timer(3600), "1h");
 }
 
-#[test]
-fn child_model_label_does_not_fall_back_to_the_main_model() {
-    assert_eq!(
-        toolbar_model_label(
-            true,
-            Some("proxy/gpt-6-luna"),
-            Some("proxy/gpt-6.2-astra".into()),
-        ),
-        "proxy/gpt-6-luna"
-    );
-    assert_eq!(
-        toolbar_model_label(false, None, Some("proxy/gpt-6.2-astra".into()),),
-        "proxy/gpt-6.2-astra"
-    );
-    assert_eq!(
-        toolbar_model_label(true, None, Some("parent-model".into())),
-        "No model"
-    );
-    assert_eq!(toolbar_model_label(false, None, None), "No model");
+#[gpui_kit::test]
+fn child_model_label_does_not_fall_back_to_the_main_model(cx: &mut gpui_kit::TestAppContext) {
+    use serde_json::json;
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        assert_eq!(chat.toolbar_model_label(), "No model");
+        chat.apply_rpc(
+            json!({"type":"response", "command":"get_state", "success":true,
+            "data":{"model":{"provider":"proxy", "id":"parent-model"}}}),
+            cx,
+        );
+        chat.agents.load(&[
+            json!({"id":"reviewer", "model":{"providerId":"proxy", "modelId":"child-model"}}),
+            json!({"id":"job", "agentType":"background"}),
+        ]);
+        chat.select_agent(Some("reviewer".into()), cx);
+        assert_eq!(chat.toolbar_model_label(), "proxy/child-model");
+        chat.select_agent(Some("job".into()), cx);
+        assert_eq!(chat.toolbar_model_label(), "No model");
+        chat.select_main(cx);
+        assert_eq!(chat.toolbar_model_label(), "(proxy) parent-model");
+    });
 }
 
 #[gpui_kit::test]
