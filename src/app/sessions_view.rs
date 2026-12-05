@@ -1342,17 +1342,32 @@ mod tests {
     fn restore_button_restores_its_row_without_opening_the_session(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        check_archived_restore(cx, false);
+        check_archived_restore(cx, RestoreAction::Button);
     }
 
     #[gpui_kit::test]
     fn enter_resumes_the_selected_archived_session_only_after_restore(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        check_archived_restore(cx, true);
+        check_archived_restore(cx, RestoreAction::Enter);
     }
 
-    fn check_archived_restore(cx: &mut gpui_kit::TestAppContext, open: bool) {
+    #[gpui_kit::test]
+    fn an_inventory_update_before_the_restore_reply_does_not_resume_early(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        check_archived_restore(cx, RestoreAction::EnterWithEarlyUpdate);
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum RestoreAction {
+        Button,
+        Enter,
+        EnterWithEarlyUpdate,
+    }
+
+    fn check_archived_restore(cx: &mut gpui_kit::TestAppContext, action: RestoreAction) {
+        let open = action != RestoreAction::Button;
         use crate::app::tests::{draw, open_chat};
         let (window, chat) = open_chat(cx);
         cx.update(crate::app::picker::bind_keys);
@@ -1386,7 +1401,16 @@ mod tests {
             let frame = &frames[0];
             assert_eq!(frame["type"], "unarchive_session");
             assert_eq!(frame["sessionId"], "second");
-            let reply = json!({"type":"response", "command":"unarchive_session", "id":frame["id"], "success":true, "data":{"session":second}});
+            let data = if action == RestoreAction::EnterWithEarlyUpdate {
+                let update = json!({"type":"session_updated", "hostId":frame["hostId"], "revision":30, "session":second});
+                for event in chat.hosts.receive(0, update) { chat.on_hub_event(0, event, cx); }
+                assert!(chat.hosts.list[0].session("second").is_some());
+                assert!(chat.hosts.take_outbox(0).is_empty(), "inventory alone must not resume");
+                json!({})
+            } else {
+                json!({"session":second})
+            };
+            let reply = json!({"type":"response", "command":"unarchive_session", "id":frame["id"], "success":true, "data":data});
             for event in chat.hosts.receive(0, reply) { chat.on_hub_event(0, event, cx); }
             assert!(chat.hosts.list[0].session("second").is_some());
             let sent = chat.hosts.take_outbox(0);
