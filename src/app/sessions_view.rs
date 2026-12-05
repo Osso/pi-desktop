@@ -94,13 +94,19 @@ pub(super) type Group = (String, Option<String>);
 /// Whether `entry`'s machine is folded: an offline machine starts folded,
 /// an online one unfolded; a click (an entry in `toggled`) flips it.
 fn is_machine_folded(toggled: &HashSet<Group>, entry: &Entry) -> bool {
+    if toggled.is_empty() {
+        return entry.offline;
+    }
     entry.offline != toggled.contains(&(entry.machine.clone(), None))
+}
+
+fn is_project_folded(toggled: &HashSet<Group>, entry: &Entry) -> bool {
+    !toggled.is_empty() && toggled.contains(&(entry.machine.clone(), Some(entry.cwd.clone())))
 }
 
 /// Whether `entry`'s machine or project is folded (projects start unfolded).
 fn is_folded(toggled: &HashSet<Group>, entry: &Entry) -> bool {
-    is_machine_folded(toggled, entry)
-        || toggled.contains(&(entry.machine.clone(), Some(entry.cwd.clone())))
+    is_machine_folded(toggled, entry) || is_project_folded(toggled, entry)
 }
 
 /// Scroll one viewport and select the row at the new position. Each
@@ -670,7 +676,7 @@ impl ChatView {
             .enumerate()
             .map(|(ix, entry)| {
                 let machine_folded = is_machine_folded(&self.toggled_groups, entry);
-                let folded = is_folded(&self.toggled_groups, entry);
+                let folded = machine_folded || is_project_folded(&self.toggled_groups, entry);
                 // A machine's name above its first session, and a project's
                 // name above its first session in that machine.
                 let previous = ix.checked_sub(1).map(|ix| &entries[ix]);
