@@ -272,6 +272,8 @@ fn context_percentage_belongs_to_the_displayed_transcript(cx: &mut gpui_kit::Tes
     deliver(cx, stats(71));
     badge(cx, Some("71% context"));
     let first = chat.update(cx, |chat, cx| {
+        chat.agents
+            .load(&[json!({"id":"one", "revision":1, "lifecycle":"running"})]);
         chat.select_agent(Some("one".into()), cx);
         chat.hosts.take_outbox(0).pop().unwrap()["command"]["id"].clone()
     });
@@ -280,6 +282,29 @@ fn context_percentage_belongs_to_the_displayed_transcript(cx: &mut gpui_kit::Tes
     badge(cx, Some("12% context"));
     deliver(cx, stats(78));
     badge(cx, Some("12% context"));
+    // A list refresh can report completion without a separate agent_updated event.
+    let completed = json!({"type":"response", "command":"get_agents", "success":true,
+        "data":{"agents":[{"id":"one", "revision":2, "lifecycle":"completed"}]}});
+    deliver(cx, completed.clone());
+    let refresh = chat.update(cx, |chat, _| {
+        chat.hosts
+            .take_outbox(0)
+            .into_iter()
+            .find(|frame| {
+                frame["command"]["type"] == "get_agent_messages"
+                    && frame["command"]["agentId"] == "one"
+            })
+            .expect("read the completed child's final transcript")["command"]["id"]
+            .clone()
+    });
+    deliver(
+        cx,
+        json!({"id":refresh, "type":"response", "command":"get_agent_messages", "success":true,
+        "data":{"messages":[]}}),
+    );
+    badge(cx, None);
+    deliver(cx, completed);
+    chat.update(cx, |chat, _| assert!(chat.hosts.take_outbox(0).is_empty()));
     let second = chat.update(cx, |chat, cx| {
         chat.select_agent(Some("two".into()), cx);
         chat.hosts.take_outbox(0).pop().unwrap()["command"]["id"].clone()
