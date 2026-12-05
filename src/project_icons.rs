@@ -21,13 +21,18 @@ impl ProjectIcons {
         let Some(dir) = crate::hub::config_dir().map(|d| d.join("project-icons")) else {
             return Self::default();
         };
+        Self::load_from(dir)
+    }
+
+    fn load_from(dir: PathBuf) -> Self {
         let names = std::fs::read_dir(&dir)
             .into_iter()
             .flatten()
             .flatten()
             .filter_map(|entry| {
                 let name = entry.file_name().into_string().ok()?;
-                Some(name.strip_suffix(".png")?.to_owned())
+                let stem = name.strip_suffix(".png")?;
+                entry.path().is_file().then(|| stem.to_owned())
             })
             .collect();
         Self::new(dir, names)
@@ -65,6 +70,29 @@ fn icon_name<'a>(names: &'a [String], cwd: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_files_can_override_a_parent_project_icon() {
+        use std::os::unix::fs::symlink;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path();
+        let parent_icon = dir.join("project.png");
+        std::fs::write(&parent_icon, b"icon").unwrap();
+        std::fs::create_dir(dir.join("tools.png")).unwrap();
+        symlink("missing.png", dir.join("broken.png")).unwrap();
+        symlink("project.png", dir.join("linked.png")).unwrap();
+
+        let icons = ProjectIcons::load_from(dir.to_owned());
+        for cwd in ["/project/tools", "/project/broken"] {
+            assert_eq!(icons.for_cwd(cwd).as_ref(), Some(&parent_icon), "{cwd}");
+        }
+        assert_eq!(
+            icons.for_cwd("/project/linked"),
+            Some(dir.join("linked.png"))
+        );
+        assert_eq!(icons.for_cwd("/tools"), None);
+    }
 
     #[test]
     fn the_deepest_directory_with_an_image_names_the_project() {
