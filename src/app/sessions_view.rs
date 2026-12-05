@@ -932,6 +932,7 @@ impl ChatView {
             "Restore (Enter restores and opens)",
             cx,
         )
+        .debug_selector(|| format!("restore-session-{host}-{session_id}"))
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
             // The click took the focus from the search field: give it back.
@@ -1276,6 +1277,48 @@ mod tests {
             .map(|f| (&f["sessionId"], &f["name"]))
             .collect();
         assert_eq!(names, [(&json!("s1"), &json!("abc"))]);
+    }
+
+    #[gpui_kit::test]
+    fn restore_button_restores_its_row_without_opening_the_session(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        let (window, chat) = open_chat(cx);
+        cx.update(crate::app::picker::bind_keys);
+        cx.update(super::bind_keys);
+        chat.update(cx, |chat, _| chat.links.clear());
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-l ctrl-h");
+        let second = json!({"sessionId":"second", "name":"Second", "cwd":"/b", "status":"ended"});
+        chat.update(cx, |chat, cx| {
+            let first = json!({"sessionId":"first", "name":"First", "cwd":"/a", "status":"ended"});
+            chat.hosts.list[0].archived = host("hub", &[first, second.clone()]).sessions;
+            chat.hosts.take_outbox(0);
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        chat.read_with(&visual, |chat, cx| {
+            assert_eq!(chat.selected_entry(cx).unwrap().session_id, "first")
+        });
+        let button = visual
+            .debug_bounds("restore-session-0-second")
+            .expect("second session's Restore button");
+        visual.simulate_click(button.center(), Default::default());
+        chat.update(&mut visual, |chat, cx| {
+            let frames = chat.hosts.take_outbox(0);
+            assert_eq!(frames.len(), 1);
+            let frame = &frames[0];
+            assert_eq!(frame["type"], "unarchive_session");
+            assert_eq!(frame["sessionId"], "second");
+            let reply = json!({"type":"response", "command":"unarchive_session", "id":frame["id"], "success":true, "data":{"session":second}});
+            for event in chat.hosts.receive(0, reply) { chat.on_hub_event(0, event, cx); }
+            assert!(chat.archived_shown());
+            assert!(chat.hosts.list[0].session("second").is_some());
+            assert_eq!(chat.selected.as_ref().unwrap().session_id, "s1");
+            assert!(chat.hosts.take_outbox(0).is_empty());
+        });
     }
 
     #[gpui_kit::test]
