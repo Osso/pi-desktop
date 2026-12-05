@@ -470,6 +470,17 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_result_without_its_call_shows_its_name_not_its_output() {
+        let result = json!({"type":"message", "id":"r1", "message": {
+            "role":"toolResult", "toolCallId":"absent", "toolName":"read",
+            "content":[{"type":"text", "text":"File contents"}]
+        }});
+        let (rows, current) = tree_items(&[node(result, vec![])], Some("r1"), false);
+        assert_eq!(current, Some(0));
+        assert_eq!(rows[0].label, "[read]");
+    }
+
+    #[test]
     fn tree_rows_follow_branches_hide_settings_and_tool_only_replies_and_mark_the_leaf() {
         let tool_only = message(
             "a1",
