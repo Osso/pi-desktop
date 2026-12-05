@@ -181,6 +181,30 @@ fn a_stop_click_only_aborts_the_visible_session_and_turn(cx: &mut gpui_kit::Test
 }
 
 #[gpui_kit::test]
+fn a_hidden_enter_mode_button_cannot_change_the_parent_setting(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{click_before_repaint, draw, open_chat};
+    use gpui_kit::VisualTestContext;
+    let (window, chat) = open_chat(cx);
+    draw(cx, window);
+    let at = VisualTestContext::from_window(window, cx)
+        .debug_bounds("composer-enter-mode")
+        .unwrap()
+        .center();
+    click_before_repaint(cx, window, &chat, at, |chat, cx| {
+        chat.select_agent(Some("helper".into()), cx)
+    });
+    chat.read_with(cx, |chat, _| {
+        assert!(!chat.enter_queues, "a child view has no Enter mode button")
+    });
+    chat.update(cx, |chat, cx| chat.select_main(cx));
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let at = visual.debug_bounds("composer-enter-mode").unwrap().center();
+    visual.simulate_click(at, Default::default());
+    chat.read_with(&visual, |chat, _| assert!(chat.enter_queues));
+}
+
+#[gpui_kit::test]
 fn context_percentage_belongs_to_the_displayed_transcript(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::open_chat;
     use serde_json::json;

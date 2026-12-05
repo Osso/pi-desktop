@@ -403,8 +403,10 @@ impl ChatView {
                 "While a turn runs, Enter steers it. Click to queue follow-ups instead."
             })
             .on_click(cx.listener(|this, _, _, cx| {
-                this.enter_queues = !this.enter_queues;
-                cx.notify();
+                if this.child.is_none() && !this.body_view() {
+                    this.enter_queues = !this.enter_queues;
+                    cx.notify();
+                }
             }));
         let main_view = self.child.is_none();
         let primary = if main_view && running && !has_content {
@@ -435,7 +437,13 @@ impl ChatView {
                     .when_some(self.render_fast_selector(cx), |el, fast| {
                         el.child(Self::separator(cx)).child(fast)
                     })
-                    .when(main_view, |el| el.child(Self::separator(cx)).child(mode)),
+                    .when(main_view, |el| {
+                        el.child(Self::separator(cx)).child(
+                            div()
+                                .debug_selector(|| "composer-enter-mode".into())
+                                .child(mode),
+                        )
+                    }),
             )
             .child(
                 h_flex()
