@@ -505,6 +505,9 @@ impl ChatView {
 
     /// A click on a suggestion: complete it.
     fn pick_suggestion(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.body_view() {
+            return;
+        }
         let text = self.input.read(cx).value();
         let matches = self.commands.suggestions(text.trim_start());
         if let Some(command) = matches.iter().find(|command| command.name == name) {

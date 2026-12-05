@@ -197,6 +197,43 @@ fn selecting_an_exact_command_name_leaves_the_composer_ready_for_arguments(
 }
 
 #[gpui_kit::test]
+fn opening_the_inbox_during_a_suggestion_click_preserves_the_command_prefix(
+    cx: &mut TestAppContext,
+) {
+    use crate::app::tests::click_before_repaint;
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.commands.load(&[json!({"name":"report-weekly"})])
+    });
+    draw(cx, window);
+    cx.simulate_input(window, "/rep");
+    draw(cx, window);
+    let at = VisualTestContext::from_window(window, cx)
+        .debug_bounds("command-suggestion-report-weekly")
+        .unwrap()
+        .center();
+    click_before_repaint(cx, window, &chat, at, |chat, cx| {
+        chat.view = super::View::Inbox { open: None };
+        cx.notify();
+    });
+    chat.read_with(cx, |chat, cx| {
+        assert!(chat.inbox_shown());
+        assert_eq!(chat.input.read(cx).value(), "/rep");
+    });
+    cx.simulate_keystrokes(window, "escape");
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let at = visual
+        .debug_bounds("command-suggestion-report-weekly")
+        .unwrap()
+        .center();
+    visual.simulate_click(at, Default::default());
+    chat.read_with(&visual, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "/report-weekly ")
+    });
+}
+
+#[gpui_kit::test]
 fn refreshing_commands_during_a_click_cannot_insert_the_replacement(cx: &mut TestAppContext) {
     for repaint in [false, true] {
         let (window, chat) = open_chat(cx);
