@@ -2559,3 +2559,30 @@ fn detaching_from_an_attachment_the_server_already_dropped_is_no_failure() {
     let events = hosts.receive(0, failed(&detach["id"], "detach_session", "not_attached"));
     assert_eq!(events, []);
 }
+
+#[test]
+fn idle_sessions_leave_out_machines_that_are_offline() {
+    let idle = |host: &str, id: &str| {
+        let mut value = on(host, session(id, "/p", Some(&format!("r-{id}"))));
+        value["turn"] = json!({"busy": false, "since": "2026-11-26T10:00:00.000Z"});
+        value
+    };
+    let mut hosts = hub(
+        json!({}),
+        vec![idle("aso", "on-aso"), idle("travel-laptop", "on-laptop")],
+        vec![],
+    );
+    let listed = |hosts: &Hosts| -> Vec<String> {
+        hosts
+            .idle_sessions()
+            .into_iter()
+            .map(|item| format!("{}:{}", item.host_id, item.session_id))
+            .collect()
+    };
+    assert_eq!(listed(&hosts), ["aso:on-aso"]);
+    hosts.receive(
+        0,
+        json!({"type": "machine_updated", "machine": {"hostId": "aso", "status": "offline"}}),
+    );
+    assert_eq!(listed(&hosts), Vec::<String>::new());
+}

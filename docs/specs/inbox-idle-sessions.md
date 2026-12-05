@@ -28,6 +28,7 @@ An idle session is a server worker whose summary reports `turn.busy: false` on a
 
 ## Tests asserting this spec
 
+- `src/server/tests.rs`: idle sessions of an offline machine are left out.
 - `src/app/inbox.rs`: prompt from the panel with the last reply shown (the already open session, and one that attaches first), a shell command from the panel, badge and Ctrl+I order with excluded sessions, Stop on one row, and a held click on a session that started working.
 
 ## Known gaps (current cycle)
