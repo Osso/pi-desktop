@@ -112,17 +112,22 @@ impl Commands {
         text: &str,
         selected: Option<usize>,
     ) -> Option<usize> {
-        let name = selected.and_then(|ix| self.suggestions(text).get(ix).map(|c| c.name.clone()));
+        let partial = partial_command(text);
+        let previous = selected.zip(partial).and_then(|(row, partial)| {
+            self.ranked_matches(partial)
+                .nth(row)
+                .map(|c| c.name.clone())
+        });
         self.load(commands);
         let old_row = selected?;
-        let matches = self.suggestions(text);
-        let last = matches.len().checked_sub(1)?;
-        Some(
-            matches
-                .iter()
-                .position(|c| Some(c.name.as_str()) == name.as_deref())
-                .unwrap_or(old_row.min(last)),
-        )
+        let mut nearest = None;
+        for (row, command) in self.ranked_matches(partial?).enumerate() {
+            if previous.as_deref() == Some(command.name.as_str()) {
+                return Some(row);
+            }
+            nearest = Some(row.min(old_row));
+        }
+        nearest
     }
 
     /// Commands for a composer text `/partial` (no space yet): name prefix
@@ -199,6 +204,14 @@ mod tests {
         assert_eq!(commands.complete("hello", 0), None);
         // A stale highlight past the only suggestion does not complete it again.
         assert_eq!(commands.complete("/model-info", 1), None);
+    }
+
+    #[test]
+    fn refresh_without_visible_matches_clears_selection_and_loads_new_commands() {
+        let mut commands = commands();
+        let updated = [serde_json::json!({"name": "release"})];
+        assert_eq!(commands.reload_selection(&updated, "/loop", Some(0)), None);
+        assert_eq!(commands.complete("/rel", 0).as_deref(), Some("/release "));
     }
 
     #[test]
