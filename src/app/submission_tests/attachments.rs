@@ -3,6 +3,97 @@
 use super::*;
 
 #[gpui_kit::test]
+fn remote_cleanup_removes_only_completed_uploads_on_quit(cx: &mut TestAppContext) {
+    use std::{cell::RefCell, rc::Rc};
+
+    let (window, chat) = open_chat(cx);
+    draw(cx, window);
+    let commands = Rc::new(RefCell::new(Vec::new()));
+    let recorded = commands.clone();
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.remote_copies.remove_on_quit(cx, move |command| {
+            let argv: Vec<_> = std::iter::once(command.get_program())
+                .chain(command.get_args())
+                .map(|arg| arg.to_str().unwrap().to_owned())
+                .collect();
+            recorded.borrow_mut().push(argv);
+            // A failed removal must not stop cleanup of the next machine.
+            if recorded.borrow().len() == 1 {
+                anyhow::bail!("fixture: host unreachable");
+            }
+            Ok(())
+        });
+        let owner = chat.selected.clone().unwrap();
+        for (host, name, completion) in [
+            ("agent-server", "1-first.txt", Some(Ok(()))),
+            ("agent-server", "2-second.txt", Some(Ok(()))),
+            (
+                "agent-server",
+                "3-failed.txt",
+                Some(Err(anyhow::anyhow!("scp failed"))),
+            ),
+            ("aso", "4-third.txt", Some(Ok(()))),
+            ("unused", "5-pending.txt", None),
+        ] {
+            chat.hosts.list[0].host_id = host.into();
+            let file = Path::new(name);
+            let remote = format!("/tmp/pi-desktop-uploads/{name}");
+            simulate_upload(chat, file, UploadState::Copying(remote.clone()));
+            if name == "2-second.txt" {
+                // An upload can complete after the user removed its chip.
+                chat.remove_attachment(file, cx);
+            }
+            if let Some(result) = completion {
+                let result = chat.remote_copies.copy_with(host, &remote, || result);
+                chat.finish_upload(&owner, file, remote, result, cx);
+                chat.remove_attachment(file, cx);
+            }
+        }
+    });
+    assert!(commands.borrow().is_empty());
+    drop(chat);
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.quit();
+    assert_eq!(
+        *commands.borrow(),
+        vec![
+            vec![
+                "ssh",
+                "-T",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=10",
+                "--",
+                "agent-server",
+                "rm",
+                "-f",
+                "--",
+                "/tmp/pi-desktop-uploads/1-first.txt",
+                "/tmp/pi-desktop-uploads/2-second.txt",
+            ],
+            vec![
+                "ssh",
+                "-T",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=10",
+                "--",
+                "aso",
+                "rm",
+                "-f",
+                "--",
+                "/tmp/pi-desktop-uploads/4-third.txt",
+            ],
+        ]
+    );
+}
+
+#[gpui_kit::test]
 fn an_accepted_screenshot_leaves_the_composer_without_waiting_for_transcript_delivery(
     cx: &mut TestAppContext,
 ) {

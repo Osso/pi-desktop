@@ -155,6 +155,7 @@ pub struct ChatView {
     attachments: Vec<std::path::PathBuf>,
     /// Their copies on the session's machine when it is another one.
     uploads: attach::Uploads,
+    remote_copies: attach::RemoteCopies,
     /// Messages sent while their attachments still copied, oldest first.
     waiting: std::collections::VecDeque<attach::WaitingSend>,
     /// While a turn runs, Enter queues a follow-up instead of steering.
@@ -212,6 +213,8 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self::without_hub(open, window, cx);
+        view.remote_copies
+            .remove_on_quit(cx, attach::run_cleanup_command);
         match crate::hub::load().and_then(|hubs| Ok((hubs, crate::hub::hostname()?))) {
             Ok((hubs, hostname)) => {
                 view.hosts = Hosts::new(&hubs[0].name, &hostname);
@@ -320,6 +323,7 @@ impl ChatView {
             diff: Default::default(),
             attachments: Vec::new(),
             uploads: attach::Uploads::new(),
+            remote_copies: Default::default(),
             waiting: Default::default(),
             enter_queues: false,
             run_started: None,

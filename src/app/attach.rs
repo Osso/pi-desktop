@@ -5,10 +5,11 @@
 //! `scp` as soon as it is attached (a video can take a while), so the message
 //! names the copy. The machine's host id is its ssh name, as for the hub.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, bail};
 use gpui_kit::*;
@@ -86,6 +87,82 @@ fn copy_to_host(host: &str, local: &Path, remote: &str) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Successful transfers outlive their attachment chips and drafts. Keep the
+/// registry shared with the copy workers and the application's quit callback.
+#[derive(Clone, Default)]
+pub(super) struct RemoteCopies(Arc<Mutex<BTreeMap<String, Vec<String>>>>);
+
+impl RemoteCopies {
+    pub(super) fn copy_with(
+        &self,
+        host: &str,
+        remote: &str,
+        copy: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        copy()?;
+        self.0
+            .lock()
+            .expect("remote copies")
+            .entry(host.to_owned())
+            .or_default()
+            .push(remote.to_owned());
+        Ok(())
+    }
+
+    pub(super) fn remove_on_quit(
+        &self,
+        cx: &App,
+        mut run: impl FnMut(Command) -> Result<()> + 'static,
+    ) {
+        let copies = self.clone();
+        cx.on_app_quit(move |_| {
+            // GPUI gives asynchronous quit handlers only a short grace period.
+            copies.remove_all(&mut run);
+            async {}
+        })
+        .detach();
+    }
+
+    fn remove_all(&self, mut run: impl FnMut(Command) -> Result<()>) {
+        let copies = std::mem::take(&mut *self.0.lock().expect("remote copies"));
+        for (host, paths) in copies {
+            let mut command = Command::new("ssh");
+            command
+                .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--"])
+                .args([&host, "rm", "-f", "--"])
+                .args(paths);
+            if let Err(error) = run(command) {
+                log::warn!("could not remove remote attachments on {host}: {error:#}");
+            }
+        }
+    }
+}
+
+/// Bound the whole SSH command, not just the connection attempt.
+pub(super) fn run_cleanup_command(mut command: Command) -> Result<()> {
+    const TIMEOUT: Duration = Duration::from_secs(10);
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .context("start ssh")?;
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        if let Some(status) = child.try_wait().context("wait for ssh")? {
+            if status.success() {
+                return Ok(());
+            }
+            bail!("ssh exited with {status}");
+        }
+        if Instant::now() >= deadline {
+            child.kill().context("kill timed-out ssh")?;
+            child.wait().context("reap timed-out ssh")?;
+            bail!("ssh timed out after {} seconds", TIMEOUT.as_secs());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// A message sent while its attachments still copied to the session's
@@ -258,10 +335,11 @@ impl ChatView {
                 state: UploadState::Copying(remote.clone()),
             },
         );
-        Self::start_upload(owner.clone(), host, path, remote, cx);
+        self.start_upload(owner.clone(), host, path, remote, cx);
     }
 
     fn start_upload(
+        &self,
         owner: Selected,
         host: String,
         path: PathBuf,
@@ -270,8 +348,10 @@ impl ChatView {
     ) {
         let copying = {
             let (path, remote) = (path.clone(), remote.clone());
-            cx.background_executor()
-                .spawn(async move { copy_to_host(&host, &path, &remote) })
+            let copies = self.remote_copies.clone();
+            cx.background_executor().spawn(async move {
+                copies.copy_with(&host, &remote, || copy_to_host(&host, &path, &remote))
+            })
         };
         cx.spawn(async move |this, cx| {
             let result = copying.await;
