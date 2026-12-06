@@ -224,3 +224,6 @@ impl ChatView {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+mod tests;
