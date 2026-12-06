@@ -112,9 +112,7 @@ fn an_attachment_remove_click_cannot_edit_a_draft_hidden_by_the_inbox(
 }
 
 #[gpui_kit::test]
-fn refreshing_a_running_turn_preserves_its_timer_until_an_idle_snapshot(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn turn_state_events_drive_the_working_line(cx: &mut gpui_kit::TestAppContext) {
     use serde_json::json;
     let (_, chat) = crate::app::tests::open_chat(cx);
     chat.update(cx, |chat, cx| {
@@ -122,6 +120,11 @@ fn refreshing_a_running_turn_preserves_its_timer_until_an_idle_snapshot(
         chat.apply_rpc(state(true), cx);
         let start = chat.run_started.expect("mid-turn attach starts the timer");
         assert!(chat.main.is_running());
+        assert_eq!(chat.working_label(), "Thinking...");
+        chat.apply_rpc(json!({"type":"working_status", "message":"Waiting for Supervisor review..."}), cx);
+        assert_eq!(chat.working_label(), "Waiting for Supervisor review...");
+        chat.apply_rpc(json!({"type":"working_status"}), cx);
+        assert_eq!(chat.working_label(), "Thinking...");
         chat.apply_rpc(state(true), cx);
         assert_eq!(chat.run_started, Some(start));
         chat.apply_rpc(json!({"type":"response", "command":"get_state", "success":false, "error":"unavailable"}), cx);
@@ -129,6 +132,10 @@ fn refreshing_a_running_turn_preserves_its_timer_until_an_idle_snapshot(
         assert_eq!(chat.run_started, Some(start));
         chat.apply_rpc(state(false), cx);
         assert!(!chat.main.is_running());
+        assert_eq!(chat.run_started, None);
+        chat.apply_rpc(json!({"type":"agent_start"}), cx);
+        assert!(chat.run_started.is_some());
+        chat.apply_rpc(json!({"type":"agent_settled"}), cx);
         assert_eq!(chat.run_started, None);
     });
 }
