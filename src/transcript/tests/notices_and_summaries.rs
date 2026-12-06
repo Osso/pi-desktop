@@ -58,6 +58,7 @@ fn the_compaction_line_has_the_tui_token_counts_and_duration() {
 fn retry_notices_show_the_delay_announced_by_the_runtime() {
     for (delay_ms, seconds) in [
         (json!(750), "0.75"),
+        (json!(750.0), "0.75"),
         (json!(1250), "1.25"),
         (json!(1250.5), "1.2505"),
         (json!(2000), "2"),
