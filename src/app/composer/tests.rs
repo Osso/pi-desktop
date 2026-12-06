@@ -62,16 +62,21 @@ fn external_editor_reads_the_edited_draft_only_after_a_successful_exit() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("edited text.md");
     let draft = dir.path().join("composer draft.md");
-    let edited = "  café\n\nsecond line\n";
-    std::fs::write(&source, edited).unwrap();
     std::fs::write(&draft, "original draft").unwrap();
 
     // Stand in for an editor that replaces the draft at its final path argument.
-    let args = vec![source.to_str().unwrap().to_owned()];
-    assert_eq!(
-        super::run_external_editor("cp", args, &draft).unwrap(),
-        edited
-    );
+    for (edited, expected) in [
+        ("  café\n\nsecond line\n", "  café\n\nsecond line"),
+        ("keep a blank line\n\n", "keep a blank line\n"),
+        ("no newline", "no newline"),
+    ] {
+        std::fs::write(&source, edited).unwrap();
+        let args = vec![source.to_str().unwrap().to_owned()];
+        assert_eq!(
+            super::run_external_editor("cp", args, &draft).unwrap(),
+            expected
+        );
+    }
 
     // The file is still readable; the nonzero process status must take precedence.
     let error = super::run_external_editor("false", vec![], &draft).unwrap_err();
