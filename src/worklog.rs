@@ -683,7 +683,10 @@ mod tests {
             ToolStatus::Done,
         );
         let failed = tool("edit", json!({"path": "/w/c.rs"}), ToolStatus::Error);
+        let mut running_write = write.clone();
+        running_write.status = ToolStatus::Running;
         let rows = vec![
+            Row::Tool(Arc::new(running_write)),
             Row::Tool(Arc::new(edit.clone())),
             Row::Tool(Arc::new(write)),
             Row::Tool(Arc::new(failed)),
@@ -704,8 +707,8 @@ mod tests {
         assert_eq!(
             summary,
             [
-                ("/w/z.rs", vec![0, 3, 4], (5, 2)),
-                ("/w/b.rs", vec![1], (3, 0))
+                ("/w/z.rs", vec![1, 4, 5], (5, 2)),
+                ("/w/b.rs", vec![2], (3, 0))
             ]
         );
     }
