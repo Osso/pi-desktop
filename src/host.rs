@@ -284,6 +284,21 @@ mod tests {
     }
 
     #[test]
+    fn stderr_forwards_lossy_text_and_an_unterminated_final_line() {
+        let mut forwarded = Vec::new();
+        let tail = forward_stderr(
+            b"path: \xff.txt\r\nclosed".as_slice(),
+            "[hub] ",
+            &mut forwarded,
+        );
+        assert_eq!(Vec::from(tail), ["path: �.txt", "closed"]);
+        assert_eq!(
+            String::from_utf8(forwarded).unwrap(),
+            "[hub] path: �.txt\n[hub] closed\n"
+        );
+    }
+
+    #[test]
     fn stderr_is_forwarded_and_its_last_lines_kept() {
         let input = (1..=7).map(|n| format!("line {n}\n")).collect::<String>();
         let mut forwarded = Vec::new();
