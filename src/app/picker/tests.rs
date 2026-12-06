@@ -64,7 +64,10 @@ impl BranchHub {
             match self.incoming.try_recv() {
                 Ok(crate::host::Incoming::Event(message)) => chat.update(cx, |chat, cx| {
                     for event in chat.hosts.receive(0, message) {
-                        chat.on_hub_event(0, event, cx);
+                        // The test owns the transport, not ChatView's reconnect loop.
+                        if !matches!(event, crate::server::Event::HubOnline) {
+                            chat.on_hub_event(0, event, cx);
+                        }
                     }
                 }),
                 Err(futures::channel::mpsc::TryRecvError::Empty) => {
