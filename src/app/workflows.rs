@@ -305,6 +305,55 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_goal_toggle_drawn_for_another_session_sends_nothing(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        use gpui_kit::VisualTestContext;
+        use serde_json::json;
+
+        let (window, chat) = open_chat(cx);
+        let status = json!({"type":"extension_ui_request", "id":"s", "method":"setStatus", "statusKey":"goal", "statusText":"goal: ship it"});
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let second = json!({"sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"});
+            chat.hosts.list[0].sessions.push(crate::server::SessionSummary::from_value(&second).unwrap());
+            chat.apply_rpc(status.clone(), cx);
+            chat.hosts.take_outbox(0);
+            cx.notify();
+        });
+        draw(cx, window);
+        let at = VisualTestContext::from_window(window, cx)
+            .debug_bounds("workflow-toggle-goal")
+            .expect("goal toggle")
+            .center();
+        click_before_repaint(cx, window, &chat, at, |chat, cx| {
+            chat.open_session(0, "s2", cx);
+            let attach = chat
+                .hosts
+                .take_outbox(0)
+                .into_iter()
+                .find(|frame| frame["type"] == "attach_session")
+                .unwrap();
+            let response = json!({"type":"response", "id":attach["id"], "command":"attach_session", "success":true,
+                "data":{"mode":"control", "runtimeInstanceId":"r2", "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}}});
+            for event in chat.hosts.receive(0, response) {
+                chat.on_hub_event(0, event, cx);
+            }
+            // The same status in s2 must not authorize a click drawn for s1.
+            chat.apply_rpc(status, cx);
+            assert_eq!(chat.selected.as_ref().unwrap().session_id, "s2");
+            assert_eq!(chat.footer.goal(), Some("goal: ship it"));
+            chat.hosts.take_outbox(0);
+        });
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert!(
+            frames
+                .iter()
+                .all(|frame| frame["command"]["type"] != "prompt"),
+            "{frames:?}"
+        );
+    }
+
+    #[gpui_kit::test]
     fn workflow_clicks_only_act_on_the_displayed_status(cx: &mut gpui_kit::TestAppContext) {
         for (command, action, selector) in [
             ("goal", "edit", "workflow-edit-goal"),
