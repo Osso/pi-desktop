@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::{Queue, file_query, history_step, queued_text, switch_draft};
+use super::{Queue, history_step, queued_text, switch_draft};
 
 #[test]
 fn queue_updates_report_only_excess_copies_in_each_delivery_mode() {
@@ -163,16 +163,4 @@ fn up_and_down_walk_prompt_history_and_return_to_an_empty_composer() {
     assert_eq!(history_step(3, Some(2), false), Some(None));
     assert_eq!(history_step(3, None, false), None);
     assert_eq!(history_step(0, None, true), None);
-}
-
-#[test]
-fn finds_an_at_file_token_after_existing_text() {
-    assert_eq!(
-        file_query("please read @src/main.rs"),
-        Some((12, "src/main.rs"))
-    );
-    assert_eq!(file_query("no file token"), None);
-    assert_eq!(file_query("@é"), None);
-    assert_eq!(file_query("@éx"), Some((0, "éx")));
-    assert_eq!(file_query("@éx "), None);
 }

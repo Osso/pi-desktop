@@ -123,9 +123,6 @@ pub struct ChatView {
     attach_started: Option<std::time::Instant>,
     /// The suggestion chosen with Up/Down. None highlights the first match as the user types.
     suggestion: Option<usize>,
-    /// `@file` matches for the composer's last (cwd, query): a render must
-    /// not walk the directory again while the text stays the same.
-    file_matches: Option<((std::path::PathBuf, String), Vec<String>)>,
     /// Distinguishes status requests from successive attachments of a session.
     attach_status_request: u64,
     /// The open session's worker stopped: a Resume button replaces the composer.
@@ -305,7 +302,6 @@ impl ChatView {
             loading: false,
             attach_started: None,
             suggestion: None,
-            file_matches: None,
             attach_status_request: 0,
             worker_stopped: false,
             footer: Footer::default(),

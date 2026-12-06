@@ -21,7 +21,6 @@ env_logger = "0.11.12"
 # This computer's hostname on Linux and macOS (no /proc on macOS).
 gethostname = "1"
 futures = "0.3.34"
-ignore = "0.4.35"
 # Code-block highlighting in the transcript (JSON comes with tree-sitter).
 gpui-kit = { version = "0.11", features = [
     "tree-sitter-bash",

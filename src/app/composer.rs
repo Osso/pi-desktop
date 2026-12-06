@@ -447,45 +447,17 @@ impl ChatView {
         true
     }
 
-    /// Complete an active `/command` or `@file` token instead of submitting.
+    /// Complete an active `/command` token instead of submitting.
     pub(super) fn complete_command(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let text = self.input.read(cx).value();
         let completed = self
             .commands
-            .complete(text.trim_start(), self.suggestion.unwrap_or(0))
-            .or_else(|| {
-                let (start, _) = file_query(&text)?;
-                let path = self.refresh_file_matches(cx).first()?;
-                Some(format!("{}@{} ", &text[..start], path))
-            });
+            .complete(text.trim_start(), self.suggestion.unwrap_or(0));
         let Some(completed) = completed else {
             return false;
         };
         self.insert_completion(completed, window, cx);
         true
-    }
-
-    /// The best `@file` matches for the composer text, searched again only
-    /// when the query or the working directory changed.
-    pub(super) fn refresh_file_matches(&mut self, cx: &App) -> &[String] {
-        let text = self.input.read(cx).value();
-        let key =
-            file_query(&text).and_then(|(_, query)| Some((self.local_cwd()?, query.to_owned())));
-        let Some(key) = key else {
-            self.file_matches = None;
-            return &[];
-        };
-        if self
-            .file_matches
-            .as_ref()
-            .is_none_or(|(cached, _)| *cached != key)
-        {
-            let found = crate::files::search(&key.0, &key.1, FILE_SUGGESTIONS);
-            self.file_matches = Some((key, found));
-        }
-        self.file_matches
-            .as_ref()
-            .map_or(&[], |(_, found)| found.as_slice())
     }
 
     fn insert_completion(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -548,11 +520,6 @@ impl ChatView {
         let text = self.input.read(cx).value();
         // A trailing space ends completion: `/loop ` shows no suggestions.
         let suggestions = self.commands.suggestions(text.trim_start());
-        // Refreshed at the start of the render.
-        let file_suggestions = self
-            .file_matches
-            .as_ref()
-            .map_or(&[][..], |(_, found)| found);
         let queued = self
             .queue
             .steering
@@ -619,19 +586,6 @@ impl ChatView {
                     )))
                     .into_any_element()
             }))
-            .chain(file_suggestions.iter().map(|path| {
-                h_flex()
-                    .debug_selector(|| format!("file-suggestion-{path}"))
-                    .gap_3()
-                    .child(
-                        div()
-                            .font_family(theme.mono_font_family.clone())
-                            .text_color(theme.foreground)
-                            .child(format!("@{path}")),
-                    )
-                    .child(div().text_color(tokens::muted_text(cx)).child("file"))
-                    .into_any_element()
-            }))
             .collect();
         if lines.is_empty() {
             return None;
@@ -646,9 +600,6 @@ impl ChatView {
         )
     }
 }
-
-/// `@file` matches shown above the composer; Enter and Tab take the first.
-const FILE_SUGGESTIONS: usize = 6;
 
 fn configured_editor() -> Result<(String, Vec<String>), String> {
     let editor = std::env::var("VISUAL")
@@ -760,17 +711,6 @@ pub(super) fn set_value_at_end(
     let end = value.len();
     input.set_value(value, window, cx);
     input.set_selected_range(end..end, cx);
-}
-
-/// A final `@` token with at least two query characters, and where it starts.
-fn file_query(text: &str) -> Option<(usize, &str)> {
-    let start = text
-        .char_indices()
-        .rev()
-        .find(|(_, ch)| ch.is_whitespace())
-        .map_or(0, |(index, ch)| index + ch.len_utf8());
-    let query = text[start..].strip_prefix('@')?;
-    query.chars().nth(1).map(|_| (start, query))
 }
 
 #[cfg(test)]

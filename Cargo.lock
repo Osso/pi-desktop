@@ -5374,7 +5374,6 @@ dependencies = [
  "gethostname",
  "gpui-kit",
  "gpui-pre-reqwest",
- "ignore",
  "log",
  "markdown",
  "serde",

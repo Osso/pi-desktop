@@ -1,5 +1,5 @@
 use super::attach::{Upload, UploadState};
-use super::{ChatView, View, picker};
+use super::{View, picker};
 use crate::app::tests::{draw, open_chat};
 use crate::server::SessionSummary;
 use gpui_kit::{AppContext as _, TestAppContext, VisualTestContext};

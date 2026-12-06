@@ -6,7 +6,6 @@ mod commands;
 mod custom_message;
 mod dialog;
 mod diff;
-mod files;
 mod footer;
 mod host;
 mod hub;

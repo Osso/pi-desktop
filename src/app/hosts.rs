@@ -380,8 +380,7 @@ impl ChatView {
     }
 
     /// The working directory when its files are readable here (a session
-    /// on this computer, or none open): for git branch and `@file`
-    /// completion.
+    /// on this computer, or none open): for the git branch.
     pub(super) fn local_cwd(&self) -> Option<std::path::PathBuf> {
         match &self.selected {
             Some(selected) if !self.hosts.list[selected.host].local => None,
