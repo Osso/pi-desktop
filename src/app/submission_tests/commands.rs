@@ -172,6 +172,32 @@ fn tab_keeps_the_highlighted_command_on_refresh_and_clamps_when_it_disappears(
 }
 
 #[gpui_kit::test]
+fn tab_keeps_the_highlighted_command_after_a_malformed_refresh(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(
+            json!({"type":"response", "command":"get_commands", "success":true,
+            "data":{"commands":[{"name":"report-daily"}, {"name":"report-weekly"}]}}),
+            cx,
+        );
+    });
+    draw(cx, window);
+    cx.simulate_input(window, "/rep");
+    cx.simulate_keystrokes(window, "down");
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(json!({"type":"response", "command":"get_commands", "success":true,
+            "data":{"commands":null}}), cx);
+        assert!(chat.main.rows().iter().any(|row| matches!(row,
+            crate::transcript::Row::Notice { text, error: true } if text == "get_commands returned no commands array")));
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "tab");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "/report-weekly ")
+    });
+}
+
+#[gpui_kit::test]
 fn selecting_an_exact_command_name_leaves_the_composer_ready_for_arguments(
     cx: &mut TestAppContext,
 ) {
