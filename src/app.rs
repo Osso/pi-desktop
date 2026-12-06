@@ -208,6 +208,22 @@ pub struct ChatView {
     _subscriptions: Vec<Subscription>,
 }
 
+/// Refresh only rows that display elapsed tool time or a review countdown.
+fn timer_row_updates(rows: &[Row]) -> Vec<Splice> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, row)| match row {
+            Row::Tool(tool) => tool.status == ToolStatus::Running,
+            Row::Supervisor { review_at, .. } => review_at.is_some(),
+            _ => false,
+        })
+        .map(|(ix, _)| Splice {
+            range: ix..ix + 1,
+            count: 1,
+        })
+        .collect()
+}
+
 impl ChatView {
     /// `open`: a machine and session id to open once the machine lists it.
     pub fn new(
@@ -382,7 +398,8 @@ impl ChatView {
                     .await;
                 let alive = this.update(cx, |this, cx| {
                     if this.run_started.is_some() || this.has_review_countdown() {
-                        this.refresh_running_tools(cx);
+                        let splices = timer_row_updates(this.shown().rows());
+                        this.refresh_rows(splices, cx);
                         cx.notify();
                     } else if this.links.iter().any(|link| link.retry_at.is_some()) {
                         // The hub error counts down to the next attempt.
@@ -408,26 +425,6 @@ impl ChatView {
                 }
             )
         })
-    }
-
-    /// Re-render the shown transcript's running tool calls and review countdown.
-    fn refresh_running_tools(&mut self, cx: &mut Context<Self>) {
-        let splices = self
-            .shown()
-            .rows()
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| match row {
-                Row::Tool(t) => t.status == ToolStatus::Running,
-                Row::Supervisor { review_at, .. } => review_at.is_some(),
-                _ => false,
-            })
-            .map(|(ix, _)| Splice {
-                range: ix..ix + 1,
-                count: 1,
-            })
-            .collect();
-        self.refresh_rows(splices, cx);
     }
 
     fn shown(&self) -> &Transcript {

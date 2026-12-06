@@ -1,5 +1,41 @@
 use super::*;
 
+#[test]
+fn timer_refreshes_only_rows_with_changing_times() {
+    use crate::transcript::{Row, Splice, ToolRow, ToolStatus};
+    let tool = |status| {
+        Row::Tool(std::sync::Arc::new(ToolRow {
+            status,
+            ..Default::default()
+        }))
+    };
+    let review = |review_at| Row::Supervisor {
+        key: "review".into(),
+        message: "Waiting".into(),
+        review_at,
+    };
+    let rows = [
+        tool(ToolStatus::Done),
+        review(Some(60)),
+        Row::Text("Ready".into()),
+        tool(ToolStatus::Running),
+        review(None),
+    ];
+    assert_eq!(
+        super::super::timer_row_updates(&rows),
+        [
+            Splice {
+                range: 1..2,
+                count: 1
+            },
+            Splice {
+                range: 3..4,
+                count: 1
+            }
+        ]
+    );
+}
+
 /// A work-entry click drawn before the shown transcript shrank (here
 /// another agent's, empty) names rows that are gone: it changes nothing.
 #[gpui_kit::test]
