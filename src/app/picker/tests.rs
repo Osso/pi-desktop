@@ -14,8 +14,9 @@ impl BranchHub {
         let state = tempfile::NamedTempFile::new().unwrap();
         serde_json::to_writer(state.as_file(), &json!({
             "hub":"agent-server", "machines": {
-                "agent-server": {},
-                "aso": {"sessions":[{"sessionId":"source","cwd":"/work/app","status":"running","owner":"server","attachment":"rpc","runtimeInstanceId":"rt-source"}],
+                "agent-server": {"imports":{"/local.jsonl":{"sessionId":"local-import","cwd":"/local/project"}}},
+                "aso": {"imports":{"/remote file.jsonl":{"sessionId":"remote-import","cwd":"/remote/project","messages":[{"role":"user","content":"Imported prompt"}]}},
+                    "sessions":[{"sessionId":"source","cwd":"/work/app","status":"running","owner":"server","attachment":"rpc","runtimeInstanceId":"rt-source"}],
                     "messages":{"source":[{"role":"user","content":"First prompt"},{"role":"assistant","content":[{"type":"text","text":"First reply"}]},{"role":"user","content":"Edit this prompt"}]}}
             }
         })).unwrap();
@@ -160,6 +161,86 @@ fn fork_and_clone_open_new_sessions_through_fake_hub(cx: &mut TestAppContext) {
         assert_eq!(frame["hostId"], "aso");
         assert_eq!(frame["sessionId"], "source");
         assert_eq!(frame["entryId"], entry);
+    }
+}
+
+#[gpui_kit::test]
+fn import_opens_worker_on_local_or_selected_machine_through_fake_hub(cx: &mut TestAppContext) {
+    let (_, chat) = open_chat(cx);
+    let mut hub = BranchHub::start();
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.selected = None;
+        chat.hosts = crate::server::Hosts::new("agent-server", "agent-server");
+        chat.hosts.connected(0);
+    });
+    hub.until(&chat, cx, |chat| {
+        chat.hosts
+            .list
+            .iter()
+            .any(|h| h.session("source").is_some())
+    });
+    chat.update(cx, |chat, cx| {
+        assert!(chat.run_builtin("/import /local.jsonl", cx))
+    });
+    hub.until(&chat, cx, |chat| {
+        !chat.loading
+            && chat
+                .selected
+                .as_ref()
+                .is_some_and(|s| s.session_id == "local-import")
+    });
+    chat.update(cx, |chat, cx| {
+        let selected = chat.selected.as_ref().unwrap();
+        assert_eq!(chat.hosts.list[selected.host].host_id, "agent-server");
+        assert_eq!(chat.session_cwd(), "/local/project");
+        let aso = chat
+            .hosts
+            .list
+            .iter()
+            .position(|h| h.host_id == "aso")
+            .unwrap();
+        chat.open_session(aso, "source", cx);
+    });
+    hub.until(&chat, cx, |chat| !chat.loading);
+    chat.update(cx, |chat, cx| {
+        assert!(chat.run_builtin("/import /remote file.jsonl", cx))
+    });
+    hub.until(&chat, cx, |chat| {
+        !chat.loading
+            && chat
+                .selected
+                .as_ref()
+                .is_some_and(|s| s.session_id == "remote-import")
+    });
+    chat.update(cx, |chat, cx| {
+        let selected = chat.selected.as_ref().unwrap();
+        assert_eq!(chat.hosts.list[selected.host].host_id, "aso");
+        assert_eq!(chat.session_cwd(), "/remote/project");
+        assert!(chat.run_builtin("/import /missing.jsonl", cx));
+    });
+    hub.until(&chat, cx, |chat| chat.main.rows().iter().any(|r| matches!(r, crate::transcript::Row::Notice { text, error: true } if text.contains("Session file not found: /missing.jsonl"))));
+    chat.update(cx, |chat, cx| {
+        assert_eq!(chat.selected.as_ref().unwrap().session_id, "remote-import");
+        assert!(chat.run_builtin("/import", cx));
+        assert!(chat.main.rows().iter().any(|r| matches!(r, crate::transcript::Row::Notice { text, error: true } if text == "Usage: /import <path>")));
+        assert!(chat.hosts.take_outbox(0).is_empty());
+    });
+    let imports: Vec<_> = hub
+        .sent
+        .iter()
+        .filter(|f| f["type"] == "import_session")
+        .collect();
+    assert_eq!(imports.len(), 3);
+    for (frame, host, path) in [
+        (imports[0], "agent-server", "/local.jsonl"),
+        (imports[1], "aso", "/remote file.jsonl"),
+        (imports[2], "aso", "/missing.jsonl"),
+    ] {
+        assert_eq!(frame["hostId"], host);
+        assert_eq!(frame["path"], path);
+        assert!(frame.get("cwd").is_none());
+        assert!(frame.get("sessionId").is_none());
     }
 }
 

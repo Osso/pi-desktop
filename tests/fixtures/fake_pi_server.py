@@ -62,6 +62,7 @@ class Machine:
         self.sessions = {s["sessionId"]: dict(s) for s in state.get("sessions", [])}
         self.questions = {q["questionId"]: dict(q) for q in state.get("questions", [])}
         self.messages = {k: list(v) for k, v in state.get("messages", {}).items()}
+        self.imports = state.get("imports", {})
         self.attached = {}  # sessionId -> {"runtime", "mode"}
         self.sequence = {}  # sessionId -> last event sequence
         self.session_revision = 1
@@ -168,6 +169,23 @@ class Machine:
         if text is not None:
             data["text"] = text
         self.ok(cmd, data)
+        self.session_updated(session)
+
+    def import_session(self, cmd):
+        path = cmd.get("path")
+        if not isinstance(path, str) or not os.path.isabs(path):
+            return self.fail(cmd, "invalid_request", "path must be absolute")
+        source = self.imports.get(path)
+        if source is None:
+            return self.fail(cmd, "not_found", f"Session file not found: {path}")
+        session_id = source["sessionId"]
+        session = {"sessionId": session_id, "cwd": cmd.get("cwd", source["cwd"]),
+                   "owner": "server", "sessionPath": f"/fake/{session_id}.jsonl",
+                   "status": "running", "attachment": "rpc",
+                   "runtimeInstanceId": "rt-" + uuid.uuid4().hex[:8], "lastActiveAt": now_iso()}
+        self.sessions[session_id] = session
+        self.messages[session_id] = list(source.get("messages", []))
+        self.ok(cmd, {"session": session})
         self.session_updated(session)
 
     def stop_session(self, cmd):
@@ -293,6 +311,7 @@ class Machine:
             "list_sessions": self.list_sessions, "list_questions": self.list_questions,
             "start_session": self.start_session, "stop_session": self.stop_session,
             "fork_session": self.branch_session, "clone_session": self.branch_session,
+            "import_session": self.import_session,
             "attach_session": self.attach_session, "detach_session": self.detach_session,
             "session_rpc": self.session_rpc, "answer_question": self.answer_question,
         }.get(cmd.get("type"))

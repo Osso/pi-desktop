@@ -1,8 +1,8 @@
 //! The pi TUI's built-in slash commands that run over RPC (`/compact`,
 //! `/name`, `/copy`, `/export`, `/tools`, `/share`, `/trust`, …). `/login` and
 //! `/logout` are interactive OAuth flows that only the TUI offers: they show a
-//! notice instead of reaching the model as a prompt. `/import` would replace
-//! the session's identity, which the server rejects: it shows a notice too.
+//! notice instead of reaching the model as a prompt. `/import` starts a
+//! separate server worker.
 
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -90,6 +90,7 @@ const HANDLED: &[&str] = &[
 #[derive(Debug, PartialEq)]
 enum Builtin {
     Send(Value),
+    Import(String),
     Session,
     /// `/session-id`: copy the open session's id.
     CopySessionId,
@@ -143,10 +144,8 @@ fn builtin_action(name: &str, args: &str) -> Option<Builtin> {
         ("extensions", _) => send(json!({"type": "get_extensions"})),
         ("changelog", _) => send(json!({"type": "get_changelog"})),
         ("share", _) => send(json!({"type": "share_session"})),
-        ("import", _) => Some(Builtin::Notice(
-            "/import is not available for server sessions yet: it would replace this session. Open the file with pi in a terminal.".into(),
-            true,
-        )),
+        ("import", "") => usage("/import <path>"),
+        ("import", _) => Some(Builtin::Import(args.to_owned())),
         ("cd", "") => usage("/cd <directory>"),
         ("cd", _) => send(json!({"type": "set_cwd", "cwd": args})),
         ("trust", "") => send(json!({"type": "get_project_trust"})),
@@ -276,6 +275,10 @@ impl ChatView {
                     self.notice("Compacting context…".into(), false, cx);
                 }
                 self.send(command, cx);
+            }
+            Builtin::Import(path) => {
+                let imported = self.queue_import_session(&path);
+                self.after_request(imported, cx);
             }
             Builtin::Session => {
                 let file = self.footer.session_file().unwrap_or("(no session file)");
@@ -414,11 +417,14 @@ mod tests {
         assert_eq!(sends("/share"), json!({"type": "share_session"}));
         // The desktop knows the open session's id: it copies it itself.
         assert_eq!(parse_builtin("/session-id"), Some(Builtin::CopySessionId));
-        // Import still has no server mapping. Fork and clone use the picker path.
-        assert!(matches!(
-            parse_builtin("/import /tmp/a.jsonl"),
-            Some(Builtin::Notice(_, true))
-        ));
+        assert_eq!(
+            parse_builtin("/import /tmp/a file.jsonl"),
+            Some(Builtin::Import("/tmp/a file.jsonl".into()))
+        );
+        assert_eq!(
+            parse_builtin("/import"),
+            Some(Builtin::Notice("Usage: /import <path>".into(), true))
+        );
         assert_eq!(parse_builtin("/clone"), None);
         assert_eq!(sends("/cd ../x"), json!({"type": "set_cwd", "cwd": "../x"}));
         assert_eq!(sends("/trust"), json!({"type": "get_project_trust"}));

@@ -379,6 +379,19 @@ impl Host {
         Ok(())
     }
 
+    /// Import a session file on this machine into a separate worker.
+    fn import_session(&mut self, path: &str) -> Result<(), String> {
+        self.require_online()?;
+        self.request(
+            json!({"type": "import_session", "path": path}),
+            Pending::Start {
+                resume: None,
+                open: true,
+            },
+        );
+        Ok(())
+    }
+
     /// Stop a server worker (not a turn abort).
     fn stop_session(&mut self, session_id: &str) -> Result<(), String> {
         self.require_online()?;

@@ -249,6 +249,11 @@ impl Hosts {
         self.on_host(ix, |host| host.branch_session(session_id, entry_id))
     }
 
+    pub fn import_session(&mut self, ix: usize, path: &str) -> Result<(), String> {
+        self.leave_pending_resumes();
+        self.on_host(ix, |host| host.import_session(path))
+    }
+
     pub fn stop_session(&mut self, ix: usize, session_id: &str) -> Result<(), String> {
         self.on_host(ix, |host| host.stop_session(session_id))
     }

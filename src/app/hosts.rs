@@ -532,12 +532,20 @@ impl ChatView {
     /// Queue `/new` next to the open session, else on this computer.
     pub(super) fn queue_new_session_here(&mut self) -> Result<(), String> {
         self.pending_command = None;
-        let host = self.selected.as_ref().map(|s| s.host).or(self.local_host());
-        match host {
-            Some(ix) => {
-                let cwd = self.session_cwd();
-                self.hosts.start_session(ix, &cwd, None)
-            }
+        let ix = self.session_start_host()?;
+        let cwd = self.session_cwd();
+        self.hosts.start_session(ix, &cwd, None)
+    }
+
+    pub(super) fn queue_import_session(&mut self, path: &str) -> Result<(), String> {
+        self.pending_command = None;
+        let ix = self.session_start_host()?;
+        self.hosts.import_session(ix, path)
+    }
+
+    fn session_start_host(&self) -> Result<usize, String> {
+        match self.selected.as_ref().map(|s| s.host).or(self.local_host()) {
+            Some(ix) => Ok(ix),
             None => {
                 let why = self.hosts.require_hub(0).err().unwrap_or_else(|| {
                     "This computer is not among the hub's machines: pick a project in the sidebar and use its New session button.".to_owned()
