@@ -536,7 +536,9 @@ impl ChatView {
                 }
             }
             PickerKind::Tree { summary_prompt } => {
-                if let Some(id) = command["entryId"].as_str() {
+                if command["type"] == "edit_compaction_summary" {
+                    self.start_summary_edit(&command, cx);
+                } else if let Some(id) = command["entryId"].as_str() {
                     self.choose_tree_target(id, summary_prompt, cx);
                 }
             }

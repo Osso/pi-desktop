@@ -522,6 +522,7 @@ impl ChatView {
 
     /// Detach from the open session; its worker keeps running.
     pub(super) fn leave_session(&mut self, cx: &mut Context<Self>) {
+        self.cancel_summary_edit(true, cx);
         self.hosts.leave_pending_resumes();
         if let Some(selected) = self.selected.take() {
             self.hosts.detach(selected.host);

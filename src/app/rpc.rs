@@ -6,6 +6,9 @@ impl ChatView {
     /// Apply an RPC event or response of the open session.
     pub(super) fn apply_rpc(&mut self, mut event: Value, cx: &mut Context<Self>) {
         self.on_submission_response(&event);
+        if self.on_summary_edit_response(&event, cx) {
+            return;
+        }
         match event["type"].as_str() {
             Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
             Some("agent_settled") => self.run_started = None,
@@ -50,6 +53,9 @@ impl ChatView {
         }
         if event["command"] == "get_messages" {
             self.show_loaded_history(splices, cx);
+            if event["success"] == true && super::summary_edit::is_summary_refresh(&event) {
+                self.notice("Compaction summary updated".into(), false, cx);
+            }
         } else if self.child.is_none() {
             self.sync_rows(splices, cx);
         }

@@ -79,8 +79,8 @@ const SETTINGS_ENTRIES: [&str; 5] = [
 ];
 
 /// Rows in depth-first order, with `├─`/`└─` gutters where the tree branches, and the
-/// index of the current leaf. The leaf's row has a null command: picking it
-/// changes nothing. `user_only` (the TUI's double Esc) keeps the user
+/// index of the current leaf. A compaction can be edited even at the leaf;
+/// other leaf rows have a null command. `user_only` (the TUI's double Esc) keeps the user
 /// messages and compactions, and selects the last one before the leaf.
 pub fn tree_items(
     tree: &[Value],
@@ -106,7 +106,13 @@ pub fn tree_items(
         if is_leaf || rollback_path.as_ref().is_some_and(|path| path.contains(id)) {
             current = Some(items.len());
         }
-        let (detail, command) = if is_leaf {
+        let (detail, command) = if entry["type"] == "compaction" {
+            (
+                "Edit summary",
+                json!({"type":"edit_compaction_summary", "entryId":id,
+                "summary":entry["summary"], "materialize":!entry["providerNative"].is_null()}),
+            )
+        } else if is_leaf {
             ("current position", Value::Null)
         } else {
             ("", json!({"type": "navigate_tree", "entryId": id}))
@@ -465,7 +471,7 @@ mod tests {
         );
         assert_eq!(
             rows[selected.unwrap()].command,
-            json!({"type":"navigate_tree", "entryId":"compact"})
+            json!({"type":"edit_compaction_summary", "entryId":"compact", "summary":"Earlier work", "materialize":false})
         );
     }
 

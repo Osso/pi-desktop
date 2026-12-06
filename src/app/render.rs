@@ -83,6 +83,7 @@ impl ChatView {
         }
         self.sync_picker(window, cx);
         self.sync_new_session_machines(window, cx);
+        self.sync_summary_edit(window, cx);
         self.swap_draft(window, cx);
         self.apply_composer_restore(window, cx);
     }

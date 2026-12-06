@@ -68,6 +68,13 @@ impl ChatView {
         if m.control || m.alt || m.platform || text.chars().any(char::is_control) {
             return false;
         }
+        if self
+            .summary_edit
+            .as_ref()
+            .is_some_and(|edit| !edit.is_editable())
+        {
+            return false;
+        }
         let composer_shown = self.composer_visible()
             && !self.worker_stopped
             && !self.composer_pending()
@@ -125,6 +132,8 @@ impl ChatView {
             self.cancel_dialog(window, cx);
         } else if self.picker.is_some() {
             self.close_picker(window, cx);
+        } else if self.cancel_summary_edit(false, cx) {
+            self.sync_summary_edit(window, cx);
         } else if self.summarizing {
             self.send(json!({"type": "abort_branch_summary"}), cx);
         } else if self.main.is_running() {

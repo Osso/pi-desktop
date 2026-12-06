@@ -32,6 +32,7 @@ mod settings;
 mod sidebar;
 #[cfg(test)]
 mod submission_tests;
+mod summary_edit;
 mod temp_file;
 mod tools;
 mod update;
@@ -144,6 +145,8 @@ pub struct ChatView {
     expanded_workflows: std::collections::HashSet<&'static str>,
     /// A `/tree` branch summary is running; Esc stops it.
     summarizing: bool,
+    summary_edit: Option<summary_edit::SummaryEdit>,
+    summary_edit_sequence: u64,
     pasted_images: paste::PastedImages,
     /// Expanded rows: tool calls by id, thinking blocks as `thinking:<row>`.
     expanded: std::collections::HashSet<String>,
@@ -317,6 +320,8 @@ impl ChatView {
             draft_owner: None,
             expanded_workflows: Default::default(),
             summarizing: false,
+            summary_edit: None,
+            summary_edit_sequence: 0,
             pasted_images: paste::PastedImages::default(),
             expanded: Default::default(),
             sidebar: Default::default(),
@@ -505,6 +510,9 @@ impl ChatView {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.submit_summary_edit(cx) {
+            return;
+        }
         if self.composer_pending() || !self.composer_recipient_available() {
             return;
         }

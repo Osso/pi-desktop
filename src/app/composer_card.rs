@@ -192,8 +192,16 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
-        let attachments = self.render_attachments(cx);
-        let toolbar = self.render_toolbar(cx);
+        let attachments = if self.summary_edit.is_none() {
+            self.render_attachments(cx)
+        } else {
+            None
+        };
+        let toolbar = if self.summary_edit.is_none() {
+            self.render_toolbar(cx)
+        } else {
+            h_flex()
+        };
         let theme = cx.theme();
         v_flex()
             .w_full()
@@ -206,10 +214,22 @@ impl ChatView {
             })
             .bg(theme.group_box)
             .child(
-                v_flex().px_4().pt_3().pb_1().children(attachments).child(
-                    self.render_submitting(cx)
-                        .unwrap_or_else(|| self.editable_prompt(cx)),
-                ),
+                v_flex()
+                    .px_4()
+                    .pt_3()
+                    .pb_1()
+                    .children(attachments)
+                    .when_some(self.summary_edit.as_ref(), |el, edit| {
+                        el.child(
+                            div()
+                                .text_color(tokens::muted_text(cx))
+                                .child(edit.status()),
+                        )
+                    })
+                    .child(
+                        self.render_submitting(cx)
+                            .unwrap_or_else(|| self.editable_prompt(cx)),
+                    ),
             )
             .child(toolbar)
     }
@@ -228,7 +248,7 @@ impl ChatView {
                 }
             }))
             .capture_action(cx.listener(|this, _: &Paste, _, cx| {
-                if this.paste_image(cx) {
+                if this.summary_edit.is_none() && this.paste_image(cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -257,7 +277,13 @@ impl ChatView {
                 this.complete_command(window, cx);
                 cx.stop_propagation();
             }))
-            .child(Textarea::new(&self.input).appearance(false))
+            .child(
+                Textarea::new(&self.input).appearance(false).disabled(
+                    self.summary_edit
+                        .as_ref()
+                        .is_some_and(|edit| !edit.is_editable()),
+                ),
+            )
             .into_any_element()
     }
 

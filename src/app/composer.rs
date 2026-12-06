@@ -281,6 +281,9 @@ impl ChatView {
     }
 
     pub(super) fn apply_composer_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.summary_edit.is_some() {
+            return;
+        }
         let Some(text) = self.composer_restores.remove(&self.draft_owner) else {
             return;
         };
@@ -326,6 +329,9 @@ impl ChatView {
 
     /// Alt+Enter: queue the composer text until the agent finishes.
     pub(super) fn submit_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.summary_edit.is_some() {
+            return;
+        }
         let typed = self.input.read(cx).value().trim().to_owned();
         if self.composer_pending()
             || (typed.is_empty() && self.attachments.is_empty())
@@ -348,6 +354,9 @@ impl ChatView {
 
     /// Run the configured external editor and restore its text to the composer.
     pub(super) fn open_external_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.summary_edit.is_some() {
+            return;
+        }
         let Some(owner) = self.draft_owner.clone() else {
             return;
         };
@@ -425,6 +434,9 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.summary_edit.is_some() {
+            return false;
+        }
         let draft = self.input.read(cx).text();
         let empty = draft.len() == 0;
         if self.history.is_none() && (!empty || !older) {
@@ -449,6 +461,9 @@ impl ChatView {
 
     /// Complete an active `/command` token instead of submitting.
     pub(super) fn complete_command(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.summary_edit.is_some() {
+            return false;
+        }
         let text = self.input.read(cx).value();
         let completed = self
             .commands
@@ -475,6 +490,9 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.summary_edit.is_some() {
+            return false;
+        }
         let key = keystroke.key.as_str();
         if !matches!(key, "up" | "down" | "tab") {
             return false;
@@ -504,7 +522,7 @@ impl ChatView {
 
     /// A click on a suggestion: complete it.
     fn pick_suggestion(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.body_view() {
+        if self.body_view() || self.summary_edit.is_some() {
             return;
         }
         let text = self.input.read(cx).value();
@@ -516,6 +534,9 @@ impl ChatView {
     }
 
     pub(super) fn render_above_composer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.summary_edit.is_some() {
+            return None;
+        }
         let theme = cx.theme();
         let text = self.input.read(cx).value();
         // A trailing space ends completion: `/loop ` shows no suggestions.
