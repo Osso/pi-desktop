@@ -210,6 +210,35 @@ impl Transcript {
         self.running = running;
     }
 
+    /// Attached mid-turn: the latest turn's calls without a result are still
+    /// executing. Show them running from their recorded start, so they count
+    /// their duration and can move to the background.
+    pub fn resume_running_calls(&mut self) -> Vec<Splice> {
+        let turn = self
+            .rows
+            .iter()
+            .rposition(|row| matches!(row, Row::User(..)))
+            .map_or(0, |ix| ix + 1);
+        let mut splices = Vec::new();
+        for (ix, row) in self.rows.iter_mut().enumerate().skip(turn) {
+            let Row::Tool(tool) = row else { continue };
+            let Some(&start) = self.tool_starts.get(&tool.id) else {
+                continue;
+            };
+            if tool.status != ToolStatus::Pending || self.results.contains_key(&tool.id) {
+                continue;
+            }
+            let tool = Arc::make_mut(tool);
+            tool.status = ToolStatus::Running;
+            tool.started_at = Some(start);
+            splices.push(Splice {
+                range: ix..ix + 1,
+                count: 1,
+            });
+        }
+        splices
+    }
+
     /// The extension dialog waiting for an answer.
     pub fn active_dialog(&self) -> Option<&Dialog> {
         self.dialogs.front()

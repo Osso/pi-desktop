@@ -162,3 +162,40 @@ fn a_running_call_above_a_collapsed_groups_last_entries_keeps_its_button(cx: &mu
         "the running call is not collapsed away"
     );
 }
+
+/// 2026-12-06: reopening a session whose pyrun call was still executing showed
+/// the card without a duration or Background, until the call's result arrived.
+#[gpui_kit::test]
+fn a_reopened_session_resumes_its_running_call_with_duration_and_background(
+    cx: &mut TestAppContext,
+) {
+    let (window, chat) = open_chat(cx);
+    let started = crate::app::sidebar::unix_now_ms() - 65_000;
+    chat.update(cx, |chat, cx| {
+        let splices = chat.main.load_attach_history(&json!({
+            "messages": [
+                {"role":"user", "timestamp":started - 1000, "content":"wait for the build"},
+                {"role":"assistant", "timestamp":started, "content":[
+                    {"type":"toolCall", "id":"eval", "name":"pyrun_eval", "arguments":{"code":"wait()"}}]}
+            ],
+            "toolCallStarts": {"eval": started}
+        }));
+        chat.show_loaded_history(splices, cx);
+        chat.apply_rpc(
+            json!({"type":"response", "command":"get_state", "success":true, "data":{"isStreaming":true}}),
+            cx,
+        );
+        let tool = match &chat.main.rows()[1] {
+            Row::Tool(tool) => tool.clone(),
+            row => panic!("expected the pyrun card, got {row:?}"),
+        };
+        let meta = crate::worklog::meta(&tool, started + 65_000);
+        assert_eq!(meta, [("1m 5s".to_owned(), crate::worklog::Tone::Muted)]);
+        cx.notify();
+    });
+    draw(cx, window);
+    assert!(
+        button(cx, window, "eval").is_some(),
+        "the resumed call can move to the background"
+    );
+}

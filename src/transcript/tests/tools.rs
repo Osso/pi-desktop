@@ -385,3 +385,34 @@ fn long_tool_arguments_are_truncated_on_a_char_boundary() {
     }
     assert_eq!(tool_summary("custom", &json!({"a": 1})), "{\"a\":1}");
 }
+
+#[test]
+fn a_reattached_running_turn_resumes_only_its_unfinished_calls() {
+    let mut t = Transcript::default();
+    t.load_attach_history(&json!({"messages": [
+        {"role":"user", "timestamp":1000, "content":"first"},
+        {"role":"assistant", "timestamp":2000, "content":[{"type":"toolCall", "id":"old", "name":"bash", "arguments":{"command":"true"}}]},
+        {"role":"user", "timestamp":3000, "content":"second"},
+        {"role":"assistant", "timestamp":5000, "content":[
+            {"type":"toolCall", "id":"done", "name":"read", "arguments":{"path":"/a"}},
+            {"type":"toolCall", "id":"eval", "name":"pyrun_eval", "arguments":{"code":"wait()"}}]},
+        {"role":"toolResult", "toolCallId":"done", "toolName":"read", "timestamp":5200, "content":[]}
+    ], "toolCallStarts": {"old": 2000, "done": 5000, "eval": 5000}}));
+    let splices = t.resume_running_calls();
+    assert_eq!(
+        splices.len(),
+        1,
+        "only the unfinished call of the latest turn"
+    );
+    let tools = tool_rows(&t);
+    let by_id = |id: &str| tools.iter().find(|tool| tool.id == id).unwrap();
+    assert_eq!(by_id("old").status, ToolStatus::Pending);
+    assert_eq!(by_id("old").started_at, None);
+    assert_eq!(by_id("done").status, ToolStatus::Done);
+    assert_eq!(by_id("done").finished_at, Some(5200));
+    assert_eq!(by_id("eval").status, ToolStatus::Running);
+    assert_eq!(
+        crate::worklog::elapsed_ms(by_id("eval"), 12_000),
+        Some(7000)
+    );
+}
