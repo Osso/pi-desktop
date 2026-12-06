@@ -1,9 +1,8 @@
 //! The pi TUI's built-in slash commands that run over RPC (`/compact`,
 //! `/name`, `/copy`, `/export`, `/tools`, `/share`, `/trust`, …). `/login` and
 //! `/logout` are interactive OAuth flows that only the TUI offers: they show a
-//! notice instead of reaching the model as a prompt. `/clone` and `/import`
-//! would replace the session's identity, which the server rejects: they show
-//! a notice too.
+//! notice instead of reaching the model as a prompt. `/import` would replace
+//! the session's identity, which the server rejects: it shows a notice too.
 
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -132,7 +131,6 @@ fn builtin_action(name: &str, args: &str) -> Option<Builtin> {
         )),
         ("export", "") => send(json!({"type": "export_html"})),
         ("export", _) => send(json!({"type": "export_html", "outputPath": args})),
-        ("clone", _) => Some(Builtin::Notice(super::picker::NO_FORK.into(), true)),
         ("scoped-models", "") => send(json!({"type": "get_scoped_models"})),
         ("scoped-models", _) => {
             let models: Vec<&str> = args
@@ -416,13 +414,12 @@ mod tests {
         assert_eq!(sends("/share"), json!({"type": "share_session"}));
         // The desktop knows the open session's id: it copies it itself.
         assert_eq!(parse_builtin("/session-id"), Some(Builtin::CopySessionId));
-        // Identity changes have no server mapping yet.
-        for text in ["/import /tmp/a.jsonl", "/clone"] {
-            assert!(
-                matches!(parse_builtin(text), Some(Builtin::Notice(_, true))),
-                "{text}"
-            );
-        }
+        // Import still has no server mapping. Fork and clone use the picker path.
+        assert!(matches!(
+            parse_builtin("/import /tmp/a.jsonl"),
+            Some(Builtin::Notice(_, true))
+        ));
+        assert_eq!(parse_builtin("/clone"), None);
         assert_eq!(sends("/cd ../x"), json!({"type": "set_cwd", "cwd": "../x"}));
         assert_eq!(sends("/trust"), json!({"type": "get_project_trust"}));
         assert_eq!(

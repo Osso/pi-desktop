@@ -243,11 +243,14 @@ impl ChatView {
                 }
             }
             HostEvent::AttachmentEnded { session_id } => self.attachment_ended(ix, &session_id, cx),
-            HostEvent::Started { session_id } => {
+            HostEvent::Started { session_id, text } => {
                 // The command waits for this session's attachment, not another one's.
                 let command = self.pending_command.take();
                 self.open_session(ix, &session_id, cx);
                 self.pending_command = command;
+                if let Some(text) = text {
+                    self.restore_to_composer(text);
+                }
             }
             HostEvent::Answered { .. } => {}
             HostEvent::Listed { path, dirs } => self.directory_listed(ix, &path, dirs, cx),

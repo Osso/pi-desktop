@@ -437,7 +437,8 @@ fn start_response_and_update_for_the_same_transcript_keep_one_sidebar_session() 
         assert!(events.contains(&Event::Host(
             aso,
             HostEvent::Started {
-                session_id: "reserved-id".into()
+                session_id: "reserved-id".into(),
+                text: None,
             }
         )));
         assert_eq!(hosts.list[aso].sessions.len(), 1);

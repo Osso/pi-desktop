@@ -38,7 +38,7 @@ import uuid
 
 IDENTITY_CHANGES = {"new_session", "switch_session", "fork", "clone", "import_session"}
 READS = {"get_state", "get_messages", "get_agents", "get_commands", "get_session_stats",
-         "get_agent_messages", "get_available_models", "get_tree"}
+         "get_agent_messages", "get_available_models", "get_tree", "get_fork_messages"}
 
 
 def now_iso():
@@ -131,6 +131,45 @@ class Machine:
         self.ok(cmd, {"session": session})
         self.session_updated(session)
 
+    def fork_messages(self, session_id):
+        messages = self.messages.get(session_id, [])
+        return [(index, message) for index, message in enumerate(messages) if message["role"] == "user"]
+
+    @staticmethod
+    def user_text(message):
+        content = message["content"]
+        if isinstance(content, str):
+            return content
+        return "".join(block["text"] for block in content if block["type"] == "text")
+
+    def branch_session(self, cmd):
+        session_id = cmd.get("sessionId")
+        source = self.sessions.get(session_id)
+        if source is None:
+            return self.fail(cmd, "not_found", "no such session")
+        messages = self.messages.get(session_id, [])
+        text = None
+        if cmd["type"] == "fork_session":
+            target = next(((index, message) for index, message in self.fork_messages(session_id)
+                           if cmd.get("entryId") == f"entry-{index}"), None)
+            if target is None:
+                return self.fail(cmd, "not_found", "no such entry")
+            index, message = target
+            text = self.user_text(message)
+            messages = messages[:index]
+        new_id = uuid.uuid4().hex
+        session = {"sessionId": new_id, "name": None, "cwd": source["cwd"],
+                   "owner": "server", "sessionPath": f"/fake/{new_id}.jsonl",
+                   "status": "running", "attachment": "rpc",
+                   "runtimeInstanceId": "rt-" + uuid.uuid4().hex[:8], "lastActiveAt": now_iso()}
+        self.sessions[new_id] = session
+        self.messages[new_id] = list(messages)
+        data = {"session": session}
+        if text is not None:
+            data["text"] = text
+        self.ok(cmd, data)
+        self.session_updated(session)
+
     def stop_session(self, cmd):
         session = self.sessions.get(cmd.get("sessionId"))
         if session is None:
@@ -205,6 +244,9 @@ class Machine:
         kind = inner.get("type")
         if kind == "get_messages":
             return {"messages": self.messages.get(session["sessionId"], [])}
+        if kind == "get_fork_messages":
+            return {"messages": [{"entryId": f"entry-{index}", "text": self.user_text(message)}
+                                 for index, message in self.fork_messages(session["sessionId"])]}
         if kind == "get_state":
             return {"model": {"id": "fake-model", "provider": "fake", "reasoning": True},
                     "thinkingLevel": "medium", "isStreaming": False, "isCompacting": False,
@@ -250,6 +292,7 @@ class Machine:
         handler = {
             "list_sessions": self.list_sessions, "list_questions": self.list_questions,
             "start_session": self.start_session, "stop_session": self.stop_session,
+            "fork_session": self.branch_session, "clone_session": self.branch_session,
             "attach_session": self.attach_session, "detach_session": self.detach_session,
             "session_rpc": self.session_rpc, "answer_question": self.answer_question,
         }.get(cmd.get("type"))

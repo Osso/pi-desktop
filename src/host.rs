@@ -561,7 +561,8 @@ mod tests {
         assert!(events.contains(&Event::Host(
             aso,
             HostEvent::Started {
-                session_id: "ended".into()
+                session_id: "ended".into(),
+                text: None,
             }
         )));
         assert!(fake.hosts.list[aso].session("ended").unwrap().is_live());

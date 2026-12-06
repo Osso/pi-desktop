@@ -118,6 +118,7 @@ impl Host {
         };
         let started = open.then(|| HostEvent::Started {
             session_id: session.session_id.clone(),
+            text: data["text"].as_str().map(str::to_owned),
         });
         self.upsert_session(session, SessionIdSource::StartReply);
         let mut events = vec![HostEvent::Changed];

@@ -240,6 +240,15 @@ impl Hosts {
         self.on_host(ix, |host| host.start_session(cwd, resume))
     }
 
+    pub fn branch_session(
+        &mut self,
+        ix: usize,
+        session_id: &str,
+        entry_id: Option<&str>,
+    ) -> Result<(), String> {
+        self.on_host(ix, |host| host.branch_session(session_id, entry_id))
+    }
+
     pub fn stop_session(&mut self, ix: usize, session_id: &str) -> Result<(), String> {
         self.on_host(ix, |host| host.stop_session(session_id))
     }

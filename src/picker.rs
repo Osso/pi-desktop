@@ -23,6 +23,8 @@ impl SessionScope {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickerKind {
     Model,
+    /// User messages eligible to fork before.
+    Fork,
     /// `Cwd`: this project on this machine; `All`: every machine.
     Session(SessionScope),
     /// A point in the session tree; `summary_prompt` asks whether to summarize the abandoned branch.
@@ -69,6 +71,7 @@ impl Picker {
     pub fn title(&self) -> &'static str {
         match self.kind {
             PickerKind::Model => "Model",
+            PickerKind::Fork => "Fork before message",
             PickerKind::Tree { .. } => "Session tree",
             PickerKind::TreeSummary => "Summarize the abandoned branch?",
             PickerKind::TreeInstructions => "Custom summarization instructions",

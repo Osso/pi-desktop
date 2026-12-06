@@ -71,8 +71,11 @@ pub enum HostEvent {
     },
     /// The attached session's worker stopped or the session went away.
     AttachmentEnded { session_id: String },
-    /// `start_session` (new or resume) succeeded.
-    Started { session_id: String },
+    /// A new, resumed, forked or cloned session started.
+    Started {
+        session_id: String,
+        text: Option<String>,
+    },
     /// `start_session` (new or resume) failed; the text is for the New
     /// session page or a notice.
     StartFailed(String),
@@ -351,6 +354,25 @@ impl Host {
             command,
             Pending::Start {
                 resume: resume.map(str::to_owned),
+                open: true,
+            },
+        );
+        Ok(())
+    }
+
+    /// Start a separate worker with the selected branch or the current leaf.
+    fn branch_session(&mut self, session_id: &str, entry_id: Option<&str>) -> Result<(), String> {
+        self.require_online()?;
+        let command = match entry_id {
+            Some(entry_id) => {
+                json!({"type": "fork_session", "sessionId": session_id, "entryId": entry_id})
+            }
+            None => json!({"type": "clone_session", "sessionId": session_id}),
+        };
+        self.request(
+            command,
+            Pending::Start {
+                resume: None,
                 open: true,
             },
         );

@@ -5,7 +5,7 @@
 //! The server rejects RPC commands that change the session's identity
 //! (`new_session`, `switch_session`, `fork`, `clone`): `/new` and `/resume`
 //! start or open sessions through the machine (`app/hosts.rs`); `/fork` and
-//! `/clone` have no server mapping yet and say so.
+//! `/clone` start separate workers through the outer server commands.
 //!
 //! Keys: Ctrl+M models, Ctrl+P next model, Shift+Ctrl+P previous model,
 //! Shift+Tab next thinking level.
@@ -91,10 +91,6 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// `/fork` creates another session from this one; the server starts only new
-/// or resumed sessions so far.
-pub(super) const NO_FORK: &str = "/fork and /clone are not available for server sessions yet: pi server starts only new or resumed sessions. Use /new, or /tree to move within this session.";
-
 pub(super) struct PickerPanel {
     picker: Picker,
     filter: Entity<InputState>,
@@ -128,7 +124,8 @@ impl ChatView {
                 let started = self.queue_new_session_here();
                 self.after_request(started, cx);
             }
-            "fork" => self.notice(NO_FORK.into(), true, cx),
+            "fork" => self.send(json!({"type": "get_fork_messages"}), cx),
+            "clone" => self.branch_session(None, cx),
             "tree" if argument.is_empty() => self.send(json!({"type": "get_tree"}), cx),
             "settings" if argument.is_empty() => {
                 self.view = super::View::Settings;
@@ -320,6 +317,7 @@ impl ChatView {
         match command {
             "get_available_models" => self.open_model_picker(event, data, cx),
             "get_tree" => self.open_tree_picker(event, data, cx),
+            "get_fork_messages" => self.open_fork_picker(data, cx),
             "navigate_tree" => self.handle_tree_navigation(data, cx),
             "clear_queue" => self.restore_to_composer(super::composer::queued_text(data)),
             "abort_branch_summary" => {}
@@ -359,6 +357,44 @@ impl ChatView {
         picker.set_query(query);
         self.view = super::View::Transcript;
         self.picker = Some(PickerState::Pending(picker));
+    }
+
+    fn open_fork_picker(&mut self, data: &Value, cx: &mut Context<Self>) {
+        let items: Vec<_> = data["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|message| {
+                let entry_id = message["entryId"].as_str()?;
+                let text = message["text"].as_str()?;
+                Some(PickerItem {
+                    label: text.to_owned(),
+                    detail: String::new(),
+                    command: json!({"entryId": entry_id}),
+                })
+            })
+            .collect();
+        if items.is_empty() {
+            self.notice("No user messages to fork".into(), false, cx);
+            return;
+        }
+        self.view = super::View::Transcript;
+        self.picker = Some(PickerState::Pending(Picker::new(
+            PickerKind::Fork,
+            items,
+            None,
+        )));
+    }
+
+    fn branch_session(&mut self, entry_id: Option<&str>, cx: &mut Context<Self>) {
+        let Some(selected) = &self.selected else {
+            self.notice("Open a session first".into(), true, cx);
+            return;
+        };
+        let result = self
+            .hosts
+            .branch_session(selected.host, &selected.session_id, entry_id);
+        self.after_request(result, cx);
     }
 
     fn open_tree_picker(&mut self, event: &Value, data: &Value, cx: &mut Context<Self>) {
@@ -494,6 +530,11 @@ impl ChatView {
                 self.open_picker(picker, window, cx);
             }
             _ if command.is_null() => self.notice("Already at this point".into(), false, cx),
+            PickerKind::Fork => {
+                if let Some(entry_id) = command["entryId"].as_str() {
+                    self.branch_session(Some(entry_id), cx);
+                }
+            }
             PickerKind::Tree { summary_prompt } => {
                 if let Some(id) = command["entryId"].as_str() {
                     self.choose_tree_target(id, summary_prompt, cx);
@@ -699,6 +740,7 @@ fn is_picker_response(command: &str) -> bool {
         "cycle_thinking_level",
         "clear_queue",
         "get_tree",
+        "get_fork_messages",
         "navigate_tree",
         "abort_branch_summary",
         "get_state",
