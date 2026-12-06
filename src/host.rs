@@ -101,20 +101,22 @@ fn forward_stderr(stderr: impl Read, prefix: &str, out: &mut impl Write) -> VecD
     let mut buf = Vec::new();
     loop {
         buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
+        let result = reader.read_until(b'\n', &mut buf);
+        if !buf.is_empty() {
+            let line = buf
+                .strip_suffix(b"\r\n")
+                .or_else(|| buf.strip_suffix(b"\n"))
+                .unwrap_or(&buf);
+            forward_stderr_line(
+                String::from_utf8_lossy(line).into_owned(),
+                prefix,
+                out,
+                &mut tail,
+            );
+        }
+        match result {
             Ok(0) => break,
-            Ok(_) => {
-                let line = buf
-                    .strip_suffix(b"\r\n")
-                    .or_else(|| buf.strip_suffix(b"\n"))
-                    .unwrap_or(&buf);
-                forward_stderr_line(
-                    String::from_utf8_lossy(line).into_owned(),
-                    prefix,
-                    out,
-                    &mut tail,
-                );
-            }
+            Ok(_) => continue,
             Err(err) => {
                 forward_stderr_line(format!("read stderr: {err}"), prefix, out, &mut tail);
                 break;
@@ -224,7 +226,7 @@ mod tests {
         let argv = vec![
             "python3".into(),
             "-c".into(),
-            "import sys; sys.stderr.write('attempt 1\\nattempt 2\\nattempt 3\\nattempt 4\\nattempt 5\\npi: No such file or directory\\n'); sys.exit(127)".into(),
+            r"import os, sys; os.write(2, b'connecting\nretry 1\nretry 2\nretry 3\nretry 4\ncannot open /demo/\xff.log\r\n'); sys.exit(127)".into(),
         ];
         let (conn, mut lines) = HostConnection::spawn("agent-server", &argv).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -245,38 +247,44 @@ mod tests {
         assert_eq!(hosts.accounts[0].status, Status::Offline(reason.clone()));
         assert_eq!(
             reason,
-            "the connection closed:\nattempt 2\nattempt 3\nattempt 4\nattempt 5\npi: No such file or directory"
+            "the connection closed:\nretry 1\nretry 2\nretry 3\nretry 4\ncannot open /demo/�.log"
         );
         drop(conn);
     }
 
     #[test]
-    fn stderr_read_failure_ends_forwarding_with_one_offline_diagnostic() {
-        struct FailedPipe(u8);
-        impl Read for FailedPipe {
+    fn stderr_read_error_preserves_the_partial_line_and_stops_forwarding() {
+        struct BrokenPipe {
+            failed: bool,
+        }
+        impl Read for BrokenPipe {
             fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-                if self.0 == 0 {
-                    return Ok(0);
-                }
-                self.0 -= 1;
-                Err(std::io::Error::other("stderr pipe failed"))
+                assert!(!self.failed, "read again after a terminal error");
+                self.failed = true;
+                Err(std::io::Error::other("pipe failed"))
             }
         }
-        let stderr = b"connecting\n".as_slice().chain(FailedPipe(2));
+        let source = b"connected\r\nread failed at byte 9"
+            .as_slice()
+            .chain(BrokenPipe { failed: false });
         let mut forwarded = Vec::new();
-        let tail = forward_stderr(stderr, "[hub] ", &mut forwarded);
+        let tail = forward_stderr(source, "[hub] ", &mut forwarded);
         assert_eq!(
             Vec::from(tail),
-            ["connecting", "read stderr: stderr pipe failed"]
+            [
+                "connected",
+                "read failed at byte 9",
+                "read stderr: pipe failed"
+            ]
         );
         assert_eq!(
             forwarded,
-            b"[hub] connecting\n[hub] read stderr: stderr pipe failed\n"
+            b"[hub] connected\n[hub] read failed at byte 9\n[hub] read stderr: pipe failed\n"
         );
     }
 
     #[test]
-    fn stderr_keeps_readable_text_around_invalid_utf8() {
+    fn stderr_forwards_lossy_text_and_an_unterminated_final_line() {
         let mut forwarded = Vec::new();
         let tail = forward_stderr(
             b"path: \xff.txt\r\nclosed".as_slice(),
@@ -568,7 +576,8 @@ mod tests {
         assert!(events.contains(&Event::Host(
             aso,
             HostEvent::Started {
-                session_id: "ended".into()
+                session_id: "ended".into(),
+                text: None,
             }
         )));
         assert!(fake.hosts.list[aso].session("ended").unwrap().is_live());
@@ -671,7 +680,7 @@ mod tests {
                 session_id: "live".into(),
                 read_only: false,
                 dialogs: Vec::new(),
-                history: Value::Null,
+                history: json!({"messages": [{"role": "user", "content": [{"type": "text", "text": "earlier on aso"}]}]}),
                 agents: Value::Null,
             }
         )));

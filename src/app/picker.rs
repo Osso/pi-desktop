@@ -5,9 +5,10 @@
 //! The server rejects RPC commands that change the session's identity
 //! (`new_session`, `switch_session`, `fork`, `clone`): `/new` and `/resume`
 //! start or open sessions through the machine (`app/hosts.rs`); `/fork` and
-//! `/clone` have no server mapping yet and say so.
+//! `/clone` start separate workers through the outer server commands.
 //!
-//! Keys: Ctrl+M models, Ctrl+P next model, Shift+Tab next thinking level.
+//! Keys: Ctrl+M models, Ctrl+P next model, Shift+Ctrl+P previous model,
+//! Shift+Tab next thinking level.
 //! Tab and Shift+Tab are key bindings ([`bind_keys`]) so they win over
 //! gpui-kit's focus navigation.
 //! In a picker: type to filter, ↑/↓, Enter picks, Esc closes, Tab switches
@@ -90,10 +91,6 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// `/fork` creates another session from this one; the server starts only new
-/// or resumed sessions so far.
-pub(super) const NO_FORK: &str = "/fork and /clone are not available for server sessions yet: pi server starts only new or resumed sessions. Use /new, or /tree to move within this session.";
-
 pub(super) struct PickerPanel {
     picker: Picker,
     filter: Entity<InputState>,
@@ -127,7 +124,8 @@ impl ChatView {
                 let started = self.queue_new_session_here();
                 self.after_request(started, cx);
             }
-            "fork" => self.notice(NO_FORK.into(), true, cx),
+            "fork" => self.send(json!({"type": "get_fork_messages"}), cx),
+            "clone" => self.branch_session(None, cx),
             "tree" if argument.is_empty() => self.send(json!({"type": "get_tree"}), cx),
             "settings" if argument.is_empty() => {
                 self.view = super::View::Settings;
@@ -230,9 +228,11 @@ impl ChatView {
             "m" if m.control && !m.shift && !m.alt => {
                 self.request_composer_model_picker("", cx);
             }
-            "p" if m.control && !m.shift && !m.alt => {
+            "p" if m.control && !m.alt => {
                 if self.child.is_some() {
                     self.request_composer_model_picker("", cx);
+                } else if m.shift {
+                    self.send(json!({"type": "cycle_model", "direction": "backward"}), cx);
                 } else {
                     self.send(json!({"type": "cycle_model"}), cx);
                 }
@@ -317,6 +317,7 @@ impl ChatView {
         match command {
             "get_available_models" => self.open_model_picker(event, data, cx),
             "get_tree" => self.open_tree_picker(event, data, cx),
+            "get_fork_messages" => self.open_fork_picker(data, cx),
             "navigate_tree" => self.handle_tree_navigation(data, cx),
             "clear_queue" => self.restore_to_composer(super::composer::queued_text(data)),
             "abort_branch_summary" => {}
@@ -333,9 +334,20 @@ impl ChatView {
             );
             return;
         };
-        let request = event["id"].as_str().unwrap_or_default();
-        let (agent, query) = model_picker_target(request);
-        let (mut items, current) = model_items(models, self.current_picker_model(agent));
+        let (agent, query) = model_picker_target(event["id"].as_str().unwrap_or_default());
+        let current = match agent {
+            Some(id) => self
+                .agents
+                .get(id)
+                .and_then(|a| a.model.as_deref())
+                .map(|model| {
+                    model
+                        .split_once('/')
+                        .map_or((None, model), |(provider, id)| (Some(provider), id))
+                }),
+            None => self.footer.current_model(),
+        };
+        let (mut items, current) = model_items(models, current);
         if let Some(id) = agent {
             for item in &mut items {
                 item.command = super::agents::set_agent_model_command(id, &item.command);
@@ -347,16 +359,42 @@ impl ChatView {
         self.picker = Some(PickerState::Pending(picker));
     }
 
-    fn current_picker_model(&self, agent: Option<&str>) -> Option<(Option<&str>, &str)> {
-        let Some(id) = agent else {
-            return self.footer.current_model();
+    fn open_fork_picker(&mut self, data: &Value, cx: &mut Context<Self>) {
+        let items: Vec<_> = data["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|message| {
+                let entry_id = message["entryId"].as_str()?;
+                let text = message["text"].as_str()?;
+                Some(PickerItem {
+                    label: text.to_owned(),
+                    detail: String::new(),
+                    command: json!({"entryId": entry_id}),
+                })
+            })
+            .collect();
+        if items.is_empty() {
+            self.notice("No user messages to fork".into(), false, cx);
+            return;
+        }
+        self.view = super::View::Transcript;
+        self.picker = Some(PickerState::Pending(Picker::new(
+            PickerKind::Fork,
+            items,
+            None,
+        )));
+    }
+
+    fn branch_session(&mut self, entry_id: Option<&str>, cx: &mut Context<Self>) {
+        let Some(selected) = &self.selected else {
+            self.notice("Open a session first".into(), true, cx);
+            return;
         };
-        let model = self.agents.get(id)?.model.as_deref()?;
-        Some(
-            model
-                .split_once('/')
-                .map_or((None, model), |(provider, id)| (Some(provider), id)),
-        )
+        let result = self
+            .hosts
+            .branch_session(selected.host, &selected.session_id, entry_id);
+        self.after_request(result, cx);
     }
 
     fn open_tree_picker(&mut self, event: &Value, data: &Value, cx: &mut Context<Self>) {
@@ -492,8 +530,15 @@ impl ChatView {
                 self.open_picker(picker, window, cx);
             }
             _ if command.is_null() => self.notice("Already at this point".into(), false, cx),
+            PickerKind::Fork => {
+                if let Some(entry_id) = command["entryId"].as_str() {
+                    self.branch_session(Some(entry_id), cx);
+                }
+            }
             PickerKind::Tree { summary_prompt } => {
-                if let Some(id) = command["entryId"].as_str() {
+                if command["type"] == "edit_compaction_summary" {
+                    self.start_summary_edit(&command, cx);
+                } else if let Some(id) = command["entryId"].as_str() {
                     self.choose_tree_target(id, summary_prompt, cx);
                 }
             }
@@ -677,10 +722,7 @@ impl ChatView {
     }
 }
 
-#[cfg(test)]
-mod tests;
-
-/// Return the target agent (if any) and the initial search text from the request id.
+/// Decode the optional agent and initial search text from a model picker request ID.
 fn model_picker_target(request: &str) -> (Option<&str>, &str) {
     if let Some(target) = request.strip_prefix(super::row_menu::AGENT_MODELS_PREFIX) {
         let (agent, query) = target.split_once(':').unwrap_or((target, ""));
@@ -700,9 +742,13 @@ fn is_picker_response(command: &str) -> bool {
         "cycle_thinking_level",
         "clear_queue",
         "get_tree",
+        "get_fork_messages",
         "navigate_tree",
         "abort_branch_summary",
         "get_state",
     ]
     .contains(&command)
 }
+
+#[cfg(test)]
+mod tests;

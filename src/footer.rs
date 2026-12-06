@@ -169,11 +169,10 @@ impl Footer {
 
         // Preserve live statuses when the snapshot does not include them.
         if let Some(statuses) = data["extensionStatuses"].as_object() {
-            self.statuses = statuses
-                .iter()
-                .filter_map(|(key, text)| Some((key.clone(), sanitize(text.as_str()?))))
-                .filter(|(_, text)| !text.is_empty())
-                .collect();
+            self.statuses.clear();
+            for (key, text) in statuses {
+                self.set_extension_status(key, text.as_str());
+            }
         }
     }
 
@@ -367,11 +366,11 @@ pub fn git_branch(dir: &Path) -> Option<String> {
         .find(|p| p.exists())?;
     let git_dir = if dot_git.is_file() {
         // A worktree: `.git` holds `gitdir: <path>`.
-        let link = std::fs::read_to_string(&dot_git).ok()?;
-        let target = link
-            .strip_prefix("gitdir: ")?
-            .trim_end_matches(['\r', '\n']);
-        dot_git.parent()?.join(target)
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+        let link = std::fs::read(&dot_git).ok()?;
+        let target = link.strip_prefix(b"gitdir: ")?;
+        let last = target.iter().rposition(|b| !matches!(b, b'\r' | b'\n'))?;
+        dot_git.parent()?.join(OsStr::from_bytes(&target[..=last]))
     } else {
         dot_git
     };
@@ -449,6 +448,24 @@ mod tests {
         footer.apply(&status("effort", Some("  ")));
         assert_eq!(footer.status_line().as_deref(), Some("bwrap: read-only"));
         assert_eq!(footer.goal(), None);
+    }
+
+    #[test]
+    fn snapshots_replace_live_badges_only_when_the_status_map_is_present() {
+        let mut footer = Footer::default();
+        footer.apply(&status("ci", Some("CI: running")));
+        let snapshot =
+            |data| json!({"type":"response", "command":"get_state", "success":true, "data":data});
+        footer.apply(&snapshot(json!({"thinkingLevel":"high"})));
+        assert_eq!(footer.status_line().as_deref(), Some("CI: running"));
+        footer.apply(&snapshot(json!({"extensionStatuses": {
+            "build": "\u{1b}[32mBuild: passed\u{1b}[0m", "goal": "\u{1b}[0m", "mission": false
+        }})));
+        assert_eq!(footer.status_line().as_deref(), Some("Build: passed"));
+        assert_eq!(footer.goal(), None);
+        assert_eq!(footer.mission(), None);
+        footer.apply(&snapshot(json!({"extensionStatuses":{}})));
+        assert_eq!(footer.status_line(), None);
     }
 
     fn fast_mode_snapshot(model: Value, statuses: Value) -> Value {
@@ -609,10 +626,12 @@ mod tests {
     }
 
     #[test]
-    fn git_branch_preserves_spaces_in_a_separate_git_directory() {
+    fn git_branch_preserves_path_bytes_in_a_separate_git_directory() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+
         let root = tempfile::tempdir().unwrap();
         let work = root.path().join("checkout");
-        let metadata = root.path().join("metadata ");
+        let metadata = root.path().join(OsStr::from_bytes(b"metadata-\xff "));
         let init = std::process::Command::new("git")
             .args([
                 "init",
@@ -629,6 +648,13 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&init.stderr)
         );
+        let branch = std::process::Command::new("git")
+            .args(["branch", "--show-current"])
+            .current_dir(&work)
+            .output()
+            .unwrap();
+        assert!(branch.status.success());
+        assert_eq!(branch.stdout, b"topic\n");
         assert_eq!(git_branch(&work).as_deref(), Some("topic"));
     }
 

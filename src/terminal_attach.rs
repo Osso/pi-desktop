@@ -2,7 +2,7 @@
 //! them: `remote-agent --host <machine> attach <name>`. The name comes from
 //! `remote-agent --host <machine> list`, matched by the pi session id.
 
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use anyhow::{Context as _, Result, bail};
 use serde_json::Value;
@@ -32,10 +32,17 @@ fn list_remote_agent_sessions(host: &str) -> Result<Value> {
         .stdin(Stdio::null())
         .output()
         .context("run remote-agent list")?;
+    parse_session_list(host, &output)
+}
+
+fn parse_session_list(host: &str, output: &Output) -> Result<Value> {
     if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        let separator = if detail.is_empty() { "" } else { ": " };
         bail!(
-            "remote-agent list on {host}: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            "remote-agent list on {host}: {}{separator}{detail}",
+            output.status
         );
     }
     serde_json::from_slice(&output.stdout).context("parse remote-agent list")
@@ -65,6 +72,26 @@ pub fn open(host: &str, session_id: &str) -> Result<()> {
 mod tests {
     use super::{remote_agent_name, terminal};
     use serde_json::json;
+
+    #[test]
+    fn listing_failure_reports_the_host_and_exit_status_even_without_stderr() {
+        for (diagnostic, suffix) in [("", ""), ("host offline", ": host offline")] {
+            let output = std::process::Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    "printf '%s' \"$1\" >&2; exit 7",
+                    "fixture",
+                    diagnostic,
+                ])
+                .output()
+                .unwrap();
+            let error = super::parse_session_list("spoke", &output).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("remote-agent list on spoke: exit status: 7{suffix}")
+            );
+        }
+    }
 
     #[test]
     fn terminal_uses_the_trimmed_setting_or_rio() {

@@ -1,6 +1,6 @@
 //! Child agents of the pi session, from `get_agents` and `agent_updated`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -76,7 +76,10 @@ fn activity(snapshot: &Value) -> String {
         Some("thinking") => return "thinking".to_owned(),
         Some("tool") => {
             let tool = current["toolName"].as_str().unwrap_or("tool");
-            return match current["detail"].as_str() {
+            return match current["detail"]
+                .as_str()
+                .filter(|text| !text.trim().is_empty())
+            {
                 Some(detail) => format!("{tool}: {detail}"),
                 None => tool.to_owned(),
             };
@@ -94,16 +97,15 @@ fn activity(snapshot: &Value) -> String {
 
 /// Nesting level of `agent` under the other agents of `list`.
 pub fn depth(agent: &Agent, list: &[Agent]) -> usize {
-    let mut depth = 0;
+    let mut ancestors = HashSet::new();
     let mut parent = agent.parent_id.as_deref();
     while let Some(found) = parent.and_then(|id| list.iter().find(|a| a.id == id)) {
-        depth += 1;
-        parent = found.parent_id.as_deref();
-        if depth > list.len() {
+        if found.id == agent.id || !ancestors.insert(found.id.as_str()) {
             break;
         }
+        parent = found.parent_id.as_deref();
     }
-    depth
+    ancestors.len()
 }
 
 /// Agents in creation order.
@@ -188,6 +190,22 @@ mod tests {
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
         value
+    }
+
+    #[test]
+    fn depth_counts_distinct_ancestors_without_counting_the_agent_itself() {
+        let rows = [
+            ("self", "self"),
+            ("a", "b"),
+            ("b", "a"),
+            ("leaf", "a"),
+            ("child", "root"),
+            ("root", "absent"),
+            ("grandchild", "child"),
+        ]
+        .map(|(id, parent)| Agent::from_summary(&json!({"id":id, "parentId":parent})).unwrap());
+        let depths = rows.each_ref().map(|agent| depth(agent, &rows));
+        assert_eq!(depths, [0, 1, 1, 2, 1, 0, 2]);
     }
 
     #[test]
@@ -318,6 +336,27 @@ mod tests {
             agents.get("agent_3").unwrap().model.as_deref(),
             Some("anthropic/claude-opus")
         );
+    }
+
+    #[test]
+    fn tool_activity_adds_a_separator_only_for_a_visible_detail() {
+        let mut agents = Agents::default();
+        for (detail, expected) in [
+            (Value::Null, "read"),
+            (json!(""), "read"),
+            (json!("  \t"), "read"),
+            (json!("report notes.md"), "read: report notes.md"),
+        ] {
+            agents.update(&snapshot(
+                "reader",
+                1,
+                "running",
+                json!({"currentActivity": {
+                    "phase":"tool", "toolName":"read", "detail":detail
+                }}),
+            ));
+            assert_eq!(agents.get("reader").unwrap().activity, expected);
+        }
     }
 
     #[test]

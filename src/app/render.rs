@@ -1,0 +1,300 @@
+//! The window render: row context, timeline, body, bottom panel and window actions.
+
+use super::*;
+
+impl ChatView {
+    /// What the transcript's rows need to render, for `rows`.
+    pub(super) fn row_context(&self, rows: &[Row], cx: &mut Context<Self>) -> rows::RowContext {
+        rows::RowContext {
+            row_times: self.shown().row_times().to_vec(),
+            view: cx.entity().downgrade(),
+            expanded: self.expanded.clone(),
+            rollback_session: self
+                .selected
+                .clone()
+                .filter(|_| self.child.is_none() && !self.worker_stopped),
+            child_tools: self.child_tool_targets(),
+            parent_tool: self.parent_tool_target(),
+            slots: crate::worklog::slots(rows),
+            cwd: self.session_cwd().into(),
+            now_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
+            split_diff: self.diff.split,
+        }
+    }
+
+    /// Build the scroller only when the transcript is visible.
+    pub(super) fn render_timeline(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.shown().rows().to_vec();
+        // Collapsed mailbox rows show plain previews. Parse the body on first expansion.
+        for key in &self.expanded {
+            if let Some(ix) = key
+                .strip_prefix("incoming:")
+                .and_then(|ix| ix.parse::<usize>().ok())
+                && let Some(Row::Incoming(text)) = rows.get(ix)
+                && let Some(slot @ None) = self.markdown.get_mut(ix)
+            {
+                *slot = Some(image_view::sync_message_markdown(text, None, cx));
+            }
+        }
+        let markdown = self.markdown.clone();
+        let heights = self.row_heights.clone();
+        let row_cx = self.row_context(&rows, cx);
+        MessageScroller::new(
+            "transcript",
+            self.scroller.clone(),
+            move |ix, _, cx| match (rows.get(ix), markdown.get(ix)) {
+                (Some(row), Some(md)) => {
+                    let heights = heights.clone();
+                    div()
+                        .relative()
+                        .child(rows::render_row(ix, row, md.as_ref(), &row_cx, cx))
+                        .child(
+                            canvas(
+                                move |bounds, _, _| heights.record(ix, bounds.size.height),
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                        .into_any_element()
+                }
+                _ => div().into_any_element(),
+            },
+        )
+        .with_bottom_fade(cx.theme().background)
+        .with_row_style(StyleRefinement::default().px_5().pb_0())
+        .flex_1()
+        .min_h_0()
+    }
+}
+
+impl ChatView {
+    /// Bring the frame's state up to date before anything reads it.
+    pub(super) fn sync_before_render(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // gpui-kit does not tie the rem size to the theme's text size: without
+        // this, every rem-based size stays at 16 px whatever the zoom.
+        window.set_rem_size(cx.theme().font_size);
+        self.sync_questions(window, cx);
+        if !self.body_view() {
+            // Opening or dismissing a hidden transcript dialog must not move keyboard focus.
+            self.sync_dialog(window, cx);
+        }
+        self.sync_picker(window, cx);
+        self.sync_new_session_machines(window, cx);
+        self.sync_summary_edit(window, cx);
+        self.swap_draft(window, cx);
+        self.apply_composer_restore(window, cx);
+    }
+
+    /// With no prompt box, the root keeps the keyboard shortcuts. An open
+    /// picker or page input owns the keyboard: it is not in the focus tree
+    /// until this frame is drawn, so it would look unfocused here.
+    pub(super) fn keep_root_focus(
+        &mut self,
+        show_composer: bool,
+        questions_visible: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input_owns_keyboard = show_composer
+            || questions_visible
+            || self.sessions_view().is_some()
+            || self.new_session_shown()
+            || self.picker.is_some()
+            || self.image_viewer.is_open();
+        let root_lost_focus =
+            self.inbox_list_only() || !self.root_focus.contains_focused(window, cx);
+        if !input_owns_keyboard && root_lost_focus {
+            self.root_focus.focus(window, cx);
+        }
+    }
+
+    /// The main body: a page shown in place of the transcript, or the transcript.
+    pub(super) fn render_body(
+        &mut self,
+        sessions_body: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if let Some(sessions) = sessions_body {
+            return sessions;
+        }
+        if let Some(page) = self.render_new_session_page(cx) {
+            return page;
+        }
+        if let Some(inbox) = self.render_inbox_view(cx) {
+            return inbox;
+        }
+        if self.loading && self.child.is_none() {
+            return self.render_loading(cx).into_any_element();
+        }
+        if self.shown().rows().is_empty() && self.child.is_none() {
+            return self.render_empty_state(cx).into_any_element();
+        }
+        div()
+            .flex_1()
+            .min_h_0()
+            .pt_2()
+            .flex()
+            .flex_col()
+            .child(self.render_timeline(cx))
+            .into_any_element()
+    }
+
+    /// What shows under the body. The inbox and the sessions list take the
+    /// full height: under them only the form of the inbox question being answered.
+    pub(super) fn render_bottom(
+        &mut self,
+        questions: Option<AnyElement>,
+        show_composer: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use crate::workflows::WidgetPlacement;
+        let bottom = v_flex().gap_2();
+        if self.body_view() {
+            return bottom
+                .children(questions)
+                .children(self.render_inbox_session(show_composer, window, cx));
+        }
+        let bottom = bottom
+            .when(self.child.is_none(), |el| {
+                el.children(self.render_working(cx).map(rows::column))
+            })
+            .children(self.render_settings(cx))
+            .children(questions)
+            .children(self.render_dialog(cx))
+            .children(self.render_picker(cx))
+            .children(self.render_widgets(WidgetPlacement::AboveEditor, cx))
+            .children(self.render_above_composer(cx))
+            .children(self.render_worker_stopped(cx));
+        match show_composer && !self.worker_stopped {
+            true => bottom.child(self.render_composer(window, cx)),
+            false => bottom,
+        }
+        .children(self.render_widgets(WidgetPlacement::BelowEditor, cx))
+    }
+
+    /// The window-wide keyboard actions.
+    pub(super) fn bind_chat_actions(root: Div, cx: &mut Context<Self>) -> Div {
+        root.on_action(cx.listener(Self::cycle_thinking))
+            .on_action(cx.listener(|this, _: &picker::QueueFollowUp, window, cx| {
+                this.submit_follow_up(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &picker::Dequeue, _, cx| this.dequeue(cx)))
+            .on_action(|_: &picker::ZoomIn, _, cx| crate::theme::zoom(1, cx))
+            .on_action(|_: &picker::ZoomOut, _, cx| crate::theme::zoom(-1, cx))
+            .on_action(cx.listener(|this, _: &picker::BackgroundTool, _, cx| {
+                this.background_running_tool(cx)
+            }))
+            .on_action(cx.listener(|this, _: &picker::ToggleSidebar, window, cx| {
+                this.toggle_sidebar(window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &picker::ToggleDiff, _, cx| this.toggle_diff_panel(cx)),
+            )
+            .on_action(cx.listener(|this, _: &picker::NewSession, window, cx| {
+                this.open_new_session_page(None, window, cx);
+            }))
+            .on_action(
+                cx.listener(|this, _: &picker::NextQuestion, _, cx| this.open_next_question(cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &picker::ToggleSettings, _, cx| this.toggle_settings(cx)),
+            )
+            .on_action(cx.listener(|this, _: &picker::AllSessions, window, cx| {
+                this.toggle_sessions_view(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &picker::NextRunning, _, cx| {
+                this.switch_running(sidebar::RunningTarget::Step(1), cx)
+            }))
+            .on_action(cx.listener(|this, _: &picker::PreviousRunning, _, cx| {
+                this.switch_running(sidebar::RunningTarget::Step(-1), cx)
+            }))
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.on_window_key(&event.keystroke, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+    }
+}
+
+impl Render for ChatView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_before_render(window, cx);
+        // Keep the transcript's answer draft, but don't show it on the Inbox list.
+        let questions = if self.inbox_list_only() {
+            None
+        } else {
+            self.render_questions(window.viewport_size().height * 0.6, cx)
+        };
+        let questions_visible = questions.is_some();
+        let inbox_session = self.inbox_session().is_some();
+        let show_composer = self.composer_visible();
+        self.restore_focus_after_navigation(show_composer, window, cx);
+        self.keep_root_focus(show_composer, questions_visible, window, cx);
+        let (sessions_search, sessions_body) = self.render_sessions_view(cx).unzip();
+        let transcript = self.render_body(sessions_body, cx);
+        let sidebar = self
+            .sidebar
+            .is_shown(window.viewport_size().width)
+            .then(|| self.render_sidebar(window, cx));
+        let diff_panel = self.diff.open.then(|| self.render_diff_panel(cx));
+        let body_view = self.body_view();
+        let bottom = self.render_bottom(questions, show_composer, window, cx);
+        let root = v_flex()
+            .relative()
+            .size_full()
+            .key_context(picker::CHAT_CONTEXT)
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.attach_files(paths.paths(), cx)
+            }))
+            .track_focus(&self.root_focus);
+        Self::bind_chat_actions(root, cx)
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .children(sidebar)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .when(sessions_search.is_some(), |column| {
+                                Self::bind_sessions_actions(column, cx)
+                            })
+                            .child(self.render_header(sessions_search, cx))
+                            .when(!body_view, |el| el.children(self.render_agent_details(cx)))
+                            .child(transcript)
+                            // The inbox and the sessions list take the whole body;
+                            // only an inbox question's form shows under them.
+                            .when(!body_view || questions_visible || inbox_session, |el| {
+                                el.child(
+                                    div().px_5().pt_2().pb_2().child(rows::column_of(
+                                        composer_card::COMPOSER_WIDTH,
+                                        bottom,
+                                    )),
+                                )
+                            })
+                            // Goal and mission under the prompt box, then the
+                            // footer: both belong to the main body, not the sidebar.
+                            .when(!body_view, |el| {
+                                el.children(self.render_goal_and_mission(cx).map(|goal| {
+                                    div()
+                                        .px_5()
+                                        .pb_2()
+                                        .child(rows::column_of(composer_card::COMPOSER_WIDTH, goal))
+                                }))
+                                .children(self.render_footer(cx))
+                            }),
+                    )
+                    .children(diff_panel),
+            )
+            .children(self.render_image_viewer(window, cx))
+    }
+}

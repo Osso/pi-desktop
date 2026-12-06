@@ -211,6 +211,7 @@ impl ChatView {
                     self.apply_rpc(event, cx);
                 }
             }
+            HostEvent::LeftRpc(response) => self.left_send_answered(&response),
             HostEvent::Online => {
                 // Reopen the session that was open when the machine or the
                 // hub went away.
@@ -242,11 +243,14 @@ impl ChatView {
                 }
             }
             HostEvent::AttachmentEnded { session_id } => self.attachment_ended(ix, &session_id, cx),
-            HostEvent::Started { session_id } => {
+            HostEvent::Started { session_id, text } => {
                 // The command waits for this session's attachment, not another one's.
                 let command = self.pending_command.take();
                 self.open_session(ix, &session_id, cx);
                 self.pending_command = command;
+                if let Some(text) = text {
+                    self.restore_to_composer(text);
+                }
             }
             HostEvent::Answered { .. } => {}
             HostEvent::Listed { path, dirs } => self.directory_listed(ix, &path, dirs, cx),
@@ -379,8 +383,7 @@ impl ChatView {
     }
 
     /// The working directory when its files are readable here (a session
-    /// on this computer, or none open): for git branch and `@file`
-    /// completion.
+    /// on this computer, or none open): for the git branch.
     pub(super) fn local_cwd(&self) -> Option<std::path::PathBuf> {
         match &self.selected {
             Some(selected) if !self.hosts.list[selected.host].local => None,
@@ -519,6 +522,7 @@ impl ChatView {
 
     /// Detach from the open session; its worker keeps running.
     pub(super) fn leave_session(&mut self, cx: &mut Context<Self>) {
+        self.cancel_summary_edit(true, cx);
         self.hosts.leave_pending_resumes();
         if let Some(selected) = self.selected.take() {
             self.hosts.detach(selected.host);
@@ -529,12 +533,20 @@ impl ChatView {
     /// Queue `/new` next to the open session, else on this computer.
     pub(super) fn queue_new_session_here(&mut self) -> Result<(), String> {
         self.pending_command = None;
-        let host = self.selected.as_ref().map(|s| s.host).or(self.local_host());
-        match host {
-            Some(ix) => {
-                let cwd = self.session_cwd();
-                self.hosts.start_session(ix, &cwd, None)
-            }
+        let ix = self.session_start_host()?;
+        let cwd = self.session_cwd();
+        self.hosts.start_session(ix, &cwd, None)
+    }
+
+    pub(super) fn queue_import_session(&mut self, path: &str) -> Result<(), String> {
+        self.pending_command = None;
+        let ix = self.session_start_host()?;
+        self.hosts.import_session(ix, path)
+    }
+
+    fn session_start_host(&self) -> Result<usize, String> {
+        match self.selected.as_ref().map(|s| s.host).or(self.local_host()) {
+            Some(ix) => Ok(ix),
             None => {
                 let why = self.hosts.require_hub(0).err().unwrap_or_else(|| {
                     "This computer is not among the hub's machines: pick a project in the sidebar and use its New session button.".to_owned()
@@ -680,7 +692,7 @@ impl ChatView {
         self.queue = Default::default();
         self.workflows = Default::default();
         self.run_started = None;
-        self.sending.clear();
+        self.left_sends.append(&mut self.sending);
         self.working_message = None;
         self.worker_stopped = false;
         self.summarizing = false;
@@ -738,263 +750,4 @@ pub(super) fn app_cwd() -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Selected, opening_on_resume, reconnect_delay, still_opening};
-    use std::time::Duration;
-
-    #[test]
-    fn a_failed_resume_stops_opening_but_an_attach_keeps_opening() {
-        // A resume clears the selection and waits for its start: when the
-        // start fails, "Opening the session…" must end.
-        assert!(!still_opening(true, None));
-        // An attach to another session in progress keeps its spinner.
-        let attaching = Selected {
-            host: 1,
-            session_id: "s2".into(),
-        };
-        assert!(still_opening(true, Some(&attaching)));
-        assert!(!still_opening(false, Some(&attaching)));
-    }
-
-    #[test]
-    fn moving_another_session_keeps_the_open_one_shown_even_when_its_start_fails() {
-        let open = Selected {
-            host: 0,
-            session_id: "a".into(),
-        };
-        // Session a is shown; session b moves and resumes on the target.
-        let loading = opening_on_resume(false, Some(&open));
-        assert!(!loading, "a stays shown while b starts");
-        // b's start fails: a is still shown, not a spinner.
-        assert!(!still_opening(loading, Some(&open)));
-        // With nothing open, the moved session shows "Opening…" until it starts.
-        assert!(opening_on_resume(false, None));
-    }
-
-    #[gpui_kit::test]
-    fn opening_a_listed_child_keeps_parent_history_and_live_updates(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use crate::transcript::Row;
-        use serde_json::json;
-
-        let (_, chat) = crate::app::tests::open_chat(cx);
-        chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            chat.open_session_agent(0, "s1", "helper".into(), cx);
-            let message = |text| json!({"role":"assistant", "content":[{"type":"text", "text":text}]});
-            let parent = json!({"messages":[message("parent note")]});
-            chat.session_attached(false, &parent, json!({"agents":[{"id":"helper"}]}), cx);
-            let frames = chat.hosts.take_outbox(0);
-            let mut requests = frames.iter().map(|f| &f["command"]).filter(|cmd| cmd["type"] == "get_agent_messages");
-            let request = requests.next().expect("the selected child needs its history");
-            assert_eq!(request["agentId"], "helper");
-            assert!(requests.next().is_none());
-            chat.apply_rpc(json!({"type":"response", "command":"get_agent_messages", "id":request["id"], "success":true, "data":{"messages":[message("child note")]}}), cx);
-            chat.apply_rpc(json!({"type":"message_end", "message":message("later parent note")}), cx);
-            assert_eq!(chat.shown().rows(), [Row::Text("child note".into())]);
-            chat.select_main(cx);
-            assert_eq!(chat.shown().rows(), [Row::Text("parent note".into()), Row::Text("later parent note".into())]);
-        });
-    }
-
-    #[gpui_kit::test]
-    fn reattach_refreshes_the_selected_child_only_while_listed(cx: &mut gpui_kit::TestAppContext) {
-        use crate::transcript::Row;
-        use serde_json::json;
-        let (_, chat) = crate::app::tests::open_chat(cx);
-        chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            chat.select_agent(Some("cedar".into()), cx);
-            let first = chat.hosts.take_outbox(0);
-            let parent = json!({"messages":[{"role":"user", "content":"new parent history"}]});
-            chat.session_attached(false, &parent, json!({"agents":[{"id":"cedar"}]}), cx);
-            let sent = chat.hosts.take_outbox(0);
-            let mut reads = sent.iter().map(|f| &f["command"]).filter(|cmd| cmd["type"] == "get_agent_messages");
-            let read = reads.next().expect("refresh selected child");
-            assert!(reads.next().is_none());
-            assert_eq!(read["agentId"], "cedar");
-            assert_ne!(read["id"], first.last().unwrap()["command"]["id"]);
-            chat.apply_rpc(json!({"type":"response","command":"get_agent_messages","id":read["id"],"success":true,"data":{"messages":[{"role":"assistant","content":[{"type":"text","text":"new child history"}]}]}}), cx);
-            assert_eq!(chat.shown().rows(), [Row::Text("new child history".into())]);
-            chat.session_attached(false, &parent, json!({"agents":[]}), cx);
-            assert!(chat.child.is_none());
-            assert!(chat.main.rows().iter().any(|r| matches!(r, Row::User(text, _) if text.as_ref()=="new parent history")));
-            assert!(!chat.hosts.take_outbox(0).iter().any(|f| f["command"]["type"]=="get_agent_messages"));
-        });
-    }
-
-    #[gpui_kit::test]
-    fn reselecting_child_during_recovery_still_loads_its_history(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use crate::transcript::Row;
-        use serde_json::json;
-        let (_, chat) = crate::app::tests::open_chat(cx);
-        chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            chat.select_agent(Some("cedar".into()), cx);
-            chat.session_attached(false, &json!({"messages":[]}), json!({}), cx);
-            chat.open_agent_transcript(Some("cedar".into()), cx);
-            chat.hosts.take_outbox(0);
-            chat.apply_rpc(
-                json!({"type":"response", "command":"get_agents", "success":true,
-                "data":{"agents":[{"id":"cedar"}]}}),
-                cx,
-            );
-            let sent = chat.hosts.take_outbox(0);
-            let reads: Vec<_> = sent
-                .iter()
-                .map(|frame| &frame["command"])
-                .filter(|cmd| cmd["type"] == "get_agent_messages")
-                .collect();
-            assert_eq!(reads.len(), 1);
-            assert_eq!(reads[0]["agentId"], "cedar");
-            chat.apply_rpc(
-                json!({"type":"response", "command":"get_agent_messages",
-                "id":reads[0]["id"], "success":true, "data":{"messages":[{"role":"assistant",
-                "content":[{"type":"text","text":"Recovered cedar page"}]}]}}),
-                cx,
-            );
-            assert_eq!(
-                chat.shown().rows(),
-                [Row::Text("Recovered cedar page".into())]
-            );
-        });
-    }
-
-    #[gpui_kit::test]
-    fn a_child_update_refreshes_history_after_an_unusable_recovery_list(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use serde_json::json;
-        for response in [
-            json!({"success":false,"error":"Lookup interrupted"}),
-            json!({"success":true,"data":{"agents":null}}),
-        ] {
-            let (_, chat) = crate::app::tests::open_chat(cx);
-            chat.update(cx, |chat, cx| {
-                chat.links.clear();
-                chat.select_agent(Some("cedar".into()), cx);
-                chat.session_attached(false, &json!({"messages":[]}), json!({}), cx);
-                chat.hosts.take_outbox(0);
-                let mut reply = response;
-                reply["type"] = json!("response");
-                reply["command"] = json!("get_agents");
-                chat.apply_rpc(reply, cx);
-                assert!(chat.hosts.take_outbox(0).is_empty());
-                chat.apply_rpc(
-                    json!({"type":"agent_updated","agent":{"id":"cedar","revision":2}}),
-                    cx,
-                );
-                chat.apply_agent_updates(cx);
-                let sent = chat.hosts.take_outbox(0);
-                assert_eq!(sent.len(), 1);
-                let command = &sent[0]["command"];
-                assert_eq!(command["type"], "get_agent_messages");
-                assert_eq!(command["agentId"], "cedar");
-            });
-        }
-    }
-
-    #[gpui_kit::test]
-    fn reattach_orders_queued_agent_updates_before_snapshot_membership(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use serde_json::json;
-        let (_, chat) = crate::app::tests::open_chat(cx);
-        let child = |id, revision, name| json!({"id":id,"revision":revision,"displayName":name,"lifecycle":"running","agentType":"implement"});
-        chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            for agent in [
-                child("gone", 1, "Old helper"),
-                child("kept", 4, "Updated helper"),
-            ] {
-                chat.apply_rpc(json!({"type":"agent_updated","agent":agent}), cx);
-            }
-            chat.session_attached(
-                false,
-                &json!({"messages":[]}),
-                json!({"agents":[child("kept",2,"Earlier name")]}),
-                cx,
-            );
-            chat.apply_rpc(
-                json!({"type":"agent_updated","agent":child("new",1,"New helper")}),
-                cx,
-            );
-        });
-        cx.run_until_parked();
-        cx.background_executor
-            .advance_clock(std::time::Duration::from_secs(4));
-        cx.run_until_parked();
-        chat.read_with(cx, |chat, _| {
-            let names: Vec<_> = chat.agents.list().iter().map(|a| a.name.as_str()).collect();
-            assert_eq!(names, ["Updated helper", "New helper"]);
-        });
-    }
-
-    #[gpui_kit::test]
-    fn a_fallback_list_removes_older_updates_but_accepts_later_children(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use serde_json::json;
-        let (_, chat) = crate::app::tests::open_chat(cx);
-        let update = |id| json!({"type":"agent_updated", "agent":{"id":id,"revision":1}});
-        chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            chat.select_agent(Some("old".into()), cx);
-            chat.session_attached(false, &json!({"messages":[]}), json!({}), cx);
-            chat.hosts.take_outbox(0);
-            chat.apply_rpc(update("old"), cx);
-            chat.apply_rpc(
-                json!({"type":"response", "command":"get_agents", "success":true,
-                "data":{"agents":[]}}),
-                cx,
-            );
-            chat.apply_rpc(update("new"), cx);
-        });
-        cx.run_until_parked();
-        cx.background_executor
-            .advance_clock(std::time::Duration::from_secs(4));
-        cx.run_until_parked();
-        chat.update(cx, |chat, _| {
-            assert!(chat.child.is_none());
-            let ids: Vec<_> = chat.agents.list().iter().map(|a| a.id.as_str()).collect();
-            assert_eq!(ids, ["new"]);
-            assert!(
-                !chat
-                    .hosts
-                    .take_outbox(0)
-                    .iter()
-                    .any(|frame| frame["command"]["type"] == "get_agent_messages")
-            );
-        });
-    }
-
-    #[gpui_kit::test]
-    fn reattach_discards_old_queue_labels_until_a_new_queue_update(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use serde_json::json;
-        let (_, chat) = crate::app::tests::open_chat(cx);
-        chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            chat.apply_rpc(json!({"type":"queue_update","steering":["Check the index"],"followUp":["Publish the report"]}), cx);
-            assert!(!chat.queue.is_empty());
-            chat.session_attached(false, &json!({"messages":[]}), json!({"agents":[]}), cx);
-            assert!(chat.queue.is_empty());
-            let outgoing = chat.hosts.take_outbox(0);
-            assert!(!outgoing.iter().any(|frame| frame["command"]["type"] == "clear_queue"));
-            chat.apply_rpc(json!({"type":"queue_update","steering":[],"followUp":["Review the summary"]}), cx);
-            assert!(!chat.queue.is_empty());
-        });
-    }
-
-    #[test]
-    fn reconnects_back_off_to_a_minute() {
-        let first = reconnect_delay(0);
-        assert!(first >= Duration::from_secs(2) && first <= Duration::from_millis(2500));
-        let later = reconnect_delay(20);
-        assert!(later >= Duration::from_secs(60) && later <= Duration::from_secs(75));
-    }
-}
+mod tests;

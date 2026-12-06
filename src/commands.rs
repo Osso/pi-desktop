@@ -120,14 +120,14 @@ impl Commands {
         });
         self.load(commands);
         let old_row = selected?;
-        let mut nearest = None;
+        let mut last_visible = None;
         for (row, command) in self.ranked_matches(partial?).enumerate() {
             if previous.as_deref() == Some(command.name.as_str()) {
                 return Some(row);
             }
-            nearest = Some(row.min(old_row));
+            last_visible = Some(row);
         }
-        nearest
+        last_visible.map(|last| old_row.min(last))
     }
 
     /// Commands for a composer text `/partial` (no space yet): name prefix
@@ -204,6 +204,40 @@ mod tests {
         assert_eq!(commands.complete("hello", 0), None);
         // A stale highlight past the only suggestion does not complete it again.
         assert_eq!(commands.complete("/model-info", 1), None);
+    }
+
+    #[test]
+    fn refresh_tracks_the_highlight_only_while_the_command_is_visible() {
+        let mut commands = Commands::default();
+        let entries = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| serde_json::json!({"name": name}))
+                .collect::<Vec<_>>()
+        };
+        commands.load(&entries(&["qa-c", "qa-z"]));
+        let shifted = entries(&["qa-a", "qa-c", "qa-z"]);
+        let row = commands.reload_selection(&shifted, "/qa", Some(1));
+        assert_eq!(row, Some(2));
+        assert_eq!(
+            commands.complete("/qa", row.unwrap()).as_deref(),
+            Some("/qa-z ")
+        );
+
+        let crowded = entries(&["qa-a", "qa-b", "qa-c", "qa-d", "qa-e", "qa-f", "qa-z"]);
+        let row = commands.reload_selection(&crowded, "/qa", row);
+        assert_eq!(row, Some(2));
+        assert_eq!(
+            commands.complete("/qa", row.unwrap()).as_deref(),
+            Some("/qa-c ")
+        );
+
+        let row = commands.reload_selection(&entries(&["qa-f"]), "/qa", row);
+        assert_eq!(row, Some(0));
+        assert_eq!(
+            commands.complete("/qa", row.unwrap()).as_deref(),
+            Some("/qa-f ")
+        );
     }
 
     #[test]

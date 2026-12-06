@@ -1,9 +1,8 @@
 //! The pi TUI's built-in slash commands that run over RPC (`/compact`,
 //! `/name`, `/copy`, `/export`, `/tools`, `/share`, `/trust`, …). `/login` and
 //! `/logout` are interactive OAuth flows that only the TUI offers: they show a
-//! notice instead of reaching the model as a prompt. `/clone` and `/import`
-//! would replace the session's identity, which the server rejects: they show
-//! a notice too.
+//! notice instead of reaching the model as a prompt. `/import` starts a
+//! separate server worker.
 
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -27,6 +26,10 @@ const HOTKEYS: &[(&str, &str)] = &[
     (
         "Ctrl+P",
         "Next model (a selected child agent: pick its model)",
+    ),
+    (
+        "Shift+Ctrl+P",
+        "Previous model (a selected child agent: pick its model)",
     ),
     ("Ctrl+O", "Expand or collapse all tool output"),
     ("Ctrl+T", "Expand or collapse all thinking"),
@@ -87,6 +90,7 @@ const HANDLED: &[&str] = &[
 #[derive(Debug, PartialEq)]
 enum Builtin {
     Send(Value),
+    Import(String),
     Session,
     /// `/session-id`: copy the open session's id.
     CopySessionId,
@@ -128,7 +132,6 @@ fn builtin_action(name: &str, args: &str) -> Option<Builtin> {
         )),
         ("export", "") => send(json!({"type": "export_html"})),
         ("export", _) => send(json!({"type": "export_html", "outputPath": args})),
-        ("clone", _) => Some(Builtin::Notice(super::picker::NO_FORK.into(), true)),
         ("scoped-models", "") => send(json!({"type": "get_scoped_models"})),
         ("scoped-models", _) => {
             let models: Vec<&str> = args
@@ -141,10 +144,8 @@ fn builtin_action(name: &str, args: &str) -> Option<Builtin> {
         ("extensions", _) => send(json!({"type": "get_extensions"})),
         ("changelog", _) => send(json!({"type": "get_changelog"})),
         ("share", _) => send(json!({"type": "share_session"})),
-        ("import", _) => Some(Builtin::Notice(
-            "/import is not available for server sessions yet: it would replace this session. Open the file with pi in a terminal.".into(),
-            true,
-        )),
+        ("import", "") => usage("/import <path>"),
+        ("import", _) => Some(Builtin::Import(args.to_owned())),
         ("cd", "") => usage("/cd <directory>"),
         ("cd", _) => send(json!({"type": "set_cwd", "cwd": args})),
         ("trust", "") => send(json!({"type": "get_project_trust"})),
@@ -274,6 +275,10 @@ impl ChatView {
                     self.notice("Compacting context…".into(), false, cx);
                 }
                 self.send(command, cx);
+            }
+            Builtin::Import(path) => {
+                let imported = self.queue_import_session(&path);
+                self.after_request(imported, cx);
             }
             Builtin::Session => {
                 let file = self.footer.session_file().unwrap_or("(no session file)");
@@ -412,13 +417,15 @@ mod tests {
         assert_eq!(sends("/share"), json!({"type": "share_session"}));
         // The desktop knows the open session's id: it copies it itself.
         assert_eq!(parse_builtin("/session-id"), Some(Builtin::CopySessionId));
-        // Identity changes have no server mapping yet.
-        for text in ["/import /tmp/a.jsonl", "/clone"] {
-            assert!(
-                matches!(parse_builtin(text), Some(Builtin::Notice(_, true))),
-                "{text}"
-            );
-        }
+        assert_eq!(
+            parse_builtin("/import /tmp/a file.jsonl"),
+            Some(Builtin::Import("/tmp/a file.jsonl".into()))
+        );
+        assert_eq!(
+            parse_builtin("/import"),
+            Some(Builtin::Notice("Usage: /import <path>".into(), true))
+        );
+        assert_eq!(parse_builtin("/clone"), None);
         assert_eq!(sends("/cd ../x"), json!({"type": "set_cwd", "cwd": "../x"}));
         assert_eq!(sends("/trust"), json!({"type": "get_project_trust"}));
         assert_eq!(
@@ -438,7 +445,14 @@ mod tests {
         match parse_builtin("/hotkeys") {
             Some(Builtin::Notice(text, false)) => {
                 for keys in [
-                    "Ctrl+D", "Ctrl+P", "Ctrl+O", "Ctrl+T", "Ctrl+0", "Alt+0", "Ctrl+,",
+                    "Ctrl+D",
+                    "Ctrl+P",
+                    "Shift+Ctrl+P",
+                    "Ctrl+O",
+                    "Ctrl+T",
+                    "Ctrl+0",
+                    "Alt+0",
+                    "Ctrl+,",
                 ] {
                     assert!(text.contains(&format!("  {keys} — ")), "{keys} missing");
                 }
@@ -480,21 +494,31 @@ mod tests {
     #[gpui_kit::test]
     fn every_completed_builtin_is_handled_without_a_prompt(cx: &mut gpui_kit::TestAppContext) {
         use crate::app::tests::{draw, open_chat};
-        for (name, _) in crate::commands::BUILTINS
-            .iter()
-            .filter(|(name, _)| *name != "quit")
-        {
+        let mut submit = |text: &str| {
             let (window, chat) = open_chat(cx);
             chat.update(cx, |chat, _| {
                 chat.links.clear();
                 chat.hosts.take_outbox(0);
             });
             draw(cx, window);
-            cx.simulate_input(window, &format!("/{name}"));
+            cx.simulate_input(window, text);
             cx.simulate_keystrokes(window, "enter");
-            let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
-            let prompted = frames.iter().any(|f| f["command"]["type"] == "prompt");
-            assert!(!prompted, "/{name} was sent to the model: {frames:?}");
+            chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+        };
+        let control = submit("Check the ledger");
+        assert!(control.iter().any(|frame| {
+            let command = &frame["command"];
+            command["type"] == "prompt" && command["message"] == "Check the ledger"
+        }));
+        for &(name, _) in crate::commands::BUILTINS {
+            if name == "quit" {
+                continue;
+            }
+            let frames = submit(&format!("/{name}"));
+            let prompted = frames
+                .iter()
+                .any(|frame| frame["command"]["type"] == "prompt");
+            assert!(!prompted, "/{name} produced a prompt: {frames:?}");
         }
     }
 

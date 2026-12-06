@@ -197,15 +197,13 @@ impl ChatView {
         placement: WidgetPlacement,
         cx: &App,
     ) -> Option<AnyElement> {
-        let widgets: Vec<_> = self.workflows.widgets(placement).collect();
-        if widgets.is_empty() {
-            return None;
-        }
+        let mut widgets = self.workflows.widgets(placement).peekable();
+        widgets.peek()?;
         let theme = cx.theme();
         Some(
             v_flex()
                 .gap_2()
-                .children(widgets.into_iter().map(|widget| {
+                .children(widgets.map(|widget| {
                     v_flex()
                         .id(format!("extension-widget-{}", widget.key))
                         .gap_1()
@@ -233,7 +231,6 @@ impl ChatView {
     }
 }
 
-/// One compact card: a small title and the status text.
 /// A `goal` / `mission` footer status: `goal: <objective>` or
 /// `goal paused: <reason>` (the goal extension's `goalFooterStatus`).
 #[derive(Debug, PartialEq)]
@@ -244,23 +241,21 @@ struct WorkflowStatus<'a> {
 
 impl<'a> WorkflowStatus<'a> {
     fn parse(command: &str, status: &'a str) -> Self {
-        let rest = status
-            .get(..command.len())
-            .filter(|head| head.eq_ignore_ascii_case(command))
-            .map(|_| &status[command.len()..]);
-        match rest {
-            Some(rest) if rest.starts_with(" paused:") => WorkflowStatus {
-                paused: true,
-                text: rest[" paused:".len()..].trim_start(),
-            },
-            Some(rest) if rest.starts_with(':') => WorkflowStatus {
-                paused: false,
-                text: rest[1..].trim_start(),
-            },
-            _ => WorkflowStatus {
-                paused: false,
-                text: status,
-            },
+        if let Some((label, text)) = status.split_once(':') {
+            let (name, paused) = match label.strip_suffix(" paused") {
+                Some(name) => (name, true),
+                None => (label, false),
+            };
+            if name.eq_ignore_ascii_case(command) {
+                return Self {
+                    paused,
+                    text: text.trim_start(),
+                };
+            }
+        }
+        Self {
+            paused: false,
+            text: status,
         }
     }
 }
@@ -280,10 +275,10 @@ mod tests {
             }
         );
         assert_eq!(
-            parse("goal", "goal paused: waiting on review"),
+            parse("goal", "GOAL paused:   Review: café"),
             WorkflowStatus {
                 paused: true,
-                text: "waiting on review"
+                text: "Review: café"
             }
         );
         assert_eq!(
@@ -310,58 +305,52 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_goal_button_drawn_for_an_older_state_sends_nothing(cx: &mut gpui_kit::TestAppContext) {
-        use crate::app::tests::{draw, open_chat};
-        use gpui_kit::{MouseButton, VisualTestContext};
+    fn a_goal_toggle_drawn_for_another_session_sends_nothing(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        use gpui_kit::VisualTestContext;
         use serde_json::json;
-        let status = |text: &str| json!({"type":"extension_ui_request", "id":"s", "method":"setStatus", "statusKey":"goal", "statusText":text});
-        // None: the state is unchanged; else the change before the click is released.
-        type Change = fn(&mut super::ChatView, &mut gpui_kit::Context<super::ChatView>);
-        let changes: [Option<Change>; 3] = [
-            None,
-            Some(|chat, cx| {
-                chat.apply_rpc(json!({"type":"extension_ui_request", "id":"s", "method":"setStatus", "statusKey":"goal", "statusText":"goal paused: waiting"}), cx)
-            }),
-            Some(|chat, cx| {
-                chat.open_session(0, "s2", cx);
-                assert_eq!(chat.selected.as_ref().unwrap().session_id, "s2");
-            }),
-        ];
-        for change in changes {
-            let (window, chat) = open_chat(cx);
-            chat.update(cx, |chat, cx| {
-                chat.links.clear();
-                let second = json!({"sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"});
-                let second = crate::server::SessionSummary::from_value(&second).unwrap();
-                chat.hosts.list[0].sessions.push(second);
-                chat.apply_rpc(status("goal: ship it"), cx);
-                chat.hosts.take_outbox(0);
-                cx.notify();
-            });
-            draw(cx, window);
-            let mut visual = VisualTestContext::from_window(window, cx);
-            let at = visual
-                .debug_bounds("workflow-toggle-goal")
-                .expect("goal card")
-                .center();
-            visual.simulate_mouse_down(at, MouseButton::Left, Default::default());
-            if let Some(change) = change {
-                chat.update(&mut visual, change);
-            }
-            visual.simulate_mouse_up(at, MouseButton::Left, Default::default());
-            let prompts: Vec<_> = chat
-                .update(&mut visual, |chat, _| chat.hosts.take_outbox(0))
+
+        let (window, chat) = open_chat(cx);
+        let status = json!({"type":"extension_ui_request", "id":"s", "method":"setStatus", "statusKey":"goal", "statusText":"goal: ship it"});
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let second = json!({"sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"});
+            chat.hosts.list[0].sessions.push(crate::server::SessionSummary::from_value(&second).unwrap());
+            chat.apply_rpc(status.clone(), cx);
+            chat.hosts.take_outbox(0);
+            cx.notify();
+        });
+        draw(cx, window);
+        let at = VisualTestContext::from_window(window, cx)
+            .debug_bounds("workflow-toggle-goal")
+            .expect("goal toggle")
+            .center();
+        click_before_repaint(cx, window, &chat, at, |chat, cx| {
+            chat.open_session(0, "s2", cx);
+            let attach = chat
+                .hosts
+                .take_outbox(0)
                 .into_iter()
-                .filter(|frame| frame["command"]["type"] == "prompt")
-                .map(|frame| frame["command"]["message"].clone())
-                .collect();
-            let expected = if change.is_none() {
-                vec![json!("/goal pause")]
-            } else {
-                Vec::new()
-            };
-            assert_eq!(prompts, expected);
-        }
+                .find(|frame| frame["type"] == "attach_session")
+                .unwrap();
+            let response = json!({"type":"response", "id":attach["id"], "command":"attach_session", "success":true,
+                "data":{"mode":"control", "runtimeInstanceId":"r2", "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}}});
+            for event in chat.hosts.receive(0, response) {
+                chat.on_hub_event(0, event, cx);
+            }
+            // The same status in s2 must not authorize a click drawn for s1.
+            chat.apply_rpc(status, cx);
+            assert_eq!(chat.selected.as_ref().unwrap().session_id, "s2");
+            assert_eq!(chat.footer.goal(), Some("goal: ship it"));
+            chat.hosts.take_outbox(0);
+        });
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert!(
+            frames
+                .iter()
+                .all(|frame| frame["command"]["type"] != "prompt"),
+            "{frames:?}"
+        );
     }
 
     #[gpui_kit::test]

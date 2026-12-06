@@ -1,0 +1,443 @@
+use super::*;
+
+#[gpui_kit::test]
+fn switching_projects_does_not_show_the_previous_git_branch_while_loading(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let project = |branch: &str| {
+        let path = root.path().join(branch);
+        std::fs::create_dir_all(path.join(".git")).unwrap();
+        std::fs::write(
+            path.join(".git/HEAD"),
+            format!("ref: refs/heads/{branch}\n"),
+        )
+        .unwrap();
+        path.display().to_string()
+    };
+    let (_, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let host = &mut chat.hosts.list[0];
+        host.local = true;
+        host.sessions[0].cwd = project("first-branch");
+        let mut second = host.sessions[0].clone();
+        second.session_id = "s2".into();
+        second.cwd = project("second-branch");
+        host.sessions.push(second);
+        chat.refresh_footer(cx);
+        assert_eq!(chat.branch.as_deref(), Some("first-branch"));
+        chat.open_session(0, "s2", cx);
+        assert!(chat.loading);
+        assert!(chat.branch.is_none());
+        let request = chat
+            .hosts
+            .take_outbox(0)
+            .into_iter()
+            .find(|frame| frame["type"] == "attach_session")
+            .unwrap();
+        let response = ok(
+            &request["id"],
+            "attach_session",
+            json!({"mode":"control", "runtimeInstanceId":"r2", "firstSequence":0,
+                "snapshot":{"get_messages":{"messages":[]}}}),
+        );
+        for event in chat.hosts.receive(0, response) {
+            chat.on_hub_event(0, event, cx);
+        }
+        assert_eq!(chat.branch.as_deref(), Some("second-branch"));
+    });
+}
+
+#[gpui_kit::test]
+fn closing_sessions_shows_a_reply_received_while_the_transcript_was_hidden(
+    cx: &mut TestAppContext,
+) {
+    let (window, chat) = open_chat(cx);
+    cx.update(super::picker::bind_keys);
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    visual.simulate_keystrokes("ctrl-l");
+    chat.update(&mut visual, |chat, cx| {
+            assert!(chat.sessions_view().is_some());
+            chat.apply_rpc(json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Reply while searching"}]}}), cx);
+            cx.notify();
+        });
+    draw(&mut visual, window);
+    assert!(visual.debug_bounds("message-text-0").is_none());
+    visual.simulate_keystrokes("escape");
+    draw(&mut visual, window);
+    assert!(visual.debug_bounds("message-text-0").is_some());
+    chat.read_with(&visual, |chat, _| assert!(matches!(chat.shown().rows(), [crate::transcript::Row::Text(text)] if text == "Reply while searching")));
+}
+
+/// The report: after Ctrl+L, typed text did not reach the search field
+/// until it was clicked: the hidden questions form gave the keyboard
+/// back to the composer. It now filters at once.
+#[gpui_kit::test]
+fn typing_after_ctrl_l_filters_the_sessions_list(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    cx.update(|cx| {
+        super::picker::bind_keys(cx);
+        super::sessions_view::bind_keys(cx);
+    });
+    // An open questions form: the sessions list hides it.
+    chat.update(cx, |chat, cx| {
+        cx.notify();
+        chat.main
+            .apply(&json!({"type": "extension_ui_request", "id": "q1",
+                "method": "questions", "toolCallId": "call-1",
+                "questions": [{"question": "Which?", "options": [{"label": "A"}]}]}));
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-l");
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "z z");
+    draw(cx, window);
+    chat.read_with(cx, |chat, cx| {
+        let view = chat.sessions_view().expect("the sessions list is shown");
+        assert_eq!(view.filter.read(cx).value(), "zz");
+        assert_eq!(
+            chat.input.read(cx).value(),
+            "",
+            "nothing went to the composer"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_background_dialog_does_not_take_focus_from_session_search(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    cx.update(super::picker::bind_keys);
+    chat.update(cx, |chat, _| chat.links.clear());
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-l");
+    draw(cx, window);
+    let request = |id: &str| json!({"type": "extension_ui_request", "id": id, "method": "input", "title": "Name?"});
+    let mut deliver = |event: Value, keys: &str| {
+        chat.update(cx, |chat, cx| {
+            chat.main.apply(&event);
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, keys);
+    };
+    deliver(request("first"), "a");
+    deliver(json!({"type":"extension_ui_dismiss", "id":"first"}), "b");
+    deliver(request("second"), "c");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.sessions_view().unwrap().filter.read(cx).value(), "abc")
+    });
+    cx.simulate_keystrokes(window, "escape");
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "x enter");
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert!(
+        frames
+            .iter()
+            .any(|f| f["command"]["id"] == "second" && f["command"]["value"] == "x"),
+        "{frames:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn clicked_prompt_ignores_superseded_failure_and_navigates_to_newer_selection(
+    cx: &mut TestAppContext,
+) {
+    let (_, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let session = chat.selected.clone().unwrap();
+            let message = |at: u64| json!({"role":"user","timestamp":at,"content":"again"});
+            let request = |chat: &mut ChatView, at, cx: &mut gpui_kit::Context<ChatView>| {
+                chat.request_message_rollback(&session, &crate::tree::PromptKey::from_message(&message(at)).unwrap(), cx);
+                chat.hosts.take_outbox(0).into_iter().find(|f| f["command"]["type"] == "get_tree").unwrap()["command"]["id"].clone()
+            };
+            let first = request(chat, 1, cx);
+            let second = request(chat, 2, cx);
+            let before = chat.main.rows().to_vec();
+            chat.on_picker_event(&json!({"id":first,"type":"response","command":"get_tree","success":false,"error":"old response"}), cx);
+            assert_eq!(chat.main.rows(),before);
+            let tree = json!([{"entry":{"type":"message","id":"first","message":message(1)},"children":[{"entry":{"type":"message","id":"second","message":message(2)},"children":[]}]}]);
+            chat.on_picker_event(&json!({"id":second,"type":"response","command":"get_tree","success":true,"data":{"tree":tree.to_string(),"leafId":"second","branchSummarySkipPrompt":true}}), cx);
+            let out = chat.hosts.take_outbox(0);
+            assert_eq!(out.len(),1);
+            assert_eq!(out[0]["command"]["type"],"navigate_tree");
+            assert_eq!(out[0]["command"]["entryId"],"second");
+        });
+}
+
+/// The report: a machine or project in the sessions list could not be
+/// folded. A click on its header folds it, a second click unfolds it.
+#[gpui_kit::test]
+fn a_click_on_a_sessions_list_header_folds_and_unfolds_it(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| chat.toggle_sessions_view(window, cx));
+    })
+    .unwrap();
+    draw(cx, window);
+    let shown =
+        |cx: &mut TestAppContext| chat.read_with(cx, |chat, cx| chat.filtered_entries(cx).len());
+    assert_eq!(shown(cx), 1);
+    let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+    for (header, after) in [
+        ("project-header-agent-server-/p", 0),
+        ("project-header-agent-server-/p", 1),
+        ("machine-header-agent-server", 0),
+    ] {
+        let bounds = cx.debug_bounds(header).expect(header);
+        cx.simulate_click(bounds.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(shown(&mut cx), after, "after a click on {header}");
+        assert_eq!(
+            cx.debug_bounds("session-entry-s1").is_some(),
+            after == 1,
+            "row visibility after clicking {header}"
+        );
+        assert!(
+            cx.debug_bounds("session-match-count-1").is_some(),
+            "folding a group does not change the search count"
+        );
+    }
+    // The folded machine keeps its header; its project's is hidden.
+    assert!(cx.debug_bounds("machine-header-agent-server").is_some());
+    assert!(cx.debug_bounds("project-header-agent-server-/p").is_none());
+    cx.update(|window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.focus_sessions_filter(window, cx);
+        })
+    });
+    cx.simulate_keystrokes("z z");
+    assert!(cx.debug_bounds("session-match-count-0").is_some());
+}
+
+/// Open a second running session through the actual sidebar and complete its attachment.
+fn switch_to_browser(
+    cx: &mut gpui_kit::VisualTestContext,
+    window: AnyWindowHandle,
+    chat: &Entity<ChatView>,
+    dialogs: Value,
+) {
+    use gpui_kit::test::TestWindowExt as _;
+
+    let session = json!({"sessionId": "s2", "name": "Browser", "cwd": "/p",
+            "status": "running", "owner": "server", "attachment": "rpc",
+            "runtimeInstanceId": "r2"});
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.hosts.list[0]
+            .sessions
+            .push(crate::server::SessionSummary::from_value(&session).unwrap());
+        cx.notify();
+    });
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(800.)));
+    draw(cx, window);
+    cx.simulate_keystrokes("a");
+    chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), "a"));
+    let center = cx.update(|window, _| window.find("session:0:s2").bounds().center());
+    cx.simulate_click(center, Default::default());
+    cx.run_until_parked();
+    draw(cx, window);
+    cx.simulate_keystrokes("x");
+    let attach = chat.update(cx, |chat, cx| {
+        assert!(chat.loading);
+        assert_eq!(chat.selected.as_ref().unwrap().session_id, "s2");
+        assert_eq!(chat.input.read(cx).value(), "", "no input while loading");
+        chat.hosts
+            .take_outbox(0)
+            .into_iter()
+            .find(|frame| frame["type"] == "attach_session")
+            .unwrap()
+    });
+    chat.update(cx, |chat, cx| {
+        let reply = ok(
+            &attach["id"],
+            "attach_session",
+            json!({"mode": "control", "session": session,
+                "runtimeInstanceId": "r2", "firstSequence": 0, "snapshot": {
+                    "get_messages": {"messages": []}, "pending_dialogs": dialogs}}),
+        );
+        for event in chat.hosts.receive(0, reply) {
+            chat.on_hub_event(0, event, cx);
+        }
+        cx.notify();
+    });
+    draw(cx, window);
+    cx.run_until_parked();
+    chat.read_with(cx, |chat, cx| {
+        assert!(!chat.loading);
+        assert!(!chat.composer_pending());
+        assert_eq!(chat.input.read(cx).value(), "");
+    });
+}
+
+#[gpui_kit::test]
+fn external_editor_return_keeps_session_search_focused(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    cx.update(super::picker::bind_keys);
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    let (editor, result) = futures::channel::oneshot::channel();
+    visual.update(|window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.receive_editor_result(chat.draft_owner.clone().unwrap(), result, window, cx);
+        })
+    });
+    visual.simulate_keystrokes("ctrl-l");
+    draw(&mut visual, window);
+    visual.simulate_keystrokes("a");
+    editor.send(Ok("Edited draft".into())).unwrap();
+    visual.run_until_parked();
+    visual.simulate_keystrokes("b");
+    chat.read_with(&visual, |chat, cx| {
+        assert_eq!(chat.sessions_view().unwrap().filter.read(cx).value(), "ab");
+        assert_eq!(chat.input.read(cx).value(), "Edited draft");
+    });
+    visual.simulate_keystrokes("escape");
+    draw(&mut visual, window);
+    visual.simulate_keystrokes("x");
+    chat.read_with(&visual, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "Edited draftx")
+    });
+}
+
+#[gpui_kit::test]
+fn editor_return_after_switch_preserves_both_session_drafts(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    draw(cx, window);
+    let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+    let (editor, result) = futures::channel::oneshot::channel();
+    cx.update(|window, cx| {
+        chat.update(cx, |chat, cx| {
+            let owner = chat.draft_owner.clone().unwrap();
+            chat.receive_editor_result(owner, result, window, cx);
+        });
+    });
+    switch_to_browser(&mut cx, window, &chat, json!([]));
+    cx.simulate_keystrokes("b");
+    editor.send(Ok("Edited in A".into())).unwrap();
+    cx.run_until_parked();
+    chat.read_with(&cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), "b"));
+    chat.update(&mut cx, |chat, cx| chat.open_session(0, "s1", cx));
+    draw(&mut cx, window);
+    chat.read_with(&cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "Edited in A")
+    });
+}
+
+#[gpui_kit::test]
+fn sidebar_switch_restores_the_composer_keyboard(cx: &mut TestAppContext) {
+    use gpui_kit::Focusable as _;
+    let (window, chat) = open_chat(cx);
+    let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+    switch_to_browser(&mut cx, window, &chat, json!([]));
+    cx.update(|window, cx| {
+        assert!(
+            chat.read(cx)
+                .input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("paste".into()));
+    });
+    cx.simulate_keystrokes("secondary-v b");
+    chat.read_with(&cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "pasteb")
+    });
+}
+
+#[gpui_kit::test]
+fn sidebar_switch_gives_an_attached_dialog_the_keyboard(cx: &mut TestAppContext) {
+    use gpui_kit::Focusable as _;
+    let (window, chat) = open_chat(cx);
+    let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+    switch_to_browser(
+        &mut cx,
+        window,
+        &chat,
+        json!([{
+            "type": "extension_ui_request", "id": "d1", "method": "input", "title": "Answer"
+        }]),
+    );
+    cx.update(|window, cx| {
+        let chat = chat.read(cx);
+        assert!(chat.dialog.is_some());
+        assert!(!chat.input.read(cx).focus_handle(cx).is_focused(window));
+    });
+    cx.simulate_keystrokes("b enter");
+    chat.read_with(&cx, |chat, cx| {
+        assert!(chat.dialog.is_none());
+        assert_eq!(chat.input.read(cx).value(), "");
+    });
+    let commands = chat.update(&mut cx, |chat, _| chat.hosts.take_outbox(0));
+    assert!(
+        commands
+            .iter()
+            .any(|frame| frame["command"]["type"] == "extension_ui_response"
+                && frame["command"]["value"] == "b")
+    );
+}
+
+/// The report: a click on a running session in the sessions list only
+/// selected it. It now opens it, and the list closes.
+#[gpui_kit::test]
+fn a_click_on_a_running_session_in_the_sessions_list_opens_it(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| chat.selected = None);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| chat.toggle_sessions_view(window, cx));
+    })
+    .unwrap();
+    draw(cx, window);
+    let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+    let bounds = cx.debug_bounds("session-entry-s1").expect("row");
+    cx.simulate_click(bounds.center(), Default::default());
+    cx.run_until_parked();
+    chat.read_with(&cx, |chat, _| {
+        assert!(chat.sessions_view().is_none(), "the list closed");
+        assert_eq!(
+            chat.selected.as_ref().map(|s| s.session_id.as_str()),
+            Some("s1")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn clicking_a_drawn_session_does_not_open_a_new_arrival_in_its_place(cx: &mut TestAppContext) {
+    for repaint in [false, true] {
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.selected = None;
+                chat.toggle_sessions_view(window, cx);
+            });
+        })
+        .unwrap();
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        let target = visual
+            .debug_bounds("session-entry-s1")
+            .expect("drawn session")
+            .center();
+        visual.simulate_mouse_down(target, gpui_kit::MouseButton::Left, Default::default());
+        // The inventory has changed but the user is still looking at the previous frame.
+        chat.update(&mut visual, |chat, _| {
+            let sessions = &mut chat.hosts.list[0].sessions;
+            let mut arriving = sessions[0].clone();
+            arriving.session_id = "new-arrival".into();
+            sessions.insert(0, arriving);
+        });
+        if repaint {
+            chat.update(&mut visual, |_, cx| cx.notify());
+            draw(&mut visual, window);
+        }
+        visual.simulate_mouse_up(target, gpui_kit::MouseButton::Left, Default::default());
+        chat.read_with(&visual, |chat, _| {
+            // If a different row is now under the pointer, cancel the click.
+            assert_eq!(
+                chat.selected.as_ref().map(|s| s.session_id.as_str()),
+                (!repaint).then_some("s1")
+            );
+        });
+    }
+}

@@ -1,0 +1,416 @@
+use super::*;
+
+#[test]
+fn session_commands_carry_the_host_id_and_responses_return_by_id() {
+    let mut hosts = hub(
+        json!({}),
+        vec![
+            session("s1", "/srv", Some("r1")),
+            on("aso", session("s1", "/p", Some("r1"))),
+        ],
+        vec![],
+    );
+    let aso = ix(&hosts, "aso");
+    assert_eq!(
+        hosts.session_rpc(aso, json!({"type": "get_state"})),
+        Err("No session is open".into())
+    );
+    assert_eq!(
+        attach(&mut hosts, aso, "s1", "r1"),
+        [
+            Event::Host(aso, HostEvent::Changed),
+            Event::Host(
+                aso,
+                HostEvent::Attached {
+                    session_id: "s1".into(),
+                    read_only: false,
+                    dialogs: Vec::new(),
+                    history: Value::Null,
+                    agents: Value::Null,
+                }
+            )
+        ]
+    );
+    hosts
+        .session_rpc(
+            aso,
+            json!({"type": "get_agent_messages", "id": "agent-messages:a1", "agentId": "a1"}),
+        )
+        .unwrap();
+    let envelope = sent(&mut hosts).remove(0);
+    assert_eq!(
+        (
+            &envelope["type"],
+            &envelope["hostId"],
+            &envelope["sessionId"],
+            &envelope["runtimeInstanceId"],
+            &envelope["command"]["id"]
+        ),
+        (
+            &json!("session_rpc"),
+            &json!("aso"),
+            &json!("s1"),
+            &json!("r1"),
+            &json!("agent-messages:a1")
+        )
+    );
+    let inner = json!({"type": "response", "id": "agent-messages:a1", "command": "get_agent_messages",
+            "success": true, "data": {"messages": [{"role":"assistant", "content":[{"type":"text", "text":"café\nsecond line"}]}]}});
+    let events = hosts.receive(
+        0,
+        on(
+            "aso",
+            ok(&envelope["id"], "session_rpc", json!({"response": inner})),
+        ),
+    );
+    assert_eq!(events, [Event::Host(aso, HostEvent::Rpc(inner))]);
+}
+
+#[test]
+fn events_go_to_the_machine_they_are_tagged_with_and_untagged_ones_to_the_hub() {
+    let mut hosts = hub(
+        json!({}),
+        vec![
+            session("s1", "/srv", Some("r1")),
+            on("aso", session("s1", "/p", Some("r1"))),
+        ],
+        vec![],
+    );
+    let (hub_ix, aso) = (ix(&hosts, "agent-server"), ix(&hosts, "aso"));
+    attach(&mut hosts, aso, "s1", "r1");
+    let event = json!({"type": "session_event", "sessionId": "s1", "runtimeInstanceId": "r1",
+            "sequence": 10, "event": {"type": "agent_start"}});
+    // The same session id and runtime on the hub is another session.
+    assert!(hosts.receive(0, event.clone()).is_empty());
+    assert_eq!(
+        hosts.receive(0, on("aso", event)),
+        [Event::Host(
+            aso,
+            HostEvent::Rpc(json!({"type": "agent_start"}))
+        )]
+    );
+    let mut renamed = session("s1", "/srv", Some("r1"));
+    renamed["name"] = json!("Hub work");
+    hosts.receive(
+        0,
+        json!({"type": "session_updated", "revision": 6, "session": renamed}),
+    );
+    assert_eq!(hosts.list[hub_ix].sessions[0].label(), "Hub work");
+    assert_eq!(hosts.list[aso].sessions[0].label(), "Session s1");
+    assert!(hosts.list[aso].attachment().is_some());
+}
+
+#[test]
+fn a_refused_inner_command_reports_like_an_rpc_failure() {
+    let mut hosts = hub(
+        json!({}),
+        vec![on("aso", session("s1", "/p", Some("r1")))],
+        vec![],
+    );
+    let aso = ix(&hosts, "aso");
+    attach(&mut hosts, aso, "s1", "r1");
+    hosts
+        .session_rpc(aso, json!({"type": "new_session"}))
+        .unwrap();
+    let envelope = sent(&mut hosts).remove(0);
+    let inner_id = envelope["command"]["id"].clone();
+    assert!(inner_id.is_string(), "commands without an id get one");
+    let events = hosts.receive(0, json!({"type": "response", "id": envelope["id"], "command": "session_rpc",
+            "hostId": "aso", "success": false, "error": {"code": "identity_change", "message": "use start_session"}}));
+    assert_eq!(
+        events,
+        [Event::Host(
+            aso,
+            HostEvent::Rpc(
+                json!({"type": "response", "id": inner_id, "command": "new_session",
+                "success": false, "error": "use start_session (identity_change)"})
+            )
+        )]
+    );
+}
+
+#[test]
+fn missing_worker_reply_reports_failure_to_the_original_request() {
+    let mut hosts = hub(
+        json!({}),
+        vec![on("aso", session("s1", "/p", Some("r1")))],
+        vec![],
+    );
+    let aso = ix(&hosts, "aso");
+    attach(&mut hosts, aso, "s1", "r1");
+    hosts
+        .session_rpc(
+            aso,
+            json!({"type":"get_agent_messages", "id":"child:2", "agentId":"helper"}),
+        )
+        .unwrap();
+    let envelope = sent(&mut hosts).remove(0);
+    let events = hosts.receive(0, json!({"type":"response", "command":"session_rpc", "id":envelope["id"], "hostId":"aso", "success":true, "data":{}}));
+    assert_eq!(
+        events,
+        [Event::Host(
+            aso,
+            HostEvent::Rpc(
+                json!({"type":"response", "command":"get_agent_messages", "id":"child:2", "success":false, "error":"session_rpc returned no response object"})
+            )
+        )]
+    );
+}
+
+#[test]
+fn only_the_attached_generation_reaches_the_view_in_sequence() {
+    let mut hosts = hub(
+        json!({}),
+        vec![
+            on("aso", session("s1", "/p", Some("r1"))),
+            on("aso", session("s2", "/p", Some("r2"))),
+        ],
+        vec![],
+    );
+    let aso = ix(&hosts, "aso");
+    attach(&mut hosts, aso, "s1", "r1");
+    let event = |session: &str, runtime: &str, sequence: u64, text: &str| {
+        on(
+            "aso",
+            json!({"type": "session_event", "sessionId": session, "runtimeInstanceId": runtime,
+                "sequence": sequence, "event": {"type": "notice", "text": text}}),
+        )
+    };
+    let mut seen = Vec::new();
+    for message in [
+        event("s1", "r1", 9, "in the snapshot"),
+        event("s1", "r1", 10, "first"),
+        event("s2", "r2", 11, "other session"),
+        event("s1", "r0", 11, "old generation"),
+        event("s1", "r1", 10, "duplicate"),
+        event("s1", "r1", 11, "second"),
+    ] {
+        seen.extend(hosts.receive(0, message));
+    }
+    let texts: Vec<_> = seen
+        .iter()
+        .map(|e| match e {
+            Event::Host(_, HostEvent::Rpc(v)) => v["text"].as_str().unwrap().to_owned(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(texts, ["first", "second"]);
+}
+
+#[test]
+fn an_untyped_session_event_does_not_consume_its_sequence() {
+    let mut hosts = hub(
+        json!({}),
+        vec![on("aso", session("s1", "/p", Some("r1")))],
+        vec![],
+    );
+    let aso = ix(&hosts, "aso");
+    attach(&mut hosts, aso, "s1", "r1");
+    let mut frame = on(
+        "aso",
+        json!({
+            "type": "session_event", "sessionId": "s1", "runtimeInstanceId": "r1", "sequence": 10
+        }),
+    );
+    for payload in [Value::Null, json!({"type":42})] {
+        frame["event"] = payload;
+        assert!(hosts.receive(0, frame.clone()).is_empty());
+    }
+    let notice = json!({"type":"notice", "text":"still attached"});
+    frame["event"] = notice.clone();
+    assert_eq!(
+        hosts.receive(0, frame),
+        [Event::Host(aso, HostEvent::Rpc(notice))]
+    );
+}
+
+#[test]
+fn the_attach_snapshot_s_pending_dialogs_come_with_attached() {
+    let mut hosts = hub(
+        json!({}),
+        vec![on("aso", session("s1", "/p", Some("r1")))],
+        vec![],
+    );
+    let aso = ix(&hosts, "aso");
+    hosts.attach(aso, "s1").unwrap();
+    let request = sent(&mut hosts).remove(0);
+    let dialog = json!({"type": "extension_ui_request", "id": "d1", "method": "input",
+            "title": "Ask secret", "secret": true});
+    let events = hosts.receive(
+        0,
+        ok(
+            &request["id"],
+            "attach_session",
+            json!({
+            "session": session("s1", "/p", Some("r1")), "runtimeInstanceId": "r1",
+            "firstSequence": 10, "mode": "control", "snapshot": {"pending_dialogs": [dialog]}}),
+        ),
+    );
+    assert_eq!(
+        events,
+        at(
+            aso,
+            vec![
+                HostEvent::Changed,
+                HostEvent::Attached {
+                    session_id: "s1".into(),
+                    read_only: false,
+                    dialogs: vec![dialog],
+                    history: Value::Null,
+                    agents: Value::Null,
+                },
+            ]
+        )
+    );
+}
+
+#[test]
+fn events_before_the_attach_response_are_kept_and_a_busy_controller_falls_back_to_observe() {
+    let mut hosts = hub(
+        json!({}),
+        vec![on("aso", session("s1", "/p", Some("r1")))],
+        vec![],
+    );
+    let aso = ix(&hosts, "aso");
+    hosts.attach(aso, "s1").unwrap();
+    let first = sent(&mut hosts).remove(0);
+    let message = json!({"type": "response", "id": first["id"], "command": "attach_session", "success": false,
+            "error": {"code": "controller_busy", "message": "another client controls it"}});
+    let busy = hosts.receive(0, message);
+    assert!(busy.is_empty());
+    let retry = sent(&mut hosts).remove(0);
+    assert_eq!(
+        (&retry["mode"], &retry["hostId"]),
+        (&json!("observe"), &json!("aso"))
+    );
+    hosts.receive(
+        0,
+        on(
+            "aso",
+            json!({"type": "session_event", "sessionId": "s1", "runtimeInstanceId": "r1",
+            "sequence": 10, "event": {"type": "agent_start"}}),
+        ),
+    );
+    let events = hosts.receive(
+        0,
+        ok(
+            &retry["id"],
+            "attach_session",
+            json!({
+            "session": session("s1", "/p", Some("r1")), "runtimeInstanceId": "r1",
+            "firstSequence": 10, "mode": "observe"}),
+        ),
+    );
+    assert_eq!(
+        events,
+        at(
+            aso,
+            vec![
+                HostEvent::Changed,
+                HostEvent::Attached {
+                    session_id: "s1".into(),
+                    read_only: true,
+                    dialogs: Vec::new(),
+                    history: Value::Null,
+                    agents: Value::Null,
+                },
+                HostEvent::Rpc(json!({"type": "agent_start"})),
+            ]
+        )
+    );
+}
+
+#[test]
+fn a_rejected_observer_request_reports_the_error_without_another_attach() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let machine = ix(&hosts, "aso");
+    hosts.attach(machine, "s1").unwrap();
+    for mode in ["control", "observe"] {
+        let frames = sent(&mut hosts);
+        assert_eq!(frames.len(), 1);
+        let request = &frames[0];
+        assert_eq!(request["mode"], mode);
+        let response = json!({"type":"response", "id":request["id"], "command":"attach_session", "success":false,
+                "error":{"code":"controller_busy", "message":"session busy"}});
+        let events = hosts.receive(0, response);
+        if mode == "control" {
+            assert!(events.is_empty());
+        } else {
+            assert!(
+                matches!(events.as_slice(), [Event::Host(host, HostEvent::Failed(reason))] if *host == machine && reason.contains("session busy"))
+            );
+        }
+    }
+    assert!(sent(&mut hosts).is_empty());
+}
+
+#[test]
+fn a_worker_that_ended_while_away_ends_the_attachment_instead_of_failing() {
+    let mut hosts = hub(
+        json!({}),
+        vec![on("aso", session("s1", "/p", Some("r1")))],
+        vec![],
+    );
+    let aso = ix(&hosts, "aso");
+    hosts.attach(aso, "s1").unwrap();
+    let request = sent(&mut hosts).remove(0);
+    let message = json!({"type": "response", "id": request["id"], "command": "attach_session", "success": false,
+            "hostId": "aso", "error": {"code": "not_running", "message": "Session is not running"}});
+    let events = hosts.receive(0, message);
+    assert_eq!(
+        events,
+        at(
+            aso,
+            vec![HostEvent::AttachmentEnded {
+                session_id: "s1".into()
+            }]
+        )
+    );
+}
+
+#[test]
+fn a_stopped_worker_ends_the_attachment_and_a_new_generation_reattaches() {
+    let mut hosts = hub(
+        json!({}),
+        vec![on("aso", session("s1", "/p", Some("r1")))],
+        vec![],
+    );
+    let aso = ix(&hosts, "aso");
+    attach(&mut hosts, aso, "s1", "r1");
+    let updated = |revision: u64, runtime: Option<&str>| {
+        on(
+            "aso",
+            json!({"type": "session_updated", "revision": revision, "session": session("s1", "/p", runtime)}),
+        )
+    };
+    let resumed = hosts.receive(0, updated(6, Some("r2")));
+    assert_eq!(resumed, [Event::Host(aso, HostEvent::Changed)]);
+    let again = sent(&mut hosts).remove(0);
+    assert_eq!(
+        (&again["type"], &again["hostId"], &again["sessionId"]),
+        (&json!("attach_session"), &json!("aso"), &json!("s1"))
+    );
+    hosts.receive(0, ok(&again["id"], "attach_session", json!({
+            "session": session("s1", "/p", Some("r2")), "runtimeInstanceId": "r2", "firstSequence": 0, "mode": "control"})));
+    assert_eq!(
+        hosts.list[aso].attachment().unwrap().runtime_instance_id,
+        "r2"
+    );
+    // A stale revision changes nothing.
+    assert!(hosts.receive(0, updated(6, None)).is_empty());
+    let ended = hosts.receive(0, updated(7, None));
+    assert_eq!(
+        ended,
+        at(
+            aso,
+            vec![
+                HostEvent::Changed,
+                HostEvent::AttachmentEnded {
+                    session_id: "s1".into()
+                }
+            ]
+        )
+    );
+    assert!(hosts.list[aso].attachment().is_none());
+    assert!(!hosts.list[aso].session("s1").unwrap().is_live());
+}

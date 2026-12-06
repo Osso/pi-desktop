@@ -106,11 +106,12 @@ mod tests {
     fn replayed_deep_tree_keeps_its_session_identity_sequence_and_last_prompt() {
         let reply = deep_tree_reply();
         let wire = format!(
-            r#"{{"type":"session_event","sessionId":"s1","runtimeInstanceId":"r2","sequence":17,"event":{reply}}}"#
+            r#"{{"type":"session_event","hostId":"build","sessionId":"s1","runtimeInstanceId":"r2","sequence":17,"event":{reply}}}"#
         );
         let Some(Incoming::Event(frame)) = decode_line(wire.as_bytes()) else {
             panic!("deep session event was discarded");
         };
+        assert_eq!(frame["hostId"], "build");
         assert_eq!(frame["sessionId"], "s1");
         assert_eq!(frame["runtimeInstanceId"], "r2");
         assert_eq!(frame["sequence"], 17);

@@ -15,14 +15,14 @@ The sidebar and Ctrl+L session list show whether a server worker is working or i
 
 ## Implementation inventory
 
-- `src/server.rs`: session summary parsing.
+- `src/server/summary.rs`: session summary parsing.
 - `src/picker.rs`: turn label and tooltip.
 - `src/app/sidebar.rs`, `src/app/sessions_view.rs`: session row details.
 - `src/app/hosts.rs`: the attached client's turn state.
 
 ## Tests asserting this spec
 
-- Inline tests in `src/server.rs`, `src/picker.rs`, `src/app/sidebar.rs`, and `src/app/sessions_view.rs`.
+- `src/server/tests.rs`, and `src/app/sidebar/tests.rs`, `src/app/sessions_view/tests.rs` and the tests in `src/picker.rs`.
 - Installed aso build `4be39b6`, private display: both views showed the idle and working tooltips. The Ctrl+L list rendered an unselected idle label dimmer than an unselected working label; the sidebar used its existing muted detail color for both unselected rows.
 
 ## Known gaps (current cycle)

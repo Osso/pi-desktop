@@ -1,0 +1,247 @@
+use super::*;
+
+#[test]
+fn timer_refreshes_only_rows_with_changing_times() {
+    use crate::transcript::{Row, Splice, ToolRow, ToolStatus};
+    let tool = |status| {
+        Row::Tool(std::sync::Arc::new(ToolRow {
+            status,
+            ..Default::default()
+        }))
+    };
+    let review = |review_at| Row::Supervisor {
+        key: "review".into(),
+        message: "Waiting".into(),
+        review_at,
+    };
+    let rows = [
+        tool(ToolStatus::Done),
+        review(Some(60)),
+        Row::Text("Ready".into()),
+        tool(ToolStatus::Running),
+        review(None),
+    ];
+    assert_eq!(
+        super::super::timer_row_updates(&rows),
+        [
+            Splice {
+                range: 1..2,
+                count: 1
+            },
+            Splice {
+                range: 3..4,
+                count: 1
+            }
+        ]
+    );
+}
+
+/// A work-entry click drawn before the shown transcript shrank (here
+/// another agent's, empty) names rows that are gone: it changes nothing.
+#[gpui_kit::test]
+fn a_row_click_drawn_for_rows_that_are_gone_is_ignored(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        for i in 0..4 {
+            chat.apply_rpc(
+                json!({"type": "message_end", "message": {"role": "assistant", "content": [
+                        {"type": "text", "text": format!("step {i}")},
+                        {"type": "toolCall", "id": format!("bash-{i}"), "name": "bash",
+                            "arguments": {"command": "true"}}]}}),
+                cx,
+            );
+        }
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    let last = chat.read_with(&visual, |chat, _| chat.shown().rows().len() - 1);
+    let at = visual
+        .debug_bounds(Box::leak(format!("work-entry-{last}").into_boxed_str()))
+        .expect("last tool row shown")
+        .center();
+    click_before_repaint(cx, window, &chat, at, |chat, cx| {
+        chat.open_agent_transcript(Some("child-x".into()), cx)
+    });
+    chat.read_with(cx, |chat, _| {
+        assert!(chat.shown().rows().is_empty());
+        assert!(!chat.expanded.contains("bash-3"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_read_result_image_is_visible_only_while_the_tool_is_expanded(cx: &mut TestAppContext) {
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=";
+    let directory = tempfile::tempdir().unwrap();
+    let remote_path = directory.path().join("remote.png");
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+            assert!(!chat.hosts.list[0].local);
+            assert!(!remote_path.exists());
+            chat.apply_rpc(
+                json!({"type": "message_end", "message": {"role": "assistant", "content": [
+                    {"type": "toolCall", "id": "read-1", "name": "read", "arguments": {"path": remote_path}}
+                ]}}),
+                cx,
+            );
+            chat.apply_rpc(
+                json!({"type": "tool_execution_end", "toolCallId": "read-1", "toolName": "read",
+                    "isError": false, "result": {"content": [
+                        {"type": "text", "text": "Read image file [image/png]"},
+                        {"type": "image", "mimeType": "image/png", "data": PNG}
+                    ]}}),
+                cx,
+            );
+            cx.notify();
+        });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    assert!(visual.debug_bounds("read-result-image-0").is_none());
+
+    visual.simulate_keystrokes("ctrl-o");
+    visual.run_until_parked();
+    draw(&mut visual, window);
+    let image = visual
+        .debug_bounds("read-result-image-0")
+        .expect("expanded Read card shows the returned image");
+    assert!(image.size.width > gpui_kit::px(0.));
+    assert!(image.size.height > gpui_kit::px(0.));
+
+    visual.simulate_keystrokes("ctrl-o");
+    visual.run_until_parked();
+    draw(&mut visual, window);
+    assert!(visual.debug_bounds("read-result-image-0").is_none());
+}
+
+#[gpui_kit::test]
+fn late_status_keeps_the_clicked_mailbox_message_expanded(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let message = |name: &str, timestamp: i64| {
+        json!({"role": "user", "inputSource": "extension",
+            "content": format!("From:\n- agent: main\n\nMessage:\n{name}"), "timestamp": timestamp})
+    };
+    chat.update(cx, |chat, cx| {
+        let splices = chat.main.load_attach_history(&json!({"messages": [
+            message("First", 1000), message("Second", 3000), message("Third", 4000)
+        ]}));
+        chat.show_loaded_history(splices, cx);
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+    let second = cx.debug_bounds("incoming-1").unwrap();
+    cx.simulate_click(second.center(), Default::default());
+    cx.run_until_parked();
+    draw(&mut cx, window);
+    assert!(cx.debug_bounds("incoming-collapse-1").is_some());
+    chat.update(&mut cx, |chat, cx| {
+            chat.apply_rpc(json!({"type":"response", "command":"get_entries", "success":true,
+                "id": format!("{}{}", super::hosts::ATTACH_STATUS_PREFIX, chat.attach_status_request),
+                "data":{"entries":[{"type":"custom", "customType":"supervisor-status", "id":"s", "timestamp":2000,
+                    "data":{"message":"Checking"}}]}}), cx);
+            cx.notify();
+        });
+    draw(&mut cx, window);
+    assert!(
+        cx.debug_bounds("incoming-collapse-2").is_some(),
+        "Second moved to row 2 but must stay expanded"
+    );
+    assert!(
+        cx.debug_bounds("incoming-3").is_some(),
+        "Third must stay collapsed"
+    );
+}
+
+/// 2026-12-01: a long answer relayed from another session showed whole.
+/// It now arrives collapsed to its sender and first line.
+#[gpui_kit::test]
+fn a_message_from_another_agent_arrives_collapsed_and_a_click_expands_it(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let envelope =
+        "From:\n- agent: main\n\nMessage:\nUser answered questions:\n\n- Cloudflare can do it.";
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(
+            json!({"type": "message_end", "message": {"role": "user",
+                    "inputSource": "extension", "content": [{"type": "text", "text": envelope}]}}),
+            cx,
+        );
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+    let collapsed = cx.debug_bounds("incoming-0").expect("collapsed row");
+    assert!(cx.debug_bounds("incoming-collapse-0").is_none());
+    cx.simulate_click(collapsed.center(), Default::default());
+    cx.run_until_parked();
+    draw(&mut cx, window);
+    let chevron = cx
+        .debug_bounds("incoming-collapse-0")
+        .expect("expanded row");
+    assert!(cx.debug_bounds("incoming-0").is_none());
+    cx.simulate_click(chevron.center(), Default::default());
+    cx.run_until_parked();
+    draw(&mut cx, window);
+    assert!(cx.debug_bounds("incoming-0").is_some(), "collapsed again");
+}
+
+#[gpui_kit::test]
+fn background_compaction_start_stays_in_chat_after_footer_clears(cx: &mut TestAppContext) {
+    let (_window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        let start = json!({"type":"extension_ui_request", "id":"s1", "method":"setStatus",
+                "statusKey":"background-compaction", "statusText":"compacting context"});
+        let clear = json!({"type":"extension_ui_request", "id":"s2", "method":"setStatus",
+                "statusKey":"background-compaction"});
+        chat.apply_rpc(
+            json!({"type":"response", "command":"get_state", "success":true,
+                "data":{"extensionStatuses":{"background-compaction":"compacting context"}}}),
+            cx,
+        );
+        chat.apply_rpc(clear.clone(), cx);
+        assert!(
+            chat.main.rows().is_empty(),
+            "attach did not witness a start"
+        );
+        chat.apply_rpc(start.clone(), cx);
+        chat.apply_rpc(start, cx);
+        assert_eq!(
+            chat.footer.status_line().as_deref(),
+            Some("compacting context")
+        );
+        chat.apply_rpc(clear, cx);
+        assert_eq!(chat.footer.status_line(), None);
+        let [crate::transcript::Row::Notice { text, error: false }] = chat.shown().rows() else {
+            panic!(
+                "expected a single start notice, got {:?}",
+                chat.shown().rows()
+            );
+        };
+        let time = text
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix("] Background compaction started"))
+            .unwrap();
+        chrono::NaiveTime::parse_from_str(time, "%H:%M:%S").unwrap();
+    });
+}
+
+/// Like the TUI, an extension `notify` is a transcript line that scrolls
+/// away with the chat, not a card pinned above the prompt box.
+#[gpui_kit::test]
+fn an_extension_notification_is_a_transcript_line(cx: &mut TestAppContext) {
+    let (_window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(
+            json!({"type": "extension_ui_request", "id": "n1", "method": "notify",
+                    "message": "The Supervisor asked the user to answer: owner access",
+                    "notifyType": "info"}),
+            cx,
+        );
+        assert_eq!(
+            chat.main.rows().last(),
+            Some(&crate::transcript::Row::Notice {
+                text: "The Supervisor asked the user to answer: owner access".into(),
+                error: false
+            })
+        );
+    });
+}

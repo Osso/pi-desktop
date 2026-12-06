@@ -1,0 +1,93 @@
+use super::ChatView;
+use super::questions_panel::step_option;
+use super::{hosts, picker, questions_panel, sessions_view};
+use crate::server::Hosts;
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, WindowOptions};
+use serde_json::{Value, json};
+
+fn ok(id: &Value, command: &str, data: Value) -> Value {
+    json!({"type": "response", "id": id, "command": command, "success": true, "data": data})
+}
+
+/// The hub agent-server online, its running session s1 attached.
+fn attached_hub() -> Hosts {
+    let mut hosts = Hosts::new("agent-server", "elsewhere");
+    hosts.connected(0);
+    let hello = hosts.take_outbox(0).remove(0);
+    let hello_data = json!({"version": 1, "hostId": "agent-server"});
+    hosts.receive(0, ok(&hello["id"], "hello", hello_data));
+    let lists = hosts.take_outbox(0);
+    let machines = json!({"machines": [{"hostId": "agent-server", "status": "online"}]});
+    hosts.receive(0, ok(&lists[0]["id"], "list_machines", machines));
+    let session = json!({"sessionId": "s1", "name": null, "cwd": "/p", "status": "running",
+            "owner": "server", "attachment": "rpc", "runtimeInstanceId": "r1",
+            "lastActiveAt": "2026-11-28T10:00:00.000Z"});
+    let sessions = json!({"sessions": [session.clone()], "revision": 1});
+    hosts.receive(0, ok(&lists[1]["id"], "list_sessions", sessions));
+    hosts.attach(0, "s1").unwrap();
+    let attach = hosts.take_outbox(0).remove(0);
+    let attached = json!({"session": session, "runtimeInstanceId": "r1", "firstSequence": 0,
+            "mode": "control"});
+    hosts.receive(0, ok(&attach["id"], "attach_session", attached));
+    hosts.take_outbox(0);
+    hosts
+}
+
+/// The chat window with session s1 of [`attached_hub`] open and loaded.
+pub(super) fn open_chat(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<ChatView>) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| {
+                let mut chat = ChatView::without_hub(None, window, cx);
+                chat.hosts = attached_hub();
+                chat.selected = Some(super::hosts::Selected {
+                    host: 0,
+                    session_id: "s1".into(),
+                });
+                chat
+            })
+        })
+        .expect("open test window")
+    })
+}
+
+pub(super) fn draw(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+        .unwrap();
+}
+
+/// Press at `at` on the drawn frame, apply `change`, then release in the
+/// same update: no repaint between them, as when the release arrives
+/// before the next frame. (Test mode redraws a dirty window after every
+/// update, so a change in a separate update never leaves a stale frame.)
+pub(super) fn click_before_repaint(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    chat: &Entity<ChatView>,
+    at: gpui_kit::Point<gpui_kit::Pixels>,
+    change: impl FnOnce(&mut ChatView, &mut gpui_kit::Context<ChatView>),
+) {
+    let button = gpui_kit::MouseButton::Left;
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    visual.simulate_mouse_down(at, button, Default::default());
+    visual
+        .update_window(window, |_, window, cx| {
+            chat.update(cx, change);
+            let up = gpui_kit::MouseUpEvent {
+                position: at,
+                button,
+                modifiers: Default::default(),
+                click_count: 1,
+            };
+            window.dispatch_event(gpui_kit::PlatformInput::MouseUp(up), cx);
+        })
+        .unwrap();
+}
+
+mod navigation;
+mod questions;
+mod remote_grants;
+mod startup_attach;
+mod submission;
+mod transcript;

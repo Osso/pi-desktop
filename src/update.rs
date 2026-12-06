@@ -130,21 +130,19 @@ fn is_newer(candidate: &str, current: &str) -> Result<bool> {
     Ok(parse_version(candidate)? > parse_version(current)?)
 }
 
-/// `asset`'s hex digest in a `sha256sum` listing (`<hex>  <name>`).
+/// `sha256sum` separates the digest and filename with a space and a mode marker.
 fn expected_digest(sums: &str, asset: &str) -> Result<String> {
     sums.lines()
         .find_map(|line| {
-            let (digest, name) = line.split_once(char::is_whitespace)?;
-            (name.trim_start().trim_start_matches('*') == asset).then(|| digest.to_lowercase())
+            let (digest, marked_name) = line.split_once(' ')?;
+            let name = marked_name.strip_prefix([' ', '*'])?;
+            (name == asset).then(|| digest.to_ascii_lowercase())
         })
         .with_context(|| format!("{SUMS_ASSET} lists no {asset}"))
 }
 
 fn hex_digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 /// Download `update`'s `asset`, verify it against the release's
@@ -350,6 +348,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn missing_downloads_report_the_failed_url_and_preserve_the_executable() {
+        let api = release("v0.2.1", b"new build", &hex_digest(b"new build"));
+        let offer = check(&api.url, "0.2.0", ASSET).unwrap().unwrap();
+        for missing in [SUMS_ASSET, ASSET] {
+            let dir = tempfile::tempdir().unwrap();
+            let exe = installed(dir.path());
+            let missing_url = format!("http://{}/withdrawn/{missing}", api.addr);
+            let mut update = offer.clone();
+            if missing == SUMS_ASSET {
+                update.sums_url = missing_url.clone();
+            } else {
+                update.binary_url = missing_url.clone();
+            }
+
+            let err = install(&update, ASSET, &exe).unwrap_err();
+            let detail = format!("{err:#}");
+            assert!(detail.contains(&missing_url), "{detail}");
+            let http_error = err.downcast_ref::<reqwest::Error>().unwrap();
+            assert_eq!(http_error.status(), Some(reqwest::StatusCode::NOT_FOUND));
+            assert_eq!(std::fs::read(exe).unwrap(), b"old build");
+        }
+    }
+
+    #[test]
     fn a_bad_checksum_leaves_the_installed_executable_unchanged() {
         let dir = tempfile::tempdir().unwrap();
         let exe = installed(dir.path());
@@ -372,7 +394,7 @@ pub(crate) mod tests {
             .join(format!(".pi-desktop-update-{}", std::process::id()));
         std::fs::write(&neighbor, b"keep this file").unwrap();
         let new = b"#!/bin/sh\necho new build\n";
-        let api = release("v0.2.1", new, &hex_digest(new));
+        let api = release("v0.2.1", new, &hex_digest(new).to_ascii_uppercase());
         let update = check(&api.url, "0.2.0", ASSET).unwrap().unwrap();
         install(&update, ASSET, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), new);
@@ -381,6 +403,21 @@ pub(crate) mod tests {
         assert_eq!(mode & 0o777, 0o755);
         let out = std::process::Command::new(&exe).output().unwrap();
         assert_eq!(out.stdout, b"new build\n");
+    }
+
+    #[test]
+    fn checksum_lookup_preserves_the_filename_after_the_mode_marker() {
+        let plain = hex_digest(b"plain");
+        let star = hex_digest(b"star");
+        let space = hex_digest(b"space");
+        for mode in [' ', '*'] {
+            let others = format!("{star} {mode}*note\n{space} {mode} note\n");
+            assert!(expected_digest(&others, "note").is_err());
+            let sums = format!("{others}{plain} {mode}note\n");
+            assert_eq!(expected_digest(&sums, "note").unwrap(), plain);
+            assert_eq!(expected_digest(&sums, "*note").unwrap(), star);
+            assert_eq!(expected_digest(&sums, " note").unwrap(), space);
+        }
     }
 
     #[test]

@@ -6,7 +6,6 @@ mod commands;
 mod custom_message;
 mod dialog;
 mod diff;
-mod files;
 mod footer;
 mod host;
 mod hub;
@@ -45,6 +44,52 @@ fn parse_args(args: &[String]) -> Result<Option<(String, String)>, String> {
     }
 }
 
+/// Apply the saved theme, text size, highlight and brightness.
+fn load_appearance(cx: &mut App) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    theme::apply(cx).context("theme")?;
+    theme::load_text_size(cx).context("text size")?;
+    theme::load_highlight(cx).context("highlight")?;
+    theme::load_brightness(cx).context("brightness")
+}
+
+fn main_window_options() -> WindowOptions {
+    WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("pi".into()),
+            ..Default::default()
+        }),
+        app_id: Some("pi-desktop".into()),
+        ..Default::default()
+    }
+}
+
+/// Open the chat window, start its background checks and any benchmark.
+fn open_main_window(
+    open: Option<(String, String)>,
+    bench: Option<bench::Mode>,
+    cx: &mut App,
+) -> anyhow::Result<()> {
+    gpui_kit::open_window(main_window_options(), cx, |window, cx| {
+        let view = cx.new(|cx| app::ChatView::new(open, window, cx));
+        view.update(cx, |view, cx| {
+            view.check_local_server(crate::local_server::ensure_running, cx);
+            view.start_update_checks(cx);
+        });
+        if let Some(mode) = bench {
+            bench::start(mode, view.clone(), window, cx);
+        }
+        view
+    })?;
+    Ok(())
+}
+
+/// Print a startup failure and stop with `code`.
+fn exit_with(err: anyhow::Error, code: i32) -> ! {
+    eprintln!("pi-desktop: {err:#}");
+    std::process::exit(code);
+}
+
 fn main() {
     env_logger::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -52,28 +97,12 @@ fn main() {
         eprintln!("{usage}");
         std::process::exit(2);
     });
-    let bench = bench::Mode::from_env().unwrap_or_else(|err| {
-        eprintln!("pi-desktop: {err:#}");
-        std::process::exit(2);
-    });
+    let bench = bench::Mode::from_env().unwrap_or_else(|err| exit_with(err, 2));
     let app = gpui_kit::application().with_assets(assets::AppAssets);
     app.run(move |cx| {
         gpui_kit::init(cx);
-        if let Err(err) = theme::apply(cx) {
-            eprintln!("pi-desktop: theme: {err:#}");
-            std::process::exit(1);
-        }
-        if let Err(err) = theme::load_text_size(cx) {
-            eprintln!("pi-desktop: text size: {err:#}");
-            std::process::exit(1);
-        }
-        if let Err(err) = theme::load_highlight(cx) {
-            eprintln!("pi-desktop: highlight: {err:#}");
-            std::process::exit(1);
-        }
-        if let Err(err) = theme::load_brightness(cx) {
-            eprintln!("pi-desktop: brightness: {err:#}");
-            std::process::exit(1);
+        if let Err(err) = load_appearance(cx) {
+            exit_with(err, 1);
         }
         app::picker::bind_keys(cx);
         app::sessions_view::bind_keys(cx);
@@ -84,27 +113,8 @@ fn main() {
             }
         })
         .detach();
-        let options = WindowOptions {
-            titlebar: Some(TitlebarOptions {
-                title: Some("pi".into()),
-                ..Default::default()
-            }),
-            app_id: Some("pi-desktop".into()),
-            ..Default::default()
-        };
-        if let Err(err) = gpui_kit::open_window(options, cx, |window, cx| {
-            let view = cx.new(|cx| app::ChatView::new(open, window, cx));
-            view.update(cx, |view, cx| {
-                view.check_local_server(crate::local_server::ensure_running, cx);
-                view.start_update_checks(cx);
-            });
-            if let Some(mode) = bench {
-                bench::start(mode, view.clone(), window, cx);
-            }
-            view
-        }) {
-            eprintln!("pi-desktop: open window: {err:#}");
-            std::process::exit(1);
+        if let Err(err) = open_main_window(open, bench, cx) {
+            exit_with(err.context("open window"), 1);
         }
     });
 }

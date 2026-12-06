@@ -1,7 +1,7 @@
 //! The work log, as T3 Code's timeline groups agent activity
 //! (`apps/web/src/components/chat/MessagesTimeline.tsx`): consecutive tool
 //! calls and thinking blocks form one group, which shows its last
-//! [`MAX_VISIBLE_ENTRIES`] entries until expanded. Each entry reads
+//! [`MAX_VISIBLE_ENTRIES`] entries, plus any running call, until expanded. Each entry reads
 //! "Heading - preview"; [`meta`] adds what the TUI shows on the tool's card
 //! (elapsed time, exit code, diff stats, line counts).
 //!
@@ -334,7 +334,7 @@ pub fn meta(tool: &ToolRow, now_ms: u64) -> Vec<(String, Tone)> {
             ]
         }
         "write" => {
-            let lines = str_field(&tool.args, "content").lines().count();
+            let lines = diff::file_lines(str_field(&tool.args, "content")).count();
             vec![(format!("+{lines}"), Tone::Added)]
         }
         "read" if tool.status == ToolStatus::Done => {
@@ -364,34 +364,27 @@ pub struct EditedFile {
     pub removed: usize,
 }
 
-/// Diff lines and their added/removed counts for one completed file change.
-fn completed_change(tool: &ToolRow) -> Option<(Vec<DiffLine>, usize, usize)> {
-    if tool.status != ToolStatus::Done {
-        return None;
-    }
-    match tool.name.as_str() {
-        "edit" => {
-            let lines = edit_lines(tool);
-            let (added, removed) = diff::stats(&lines);
-            Some((lines, added, removed))
-        }
-        "write" => {
-            let lines = diff::added_lines(str_field(&tool.args, "content"));
-            let added = lines.len();
-            Some((lines, added, 0))
-        }
-        _ => None,
-    }
-}
-
 /// Files changed by successful `edit` and `write` calls, in order of first change.
 pub fn edited_files(rows: &[Row]) -> Vec<EditedFile> {
     let mut files = Vec::new();
     let mut by_path = HashMap::new();
     for (ix, row) in rows.iter().enumerate() {
         let Row::Tool(tool) = row else { continue };
-        let Some((lines, added, removed)) = completed_change(tool) else {
+        if tool.status != ToolStatus::Done {
             continue;
+        }
+        let (lines, (added, removed)) = match tool.name.as_str() {
+            "edit" => {
+                let lines = edit_lines(tool);
+                let counts = diff::stats(&lines);
+                (lines, counts)
+            }
+            "write" => {
+                let lines = diff::added_lines(str_field(&tool.args, "content"));
+                let count = lines.len();
+                (lines, (count, 0))
+            }
+            _ => continue,
         };
         let path = str_field(&tool.args, "path");
         let file_ix = *by_path.entry(path).or_insert_with(|| {
@@ -680,9 +673,10 @@ mod tests {
         );
         let write = tool(
             "write",
-            json!({"path": "/w/b.rs", "content": "1\n2\n3"}),
+            json!({"path": "/w/b.rs", "content": "1\r2\r\n3"}),
             ToolStatus::Done,
         );
+        assert_eq!(meta(&write, 0), [("+3".to_owned(), Tone::Added)]);
         let rewrite = tool(
             "write",
             json!({"path": "/w/z.rs", "content": "done\n"}),

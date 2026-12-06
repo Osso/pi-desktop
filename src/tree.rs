@@ -79,8 +79,8 @@ const SETTINGS_ENTRIES: [&str; 5] = [
 ];
 
 /// Rows in depth-first order, with `├─`/`└─` gutters where the tree branches, and the
-/// index of the current leaf. The leaf's row has a null command: picking it
-/// changes nothing. `user_only` (the TUI's double Esc) keeps the user
+/// index of the current leaf. A compaction can be edited even at the leaf;
+/// other leaf rows have a null command. `user_only` (the TUI's double Esc) keeps the user
 /// messages and compactions, and selects the last one before the leaf.
 pub fn tree_items(
     tree: &[Value],
@@ -106,7 +106,13 @@ pub fn tree_items(
         if is_leaf || rollback_path.as_ref().is_some_and(|path| path.contains(id)) {
             current = Some(items.len());
         }
-        let (detail, command) = if is_leaf {
+        let (detail, command) = if entry["type"] == "compaction" {
+            (
+                "Edit summary",
+                json!({"type":"edit_compaction_summary", "entryId":id,
+                "summary":entry["summary"], "materialize":!entry["providerNative"].is_null()}),
+            )
+        } else if is_leaf {
             ("current position", Value::Null)
         } else {
             ("", json!({"type": "navigate_tree", "entryId": id}))
@@ -358,6 +364,19 @@ mod tests {
     }
 
     #[test]
+    fn prompt_time_uses_recorded_milliseconds_only() {
+        let sent_at =
+            |message: Value| PromptKey::from_message(&message).and_then(|key| key.sent_at());
+        let time = sent_at(json!({"timestamp": 1_700_000_000_123u64, "content": "hello"})).unwrap();
+        assert_eq!(time.to_rfc3339(), "2023-11-14T22:13:20.123+00:00");
+        assert_eq!(sent_at(json!({"content": "undated"})), None);
+        assert_eq!(
+            sent_at(json!({"timestamp": u64::MAX, "content": "invalid"})),
+            None
+        );
+    }
+
+    #[test]
     fn image_prompt_rollback_matches_the_attachment_and_ignores_extension_echoes() {
         let prompt = |id: &str, image: &str| {
             json!({"type": "message", "id": id, "message": {
@@ -380,19 +399,6 @@ mod tests {
 
         let duplicate = node(prompt("duplicate", "AQID"), tree.into());
         assert_eq!(prompt_entry(&[duplicate], Some("echo"), &key), None);
-    }
-
-    #[test]
-    fn prompt_time_uses_recorded_milliseconds_only() {
-        let sent_at =
-            |message: Value| PromptKey::from_message(&message).and_then(|key| key.sent_at());
-        let time = sent_at(json!({"timestamp": 1_700_000_000_123u64, "content": "hello"})).unwrap();
-        assert_eq!(time.to_rfc3339(), "2023-11-14T22:13:20.123+00:00");
-        assert_eq!(sent_at(json!({"content": "undated"})), None);
-        assert_eq!(
-            sent_at(json!({"timestamp": u64::MAX, "content": "invalid"})),
-            None
-        );
     }
 
     #[test]
@@ -465,7 +471,7 @@ mod tests {
         );
         assert_eq!(
             rows[selected.unwrap()].command,
-            json!({"type":"navigate_tree", "entryId":"compact"})
+            json!({"type":"edit_compaction_summary", "entryId":"compact", "summary":"Earlier work", "materialize":false})
         );
     }
 

@@ -1,0 +1,42 @@
+# Idle sessions in the inbox
+
+The inbox lists running server sessions that wait for a prompt, under the questions, so one place keeps every session moving. The user approved this behavior on 2026-12-05.
+
+An idle session is a server worker whose summary reports `turn.busy: false` on an online machine. The Supervisor session, terminal (TUI) sessions and summaries without turn state are not listed.
+
+## What it must do
+
+- [x] List idle sessions under the questions, idle longest first (oldest `turn.since`), with the session label, the machine and the idle time.
+- [x] Count idle sessions in the sidebar Inbox badge with the open questions.
+- [x] Ctrl+I steps through the questions, then the idle sessions, and wraps.
+- [x] A click on an idle row opens that session (it attaches) and shows, in the inbox, the machine and session, its last assistant reply and the prompt box, which takes the keyboard. A held click on a row whose session started working, or is gone, opens nothing.
+- [x] A prompt sent there goes to that session and the inbox returns to its list.
+- [x] A `/command` or `!shell` command sent there shows the session transcript, where its output appears.
+- [x] The open session stops being listed as soon as its own turn starts, before the hub's summary says so.
+- [x] Each idle row has Stop: it ends that session's worker (as the sidebar Stop does) without opening the session.
+- [x] An opened idle session whose worker is gone closes its panel.
+
+## How it works
+
+- [Pi server sessions and turn state](../pi-server-design.md)
+
+## Implementation inventory
+
+- `src/server/inbox.rs`: `Hosts::idle_sessions` filters and orders the listed sessions.
+- `src/app/inbox.rs`: rows, Stop, the session panel, Ctrl+I and the badge count.
+- `src/app.rs`: `InboxOpen`, `composer_visible`, and the return to the list after a prompt.
+
+## Tests asserting this spec
+
+- `src/server/tests.rs`: idle sessions of an offline machine are left out.
+- `src/app/inbox.rs`: prompt from the panel with the last reply shown (the already open session, and one that attaches first), a shell command from the panel, badge and Ctrl+I order with excluded sessions, Stop on one row, and a held click on a session that started working.
+
+## Known gaps (current cycle)
+
+- [x] Live check 2026-12-05 (VERIFIED): build dc03f4d in a private display, connected through the agent-server hub, with a disposable `aso` session: the idle session was listed under the questions with the other idle sessions (badge 7 = 2 questions + 5 sessions); its row opened the panel with its last reply and the prompt box; a prompt sent there returned to the list.
+- [x] Live Stop check 2026-12-05 (VERIFIED), same setup: Stop on a disposable session's idle row ended its worker without opening it, and the row left the list.
+- [ ] Ctrl+I was not driven live.
+
+## Out of scope
+
+- Sending a prompt without attaching the session (the hub accepts `session_rpc` only from an attached client).

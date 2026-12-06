@@ -3,6 +3,8 @@
 //! thinking level, the Enter mode (steer or queue while a turn runs), and
 //! the round send/stop button. Above it, the "Thinking... 12s" indicator.
 
+use std::path::Path;
+
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
@@ -53,19 +55,48 @@ pub(super) fn level_title(level: &str) -> String {
     }
 }
 
-fn toolbar_model_label(
-    child_selected: bool,
-    child_model: Option<&str>,
-    main_model: Option<String>,
-) -> String {
-    if child_selected {
-        child_model.unwrap_or("No model").to_owned()
-    } else {
-        main_model.unwrap_or_else(|| "No model".to_owned())
+fn attachment_preview(path: &Path) -> AnyElement {
+    if attach::image_mime_type(path).is_some() {
+        return img(path.to_owned())
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element();
     }
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    v_flex()
+        .size_full()
+        .p_1()
+        .pt(rpx(22.))
+        .items_center()
+        .gap_1()
+        .child(Icon::new(Lucide::File).size(rpx(16.)))
+        .child(
+            div()
+                .w_full()
+                .text_size(rems(0.625))
+                .text_center()
+                .truncate()
+                .child(name),
+        )
+        .into_any_element()
 }
 
 impl ChatView {
+    fn toolbar_model_label(&self) -> String {
+        let model = match &self.child {
+            Some(child) => self
+                .agents
+                .get(&child.id)
+                .and_then(|agent| agent.model.clone()),
+            None => self.footer.model_label(),
+        };
+        model.unwrap_or_else(|| "No model".into())
+    }
+
     pub(super) fn set_thinking_level(&mut self, level: &str, cx: &mut Context<Self>) {
         self.send(json!({"type": "set_thinking_level", "level": level}), cx);
         self.send(json!({"type": "get_state"}), cx);
@@ -161,8 +192,16 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
-        let attachments = self.render_attachments(cx);
-        let toolbar = self.render_toolbar(cx);
+        let attachments = if self.summary_edit.is_none() {
+            self.render_attachments(cx)
+        } else {
+            None
+        };
+        let toolbar = if self.summary_edit.is_none() {
+            self.render_toolbar(cx)
+        } else {
+            h_flex()
+        };
         let theme = cx.theme();
         v_flex()
             .w_full()
@@ -175,10 +214,22 @@ impl ChatView {
             })
             .bg(theme.group_box)
             .child(
-                v_flex().px_4().pt_3().pb_1().children(attachments).child(
-                    self.render_submitting(cx)
-                        .unwrap_or_else(|| self.editable_prompt(cx)),
-                ),
+                v_flex()
+                    .px_4()
+                    .pt_3()
+                    .pb_1()
+                    .children(attachments)
+                    .when_some(self.summary_edit.as_ref(), |el, edit| {
+                        el.child(
+                            div()
+                                .text_color(tokens::muted_text(cx))
+                                .child(edit.status()),
+                        )
+                    })
+                    .child(
+                        self.render_submitting(cx)
+                            .unwrap_or_else(|| self.editable_prompt(cx)),
+                    ),
             )
             .child(toolbar)
     }
@@ -189,13 +240,15 @@ impl ChatView {
             .on_action(cx.listener(|this, _: &ExternalEditor, window, cx| {
                 this.open_external_editor(window, cx);
             }))
-            .capture_action(cx.listener(|this, enter: &Enter, _, cx| {
-                if !enter.shift && !this.composer_recipient_available() {
+            // Complete or submit the original draft before the textarea can insert a newline.
+            .capture_action(cx.listener(|this, enter: &Enter, window, cx| {
+                if !enter.shift {
                     cx.stop_propagation();
+                    this.submit(window, cx);
                 }
             }))
             .capture_action(cx.listener(|this, _: &Paste, _, cx| {
-                if this.paste_image(cx) {
+                if this.summary_edit.is_none() && this.paste_image(cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -221,10 +274,16 @@ impl ChatView {
                 }
             }))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
-                this.complete_command(false, window, cx);
+                this.complete_command(window, cx);
                 cx.stop_propagation();
             }))
-            .child(Textarea::new(&self.input).appearance(false))
+            .child(
+                Textarea::new(&self.input).appearance(false).disabled(
+                    self.summary_edit
+                        .as_ref()
+                        .is_some_and(|edit| !edit.is_editable()),
+                ),
+            )
             .into_any_element()
     }
 
@@ -236,112 +295,81 @@ impl ChatView {
             return None;
         }
         let theme = cx.theme();
-        let chips: Vec<AnyElement> = self
-            .attachments
-            .iter()
-            .enumerate()
-            .map(|(ix, path)| {
-                let state = self.upload_state(path);
-                let copying = matches!(state, Some(UploadState::Copying(_)));
-                let content = if attach::image_mime_type(path).is_some() {
-                    img(path.clone())
-                        .size_full()
-                        .object_fit(ObjectFit::Cover)
-                        .into_any_element()
-                } else {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    v_flex()
-                        .size_full()
-                        .p_1()
-                        .pt(rpx(22.))
-                        .items_center()
-                        .gap_1()
-                        .child(Icon::new(Lucide::File).size(rpx(16.)))
-                        .child(
-                            div()
-                                .w_full()
-                                .text_size(rems(0.625))
-                                .text_center()
-                                .truncate()
-                                .child(name),
-                        )
-                        .into_any_element()
-                };
-                let owner = self.draft_owner.clone();
-                let file = std::sync::Arc::<std::path::Path>::from(path.as_path());
-                div()
-                    .id(file.clone())
-                    .relative()
-                    .size(rpx(64.))
-                    .overflow_hidden()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(match state {
-                        Some(UploadState::Failed(_)) => theme.danger,
-                        _ => theme.border.opacity(0.8),
-                    })
-                    .bg(theme.background)
-                    .tooltip({
-                        let tip = match state {
-                            Some(UploadState::Failed(error)) => {
-                                format!("{}\n{error}", path.display())
-                            }
-                            Some(UploadState::Copying(_)) => {
-                                format!("{}\nCopying...", path.display())
-                            }
-                            _ => path.display().to_string(),
-                        };
-                        move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(tip.clone())
-                                .build(window, cx)
+        let chips = self.attachments.iter().enumerate().map(|(ix, path)| {
+            let state = self.upload_state(path);
+            let copying = matches!(state, Some(UploadState::Copying(_)));
+            let owner = self.draft_owner.clone();
+            let file = std::sync::Arc::<std::path::Path>::from(path.as_path());
+            div()
+                .id(file.clone())
+                .relative()
+                .size(rpx(64.))
+                .overflow_hidden()
+                .rounded_lg()
+                .border_1()
+                .border_color(match state {
+                    Some(UploadState::Failed(_)) => theme.danger,
+                    _ => theme.border.opacity(0.8),
+                })
+                .bg(theme.background)
+                .tooltip({
+                    let tip = match state {
+                        Some(UploadState::Failed(error)) => {
+                            format!("{}\n{error}", path.display())
                         }
-                    })
-                    // Dimmed with a spinner over it while copying.
-                    .child(
+                        Some(UploadState::Copying(_)) => {
+                            format!("{}\nCopying...", path.display())
+                        }
+                        _ => path.display().to_string(),
+                    };
+                    move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    }
+                })
+                // Dimmed with a spinner over it while copying.
+                .child(
+                    div()
+                        .size_full()
+                        .when(copying, |el| el.opacity(0.5))
+                        .child(attachment_preview(path)),
+                )
+                .when(copying, |el| {
+                    el.child(
                         div()
-                            .size_full()
-                            .when(copying, |el| el.opacity(0.5))
-                            .child(content),
-                    )
-                    .when(copying, |el| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(Spinner::new().color(theme.foreground)),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id("remove-attachment")
-                            .debug_selector(|| format!("remove-attachment-{ix}"))
                             .absolute()
-                            .top_1()
-                            .right_1()
-                            .size(rpx(20.))
+                            .inset_0()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_md()
-                            .bg(theme.background.opacity(0.8))
-                            .hover(|el| el.bg(theme.background.opacity(0.9)))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if this.draft_owner == owner && this.selected == owner {
-                                    this.remove_attachment(&file, cx);
-                                }
-                            }))
-                            .child(Icon::new(Lucide::X).size(rpx(12.))),
+                            .child(Spinner::new().color(theme.foreground)),
                     )
-                    .into_any_element()
-            })
-            .collect();
+                })
+                .child(
+                    div()
+                        .id("remove-attachment")
+                        .debug_selector(|| format!("remove-attachment-{ix}"))
+                        .absolute()
+                        .top_1()
+                        .right_1()
+                        .size(rpx(20.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .bg(theme.background.opacity(0.8))
+                        .hover(|el| el.bg(theme.background.opacity(0.9)))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.body_view()
+                                && this.draft_owner == owner
+                                && this.selected == owner
+                            {
+                                this.remove_attachment(&file, cx);
+                            }
+                        }))
+                        .child(Icon::new(Lucide::X).size(rpx(12.))),
+                )
+        });
         Some(
             h_flex()
                 .id(SharedString::from(format!(
@@ -361,15 +389,10 @@ impl ChatView {
         let has_content =
             !self.input.read(cx).value().trim().is_empty() || !self.attachments.is_empty();
         let muted = tokens::muted_text(cx).opacity(0.85);
-        let model = toolbar_model_label(
-            self.child.is_some(),
-            self.shown_agent().and_then(|agent| agent.model.as_deref()),
-            self.footer.model_label(),
-        );
         let model_button = Button::new("composer-model")
             .ghost()
             .small()
-            .label(model)
+            .label(self.toolbar_model_label())
             .dropdown_caret(true)
             .text_color(muted)
             .tooltip("Pick a model (Ctrl+M)")
@@ -383,30 +406,13 @@ impl ChatView {
             .disabled(self.composer_pending())
             .tooltip("Attach files (or drop them on the window)")
             .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)));
-        let queue = self.enter_queues;
-        let mode = Button::new("composer-enter-mode")
-            .ghost()
-            .small()
-            .icon(Icon::new(if queue {
-                Lucide::ListEnd
-            } else {
-                Lucide::CornerDownRight
-            }))
-            .label(if queue { "Queue" } else { "Steer" })
-            .text_color(muted)
-            .tooltip(if queue {
-                "While a turn runs, Enter queues a follow-up. Click to steer instead."
-            } else {
-                "While a turn runs, Enter steers it. Click to queue follow-ups instead."
-            })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.enter_queues = !this.enter_queues;
-                cx.notify();
-            }));
+        let mode = self.render_enter_mode(muted, cx);
         let main_view = self.child.is_none();
-        let stop = main_view && running && !has_content;
-        let enabled = has_content && self.composer_recipient_available();
-        let primary = self.render_primary(stop, enabled, running, cx);
+        let primary = if main_view && running && !has_content {
+            self.render_stop(cx)
+        } else {
+            self.render_send(has_content && self.composer_recipient_available(), cx)
+        };
         h_flex()
             .px_3()
             .pb_2()
@@ -426,7 +432,13 @@ impl ChatView {
                     .when_some(self.render_fast_selector(cx), |el, fast| {
                         el.child(Self::separator(cx)).child(fast)
                     })
-                    .when(main_view, |el| el.child(Self::separator(cx)).child(mode)),
+                    .when(main_view, |el| {
+                        el.child(Self::separator(cx)).child(
+                            div()
+                                .debug_selector(|| "composer-enter-mode".into())
+                                .child(mode),
+                        )
+                    }),
             )
             .child(
                 h_flex()
@@ -435,6 +447,7 @@ impl ChatView {
                     .when_some(self.context_label(), |el, label| {
                         el.child(
                             div()
+                                .debug_selector(|| "composer-context".into())
                                 .text_size(rems(0.75))
                                 .text_color(tokens::muted_text(cx).opacity(0.8))
                                 .child(label),
@@ -442,6 +455,36 @@ impl ChatView {
                     })
                     .child(primary),
             )
+    }
+
+    /// What Enter does while a turn runs: steer it or queue a follow-up.
+    fn render_enter_mode(&self, color: Hsla, cx: &mut Context<Self>) -> Button {
+        let (icon, label, tip) = if self.enter_queues {
+            (
+                Lucide::ListEnd,
+                "Queue",
+                "While a turn runs, Enter queues a follow-up. Click to steer instead.",
+            )
+        } else {
+            (
+                Lucide::CornerDownRight,
+                "Steer",
+                "While a turn runs, Enter steers it. Click to queue follow-ups instead.",
+            )
+        };
+        Button::new("composer-enter-mode")
+            .ghost()
+            .small()
+            .icon(Icon::new(icon))
+            .label(label)
+            .text_color(color)
+            .tooltip(tip)
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.child.is_none() && !this.body_view() {
+                    this.enter_queues = !this.enter_queues;
+                    cx.notify();
+                }
+            }))
     }
 
     fn render_effort_selector(&self, cx: &Context<Self>) -> Option<AnyElement> {
@@ -585,7 +628,7 @@ impl ChatView {
         level: &str,
         cx: &mut Context<Self>,
     ) {
-        if self.selected.as_ref() != owner || self.child.as_ref().map(|c| c.id.as_str()) != child {
+        if !self.composer_targets(owner, child) {
             return;
         }
         match child {
@@ -594,70 +637,93 @@ impl ChatView {
         }
     }
 
-    /// Context usage for the toolbar, e.g. `30% context`.
-    fn context_label(&self) -> Option<String> {
-        self.footer
-            .context_percent()
-            .map(|p| format!("{p:.0}% context"))
+    fn composer_targets(
+        &self,
+        owner: Option<&super::hosts::Selected>,
+        child: Option<&str>,
+    ) -> bool {
+        self.selected.as_ref() == owner && self.child.as_ref().map(|c| c.id.as_str()) == child
     }
 
-    /// The round send (primary) or stop (rose) button.
-    fn render_primary(
-        &self,
-        stop: bool,
-        enabled: bool,
-        running: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = cx.theme();
-        let id = if stop {
-            "composer-stop"
-        } else {
-            "composer-send"
-        };
-        let base = div()
+    /// Context usage for the toolbar, e.g. `30% context`.
+    fn context_label(&self) -> Option<String> {
+        let percent = match &self.child {
+            Some(child) => child.context_percent,
+            None => self.footer.context_percent(),
+        }?;
+        Some(format!("{percent:.0}% context"))
+    }
+
+    fn primary_button(id: impl Into<ElementId>, selector: &'static str) -> Stateful<Div> {
+        div()
             .id(id)
-            .debug_selector(move || id.into())
+            .debug_selector(move || selector.into())
             .size(rpx(32.))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
-            .text_color(gpui_kit::white());
-        if stop {
-            let session = self.selected.clone();
-            let started = self.run_started;
-            return base
-                .bg(tokens::stop())
-                .cursor_pointer()
-                .hover(|el| el.bg(tokens::stop().opacity(1.0)))
-                .tooltip(|window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new("Stop (Esc)").build(window, cx)
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.selected == session
-                        && this.child.is_none()
-                        && this.main.is_running()
-                        && this.run_started == started
-                    {
-                        this.abort(cx);
-                    }
-                }))
-                .child(Icon::new(Lucide::Square).size(rpx(14.)))
-                .into_any_element();
+            .text_color(gpui_kit::white())
+    }
+
+    fn render_stop(&self, cx: &Context<Self>) -> AnyElement {
+        let session = self.selected.clone();
+        let started = self.run_started;
+        // Preserve a held click across repaints of this turn, but not across turns or sessions.
+        let id = SharedString::from(format!("composer-stop:{session:?}:{started:?}"));
+        Self::primary_button(id, "composer-stop")
+            .bg(tokens::stop())
+            .cursor_pointer()
+            .hover(|el| el.bg(tokens::stop().opacity(1.0)))
+            .tooltip(|window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new("Stop (Esc)").build(window, cx)
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.body_view()
+                    && this.selected == session
+                    && this.child.is_none()
+                    && this.main.is_running()
+                    && this.run_started == started
+                {
+                    this.abort(cx);
+                }
+            }))
+            .child(Icon::new(Lucide::Square).size(rpx(14.)))
+            .into_any_element()
+    }
+
+    fn send_tooltip(&self) -> &'static str {
+        if self.child.is_some() {
+            return "Steer (Enter)";
         }
-        let tip = match (running, self.enter_queues) {
+        match (self.main.is_running(), self.enter_queues) {
             (true, true) => "Queue follow-up (Enter)",
             (true, false) => "Steer (Enter)",
             _ => "Send (Enter)",
-        };
-        base.bg(theme.primary.opacity(0.9))
+        }
+    }
+
+    fn render_send(&self, enabled: bool, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let tip = self.send_tooltip();
+        // A repaint between press and release must not transfer the click to another recipient.
+        let owner = self.selected.clone();
+        let child = self.child.as_ref().map(|c| c.id.clone());
+        let id = SharedString::from(format!("composer-send:{owner:?}:{child:?}"));
+        Self::primary_button(id, "composer-send")
+            .bg(theme.primary.opacity(0.9))
             .when(!enabled, |el| el.opacity(0.3))
             .when(enabled, |el| {
                 el.cursor_pointer()
                     .hover(|el| el.bg(theme.primary))
-                    .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if !this.body_view()
+                            && this.composer_targets(owner.as_ref(), child.as_deref())
+                        {
+                            this.submit(window, cx);
+                        }
+                    }))
             })
             .tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
@@ -668,394 +734,4 @@ impl ChatView {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{level_title, toolbar_model_label, working_timer};
-
-    #[test]
-    fn working_timer_matches_t3_code() {
-        assert_eq!(working_timer(12), "12s");
-        assert_eq!(working_timer(185), "3m 5s");
-        assert_eq!(working_timer(180), "3m");
-        assert_eq!(working_timer(3720), "1h 2m");
-        assert_eq!(working_timer(3600), "1h");
-    }
-
-    #[test]
-    fn child_model_label_does_not_fall_back_to_the_main_model() {
-        assert_eq!(
-            toolbar_model_label(
-                true,
-                Some("proxy/gpt-6-luna"),
-                Some("proxy/gpt-6.2-astra".into()),
-            ),
-            "proxy/gpt-6-luna"
-        );
-        assert_eq!(
-            toolbar_model_label(false, None, Some("proxy/gpt-6.2-astra".into()),),
-            "proxy/gpt-6.2-astra"
-        );
-        assert_eq!(
-            toolbar_model_label(true, None, Some("parent-model".into())),
-            "No model"
-        );
-        assert_eq!(toolbar_model_label(false, None, None), "No model");
-    }
-
-    #[gpui_kit::test]
-    fn removing_an_attachment_cannot_remove_a_file_that_moved_under_the_pointer(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use crate::app::tests::{draw, open_chat};
-        use gpui_kit::{MouseButton, VisualTestContext};
-        use std::path::PathBuf;
-        for repaint in [false, true] {
-            let (window, chat) = open_chat(cx);
-            draw(cx, window);
-            let original = PathBuf::from("original.txt");
-            let restored = PathBuf::from("restored.txt");
-            chat.update(cx, |chat, cx| {
-                chat.attachments.push(original.clone());
-                cx.notify();
-            });
-            draw(cx, window);
-            let mut visual = VisualTestContext::from_window(window, cx);
-            let at = visual.debug_bounds("remove-attachment-0").unwrap().center();
-            visual.simulate_mouse_down(at, MouseButton::Left, Default::default());
-            chat.update(&mut visual, |chat, cx| {
-                chat.attachments.insert(0, restored.clone());
-                if repaint {
-                    cx.notify();
-                }
-            });
-            if repaint {
-                draw(&mut visual, window);
-            }
-            visual.simulate_mouse_up(at, MouseButton::Left, Default::default());
-            let expected = if repaint {
-                vec![restored, original]
-            } else {
-                vec![restored]
-            };
-            chat.read_with(&visual, |chat, _| assert_eq!(chat.attachments, expected));
-        }
-    }
-
-    #[gpui_kit::test]
-    fn turn_state_events_drive_the_working_line(cx: &mut gpui_kit::TestAppContext) {
-        use crate::app::tests::open_chat;
-        use serde_json::json;
-        let (_, chat) = open_chat(cx);
-        chat.update(cx, |chat, cx| {
-            let state = |streaming| json!({"type":"response", "command":"get_state", "success":true, "data":{"isStreaming":streaming}});
-            chat.apply_rpc(state(true), cx);
-            assert!(chat.main.is_running() && chat.run_started.is_some());
-            assert_eq!(chat.working_label(), "Thinking...");
-            chat.apply_rpc(json!({"type":"working_status", "message":"Waiting for Supervisor review..."}), cx);
-            assert_eq!(chat.working_label(), "Waiting for Supervisor review...");
-            chat.apply_rpc(json!({"type":"working_status"}), cx);
-            assert_eq!(chat.working_label(), "Thinking...");
-            chat.apply_rpc(state(false), cx);
-            assert!(!chat.main.is_running() && chat.run_started.is_none());
-            chat.apply_rpc(json!({"type":"agent_start"}), cx);
-            assert!(chat.run_started.is_some());
-            chat.apply_rpc(json!({"type":"agent_settled"}), cx);
-            assert!(chat.run_started.is_none());
-        });
-    }
-
-    #[gpui_kit::test]
-    fn a_stop_click_drawn_for_another_session_or_turn_aborts_nothing(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use crate::app::tests::{click_before_repaint, draw, open_chat};
-        use gpui_kit::VisualTestContext;
-        use serde_json::json;
-        type Change = fn(&mut super::ChatView, &mut gpui_kit::Context<super::ChatView>);
-        let changes: [Option<Change>; 4] = [
-            None,
-            Some(|chat, cx| {
-                chat.apply_rpc(json!({"type":"agent_settled"}), cx);
-                chat.apply_rpc(json!({"type":"agent_start"}), cx);
-            }),
-            Some(|chat, cx| chat.apply_rpc(json!({"type":"agent_settled"}), cx)),
-            Some(|chat, cx| {
-                chat.open_session(0, "s2", cx);
-                let attach = chat
-                    .hosts
-                    .take_outbox(0)
-                    .into_iter()
-                    .find(|f| f["type"] == "attach_session")
-                    .unwrap();
-                let response = json!({"type":"response", "id":attach["id"], "command":"attach_session", "success":true,
-                    "data":{"mode":"control", "runtimeInstanceId":"r2", "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}}});
-                for event in chat.hosts.receive(0, response) {
-                    chat.on_hub_event(0, event, cx);
-                }
-                chat.main.set_running(true);
-            }),
-        ];
-        for change in changes {
-            let (window, chat) = open_chat(cx);
-            chat.update(cx, |chat, cx| {
-                chat.links.clear();
-                let second = json!({"sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"});
-                chat.hosts.list[0].sessions.push(crate::server::SessionSummary::from_value(&second).unwrap());
-                chat.apply_rpc(json!({"type":"agent_start"}), cx);
-                chat.hosts.take_outbox(0);
-                cx.notify();
-            });
-            draw(cx, window);
-            let mut visual = VisualTestContext::from_window(window, cx);
-            let at = visual
-                .debug_bounds("composer-stop")
-                .expect("Stop shown")
-                .center();
-            click_before_repaint(cx, window, &chat, at, |chat, cx| {
-                if let Some(change) = change {
-                    change(chat, cx);
-                }
-            });
-            let aborted = chat
-                .update(cx, |chat, _| chat.hosts.take_outbox(0))
-                .iter()
-                .any(|frame| frame["command"]["type"] == "abort");
-            assert_eq!(aborted, change.is_none());
-        }
-    }
-
-    /// A send (Enter or the Send button) that lands after another session
-    /// attached but before the composer was redrawn sends nothing there; the
-    /// text goes back to the draft of the session it was typed in.
-    #[gpui_kit::test]
-    fn a_send_before_the_switch_is_redrawn_keeps_the_text_with_its_session(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use crate::app::tests::{draw, open_chat};
-        use gpui_kit::VisualTestContext;
-        use serde_json::json;
-        fn attach(
-            chat: &mut super::ChatView,
-            id: &str,
-            runtime: &str,
-            cx: &mut gpui_kit::Context<super::ChatView>,
-        ) {
-            chat.open_session(0, id, cx);
-            let attach = chat
-                .hosts
-                .take_outbox(0)
-                .into_iter()
-                .find(|f| f["type"] == "attach_session")
-                .unwrap();
-            let response = json!({"type":"response", "id":attach["id"], "command":"attach_session", "success":true,
-                "data":{"mode":"control", "runtimeInstanceId":runtime, "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}}});
-            for event in chat.hosts.receive(0, response) {
-                chat.on_hub_event(0, event, cx);
-            }
-        }
-        let (window, chat) = open_chat(cx);
-        chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            let second = json!({"sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"});
-            chat.hosts.list[0].sessions.push(crate::server::SessionSummary::from_value(&second).unwrap());
-            cx.notify();
-        });
-        draw(cx, window);
-        cx.simulate_input(window, "for s1 only");
-        draw(cx, window);
-        let mut visual = VisualTestContext::from_window(window, cx);
-        chat.update_in(&mut visual, |chat, window, cx| {
-            attach(chat, "s2", "r2", cx);
-            chat.hosts.take_outbox(0);
-            chat.submit(window, cx);
-        });
-        visual.run_until_parked();
-        draw(&mut visual, window);
-        chat.update(&mut visual, |chat, cx| {
-            let sent = chat.hosts.take_outbox(0);
-            assert!(
-                sent.iter().all(|f| f["command"]["type"] != "prompt"),
-                "{sent:?}"
-            );
-            assert_eq!(chat.input.read(cx).value(), "");
-            attach(chat, "s1", "r1", cx);
-            cx.notify();
-        });
-        draw(&mut visual, window);
-        chat.read_with(&visual, |chat, cx| {
-            assert_eq!(chat.input.read(cx).value(), "for s1 only");
-        });
-    }
-
-    #[gpui_kit::test]
-    fn a_child_missing_from_the_agent_list_cannot_show_the_parent_stop_button(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use crate::app::tests::{draw, open_chat};
-        use gpui_kit::VisualTestContext;
-        use serde_json::json;
-        let (window, chat) = open_chat(cx);
-        chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            chat.main.set_running(true);
-            chat.agents.load(&[json!({"id":"child-1", "agentType":"implement", "lifecycle":"running"})]);
-            chat.select_agent(Some("child-1".into()), cx);
-            chat.apply_rpc(json!({"type":"response", "command":"get_agents", "success":true, "data":{"agents":[]}}), cx);
-            chat.hosts.take_outbox(0);
-        });
-        draw(cx, window);
-        let mut visual = VisualTestContext::from_window(window, cx);
-        if let Some(stop) = visual.debug_bounds("composer-stop") {
-            visual.simulate_click(stop.center(), Default::default());
-        }
-        let frames = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
-        assert!(frames.is_empty(), "child view sent {frames:?}");
-        assert!(visual.debug_bounds("composer-stop").is_none());
-        chat.update(&mut visual, |chat, cx| chat.select_main(cx));
-        draw(&mut visual, window);
-        assert!(visual.debug_bounds("composer-stop").is_some());
-    }
-
-    #[gpui_kit::test]
-    fn enter_keeps_the_draft_when_the_selected_child_can_no_longer_receive_it(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use crate::app::tests::{draw, open_chat};
-        use serde_json::json;
-        for finished_list in [
-            json!([]),
-            json!([{"id":"helper", "agentType":"implement", "lifecycle":"completed"}]),
-        ] {
-            let (window, chat) = open_chat(cx);
-            chat.update(cx, |chat, cx| {
-                chat.links.clear();
-                chat.agents.load(&[
-                    json!({"id":"helper", "lifecycle":"running", "agentType":"implement"}),
-                ]);
-                chat.select_agent(Some("helper".into()), cx);
-                chat.hosts.take_outbox(0);
-            });
-            draw(cx, window);
-            cx.simulate_input(window, "Check the report");
-            chat.update(cx, |chat, cx| {
-                assert_eq!(chat.input.read(cx).value(), "Check the report", "draft before Enter");
-                chat.apply_rpc(json!({"type":"response", "command":"get_agents", "success":true, "data":{"agents":finished_list}}), cx);
-            });
-            cx.simulate_keystrokes(window, "enter");
-            chat.update(cx, |chat, cx| {
-                let sent = chat.hosts.take_outbox(0);
-                assert!(sent.is_empty(), "unexpected commands: {sent:?}");
-                assert_eq!(chat.input.read(cx).value(), "Check the report");
-            });
-        }
-    }
-
-    #[gpui_kit::test]
-    fn sub_agent_effort_menu_sends_only_the_child_setting(cx: &mut gpui_kit::TestAppContext) {
-        use crate::app::tests::{draw, open_chat};
-        use gpui_kit::VisualTestContext;
-        use serde_json::json;
-        for completed in [false, true] {
-            let (window, chat) = open_chat(cx);
-            chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            chat.agents.load(&[json!({"id":"child-1", "agentType":"implement", "lifecycle":"running", "model":{"providerId":"proxy", "modelId":"astra", "thinkingLevel":"high"}})]);
-            chat.select_agent(Some("child-1".into()), cx);
-            chat.hosts.take_outbox(0);
-        });
-            draw(cx, window);
-            let mut visual = VisualTestContext::from_window(window, cx);
-            let trigger = visual
-                .debug_bounds("composer-effort-High")
-                .expect("child effort beside model");
-            visual.simulate_click(trigger.center(), Default::default());
-            draw(&mut visual, window);
-            if completed {
-                chat.update(&mut visual, |chat, _| {
-                chat.agents.update(&json!({"id":"child-1", "agentType":"implement", "lifecycle":"completed", "revision":2}));
-            });
-            }
-            visual.simulate_keystrokes("down enter");
-            let sent = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
-            let commands: Vec<_> = sent.iter().map(|f| &f["command"]).collect();
-            if completed {
-                assert!(commands.is_empty(), "finished child: {commands:?}");
-                continue;
-            }
-            assert_eq!(commands.len(), 1, "{commands:?}");
-            assert_eq!(commands[0]["type"], "call_tool");
-            assert_eq!(commands[0]["toolName"], "set_agent_model");
-            assert_eq!(commands[0]["params"]["agentId"], "child-1");
-            assert_eq!(commands[0]["params"]["thinkingLevel"], "off");
-        }
-    }
-
-    #[gpui_kit::test]
-    fn fast_selector_follows_session_status_and_preserves_the_draft(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use crate::app::tests::{draw, open_chat};
-        use gpui_kit::VisualTestContext;
-        use serde_json::json;
-        let (window, chat) = open_chat(cx);
-        chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            chat.commands.load(&[json!({"name":"fast"})]);
-            chat.apply_rpc(json!({"type":"response","command":"get_state","success":true,"data":{"model":{"provider":"openai-codex","id":"gpt-test","reasoning":true},"thinkingLevel":"high", "extensionStatuses":{"codex-fast":"fast ultra"}}}), cx);
-        });
-        draw(cx, window);
-        cx.simulate_input(window, "unsent draft");
-        let mut visual = VisualTestContext::from_window(window, cx);
-        let fast = visual
-            .debug_bounds("composer-fast-ultra")
-            .expect("Ultra from the RPC snapshot");
-        let effort = visual.debug_bounds("composer-effort-High").unwrap();
-        assert!(fast.center().x > effort.center().x);
-        visual.simulate_click(fast.center(), Default::default());
-        draw(&mut visual, window);
-        visual.simulate_keystrokes("down enter");
-        chat.update(&mut visual, |chat,cx| {
-            let frames = chat.hosts.take_outbox(0);
-            assert_eq!(frames.len(),1);
-            assert_eq!(frames[0]["command"]["message"],"/fast off");
-            assert_eq!(chat.input.read(cx).value(),"unsent draft");
-            chat.apply_rpc(json!({"type":"extension_ui_request","method":"setStatus","statusKey":"codex-fast"}),cx);
-        });
-        draw(&mut visual, window);
-        assert!(visual.debug_bounds("composer-fast-off").is_some());
-        chat.update(&mut visual, |chat, cx| {
-            let owner = chat.selected.clone().unwrap();
-            chat.select_agent(Some("helper".into()), cx);
-            chat.hosts.take_outbox(0);
-            chat.apply_composer_fast_mode(&owner, "ultra", cx);
-            assert!(chat.hosts.take_outbox(0).is_empty());
-        });
-        draw(&mut visual, window);
-        assert!(visual.debug_bounds("composer-fast-off").is_none());
-        chat.update(&mut visual, |chat, cx| {
-            chat.select_main(cx);
-            chat.apply_rpc(
-                json!({"type":"response", "command":"get_commands", "success":true, "data":{}}),
-                cx,
-            );
-            cx.notify();
-        });
-        draw(&mut visual, window);
-        assert!(
-            visual.debug_bounds("composer-fast-off").is_some(),
-            "a missing command list must not hide Fast"
-        );
-        chat.update(&mut visual, |chat, cx| {
-            chat.apply_rpc(json!({"type":"response", "command":"get_commands", "success":true, "data":{"commands":[]}}), cx);
-            cx.notify();
-        });
-        draw(&mut visual, window);
-        assert!(visual.debug_bounds("composer-fast-off").is_none());
-    }
-
-    #[test]
-    fn thinking_levels_read_as_titles() {
-        assert_eq!(level_title("medium"), "Medium");
-        assert_eq!(level_title("xhigh"), "XHigh");
-        assert_eq!(level_title("off"), "No thinking");
-    }
-}
+mod tests;

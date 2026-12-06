@@ -2,6 +2,248 @@ use crate::app::tests::{draw, open_chat};
 use gpui_kit::{TestAppContext, VisualTestContext, point, px};
 use serde_json::json;
 
+struct BranchHub {
+    connection: crate::host::HostConnection,
+    incoming: futures::channel::mpsc::UnboundedReceiver<crate::host::Incoming>,
+    _state: tempfile::NamedTempFile,
+    sent: Vec<serde_json::Value>,
+}
+
+impl BranchHub {
+    fn start() -> Self {
+        let state = tempfile::NamedTempFile::new().unwrap();
+        serde_json::to_writer(state.as_file(), &json!({
+            "hub":"agent-server", "machines": {
+                "agent-server": {"imports":{"/local.jsonl":{"sessionId":"local-import","cwd":"/local/project"}}},
+                "aso": {"imports":{"/remote file.jsonl":{"sessionId":"remote-import","cwd":"/remote/project","messages":[{"role":"user","content":"Imported prompt"}]}},
+                    "sessions":[{"sessionId":"source","cwd":"/work/app","status":"running","owner":"server","attachment":"rpc","runtimeInstanceId":"rt-source"}],
+                    "messages":{"source":[{"role":"user","content":"First prompt"},{"role":"assistant","content":[{"type":"text","text":"First reply"}]},{"role":"user","content":"Edit this prompt"}]}}
+            }
+        })).unwrap();
+        let argv = vec![
+            "env".into(),
+            format!("FAKE_PI_STATE={}", state.path().display()),
+            "python3".into(),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/fake_pi_server.py"
+            )
+            .into(),
+        ];
+        let (connection, incoming) =
+            crate::host::HostConnection::spawn("fake-branch-hub", &argv).unwrap();
+        Self {
+            connection,
+            incoming,
+            _state: state,
+            sent: Vec::new(),
+        }
+    }
+
+    fn until(
+        &mut self,
+        chat: &gpui_kit::Entity<super::ChatView>,
+        cx: &mut TestAppContext,
+        done: impl Fn(&super::ChatView) -> bool,
+    ) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let (frames, complete) =
+                chat.update(cx, |chat, _| (chat.hosts.take_outbox(0), done(chat)));
+            for frame in frames {
+                self.connection.send(&frame).unwrap();
+                self.sent.push(frame);
+            }
+            if complete {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "fake hub timed out: {:?}",
+                self.sent
+            );
+            match self.incoming.try_recv() {
+                Ok(crate::host::Incoming::Event(message)) => chat.update(cx, |chat, cx| {
+                    for event in chat.hosts.receive(0, message) {
+                        // The test owns the transport, not ChatView's reconnect loop.
+                        if !matches!(event, crate::server::Event::HubOnline) {
+                            chat.on_hub_event(0, event, cx);
+                        }
+                    }
+                }),
+                Err(futures::channel::mpsc::TryRecvError::Empty) => {
+                    std::thread::sleep(std::time::Duration::from_millis(5))
+                }
+                _ => panic!("fake hub connection failed"),
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn fork_and_clone_open_new_sessions_through_fake_hub(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let mut hub = BranchHub::start();
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.selected = None;
+        chat.hosts = crate::server::Hosts::new("agent-server", "aso");
+        chat.hosts.connected(0);
+    });
+    hub.until(&chat, cx, |chat| {
+        chat.hosts
+            .list
+            .iter()
+            .any(|host| host.session("source").is_some())
+    });
+    let aso = chat.update(cx, |chat, cx| {
+        let aso = chat
+            .hosts
+            .list
+            .iter()
+            .position(|host| host.host_id == "aso")
+            .unwrap();
+        chat.open_session(aso, "source", cx);
+        aso
+    });
+    hub.until(&chat, cx, |chat| !chat.loading);
+    chat.update(cx, |chat, cx| assert!(chat.run_builtin("/fork", cx)));
+    hub.until(&chat, cx, |chat| chat.picker_labels().len() == 2);
+    assert_eq!(
+        chat.update(cx, |chat, _| chat.picker_labels()),
+        ["First prompt", "Edit this prompt"]
+    );
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "down enter");
+    hub.until(&chat, cx, |chat| {
+        !chat.loading
+            && chat
+                .selected
+                .as_ref()
+                .is_some_and(|s| s.session_id != "source")
+    });
+    draw(cx, window);
+    let fork_id = chat.update(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "Edit this prompt");
+        assert_eq!(chat.selected.as_ref().unwrap().host, aso);
+        let id = chat.selected.as_ref().unwrap().session_id.clone();
+        chat.open_session(aso, "source", cx);
+        id
+    });
+    hub.until(&chat, cx, |chat| !chat.loading);
+    chat.update(cx, |chat, cx| assert!(chat.run_builtin("/clone", cx)));
+    hub.until(&chat, cx, |chat| {
+        !chat.loading
+            && chat
+                .selected
+                .as_ref()
+                .is_some_and(|s| s.session_id != "source")
+    });
+    draw(cx, window);
+    chat.update(cx, |chat, cx| {
+        let selected = chat.selected.as_ref().unwrap();
+        assert_eq!(selected.host, aso);
+        assert_ne!(selected.session_id, fork_id);
+        assert_eq!(chat.input.read(cx).value(), "");
+    });
+    let list = hub
+        .sent
+        .iter()
+        .find(|frame| frame["command"]["type"] == "get_fork_messages")
+        .unwrap();
+    assert_eq!(list["hostId"], "aso");
+    assert_eq!(list["sessionId"], "source");
+    for (kind, entry) in [
+        ("fork_session", json!("entry-2")),
+        ("clone_session", json!(null)),
+    ] {
+        let frame = hub.sent.iter().find(|frame| frame["type"] == kind).unwrap();
+        assert_eq!(frame["hostId"], "aso");
+        assert_eq!(frame["sessionId"], "source");
+        assert_eq!(frame["entryId"], entry);
+    }
+}
+
+#[gpui_kit::test]
+fn import_opens_worker_on_local_or_selected_machine_through_fake_hub(cx: &mut TestAppContext) {
+    let (_, chat) = open_chat(cx);
+    let mut hub = BranchHub::start();
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.selected = None;
+        chat.hosts = crate::server::Hosts::new("agent-server", "agent-server");
+        chat.hosts.connected(0);
+    });
+    hub.until(&chat, cx, |chat| {
+        chat.hosts
+            .list
+            .iter()
+            .any(|h| h.session("source").is_some())
+    });
+    chat.update(cx, |chat, cx| {
+        assert!(chat.run_builtin("/import /local.jsonl", cx))
+    });
+    hub.until(&chat, cx, |chat| {
+        !chat.loading
+            && chat
+                .selected
+                .as_ref()
+                .is_some_and(|s| s.session_id == "local-import")
+    });
+    chat.update(cx, |chat, cx| {
+        let selected = chat.selected.as_ref().unwrap();
+        assert_eq!(chat.hosts.list[selected.host].host_id, "agent-server");
+        assert_eq!(chat.session_cwd(), "/local/project");
+        let aso = chat
+            .hosts
+            .list
+            .iter()
+            .position(|h| h.host_id == "aso")
+            .unwrap();
+        chat.open_session(aso, "source", cx);
+    });
+    hub.until(&chat, cx, |chat| !chat.loading);
+    chat.update(cx, |chat, cx| {
+        assert!(chat.run_builtin("/import /remote file.jsonl", cx))
+    });
+    hub.until(&chat, cx, |chat| {
+        !chat.loading
+            && chat
+                .selected
+                .as_ref()
+                .is_some_and(|s| s.session_id == "remote-import")
+    });
+    chat.update(cx, |chat, cx| {
+        let selected = chat.selected.as_ref().unwrap();
+        assert_eq!(chat.hosts.list[selected.host].host_id, "aso");
+        assert_eq!(chat.session_cwd(), "/remote/project");
+        assert!(chat.run_builtin("/import /missing.jsonl", cx));
+    });
+    hub.until(&chat, cx, |chat| chat.main.rows().iter().any(|r| matches!(r, crate::transcript::Row::Notice { text, error: true } if text.contains("Session file not found: /missing.jsonl"))));
+    chat.update(cx, |chat, cx| {
+        assert_eq!(chat.selected.as_ref().unwrap().session_id, "remote-import");
+        assert!(chat.run_builtin("/import", cx));
+        assert!(chat.main.rows().iter().any(|r| matches!(r, crate::transcript::Row::Notice { text, error: true } if text == "Usage: /import <path>")));
+        assert!(chat.hosts.take_outbox(0).is_empty());
+    });
+    let imports: Vec<_> = hub
+        .sent
+        .iter()
+        .filter(|f| f["type"] == "import_session")
+        .collect();
+    assert_eq!(imports.len(), 3);
+    for (frame, host, path) in [
+        (imports[0], "agent-server", "/local.jsonl"),
+        (imports[1], "aso", "/remote file.jsonl"),
+        (imports[2], "aso", "/missing.jsonl"),
+    ] {
+        assert_eq!(frame["hostId"], host);
+        assert_eq!(frame["path"], path);
+        assert!(frame.get("cwd").is_none());
+        assert!(frame.get("sessionId").is_none());
+    }
+}
+
 fn open_many_model_picker(
     cx: &mut TestAppContext,
 ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<super::ChatView>) {
@@ -104,18 +346,21 @@ fn cancelled_tree_navigation_keeps_the_draft_and_only_an_abort_requests_the_tree
         chat.update(cx, |chat, _| chat.links.clear());
         draw(cx, window);
         cx.simulate_input(window, "Unsent notes");
-        chat.update(cx, |chat, cx| {
-            chat.apply_rpc(
-                json!({"type":"response", "command":"navigate_tree", "success":true, "data":data}),
-                cx,
-            )
-        });
+        let response =
+            json!({"type":"response", "command":"navigate_tree", "success":true, "data":data});
+        chat.update(cx, |chat, cx| chat.apply_rpc(response, cx));
         draw(cx, window);
         chat.update(cx, |chat, cx| {
             assert_eq!(chat.input.read(cx).value(), "Unsent notes");
-            assert!(chat.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice {text, error:false} if text == expected_notice)));
+            let notice_shown = chat.main.rows().iter().any(|row| {
+                matches!(row, crate::transcript::Row::Notice { text, error: false } if text == expected_notice)
+            });
+            assert!(notice_shown, "missing notice: {expected_notice}");
             let frames = chat.hosts.take_outbox(0);
-            let commands: Vec<_> = frames.iter().map(|f| f["command"]["type"].as_str().unwrap()).collect();
+            let commands: Vec<_> = frames
+                .iter()
+                .map(|frame| frame["command"]["type"].as_str().unwrap())
+                .collect();
             assert_eq!(commands, expected_commands);
         });
     }
@@ -279,7 +524,53 @@ fn escape_closes_filtered_model_picker_without_interrupting_turn(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn composer_model_picker_uses_child_id_and_filter_from_rpc_response(cx: &mut TestAppContext) {
+fn model_cycle_keys_send_direction_or_open_child_picker(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.take_outbox(0);
+    });
+    draw(cx, window);
+    for (keys, expected) in [
+        ("ctrl-p", json!({"type":"cycle_model"})),
+        (
+            "ctrl-shift-p",
+            json!({"type":"cycle_model","direction":"backward"}),
+        ),
+    ] {
+        cx.simulate_keystrokes(window, keys);
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert_eq!(frames.len(), 1, "{keys}: {frames:?}");
+        let mut command = frames[0]["command"].clone();
+        assert!(
+            command
+                .as_object_mut()
+                .unwrap()
+                .remove("id")
+                .unwrap()
+                .is_string()
+        );
+        assert_eq!(command, expected);
+    }
+    chat.update(cx, |chat, cx| {
+        chat.agents.load(&[json!({"id":"agent_7", "displayName":"helper", "agentType":"implement", "lifecycle":"running"})]);
+        chat.select_agent(Some("agent_7".into()), cx);
+        chat.hosts.take_outbox(0);
+    });
+    draw(cx, window);
+    for keys in ["ctrl-p", "ctrl-shift-p"] {
+        cx.simulate_keystrokes(window, keys);
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert_eq!(frames.len(), 1, "{keys}: {frames:?}");
+        assert_eq!(
+            frames[0]["command"],
+            json!({"type":"get_available_models","id":"agent-models:agent_7"})
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn enter_in_a_filtered_model_picker_sends_the_choice_to_its_target(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         chat.links.clear();

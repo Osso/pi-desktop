@@ -1,0 +1,474 @@
+use super::*;
+
+/// The report: Esc on a tool approval prompt stopped the whole turn
+/// (the window's own Esc handler runs before the dialog's) and left the
+/// prompt open. Esc now answers the dialog with its cancellation.
+#[gpui_kit::test]
+fn esc_cancels_a_dialog_shown_during_a_turn_instead_of_aborting_it(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        cx.notify();
+        chat.main.set_running(true);
+        chat.main
+            .apply(&json!({"type": "extension_ui_request", "id": "d1",
+                "method": "select", "title": "Approve bash?", "options": ["Allow once", "Deny"]}));
+    });
+    draw(cx, window);
+    assert!(chat.read_with(cx, |chat, _| chat.dialog.is_some()));
+
+    cx.simulate_keystrokes(window, "escape");
+    chat.read_with(cx, |chat, _| {
+        assert!(chat.dialog.is_none(), "the panel closed");
+        assert!(
+            chat.main.active_dialog().is_none(),
+            "the dialog was answered"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn releasing_a_click_on_a_replacement_question_does_not_select_its_option(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        for id in ["first", "second"] {
+            chat.main.apply(
+                &json!({"type":"extension_ui_request", "method":"questions", "id":id,
+                    "questions":[{"question":id,"options":[{"label":"Yes"}]}]}),
+            );
+        }
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    let at = visual.debug_bounds("question-choice-0-0").unwrap().center();
+    visual.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
+    chat.update(&mut visual, |chat, cx| {
+        chat.main.close_questions("first");
+        cx.notify();
+    });
+    draw(&mut visual, window);
+    assert!(
+        visual
+            .debug_bounds("question-choice-0-0")
+            .unwrap()
+            .contains(&at)
+    );
+    visual.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Default::default());
+    let selected = |visual: &gpui_kit::VisualTestContext| {
+        chat.read_with(visual, |chat, _| {
+            let form = &chat.questions.as_ref().unwrap().form;
+            assert_eq!(form.request.id, "second");
+            form.is_selected(0, "Yes")
+        })
+    };
+    assert!(!selected(&visual));
+    visual.simulate_click(at, Default::default());
+    assert!(selected(&visual));
+}
+
+#[gpui_kit::test]
+fn a_dismissed_questions_form_cannot_answer_cancel_or_abort_before_repaint(
+    cx: &mut TestAppContext,
+) {
+    for key in ["ctrl-enter", "escape"] {
+        check_withdrawn_question_key(cx, key);
+    }
+}
+
+fn check_withdrawn_question_key(cx: &mut TestAppContext, key: &str) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.main.apply(&json!({"type":"agent_start"}));
+            for id in ["first", "second"] {
+                chat.main.apply(&json!({"type":"extension_ui_request", "method":"questions", "id":id, "questions":[{"question":id}]}));
+            }
+            cx.notify();
+        });
+    draw(cx, window);
+    cx.simulate_input(window, "old answer");
+    draw(cx, window);
+    chat.update(cx, |chat, _| {
+        chat.main
+            .apply(&json!({"type":"extension_ui_dismiss", "id":"first"}));
+    });
+    cx.simulate_keystrokes(window, key);
+    let sent = |cx: &mut TestAppContext| chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    let frames = sent(cx);
+    assert!(frames.is_empty(), "{key} sent {frames:?} after dismissal");
+    chat.read_with(cx, |chat, _| {
+        assert!(chat.main.is_running());
+        assert_eq!(chat.main.active_questions().unwrap().id, "second");
+    });
+    draw(cx, window);
+    cx.simulate_input(window, "new answer");
+    cx.simulate_keystrokes(window, "ctrl-enter");
+    let frames = sent(cx);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(
+        frames[0]["command"],
+        json!({"type":"extension_ui_response", "id":"second", "answers":{"second":"new answer"}})
+    );
+}
+
+/// The report: with an `ask_questions` form above the composer, typing
+/// "run 2 tests" in the composer picked option 2 and lost the "2".
+/// Digits pick options only while the form has the keyboard.
+#[gpui_kit::test]
+fn digits_typed_in_the_composer_stay_text_while_a_questions_form_shows(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        cx.notify();
+        chat.main
+            .apply(&json!({"type": "extension_ui_request", "id": "q1",
+                "method": "questions", "questions": [{"question": "Which?",
+                "options": [{"label": "A"}, {"label": "B"}]}]}));
+    });
+    draw(cx, window);
+    let picked = |cx: &mut TestAppContext| {
+        chat.read_with(cx, |chat, _| {
+            let form = &chat.questions.as_ref().unwrap().form;
+            form.is_selected(0, "B")
+        })
+    };
+    cx.update_window(window, |_, window, cx| {
+        let input = chat.read(cx).input.clone();
+        input.update(cx, |input, cx| input.focus(window, cx));
+    })
+    .unwrap();
+    draw(cx, window);
+
+    cx.simulate_keystrokes(window, "2");
+    let typed = chat.read_with(cx, |chat, cx| chat.input.read(cx).value().to_string());
+    assert_eq!(typed, "2");
+    assert!(!picked(cx));
+
+    // In the form itself the digit picks.
+    cx.update_window(window, |_, window, cx| {
+        let other = chat.read(cx).questions.as_ref().unwrap().inputs[0].clone();
+        other.update(cx, |input, cx| input.focus(window, cx));
+    })
+    .unwrap();
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "2");
+    assert!(picked(cx));
+}
+
+#[gpui_kit::test]
+fn up_and_down_move_the_caret_in_a_free_text_question(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.main.apply(
+            &json!({"type":"extension_ui_request", "id":"notes", "method":"questions",
+                "questions":[{"question":"Release notes?"}]}),
+        );
+        cx.notify();
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "a shift-enter b");
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "up x down y");
+    chat.read_with(cx, |chat, cx| {
+        let panel = chat.questions.as_ref().unwrap();
+        assert_eq!(panel.inputs[0].read(cx).value(), "ax\nby");
+    });
+}
+
+#[gpui_kit::test]
+fn typing_digits_in_an_answer_does_not_pick_another_questions_option(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    for (method, options) in [("free", json!([])), ("other", json!([{"label":"Default"}]))] {
+        chat.update(cx, |chat, cx| {
+                chat.main.apply(&json!({"type":"extension_ui_request", "id":method, "method":"questions",
+                    "questions":[{"question":"Version?", "options":options}, {"question":"Target?", "options":[{"label":"A"}, {"label":"B"}]}]}));
+                cx.notify();
+            });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "v");
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "2");
+        chat.read_with(cx, |chat, cx| {
+            let panel = chat.questions.as_ref().unwrap();
+            assert_eq!(panel.inputs[0].read(cx).value(), "v2", "{method}");
+            assert!(!panel.form.is_selected(1, "B"));
+        });
+        cx.simulate_keystrokes(window, "escape");
+        draw(cx, window);
+    }
+}
+
+#[gpui_kit::test]
+fn an_empty_inbox_does_not_display_the_sessions_question(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+            chat.main.apply(&json!({"type":"extension_ui_request", "id":"local", "method":"questions", "questions":[{"question":"Which build?"}]}));
+            cx.notify();
+        });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    assert!(visual.debug_bounds("question-text-0").is_some());
+    visual.simulate_keystrokes("a");
+    visual.update(|window, cx| chat.update(cx, |chat, cx| chat.toggle_inbox_view(window, cx)));
+    draw(&mut visual, window);
+    assert!(
+        visual.debug_bounds("question-text-0").is_none(),
+        "no Inbox item is selected"
+    );
+    visual.simulate_keystrokes("ctrl-enter");
+    chat.read_with(&visual, |chat, _| {
+        assert!(
+            chat.main.active_questions().is_some(),
+            "a hidden answer must not be submitted"
+        )
+    });
+    visual.simulate_keystrokes("escape");
+    draw(&mut visual, window);
+    assert!(
+        visual.debug_bounds("question-text-0").is_some(),
+        "the transcript request is still pending"
+    );
+    visual.simulate_keystrokes("b");
+    chat.read_with(&visual, |chat, cx| {
+        assert_eq!(
+            chat.questions.as_ref().unwrap().inputs[0].read(cx).value(),
+            "ab"
+        )
+    });
+}
+
+/// The report: a question's text could not be copied. A drag over it
+/// selects it, and Ctrl+C copies it.
+#[gpui_kit::test]
+fn a_question_text_can_be_selected_and_copied(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let questions = json!([{"question": "Load the extension via vivaldi://extensions?",
+            "options": [{"label": "Worked", "description": "the sign-in passed"}]}]);
+    chat.update(cx, |chat, cx| {
+        cx.notify();
+        chat.main
+            .apply(&json!({"type": "extension_ui_request", "id": "q1",
+                "method": "questions", "toolCallId": "call-1", "questions": questions}));
+    });
+    draw(cx, window);
+    let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+    let text = cx.debug_bounds("question-text-0").expect("question text");
+    let (start, end) = (
+        gpui::point(text.left() + gpui::px(1.), text.center().y),
+        gpui::point(text.right() - gpui::px(1.), text.center().y),
+    );
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(end, gpui::MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    // Copy is Cmd+C on macOS, Ctrl+C elsewhere.
+    cx.simulate_keystrokes("secondary-c");
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some("Load the extension via vivaldi://extensions?")
+    );
+}
+
+#[gpui_kit::test]
+fn closing_one_listed_question_shows_the_next_without_answering_either(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            for (revision, id) in [(10, "first"), (11, "second")] {
+                chat.hosts.receive(0, json!({"type":"question_updated", "revision":revision, "question":{
+                    "questionId":id, "sessionId":"s1", "createdAt":revision, "review":"none", "state":"pending", "questions":[{"question":id}]}}));
+            }
+            cx.notify();
+        });
+    draw(cx, window);
+    let shown = |cx: &TestAppContext| {
+        chat.read_with(cx, |chat, _| {
+            chat.questions.as_ref().map(|p| p.form.request.id.clone())
+        })
+    };
+    assert_eq!(shown(cx).as_deref(), Some("first"));
+    cx.simulate_keystrokes(window, "escape");
+    draw(cx, window);
+    assert_eq!(shown(cx).as_deref(), Some("second"));
+    cx.simulate_keystrokes(window, "escape");
+    draw(cx, window);
+    assert_eq!(shown(cx), None);
+    chat.update(cx, |chat, _| {
+        assert_eq!(chat.hosts.inbox_count(), 2);
+        assert!(
+            !chat
+                .hosts
+                .take_outbox(0)
+                .iter()
+                .any(|f| f["type"] == "answer_question")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn cycling_between_listed_questions_does_not_copy_an_answer_to_another_session(
+    cx: &mut TestAppContext,
+) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+            for (revision, session) in [(10, "build"), (11, "release")] {
+                chat.hosts.receive(0, json!({"type":"question_updated", "revision":revision, "question":{
+                    "questionId":format!("{session}:q"), "sessionId":session, "toolCallId":"call-1", "createdAt":revision, "state":"pending", "review":"none", "questions":[{"question":"Notes?"}]}}));
+            }
+            chat.open_next_question(cx);
+        });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "d r a f t");
+    let displayed = |cx: &TestAppContext| {
+        chat.read_with(cx, |chat, cx| {
+            let panel = chat.questions.as_ref().unwrap();
+            (
+                panel.form.request.id.clone(),
+                panel.inputs[0].read(cx).value().to_string(),
+            )
+        })
+    };
+    assert_eq!(displayed(cx), ("build:q".into(), "draft".into()));
+    chat.update(cx, |chat, cx| chat.open_next_question(cx));
+    draw(cx, window);
+    assert_eq!(displayed(cx), ("release:q".into(), String::new()));
+}
+
+#[gpui_kit::test]
+fn another_sessions_or_child_agents_question_cannot_inherit_a_live_draft(cx: &mut TestAppContext) {
+    for (session, agent) in [("other", None), ("s1", Some("worker"))] {
+        assert_inbox_question_starts_blank(cx, session, agent);
+    }
+}
+
+fn assert_inbox_question_starts_blank(cx: &mut TestAppContext, session: &str, agent: Option<&str>) {
+    let (window, chat) = open_chat(cx);
+    let id = format!("{session}:listed");
+    let questions = json!([{"question":"Notes?"}]);
+    chat.update(cx, |chat, cx| {
+            chat.main.apply(&json!({"type":"extension_ui_request", "id":"q", "method":"questions", "toolCallId":"call-1", "questions":questions}));
+            chat.hosts.receive(0, json!({"type":"question_updated", "revision":10, "question":{
+                "questionId":id, "sessionId":session, "agentId":agent, "toolCallId":"call-1", "state":"pending", "review":"escalated", "questions":questions}}));
+            cx.notify();
+        });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "x");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(
+            chat.questions.as_ref().unwrap().inputs[0].read(cx).value(),
+            "x"
+        )
+    });
+    chat.update(cx, |chat, cx| chat.open_next_question(cx));
+    draw(cx, window);
+    chat.read_with(cx, |chat, cx| {
+        let panel = chat.questions.as_ref().unwrap();
+        assert_eq!(panel.form.request.id, id);
+        assert_eq!(panel.inputs[0].read(cx).value(), "");
+    });
+}
+
+/// A reattach clears the session's questions queue; the request comes
+/// back from the server's list as `s1:q1`, and the form was rebuilt,
+/// dropping the typed answer. It now keeps the form and answers through
+/// the server.
+#[gpui_kit::test]
+fn a_reattach_keeps_the_answer_typed_in_an_open_questions_form(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let questions = json!([{"question": "Which?", "options": [{"label": "A"}]}]);
+    chat.update(cx, |chat, cx| {
+        cx.notify();
+        chat.main
+            .apply(&json!({"type": "extension_ui_request", "id": "q1",
+                "method": "questions", "toolCallId": "call-1", "questions": questions}));
+    });
+    draw(cx, window);
+    cx.update_window(window, |_, window, cx| {
+        let other = chat.read(cx).questions.as_ref().unwrap().inputs[0].clone();
+        other.update(cx, |input, cx| input.set_value("neither", window, cx));
+    })
+    .unwrap();
+
+    chat.update(cx, |chat, cx| {
+        cx.notify();
+        chat.main.restore_dialogs(&[]);
+        chat.hosts.receive(
+            0,
+            json!({"type": "question_updated", "revision": 10,
+                "question": {"questionId": "s1:q1", "sessionId": "s1", "agentId": null,
+                "toolCallId": "call-1", "blocking": true, "createdAt": "2026-11-28T10:00:00Z",
+                "state": "pending", "review": "none", "answerable": true,
+                "questions": questions}}),
+        );
+    });
+    draw(cx, window);
+
+    chat.read_with(cx, |chat, cx| {
+        let panel = chat.questions.as_ref().expect("the form stays open");
+        assert_eq!(panel.inputs[0].read(cx).value(), "neither");
+        assert_eq!(
+            (panel.inbox, panel.form.request.id.as_str()),
+            (Some(0), "s1:q1"),
+            "answered through the server"
+        );
+    });
+}
+
+#[test]
+fn a_dialog_and_its_server_listing_are_one_request() {
+    use crate::questions::QuestionsRequest;
+    let request = |id: &str, call: Option<&str>| QuestionsRequest {
+        id: id.into(),
+        questions: Vec::new(),
+        tool_call_id: call.map(str::to_owned),
+    };
+    let same = super::questions_panel::same_request;
+    assert!(same(&request("q1", None), &request("s1:q1", None)));
+    assert!(same(&request("q1", Some("c")), &request("s1:x", Some("c"))));
+    assert!(!same(&request("q1", None), &request("s1:q12", None)));
+    assert!(!same(
+        &request("q1", Some("c")),
+        &request("s1:q1", Some("d"))
+    ));
+}
+
+#[test]
+fn a_digit_picks_in_the_highlighted_or_first_unanswered_question() {
+    use super::questions_panel::numbered_option;
+    let counts = [3, 2];
+    assert_eq!(
+        numbered_option(&counts, &[false, false], None, 2),
+        Some((0, 1))
+    );
+    assert_eq!(
+        numbered_option(&counts, &[true, false], None, 2),
+        Some((1, 1))
+    );
+    assert_eq!(
+        numbered_option(&counts, &[true, false], Some((0, 0)), 3),
+        Some((0, 2))
+    );
+    assert_eq!(numbered_option(&counts, &[true, false], None, 3), None);
+    assert_eq!(
+        numbered_option(&counts, &[true, true], None, 1),
+        Some((0, 0))
+    );
+}
+
+#[test]
+fn up_down_walk_every_question_option_and_wrap() {
+    // Question 0 has two options, question 1 none (free text), question 2 one.
+    let counts = [2, 0, 1];
+    assert_eq!(step_option(&counts, None, true), Some((0, 0)));
+    assert_eq!(step_option(&counts, None, false), Some((2, 0)));
+    assert_eq!(step_option(&counts, Some((0, 0)), true), Some((0, 1)));
+    assert_eq!(step_option(&counts, Some((0, 1)), true), Some((2, 0)));
+    assert_eq!(step_option(&counts, Some((2, 0)), true), Some((0, 0)));
+    assert_eq!(step_option(&counts, Some((0, 0)), false), Some((2, 0)));
+    assert_eq!(step_option(&counts, Some((2, 0)), false), Some((0, 1)));
+    assert_eq!(step_option(&counts, Some((0, 1)), false), Some((0, 0)));
+    assert_eq!(step_option(&counts, Some((1, 0)), false), Some((2, 0)));
+    assert_eq!(step_option(&[0], None, true), None);
+}

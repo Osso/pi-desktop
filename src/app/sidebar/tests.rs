@@ -1,0 +1,265 @@
+use super::thread_rows::{session_trailing, summary_agent_rows};
+use super::{
+    OpenBlock, SidebarState, needs_reveal, reveal_scroll_top, running_sessions, shortcut_numbers,
+};
+use crate::server::{Host, SessionSummary};
+use gpui_kit::px;
+use serde_json::json;
+
+#[test]
+fn reveal_scrolls_the_least_to_show_the_whole_block() {
+    let view = px(100.)..px(400.);
+    // Fully visible, edges included: no scroll.
+    assert_eq!(reveal_scroll_top(view.clone(), px(150.)..px(250.)), None);
+    assert_eq!(reveal_scroll_top(view.clone(), px(100.)..px(400.)), None);
+    // Agent rows cut off at the bottom: the block's bottom meets the viewport's.
+    assert_eq!(
+        reveal_scroll_top(view.clone(), px(350.)..px(462.)),
+        Some(px(162.))
+    );
+    // Above the viewport: its top at the top.
+    assert_eq!(
+        reveal_scroll_top(view.clone(), px(40.)..px(124.)),
+        Some(px(40.))
+    );
+    // Taller than the viewport: the session row at the top, from either side.
+    assert_eq!(
+        reveal_scroll_top(view.clone(), px(350.)..px(800.)),
+        Some(px(350.))
+    );
+    assert_eq!(
+        reveal_scroll_top(view.clone(), px(20.)..px(500.)),
+        Some(px(20.))
+    );
+    // Taller and its row already at the top: no scroll.
+    assert_eq!(reveal_scroll_top(view, px(100.)..px(700.)), None);
+}
+
+#[test]
+fn reveal_only_on_a_new_selection_or_more_agents() {
+    let block = |session: &str, agents| OpenBlock {
+        host: 0,
+        session_id: session.into(),
+        agents,
+    };
+    let open = block("s1", 2);
+    assert!(needs_reveal(None, Some(&open)));
+    assert!(!needs_reveal(Some(&open), Some(&block("s1", 2))));
+    assert!(needs_reveal(Some(&open), Some(&block("s1", 3))));
+    assert!(!needs_reveal(Some(&open), Some(&block("s1", 1))));
+    assert!(needs_reveal(Some(&open), Some(&block("s2", 0))));
+    let other_host = OpenBlock {
+        host: 1,
+        ..block("s1", 2)
+    };
+    assert!(needs_reveal(Some(&open), Some(&other_host)));
+    assert!(!needs_reveal(Some(&open), None));
+}
+
+#[test]
+fn sidebar_session_turn_detail_keeps_the_model_and_replaces_heartbeat_age() {
+    let mut summary = json!({"sessionId": "s1", "cwd": "/p", "status": "running",
+            "owner": "server", "model": "proxy/claude-opus-5-5",
+            "lastActiveAt": "1970-01-01T00:10:00Z"});
+    let session = SessionSummary::from_value(&summary).unwrap();
+    assert_eq!(
+        session_trailing(&session, None, None, 600).0,
+        "claude-opus-5-5 · now"
+    );
+    assert_eq!(
+        session_trailing(&session, Some(false), Some("42 t/s".into()), 600).0,
+        "claude-opus-5-5 · 42 t/s"
+    );
+
+    summary["turn"] = json!({"busy": false, "since": "1970-01-01T00:05:00Z"});
+    let session = SessionSummary::from_value(&summary).unwrap();
+    assert_eq!(
+        session_trailing(&session, None, None, 600).0,
+        "claude-opus-5-5 · idle 5m"
+    );
+    assert_eq!(
+        session_trailing(&session, Some(true), None, 600).0,
+        "claude-opus-5-5 · working"
+    );
+    summary["model"] = serde_json::Value::Null;
+    let session = SessionSummary::from_value(&summary).unwrap();
+    assert_eq!(session_trailing(&session, None, None, 600).0, "idle 5m");
+}
+
+#[test]
+fn sidebar_hides_on_narrow_windows_and_keeps_each_choice() {
+    let mut sidebar = SidebarState::default();
+    assert!(sidebar.is_shown(px(1280.)));
+    assert!(!sidebar.is_shown(px(700.)));
+    sidebar.toggle(px(700.));
+    sidebar.toggle(px(1280.));
+    assert!(sidebar.is_shown(px(700.)));
+    assert!(!sidebar.is_shown(px(1280.)));
+}
+
+#[test]
+fn running_sessions_keep_start_order_whatever_their_activity() {
+    let session = |id: &str, status: &str, started: &str, active: &str| {
+        SessionSummary::from_value(&json!({"sessionId": id, "cwd": "/p", "owner": "external",
+                "status": status, "lastActiveAt": active,
+                "sessionPath": format!("/s/--p--/{started}_{id}.jsonl")}))
+        .unwrap()
+    };
+    // Recent activity must not move a-old above a-new, or the laptop above this computer.
+    let aso = vec![
+        session(
+            "a-old",
+            "running",
+            "2026-11-26T08-00-00-000Z",
+            "2026-11-26T12:00:00Z",
+        ),
+        session(
+            "a-new",
+            "running",
+            "2026-11-26T09-00-00-000Z",
+            "2026-11-26T09:01:00Z",
+        ),
+        session(
+            "a-ended",
+            "ended",
+            "2026-11-26T11-00-00-000Z",
+            "2026-11-26T11:30:00Z",
+        ),
+    ];
+    let laptop = vec![session(
+        "l-new",
+        "running",
+        "2026-11-26T10-00-00-000Z",
+        "2026-11-26T10:00:01Z",
+    )];
+    // The hub lists the laptop first; this computer (aso) shows first.
+    let mut hosts = [
+        Host::new("laptop".into(), false),
+        Host::new("aso".into(), true),
+    ];
+    hosts[0].sessions = laptop;
+    hosts[1].sessions = aso;
+    let running: Vec<(usize, &str)> = running_sessions(&hosts)
+        .into_iter()
+        .map(|(ix, s)| (ix, s.session_id.as_str()))
+        .collect();
+    assert_eq!(running, [(1, "a-new"), (1, "a-old"), (0, "l-new")]);
+    let rows = super::numbered_machine_rows(&hosts);
+    let labels = |ix: usize| {
+        rows[ix]
+            .iter()
+            .map(|(s, n)| (s.session_id.as_str(), *n))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels(1), [("a-new", Some(1)), ("a-old", Some(2))]);
+    assert_eq!(labels(0), [("l-new", Some(3))]);
+}
+
+#[test]
+fn the_supervisor_is_always_number_zero() {
+    let session = |id: &str, supervisor: bool| {
+        SessionSummary::from_value(&json!({"sessionId": id, "cwd": "/p", "owner": "server",
+                "status": "running", "supervisor": supervisor}))
+        .unwrap()
+    };
+    let sessions: Vec<SessionSummary> =
+        (0..11).map(|n| session(&format!("s{n}"), n == 2)).collect();
+    let running: Vec<(usize, &SessionSummary)> = sessions.iter().map(|s| (0, s)).collect();
+    let mut hosts = [
+        Host::new("agent-server".into(), false),
+        Host::new("agent-server".into(), false),
+    ];
+    let numbers = shortcut_numbers(&running, &hosts);
+    assert_eq!(numbers[0], Some(1));
+    assert_eq!(numbers[1], Some(2));
+    assert_eq!(numbers[2], Some(0));
+    assert_eq!(numbers[3], Some(3));
+    assert_eq!(numbers[9], Some(9));
+    assert_eq!(numbers[10], None);
+    // Another account's Supervisor is an ordinary row: Ctrl+0 is the user's own.
+    hosts[1].account = 1;
+    let theirs: Vec<(usize, &SessionSummary)> = vec![(1, &sessions[2]), (0, &sessions[0])];
+    assert_eq!(shortcut_numbers(&theirs, &hosts), [Some(1), Some(2)]);
+}
+
+#[gpui_kit::test]
+fn held_agent_click_does_not_open_the_same_child_id_in_another_session(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{click_before_repaint, draw, open_chat};
+    use gpui_kit::VisualTestContext;
+    let (window, chat) = open_chat(cx);
+    let child = json!({"id":"agent_1", "displayName":"worker", "lifecycle":"running"});
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let mut second = chat.hosts.list[0].sessions[0].clone();
+        second.session_id = "s2".into();
+        chat.hosts.list[0].sessions.push(second);
+        chat.agents.load(std::slice::from_ref(&child));
+        cx.notify();
+    });
+    draw(cx, window);
+    let at = VisualTestContext::from_window(window, cx)
+        .debug_bounds("live-agent:0:s1:agent_1")
+        .unwrap()
+        .center();
+    click_before_repaint(cx, window, &chat, at, |chat, cx| {
+        chat.open_session(0, "s2", cx);
+        chat.agents.load(std::slice::from_ref(&child));
+    });
+    chat.read_with(cx, |chat, _| {
+        assert!(chat.is_open(0, "s2"));
+        assert!(chat.child.is_none(), "the stale row opened s2's agent_1");
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let at = visual
+        .debug_bounds("live-agent:0:s2:agent_1")
+        .unwrap()
+        .center();
+    visual.simulate_click(at, Default::default());
+    chat.read_with(&visual, |chat, _| {
+        assert_eq!(chat.child.as_ref().unwrap().id, "agent_1")
+    });
+}
+
+#[test]
+fn agents_show_under_running_sessions_that_are_not_open() {
+    let session = |id: &str, status: &str| {
+        SessionSummary::from_value(&json!({"sessionId": id, "cwd": "/p", "owner": "server",
+        "status": status, "runtimeInstanceId": "rt-1", "agents": [
+            {"id": "agent_1", "parentId": null, "displayName": "fix-footer",
+             "agentType": "implement", "lifecycle": "running", "activity": "bash: cargo test"},
+            {"id": "agent_2", "parentId": "agent_1", "displayName": "Explore",
+             "agentType": "explore", "lifecycle": "waiting_for_input", "activity": ""},
+        ]}))
+        .unwrap()
+    };
+    let rows = |session: &SessionSummary, open| {
+        summary_agent_rows(session, open)
+            .into_iter()
+            .map(|(agent, depth)| (agent.id.clone(), agent.name.clone(), depth))
+            .collect::<Vec<_>>()
+    };
+    let running = session("s-run", "running");
+    assert_eq!(
+        rows(&running, false),
+        [
+            ("agent_1".to_owned(), "fix-footer".to_owned(), 0),
+            ("agent_2".to_owned(), "Explore".to_owned(), 1),
+        ]
+    );
+    // The open session shows its live list; ended sessions show none.
+    assert_eq!(rows(&running, true), []);
+    assert_eq!(rows(&session("s-ended", "ended"), false), []);
+}
+
+#[test]
+fn running_shortcuts_pick_the_nth_row_or_step_with_wrap() {
+    use super::running_index;
+    assert_eq!(running_index(1, Some(2), 3), Some(0));
+    assert_eq!(running_index(-1, Some(0), 3), Some(2));
+    assert_eq!(running_index(1, None, 3), Some(0));
+    assert_eq!(running_index(-1, None, 3), Some(2));
+    assert_eq!(running_index(1, None, 0), None);
+}

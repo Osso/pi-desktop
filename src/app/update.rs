@@ -46,6 +46,7 @@ impl ChatView {
         match result {
             Ok(found) => {
                 if self.update_state.apply_release_check(found) {
+                    self.update_offer_id += 1;
                     cx.notify();
                 }
             }
@@ -91,13 +92,14 @@ impl ChatView {
                 Some(err.clone()),
             ),
         };
+        let offer_id = self.update_offer_id;
         let clickable = !matches!(self.update_state, UpdateState::Installing(_));
         Some(
             div()
                 .px_2()
                 .child(
                     h_flex()
-                        .id("sidebar-update")
+                        .id(("sidebar-update", offer_id))
                         .debug_selector(|| "sidebar-update".to_owned())
                         .gap_2()
                         .px_2()
@@ -110,7 +112,10 @@ impl ChatView {
                         .when(clickable, |el| {
                             el.cursor_pointer()
                                 .hover(|el| el.bg(theme.accent))
-                                .on_click(cx.listener(|this, _, _, cx| {
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if this.update_offer_id != offer_id {
+                                        return;
+                                    }
                                     let found = match &this.update_state {
                                         UpdateState::Available(found)
                                         | UpdateState::Failed(found, _) => found.clone(),
@@ -138,6 +143,60 @@ mod tests {
 
     use crate::app::tests::{draw, open_chat};
     use crate::update;
+
+    #[gpui_kit::test]
+    fn held_update_click_does_not_install_a_replacement_offer(cx: &mut TestAppContext) {
+        use crate::app::tests::click_before_repaint;
+        use gpui_kit::MouseButton;
+        if update::asset_name().is_none() {
+            return;
+        }
+        let (window, chat) = open_chat(cx);
+        // Neither fixture can replace the test executable: its checksum is invalid.
+        let first = update::tests::release("v0.3.1", b"first", "invalid");
+        let second = update::tests::release("v0.3.1", b"replacement", "invalid");
+        let offer = |url: &str| update::check(url, "0.3.0", "pi-desktop-linux-x86_64").unwrap();
+        let original = offer(&first.url);
+        let replacement = offer(&second.url);
+        for repaint in [false, true] {
+            chat.update(cx, |chat, cx| {
+                chat.finish_update_check(Ok(original.clone()), cx)
+            });
+            draw(cx, window);
+            let mut visual = VisualTestContext::from_window(window, cx);
+            let at = visual.debug_bounds("sidebar-update").unwrap().center();
+            let replace = |chat: &mut super::ChatView,
+                           cx: &mut gpui_kit::Context<super::ChatView>| {
+                chat.finish_update_check(Ok(replacement.clone()), cx);
+            };
+            if repaint {
+                visual.simulate_mouse_down(at, MouseButton::Left, Default::default());
+                chat.update(&mut visual, replace);
+                draw(&mut visual, window);
+                assert!(visual.debug_bounds("sidebar-update").unwrap().contains(&at));
+                visual.simulate_mouse_up(at, MouseButton::Left, Default::default());
+            } else {
+                click_before_repaint(cx, window, &chat, at, replace);
+            }
+            chat.update(cx, |chat, _| {
+                assert!(
+                    matches!(&chat.update_state,
+                        update::UpdateState::Available(found) if Some(found) == replacement.as_ref()
+                    ),
+                    "held click started a download (repaint={repaint}): {:?}",
+                    chat.update_state
+                )
+            });
+        }
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let at = visual.debug_bounds("sidebar-update").unwrap().center();
+        visual.simulate_mouse_down(at, MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(at, MouseButton::Left, Default::default());
+        cx.run_until_parked();
+        chat.update(cx, |chat, _| assert!(matches!(&chat.update_state,
+            update::UpdateState::Failed(found, error) if Some(found) == replacement.as_ref() && error.contains("checksum mismatch")
+        ), "fresh click did not attempt the replacement: {:?}", chat.update_state));
+    }
 
     #[gpui_kit::test]
     fn sidebar_keeps_offer_on_check_error_but_removes_it_after_withdrawal(cx: &mut TestAppContext) {

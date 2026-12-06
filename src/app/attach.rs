@@ -5,10 +5,11 @@
 //! `scp` as soon as it is attached (a video can take a while), so the message
 //! names the copy. The machine's host id is its ssh name, as for the hub.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, bail};
 use gpui_kit::*;
@@ -88,6 +89,82 @@ fn copy_to_host(host: &str, local: &Path, remote: &str) -> Result<()> {
     Ok(())
 }
 
+/// Successful transfers outlive their attachment chips and drafts. Keep the
+/// registry shared with the copy workers and the application's quit callback.
+#[derive(Clone, Default)]
+pub(super) struct RemoteCopies(Arc<Mutex<BTreeMap<String, Vec<String>>>>);
+
+impl RemoteCopies {
+    pub(super) fn copy_with(
+        &self,
+        host: &str,
+        remote: &str,
+        copy: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        copy()?;
+        self.0
+            .lock()
+            .expect("remote copies")
+            .entry(host.to_owned())
+            .or_default()
+            .push(remote.to_owned());
+        Ok(())
+    }
+
+    pub(super) fn remove_on_quit(
+        &self,
+        cx: &App,
+        mut run: impl FnMut(Command) -> Result<()> + 'static,
+    ) {
+        let copies = self.clone();
+        cx.on_app_quit(move |_| {
+            // GPUI gives asynchronous quit handlers only a short grace period.
+            copies.remove_all(&mut run);
+            async {}
+        })
+        .detach();
+    }
+
+    fn remove_all(&self, mut run: impl FnMut(Command) -> Result<()>) {
+        let copies = std::mem::take(&mut *self.0.lock().expect("remote copies"));
+        for (host, paths) in copies {
+            let mut command = Command::new("ssh");
+            command
+                .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--"])
+                .args([&host, "rm", "-f", "--"])
+                .args(paths);
+            if let Err(error) = run(command) {
+                log::warn!("could not remove remote attachments on {host}: {error:#}");
+            }
+        }
+    }
+}
+
+/// Bound the whole SSH command, not just the connection attempt.
+pub(super) fn run_cleanup_command(mut command: Command) -> Result<()> {
+    const TIMEOUT: Duration = Duration::from_secs(10);
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .context("start ssh")?;
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        if let Some(status) = child.try_wait().context("wait for ssh")? {
+            if status.success() {
+                return Ok(());
+            }
+            bail!("ssh exited with {status}");
+        }
+        if Instant::now() >= deadline {
+            child.kill().context("kill timed-out ssh")?;
+            child.wait().context("reap timed-out ssh")?;
+            bail!("ssh timed out after {} seconds", TIMEOUT.as_secs());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// A message sent while its attachments still copied to the session's
 /// machine: it waits, shown as sending, and goes once they all have.
 pub(super) struct WaitingSend {
@@ -128,30 +205,37 @@ pub(super) fn message_paths(
     host: Option<&str>,
     uploads: &Uploads,
 ) -> Result<Vec<String>, String> {
-    let Some(host) = host else {
-        return files.iter().map(|path| {
-            path.to_str().map(str::to_owned).ok_or_else(|| {
-                format!("Cannot send the local attachment {path:?}: the path is not valid UTF-8. Rename the file and attach it again.")
-            })
-        }).collect();
-    };
     files
         .iter()
-        .map(|path| {
-            let name = path.display();
-            match uploads.get(path) {
-                Some(Upload { host: to, state }) if to == host => match state {
-                    UploadState::Copied(remote) => Ok(remote.clone()),
-                    UploadState::Copying(_) => Err(format!("{name} is still copying to {host}")),
-                    UploadState::Failed(error) => Err(format!("Could not copy {name}: {error}")),
-                },
-                Some(Upload { host: to, .. }) => Err(format!(
-                    "{name} was copied to {to}; attach it again for this session on {host}"
-                )),
-                None => Err(format!("{name} is not on {host}")),
-            }
+        .map(|path| match host {
+            Some(host) => uploaded_message_path(path, host, uploads),
+            None => local_message_path(path),
         })
         .collect()
+}
+
+fn local_message_path(path: &Path) -> Result<String, String> {
+    path.to_str().map(str::to_owned).ok_or_else(|| {
+        format!("Cannot send the local attachment {path:?}: the path is not valid UTF-8. Rename the file and attach it again.")
+    })
+}
+
+fn uploaded_message_path(path: &Path, host: &str, uploads: &Uploads) -> Result<String, String> {
+    let name = path.display();
+    let Some(upload) = uploads.get(path) else {
+        return Err(format!("{name} is not on {host}"));
+    };
+    if upload.host != host {
+        let to = &upload.host;
+        return Err(format!(
+            "{name} was copied to {to}; attach it again for this session on {host}"
+        ));
+    }
+    match &upload.state {
+        UploadState::Copied(remote) => Ok(remote.clone()),
+        UploadState::Copying(_) => Err(format!("{name} is still copying to {host}")),
+        UploadState::Failed(error) => Err(format!("Could not copy {name}: {error}")),
+    }
 }
 
 impl ChatView {
@@ -251,10 +335,11 @@ impl ChatView {
                 state: UploadState::Copying(remote.clone()),
             },
         );
-        Self::start_upload(owner.clone(), host, path, remote, cx);
+        self.start_upload(owner.clone(), host, path, remote, cx);
     }
 
     fn start_upload(
+        &self,
         owner: Selected,
         host: String,
         path: PathBuf,
@@ -263,13 +348,15 @@ impl ChatView {
     ) {
         let copying = {
             let (path, remote) = (path.clone(), remote.clone());
-            cx.background_executor()
-                .spawn(async move { copy_to_host(&host, &path, &remote) })
+            let copies = self.remote_copies.clone();
+            cx.background_executor().spawn(async move {
+                copies.copy_with(&host, &remote, || copy_to_host(&host, &path, &remote))
+            })
         };
         cx.spawn(async move |this, cx| {
             let result = copying.await;
             let _ = this.update(cx, |this, cx| {
-                this.finish_upload(Some(&owner), &path, remote, result, cx)
+                this.finish_upload(&owner, &path, remote, result, cx)
             });
         })
         .detach();
@@ -279,20 +366,20 @@ impl ChatView {
     /// of the composer. Route the copy to the draft that owns the file.
     pub(super) fn finish_upload(
         &mut self,
-        owner: Option<&Selected>,
+        owner: &Selected,
         path: &Path,
         remote: String,
         result: Result<()>,
         cx: &mut Context<Self>,
     ) {
-        let uploads = if owner == self.draft_owner.as_ref() {
-            Some(&mut self.uploads)
+        let upload = if self.draft_owner.as_ref() == Some(owner) {
+            self.uploads.get_mut(path)
         } else {
-            owner
-                .and_then(|s| self.drafts.get_mut(s))
-                .map(|d| &mut d.uploads)
+            self.drafts
+                .get_mut(owner)
+                .and_then(|draft| draft.uploads.get_mut(path))
         };
-        let Some(upload) = uploads.and_then(|files| files.get_mut(path)) else {
+        let Some(upload) = upload else {
             return;
         };
         if !matches!(&upload.state, UploadState::Copying(target) if *target == remote) {
@@ -302,7 +389,7 @@ impl ChatView {
             Ok(()) => UploadState::Copied(remote),
             Err(error) => UploadState::Failed(format!("{error:#}")),
         };
-        if owner == self.selected.as_ref() {
+        if self.selected.as_ref() == Some(owner) {
             if let UploadState::Failed(error) = &upload.state {
                 let notice = format!("Could not copy {}: {error}", path.display());
                 self.notice(notice, true, cx);
@@ -453,6 +540,18 @@ mod tests {
             upload(UploadState::Copied(
                 "/tmp/pi-desktop-uploads/1-clip.mp4".into(),
             )),
+        );
+        assert_eq!(
+            message_paths(&files, Some("aso"), &uploads).unwrap_err(),
+            "/tmp/shot.png is not on aso"
+        );
+        uploads.insert(
+            shot.clone(),
+            upload(UploadState::Copying("/tmp/partial".into())),
+        );
+        assert_eq!(
+            message_paths(&files, Some("aso"), &uploads).unwrap_err(),
+            "/tmp/shot.png is still copying to aso"
         );
         uploads.insert(
             shot.clone(),

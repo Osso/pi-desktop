@@ -4,10 +4,7 @@
 //! The model is pure: [`Transcript::apply`] takes one decoded stdout line and
 //! returns the row splices the view must mirror in its scroller.
 
-mod mailbox;
-
-use mailbox::{mailbox_event_line, parse_mailbox_message};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
@@ -49,15 +46,6 @@ pub enum Row {
     /// A displayed custom message (Supervisor requests and instructions, loop
     /// prompts): a labelled card whose body expands on click.
     Custom(Box<CustomMessage>),
-}
-
-/// The countdown after the latest `[Supervisor]` line, as the TUI's.
-pub fn review_countdown(review_at: i64, now: i64) -> String {
-    let left = review_at - now;
-    if left <= 0 {
-        return "Review due…".to_owned();
-    }
-    format!("Next review in {}:{:02}", left / 60, left % 60)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -191,116 +179,6 @@ pub struct Transcript {
     attach_positions: Option<AttachStatusPositions>,
 }
 
-#[derive(Debug, Default)]
-struct AttachStatusPositions {
-    before_messages: Vec<(i64, usize)>,
-    /// Which message boundary belongs to the streaming assistant, even before its first row.
-    streaming_boundary: Option<usize>,
-}
-
-/// One `supervisor-status` entry: the TUI's `[Supervisor]` line. Entries
-/// with the same `displayId` are one line that shows the latest message.
-#[derive(Clone, Debug, PartialEq)]
-struct Status {
-    id: String,
-    key: String,
-    message: String,
-    /// Unix milliseconds for transcript ordering.
-    at: Option<i64>,
-    /// Timestamp of the entry whose text is displayed (not the group position).
-    displayed_at: Option<i64>,
-    /// Unix seconds for the displayed countdown.
-    review_at: Option<i64>,
-}
-
-const STATUS_TYPE: &str = "supervisor-status";
-
-impl Status {
-    fn from_entry(entry: &Value) -> Option<Self> {
-        if str_field(entry, "type") != "custom" || str_field(entry, "customType") != STATUS_TYPE {
-            return None;
-        }
-        let data = &entry["data"];
-        let id = str_field(entry, "id");
-        let at = crate::server::unix_millis_of(&entry["timestamp"]);
-        let key = data["displayId"].as_str().unwrap_or(id).to_owned();
-        Some(Self {
-            id: id.to_owned(),
-            key,
-            message: str_field(data, "message").to_owned(),
-            at,
-            displayed_at: at,
-            review_at: crate::server::unix_seconds_of(&data["reviewAt"]),
-        })
-    }
-
-    fn row(&self) -> Row {
-        Row::Supervisor {
-            key: self.key.clone(),
-            message: self.message.clone(),
-            review_at: self.review_at,
-        }
-    }
-}
-
-/// One row per display group, at its first entry's time, with the group's
-/// latest message.
-fn status_groups(statuses: &[Status]) -> Vec<Status> {
-    let mut groups: Vec<Status> = Vec::new();
-    let mut positions = HashMap::<&str, usize>::new();
-    for status in statuses {
-        if let Some(&index) = positions.get(status.key.as_str()) {
-            let group = &mut groups[index];
-            group.displayed_at = status.displayed_at;
-            group.message.clone_from(&status.message);
-            group.review_at = status.review_at;
-        } else {
-            positions.insert(&status.key, groups.len());
-            groups.push(status.clone());
-        }
-    }
-    groups
-}
-
-fn message_at(message: &Value) -> Option<i64> {
-    // A compaction summary is stamped when the compaction ran, not where
-    // its messages were: it neither bounds nor places the lines.
-    if message["role"] == "compactionSummary" {
-        return None;
-    }
-    message["timestamp"].as_i64()
-}
-
-fn visible_statuses(statuses: &[Status], first_at: Option<i64>) -> Vec<Status> {
-    let Some(latest) = statuses.last() else {
-        return Vec::new();
-    };
-    let mut groups = status_groups(statuses);
-    // Position follows the first entry, but the countdown follows the last update.
-    groups.retain(|group| match first_at {
-        Some(first) => group.at >= Some(first),
-        None => group.key == latest.key,
-    });
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    for group in &mut groups {
-        if group.key != latest.key || group.review_at.is_some_and(|at| at <= now) {
-            group.review_at = None;
-        }
-    }
-    groups
-}
-
-fn parse_status_entries(data: &Value) -> Vec<Status> {
-    data["entries"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Status::from_entry)
-        .collect()
-}
-
 impl Transcript {
     pub fn row_times(&self) -> &[Option<i64>] {
         &self.row_times
@@ -330,6 +208,35 @@ impl Transcript {
     /// when the worker or the connection is gone.
     pub fn set_running(&mut self, running: bool) {
         self.running = running;
+    }
+
+    /// Attached mid-turn: the latest turn's calls without a result are still
+    /// executing. Show them running from their recorded start, so they count
+    /// their duration and can move to the background.
+    pub fn resume_running_calls(&mut self) -> Vec<Splice> {
+        let turn = self
+            .rows
+            .iter()
+            .rposition(|row| matches!(row, Row::User(..)))
+            .map_or(0, |ix| ix + 1);
+        let mut splices = Vec::new();
+        for (ix, row) in self.rows.iter_mut().enumerate().skip(turn) {
+            let Row::Tool(tool) = row else { continue };
+            let Some(&start) = self.tool_starts.get(&tool.id) else {
+                continue;
+            };
+            if tool.status != ToolStatus::Pending || self.results.contains_key(&tool.id) {
+                continue;
+            }
+            let tool = Arc::make_mut(tool);
+            tool.status = ToolStatus::Running;
+            tool.started_at = Some(start);
+            splices.push(Splice {
+                range: ix..ix + 1,
+                count: 1,
+            });
+        }
+        splices
     }
 
     /// The extension dialog waiting for an answer.
@@ -422,52 +329,6 @@ impl Transcript {
             range: ix..ix + 1,
             count: 1,
         }]
-    }
-
-    /// A new `[Supervisor]` line; earlier lines lose their countdown, as
-    /// a new status replaces the TUI's.
-    fn push_status(&mut self, status: &Status) -> Vec<Splice> {
-        let mut splices = self.clear_countdowns(None);
-        splices.extend(self.push_dated_row(status.row(), status.displayed_at));
-        splices
-    }
-
-    /// Drop `review_at` from every `[Supervisor]` line except group `keep`.
-    fn clear_countdowns(&mut self, keep: Option<&str>) -> Vec<Splice> {
-        let mut splices = Vec::new();
-        for (ix, row) in self.rows.iter_mut().enumerate() {
-            if let Row::Supervisor { key, review_at, .. } = row
-                && review_at.is_some()
-                && Some(key.as_str()) != keep
-            {
-                *review_at = None;
-                splices.push(Splice {
-                    range: ix..ix + 1,
-                    count: 1,
-                });
-            }
-        }
-        splices
-    }
-
-    /// A live status entry: a new line, or the new message of its group's line.
-    fn update_status(&mut self, status: &Status) -> Vec<Splice> {
-        self.statuses.push(status.clone());
-        let old = self
-            .rows
-            .iter()
-            .rposition(|row| matches!(row, Row::Supervisor { key, .. } if *key == status.key));
-        let Some(ix) = old else {
-            return self.push_status(status);
-        };
-        let mut splices = self.clear_countdowns(Some(&status.key));
-        self.row_times[ix] = status.displayed_at;
-        self.rows[ix] = status.row();
-        splices.push(Splice {
-            range: ix..ix + 1,
-            count: 1,
-        });
-        splices
     }
 
     pub fn push_notice(&mut self, text: impl Into<String>, error: bool) -> Vec<Splice> {
@@ -576,175 +437,6 @@ impl Transcript {
         }
     }
 
-    /// Load attach history now. The status entries will arrive separately.
-    pub fn load_attach_history(&mut self, history: &Value) -> Vec<Splice> {
-        self.statuses.clear();
-        self.attach_positions = Some(AttachStatusPositions::default());
-        let mut splices = self.load_history_data(history);
-        let partial = &history["streamingMessage"];
-        if partial["role"] == "assistant" {
-            splices.extend(self.on_live_message(partial, false));
-        }
-        splices
-    }
-
-    fn load_history_data(&mut self, data: &Value) -> Vec<Splice> {
-        self.tool_starts = data["toolCallStarts"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(id, at)| Some((id.clone(), at.as_u64()?)))
-            .collect();
-        let messages = data["messages"].as_array().map(Vec::as_slice);
-        self.load_messages(messages.unwrap_or_default())
-    }
-
-    /// Replace history, placing the supervisor lines already known.
-    pub fn load_messages(&mut self, messages: &[Value]) -> Vec<Splice> {
-        let old = self.rows.len();
-        self.rows.clear();
-        self.row_times.clear();
-        self.results.clear();
-        self.open = None;
-        self.open_recorded_at = None;
-        self.user_open = false;
-        let first_at = messages.iter().find_map(message_at);
-        if let Some(positions) = &mut self.attach_positions {
-            *positions = AttachStatusPositions::default();
-        }
-        let mut statuses = visible_statuses(&self.statuses, first_at)
-            .into_iter()
-            .peekable();
-        for message in messages {
-            if let Some(at) = message_at(message) {
-                while let Some(status) = statuses.next_if(|s| s.at < Some(at)) {
-                    self.row_times.push(status.displayed_at);
-                    self.rows.push(status.row());
-                }
-                self.record_message_position(at);
-            }
-            self.on_message(message, true);
-        }
-        for status in statuses {
-            self.row_times.push(status.displayed_at);
-            self.rows.push(status.row());
-        }
-        vec![Splice {
-            range: 0..old,
-            count: self.rows.len(),
-        }]
-    }
-
-    /// Merge late entries with any status events already displayed. Edit only
-    /// status rows: live messages, open tools and notices stay in place.
-    pub fn apply_attach_statuses(&mut self, event: &Value) -> Vec<Splice> {
-        let Some(positions) = self.attach_positions.take() else {
-            return Vec::new();
-        };
-        if event["success"] == false {
-            return self.on_response(event);
-        }
-        let mut fetched = parse_status_entries(&event["data"]);
-        if fetched.is_empty() && self.statuses.is_empty() {
-            return Vec::new();
-        }
-        let fetched_ids: HashSet<_> = fetched.iter().map(|status| status.id.as_str()).collect();
-        self.statuses
-            .retain(|status| status.id.is_empty() || !fetched_ids.contains(status.id.as_str()));
-        fetched.append(&mut self.statuses);
-        self.statuses = fetched;
-        self.place_attach_statuses(positions)
-    }
-
-    fn place_attach_statuses(&mut self, positions: AttachStatusPositions) -> Vec<Splice> {
-        // An empty snapshot can receive its first message before the entries reply.
-        let first_at = positions.before_messages.first().map(|&(at, _)| at);
-        let mut statuses = visible_statuses(&self.statuses, first_at)
-            .into_iter()
-            .peekable();
-        let mut inserts = BTreeMap::<usize, Vec<Status>>::new();
-        let mut before_stream = None;
-        for (index, (at, row)) in positions.before_messages.into_iter().enumerate() {
-            while let Some(status) = statuses.next_if(|s| s.at < Some(at)) {
-                inserts.entry(row).or_default().push(status);
-            }
-            if positions.streaming_boundary == Some(index) {
-                // Later statuses can land at the same row when the stream is still empty.
-                before_stream = Some(inserts.get(&row).map_or(0, Vec::len));
-            }
-        }
-        if statuses.peek().is_some() {
-            inserts.entry(self.rows.len()).or_default().extend(statuses);
-        }
-        for (index, row) in self.rows.iter().enumerate() {
-            if matches!(row, Row::Supervisor { .. }) {
-                inserts.entry(index).or_default();
-            }
-        }
-        self.splice_status_rows(inserts, before_stream)
-    }
-
-    fn splice_status_rows(
-        &mut self,
-        inserts: BTreeMap<usize, Vec<Status>>,
-        before_stream: Option<usize>,
-    ) -> Vec<Splice> {
-        let original_open = self.open.map(|(row, _)| row);
-        let mut old_cursor = 0;
-        let mut new_cursor = 0;
-        inserts
-            .into_iter()
-            .map(|(index, rows)| {
-                let start = new_cursor + (index - old_cursor);
-                let remove =
-                    usize::from(matches!(self.rows.get(start), Some(Row::Supervisor { .. })));
-                let count = rows.len();
-                let range = start..start + remove;
-                self.row_times
-                    .splice(range.clone(), rows.iter().map(|s| s.displayed_at));
-                self.rows
-                    .splice(range.clone(), rows.iter().map(Status::row));
-                if let (Some(original), Some((open, _))) = (original_open, &mut self.open) {
-                    if index < original {
-                        *open = *open + count - remove;
-                    } else if index == original {
-                        *open += before_stream.unwrap_or(count);
-                    }
-                }
-                old_cursor = index + remove;
-                new_cursor = start + count;
-                Splice { range, count }
-            })
-            .collect()
-    }
-
-    fn record_message_position(&mut self, at: i64) {
-        if let Some(positions) = &mut self.attach_positions {
-            positions.before_messages.push((at, self.rows.len()));
-        }
-    }
-
-    fn on_live_message(&mut self, message: &Value, end: bool) -> Vec<Splice> {
-        if let Some(positions) = &mut self.attach_positions {
-            let role = str_field(message, "role");
-            let starts = match role {
-                "assistant" => self.open.is_none(),
-                "user" => !self.user_open,
-                _ => end,
-            };
-            if starts {
-                let at = message_at(message);
-                if role == "assistant" {
-                    positions.streaming_boundary = at.map(|_| positions.before_messages.len());
-                }
-                if let Some(at) = at {
-                    positions.before_messages.push((at, self.rows.len()));
-                }
-            }
-        }
-        self.on_message(message, end)
-    }
-
     fn on_message(&mut self, message: &Value, end: bool) -> Vec<Splice> {
         if message["role"] == "assistant" {
             return self.on_assistant(message, end);
@@ -761,7 +453,22 @@ impl Transcript {
         match str_field(message, "role") {
             "user" => self.on_user_message(message, end),
             _ if !end => Vec::new(),
-            "toolResult" => self.on_tool_result_message(message),
+            "toolResult" => {
+                let status = result_status(message["isError"] == true);
+                let id = str_field(message, "toolCallId");
+                let timing = (
+                    self.tool_starts.get(id).copied(),
+                    crate::server::unix_millis_of(&message["timestamp"])
+                        .and_then(|ms| u64::try_from(ms).ok()),
+                );
+                self.record_result(
+                    id,
+                    str_field(message, "toolName"),
+                    status,
+                    Some(message),
+                    timing,
+                )
+            }
             "bashExecution" => {
                 let (id, splices) = self.start_shell(str_field(message, "command"));
                 self.finish_shell(&id, Ok(message));
@@ -789,22 +496,6 @@ impl Transcript {
         }
     }
 
-    fn on_tool_result_message(&mut self, message: &Value) -> Vec<Splice> {
-        let status = result_status(message["isError"] == true);
-        let id = str_field(message, "toolCallId");
-        let timing = (
-            self.tool_starts.get(id).copied(),
-            message["timestamp"].as_u64(),
-        );
-        self.record_result(
-            id,
-            str_field(message, "toolName"),
-            status,
-            Some(message),
-            timing,
-        )
-    }
-
     fn on_user_message(&mut self, message: &Value, end: bool) -> Vec<Splice> {
         // A streamed user message arrives as message_start then message_end;
         // history loads only see the final message.
@@ -815,8 +506,6 @@ impl Transcript {
         let start = self.rows.len();
         let text = text_blocks(&message["content"]);
         let extension = message["inputSource"].as_str() == Some("extension");
-        // A machine event in the mailbox (a job finished, a Supervisor reply)
-        // reads as a status line, not as a message from the user.
         let mut splices = Vec::new();
         let text = if extension && let Some((sender, body)) = parse_mailbox_message(&text) {
             if let Some(line) = mailbox_event_line(body) {
@@ -1025,8 +714,10 @@ impl Transcript {
     fn on_compaction_end(&mut self, event: &Value) -> Vec<Splice> {
         if let Some(error) = event["errorMessage"].as_str() {
             const PREFIX: &str = "Compaction failed: ";
-            let reason = error.strip_prefix(PREFIX).unwrap_or(error);
-            return self.push_notice(format!("{PREFIX}{reason}"), true);
+            if error.starts_with(PREFIX) {
+                return self.push_notice(error, true);
+            }
+            return self.push_notice(format!("{PREFIX}{error}"), true);
         }
         if event["aborted"].as_bool() == Some(true) {
             return self.push_notice("Compaction aborted", true);
@@ -1060,175 +751,14 @@ impl Transcript {
     }
 }
 
-fn retry_start_notice(event: &Value) -> String {
-    let delay_ms = event["delayMs"].as_f64().unwrap_or_default().max(0.0);
-    let seconds = delay_ms / 1000.0;
-    let error = str_field(event, "errorMessage");
-    format!(
-        "Retry {}/{} in {seconds}s: {error}",
-        event["attempt"], event["maxAttempts"]
-    )
-}
+mod status;
+pub use status::review_countdown;
+use status::{AttachStatusPositions, Status, parse_status_entries};
 
-/// `value[key]` as a string; empty when it is not one.
-pub(crate) fn str_field<'a>(value: &'a Value, key: &str) -> &'a str {
-    value[key].as_str().unwrap_or_default()
-}
-
-/// The text blocks of a user message's `content`; its images are rows of their own.
-pub(crate) fn text_blocks(content: &Value) -> String {
-    join_content_blocks(content, None)
-}
-
-/// The images of a message `content` (`{type: "image", data: <base64>, mimeType}`);
-/// one that does not decode is left out with a log line.
-fn content_images(content: &Value) -> impl Iterator<Item = std::sync::Arc<gpui_kit::Image>> + '_ {
-    use base64::Engine as _;
-    let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
-    blocks
-        .iter()
-        .filter(|b| b["type"] == "image")
-        .filter_map(|block| {
-            let mime = str_field(block, "mimeType");
-            let Some(format) = gpui_kit::ImageFormat::from_mime_type(mime) else {
-                log::warn!("message image: unsupported type {mime:?}");
-                return None;
-            };
-            match base64::engine::general_purpose::STANDARD.decode(str_field(block, "data")) {
-                Ok(bytes) => Some(std::sync::Arc::new(gpui_kit::Image::from_bytes(
-                    format, bytes,
-                ))),
-                Err(err) => {
-                    log::warn!("message image: {err}");
-                    None
-                }
-            }
-        })
-}
-
-/// Text of a message `content`: a string or an array of content blocks.
-pub fn content_text(content: &Value) -> String {
-    join_content_blocks(content, Some("[image]"))
-}
-
-fn join_content_blocks(content: &Value, image_placeholder: Option<&str>) -> String {
-    if let Some(text) = content.as_str() {
-        return text.to_owned();
-    }
-    let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
-    blocks
-        .iter()
-        .filter_map(|block| match str_field(block, "type") {
-            "text" => Some(str_field(block, "text")),
-            "image" => image_placeholder,
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-const SUMMARY_MAX_CHARS: usize = 200;
-
-/// Arguments that say what a call does, most telling first; a tool
-/// without one of them is summarized by its first string argument.
-const SUMMARY_KEYS: &[&str] = &[
-    "command",
-    "code",
-    "path",
-    "pattern",
-    "query",
-    "url",
-    "objective",
-    "action",
-    "name",
-];
-
-/// The TUI's collapsed compaction line: "Compacted from 9.0k to 1.2k tokens;
-/// kept 800 tokens in 3.4s".
-fn compaction_line(message: &Value) -> String {
-    let tokens = |key: &str| message[key].as_u64().map(token_count);
-    let before = tokens("tokensBefore").unwrap_or_else(|| "?".into());
-    let mut line = match tokens("tokensAfter") {
-        Some(after) => format!("Compacted from {before} to {after} tokens"),
-        None => format!("Compacted from {before} tokens"),
-    };
-    if let Some(kept) = tokens("keptFromPreviousContextTokens") {
-        line.push_str(&format!("; kept {kept} tokens"));
-    }
-    if let Some(remote) = tokens("compactedResultTokens") {
-        line.push_str(&format!("; remote result {remote} tokens"));
-    }
-    match message["durationMs"].as_u64() {
-        Some(ms) if ms < 1000 => line.push_str(&format!(" in {ms}ms")),
-        Some(ms) => line.push_str(&format!(" in {:.1}s", ms as f64 / 1000.)),
-        None => {}
-    }
-    line
-}
-
-/// `formatTokenCount`: under 1000 as is, else thousands with one decimal.
-fn token_count(tokens: u64) -> String {
-    match tokens < 1000 {
-        true => tokens.to_string(),
-        false => format!("{:.1}k", tokens as f64 / 1000.),
-    }
-}
-
-/// One line for the card header: the main argument, whitespace collapsed.
-pub(crate) fn tool_summary(name: &str, args: &Value) -> String {
-    let key = match name {
-        "bash" => Some("command"),
-        "read" | "write" | "edit" | "ls" => Some("path"),
-        "grep" | "find" => Some("pattern"),
-        _ => SUMMARY_KEYS
-            .iter()
-            .copied()
-            .find(|key| args[*key].is_string()),
-    };
-    let main = key
-        .and_then(|key| args[key].as_str())
-        .or_else(|| args.as_object()?.values().find_map(Value::as_str));
-    if let Some(value) = main {
-        return collapsed_summary(value);
-    }
-    if let Some(questions) = args["questions"].as_array() {
-        let prompts = questions
-            .iter()
-            .filter_map(|question| question["question"].as_str());
-        return joined_summary(prompts, " · ");
-    }
-    clipped_summary(args.to_string().chars())
-}
-
-/// Collapse whitespace without scanning to the end of a word that the header clips.
-fn collapsed_summary(value: &str) -> String {
-    let mut chars = value.trim_start().chars().peekable();
-    clipped_summary(std::iter::from_fn(|| {
-        let ch = chars.next()?;
-        if !ch.is_whitespace() {
-            return Some(ch);
-        }
-        while chars.next_if(|ch| ch.is_whitespace()).is_some() {}
-        chars.peek().map(|_| ' ')
-    }))
-}
-
-/// Join only as much text as the header can display.
-fn joined_summary<'a>(parts: impl Iterator<Item = &'a str>, separator: &'a str) -> String {
-    let chars = parts.enumerate().flat_map(|(index, part)| {
-        let prefix = if index == 0 { "" } else { separator };
-        prefix.chars().chain(part.chars())
-    });
-    clipped_summary(chars)
-}
-
-fn clipped_summary(mut chars: impl Iterator<Item = char>) -> String {
-    let mut summary: String = chars.by_ref().take(SUMMARY_MAX_CHARS).collect();
-    if chars.next().is_some() {
-        summary.push('…');
-    }
-    summary
-}
+mod text;
+pub use text::content_text;
+use text::*;
+pub(crate) use text::{str_field, text_blocks, tool_summary};
 
 #[cfg(test)]
 mod tests;

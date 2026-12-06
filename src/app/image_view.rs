@@ -1,6 +1,11 @@
 //! The image viewer and shared Markdown link handling.
 
-use std::{borrow::Cow, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -35,8 +40,7 @@ impl<'a> ImageRef<'a> {
             let format = image_format(url.path())?;
             return Some(Self::Web(url, format));
         }
-        let path = reference.split(['?', '#']).next()?;
-        Some(Self::File(path, image_format(path)?))
+        Some(Self::File(reference, image_format(reference)?))
     }
 }
 
@@ -73,7 +77,7 @@ pub(super) fn sync_message_markdown(
 }
 
 pub(super) fn linkify_markdown(source: &str) -> Cow<'_, str> {
-    // A period ending a sentence cannot introduce a domain or image suffix.
+    // A period ending a sentence cannot introduce a domain or file suffix.
     let possible_link = source.match_indices('.').any(|(dot, _)| {
         source
             .as_bytes()
@@ -105,7 +109,7 @@ fn linkify_node(node: &Node, source: &str, output: &mut String, copied: &mut usi
     let raw = &source[start..end];
     match node {
         Node::Text(_) => linkify_text(raw, source, start, output, copied),
-        Node::InlineCode(code) if is_bare_image_path(&code.value) => {
+        Node::InlineCode(code) if is_bare_file_link(&code.value) => {
             output.push_str(&source[*copied..start]);
             append_link(output, raw, &code.value);
             *copied = end;
@@ -129,11 +133,27 @@ fn linkify_node(node: &Node, source: &str, output: &mut String, copied: &mut usi
     }
 }
 
-fn is_bare_image_path(text: &str) -> bool {
+fn is_pdf_path(text: &str) -> bool {
+    Path::new(text)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+}
+
+/// Keep a `~/` file link relative even if another slash follows the home prefix.
+pub(super) fn home_relative_path(path: &str) -> Option<&str> {
+    path.strip_prefix("~/")
+        .map(|rest| rest.trim_start_matches('/'))
+}
+
+fn is_file_path(text: &str) -> bool {
     (text.starts_with('/') || text.starts_with("~/"))
         && !text.starts_with("//")
         && !text.contains(['\n', '\r'])
-        && is_image_ref(text)
+}
+
+fn is_bare_file_link(text: &str) -> bool {
+    is_file_path(text) && (is_image_ref(text) || is_pdf_path(text))
 }
 
 fn link_delimiter(ch: char) -> bool {
@@ -160,7 +180,7 @@ fn linkify_text(text: &str, source: &str, start: usize, output: &mut String, cop
 }
 
 fn bare_link_destination(text: &str) -> Option<Cow<'_, str>> {
-    if is_bare_image_path(text) {
+    if is_bare_file_link(text) {
         return Some(Cow::Borrowed(text));
     }
     let host = text.split(['/', '?', '#']).next()?;
@@ -257,6 +277,12 @@ fn open_link(
     window: &mut Window,
     cx: &mut App,
 ) {
+    if is_file_path(url) && is_pdf_path(url) {
+        if let Err(err) = view.update(cx, |chat, cx| chat.open_pdf(url, origin, window, cx)) {
+            log::warn!("Could not open PDF link: {err}");
+        }
+        return;
+    }
     let Some(reference) = ImageRef::parse(url) else {
         cx.open_url(url);
         return;
@@ -331,6 +357,15 @@ fn decode_read_response(response: &Value, format: ImageFormat) -> Result<(Vec<u8
     let content = result["content"]
         .as_array()
         .ok_or_else(|| anyhow!("the session did not return image content"))?;
+    let first_text = || content.iter().find_map(|block| block["text"].as_str());
+    if result["isError"] == true {
+        bail!(
+            "{}",
+            first_text()
+                .filter(|text| !text.is_empty())
+                .unwrap_or("the session could not read the file")
+        );
+    }
     if let Some(image) = content.iter().find(|block| block["type"] == "image") {
         return decode_image_block(image);
     }
@@ -339,7 +374,7 @@ fn decode_read_response(response: &Value, format: ImageFormat) -> Result<(Vec<u8
         if result["details"]["truncation"]["truncated"] == true {
             bail!("the SVG exceeds the session's read limit");
         }
-        if let Some(text) = content.iter().find_map(|block| block["text"].as_str()) {
+        if let Some(text) = first_text() {
             return Ok((text.as_bytes().to_vec(), format));
         }
     }
@@ -460,7 +495,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Result<(ImageSource, Option<PendingRead>)> {
         if let LinkOrigin::Inbox { host, question_id } = origin
-            && !self.inbox_image_session_open(*host, question_id)
+            && !self.inbox_session_open(*host, question_id)
         {
             bail!("Open the question's session to view its image.");
         }
@@ -468,7 +503,7 @@ impl ChatView {
             .selected_host()
             .ok_or_else(|| anyhow!("Open the session to view its image."))?;
         if host.local {
-            let path = if let Some(relative) = path.strip_prefix("~/") {
+            let path = if let Some(relative) = home_relative_path(path) {
                 let home = std::env::home_dir()
                     .ok_or_else(|| anyhow!("Could not find the home directory"))?;
                 home.join(relative)
@@ -491,7 +526,7 @@ impl ChatView {
         ))
     }
 
-    fn inbox_image_session_open(&self, host: usize, question_id: &str) -> bool {
+    pub(super) fn inbox_session_open(&self, host: usize, question_id: &str) -> bool {
         let Some(question) = self.hosts.question(host, question_id) else {
             return false;
         };
@@ -596,309 +631,4 @@ fn render_image(image: &Arc<RenderImage>, viewport: Size<Pixels>) -> AnyElement 
 }
 
 #[cfg(test)]
-mod tests {
-    use std::io::{BufRead as _, BufReader, Write as _};
-    use std::net::TcpListener;
-
-    use super::{
-        ChatView, LinkOrigin, STANDARD, fetch_image, is_image_ref, linkify_markdown, open_link,
-    };
-    use crate::app::tests::{draw, open_chat};
-    use base64::Engine as _;
-    use gpui_kit::component::WindowExt as _;
-    use gpui_kit::{
-        AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext, point, px,
-        size,
-    };
-    use serde_json::json;
-
-    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=";
-
-    #[test]
-    fn image_references_use_the_path_suffix_not_the_query_or_fragment() {
-        for reference in [
-            "https://example.com/shot.PNG?key=jpg#preview",
-            "http://example.com/shot.jpg",
-            "~/shot.JPEG",
-            "/tmp/shot.Gif",
-            "shot.webp",
-            "/tmp/shot.bmp",
-            "https://example.com/shot.svg",
-        ] {
-            assert!(is_image_ref(reference), "{reference}");
-        }
-        for reference in [
-            "https://example.com/readme?img=shot.png",
-            "https://example.png",
-            "https://example.com/img.png/",
-            "/tmp/shot.png.txt",
-            "ftp://example.com/img.png",
-        ] {
-            assert!(!is_image_ref(reference), "{reference}");
-        }
-    }
-
-    #[test]
-    fn linkifies_bare_paths_and_path_code_spans_without_rewriting_existing_links_or_blocks() {
-        let source = "See (/tmp/a.png), ~/B.JPG, and `/tmp/has spaces.svg`.\n\n[link](/tmp/already.png) <https://host/a.gif> https://host/b.webp\n\n```sh\necho /tmp/ignore.bmp\n```\n\n    /tmp/indented.bmp\n\n`cat /tmp/ignore.png` or relative/skip.png.";
-        let links = linkify_markdown(source);
-        assert_eq!(
-            links,
-            "See ([/tmp/a.png](</tmp/a.png>)), [\\~/B.JPG](<~/B.JPG>), and [`/tmp/has spaces.svg`](</tmp/has spaces.svg>).\n\n[link](/tmp/already.png) <https://host/a.gif> https://host/b.webp\n\n```sh\necho /tmp/ignore.bmp\n```\n\n    /tmp/indented.bmp\n\n`cat /tmp/ignore.png` or relative/skip.png."
-        );
-    }
-
-    fn markdown_links(source: &str) -> Vec<(String, String)> {
-        fn collect_links(node: &markdown::mdast::Node, links: &mut Vec<(String, String)>) {
-            if let markdown::mdast::Node::Link(link) = node {
-                links.push((node.to_string(), link.url.clone()));
-            }
-            if let Some(children) = node.children() {
-                for child in children {
-                    collect_links(child, links);
-                }
-            }
-        }
-        let tree =
-            markdown::to_mdast(&linkify_markdown(source), &markdown::ParseOptions::gfm()).unwrap();
-        let mut links = Vec::new();
-        collect_links(&tree, &mut links);
-        links
-    }
-
-    #[test]
-    fn sentence_endings_do_not_hide_a_later_link() {
-        let prose = "First sentence. Second sentence.\nA new paragraph.\tDone.";
-        assert_eq!(linkify_markdown(prose), prose);
-        let mixed = format!("{prose} More at example.org.");
-        assert_eq!(
-            markdown_links(&mixed),
-            [("example.org".into(), "https://example.org".into())]
-        );
-    }
-
-    #[test]
-    fn linkifies_the_amo_title_without_linking_the_jwt_issuer() {
-        let title = "AMO API key (JWT issuer, like user:12345:67) from addons.mozilla.org/developers/addon/api/key/";
-        assert_eq!(
-            markdown_links(title),
-            vec![(
-                "addons.mozilla.org/developers/addon/api/key/".into(),
-                "https://addons.mozilla.org/developers/addon/api/key/".into(),
-            )]
-        );
-    }
-
-    #[test]
-    fn preserves_http_schemes_and_link_targets_without_trailing_punctuation() {
-        let source = "(https://example.com/guide). http://example.org/help:, example.net;, \
-                      (example.internal/guide?name=abc&show=all): www.example.com.";
-        let expected = [
-            ("https://example.com/guide", "https://example.com/guide"),
-            ("http://example.org/help", "http://example.org/help"),
-            ("example.net", "https://example.net"),
-            (
-                "example.internal/guide?name=abc&show=all",
-                "https://example.internal/guide?name=abc&show=all",
-            ),
-            ("www.example.com", "https://www.example.com"),
-        ];
-        assert_eq!(
-            markdown_links(source),
-            expected.map(|(label, url)| (label.to_owned(), url.to_owned()))
-        );
-    }
-
-    #[test]
-    fn does_not_link_filenames_versions_code_or_existing_link_labels() {
-        let source = "foo.rs, chapter.md, v1.2.3, or 1.2.3/path. [example.com](http://example.net) \
-                      and `example.com https://example.org`.\n\n```sh\ncurl example.com\n```";
-        assert_eq!(
-            markdown_links(source),
-            vec![("example.com".into(), "http://example.net".into())]
-        );
-    }
-
-    #[test]
-    fn remote_text_svg_accepts_complete_markup_and_rejects_truncated_markup() {
-        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
-        let mut response =
-            json!({"success":true,"data":{"result":{"content":[{"type":"text","text":svg}]}}});
-        let format = gpui_kit::ImageFormat::Svg;
-        assert_eq!(
-            super::decode_read_response(&response, format).unwrap(),
-            (svg.as_bytes().to_vec(), format)
-        );
-        response["data"]["result"]["details"] = json!({"truncation":{"truncated":true}});
-        assert_eq!(
-            super::decode_read_response(&response, format)
-                .unwrap_err()
-                .to_string(),
-            "the SVG exceeds the session's read limit"
-        );
-    }
-
-    #[test]
-    fn web_image_fetch_keeps_the_query_string() {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let url = format!(
-            "http://{}/preview.png?revision=2",
-            listener.local_addr().unwrap()
-        );
-        let png = STANDARD.decode(PNG).unwrap();
-        let body = png.clone();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = String::new();
-            let mut reader = BufReader::new(&mut stream);
-            reader.read_line(&mut request).unwrap();
-            assert_eq!(request, "GET /preview.png?revision=2 HTTP/1.1\r\n");
-            while request != "\r\n" {
-                request.clear();
-                assert_ne!(reader.read_line(&mut request).unwrap(), 0);
-            }
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
-                body.len()
-            )
-            .unwrap();
-            stream.write_all(&body).unwrap();
-        });
-        assert_eq!(fetch_image(url.parse().unwrap()).unwrap(), png);
-        server.join().unwrap();
-    }
-
-    fn invoke_message_link(
-        cx: &mut TestAppContext,
-        window: AnyWindowHandle,
-        chat: &Entity<ChatView>,
-        path: &str,
-    ) {
-        cx.update_window(window, |_, window, cx| {
-            open_link(&chat.downgrade(), &LinkOrigin::Session, path, window, cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-        draw(cx, window);
-    }
-
-    fn assert_decoded(chat: &Entity<ChatView>, cx: &mut TestAppContext) {
-        chat.read_with(cx, |chat, _| {
-            let image = chat
-                .image_viewer
-                .open
-                .as_ref()
-                .unwrap()
-                .image
-                .as_ref()
-                .unwrap();
-            assert_eq!(image.size(0).map(|dimension| dimension.0), size(2, 1));
-            assert_eq!(
-                image.as_bytes(0),
-                Some([0, 0, 255, 255, 0, 255, 0, 255].as_slice())
-            );
-        });
-    }
-
-    #[gpui_kit::test]
-    fn a_local_message_image_opens_and_escape_or_the_backdrop_closes_it(cx: &mut TestAppContext) {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("preview.PNG");
-        std::fs::write(&path, STANDARD.decode(PNG).unwrap()).unwrap();
-        let (window, chat) = open_chat(cx);
-        chat.update(cx, |chat, cx| {
-            chat.hosts.list[0].local = true;
-            let link = format!("`{}`", path.display());
-            chat.apply_rpc(
-                json!({"type": "message_end", "message": {"role": "assistant",
-                "content": [{"type": "text", "text": link}]}}),
-                cx,
-            );
-            chat.main.set_running(true);
-            cx.notify();
-        });
-        draw(cx, window);
-        let mut visual = VisualTestContext::from_window(window, cx);
-        click_first_text(&mut visual, "message-text-0");
-        assert_decoded(&chat, &mut visual);
-        draw(&mut visual, window);
-        visual.simulate_keystrokes("escape");
-        chat.read_with(&visual, |chat, _| {
-            assert!(!chat.image_viewer.is_open());
-            assert!(chat.main.is_running());
-        });
-
-        draw(&mut visual, window);
-        click_first_text(&mut visual, "message-text-0");
-        draw(&mut visual, window);
-        let center = visual.debug_bounds("image-preview").unwrap().center();
-        visual.simulate_click(center, Default::default());
-        assert_decoded(&chat, &mut visual);
-        visual.simulate_click(point(px(4.), px(4.)), Default::default());
-        assert!(!chat.read_with(&visual, |chat, _| chat.image_viewer.is_open()));
-    }
-
-    fn click_first_text(visual: &mut VisualTestContext, selector: &'static str) {
-        let bounds = visual.debug_bounds(selector).unwrap();
-        // Click past both the row padding and the inline-code chip's leading padding.
-        let on_text = point(bounds.left() + px(16.), bounds.center().y);
-        visual.simulate_click(on_text, Default::default());
-        visual.run_until_parked();
-    }
-
-    #[gpui_kit::test]
-    fn an_unopened_inbox_session_cannot_read_an_image_from_the_open_session(
-        cx: &mut TestAppContext,
-    ) {
-        let (window, chat) = open_chat(cx);
-        chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            let question = json!({"questionId": "s2:q1", "sessionId": "s2", "state": "pending",
-                "questions": [{"question": "[Review the screenshot](/tmp/preview.png)", "options": [{"label": "Done"}]}]});
-            let message = json!({"type": "question_updated", "revision": 10, "question": question});
-            for event in chat.hosts.receive(0, message) {
-                chat.on_hub_event(0, event, cx);
-            }
-            chat.open_next_question(cx);
-        });
-        draw(cx, window);
-        let mut visual = VisualTestContext::from_window(window, cx);
-        click_first_text(&mut visual, "question-text-0");
-        assert!(!chat.read_with(&visual, |chat, _| chat.image_viewer.is_open()));
-        chat.update(&mut visual, |chat, _| {
-            assert!(chat.hosts.take_outbox(0).is_empty())
-        });
-        visual.update(|window, cx| assert_eq!(window.notifications(cx).len(), 1));
-    }
-
-    #[gpui_kit::test]
-    fn a_remote_message_image_uses_the_open_sessions_read_tool(cx: &mut TestAppContext) {
-        let (window, chat) = open_chat(cx);
-        chat.update(cx, |chat, _| chat.links.clear());
-        draw(cx, window);
-        // The name suggests SVG, but the remote read returns PNG bytes and a text note.
-        invoke_message_link(cx, window, &chat, "~/remote.svg");
-        chat.update(cx, |chat, cx| {
-            let requests = chat.hosts.take_outbox(0);
-            assert_eq!(requests.len(), 1);
-            let request = &requests[0];
-            assert_eq!(request["type"], "session_rpc");
-            assert_eq!(request["sessionId"], "s1");
-            let command = &request["command"];
-            assert_eq!(command["toolName"], "read");
-            assert_eq!(command["params"]["path"], "~/remote.svg");
-            let content = json!([{"type": "text", "text": "Read image file [image/png]"},
-                {"type": "image", "mimeType": "image/png", "data": PNG}]);
-            let tool_response = json!({"type": "response", "id": command["id"], "command": "call_tool",
-                "success": true, "data": {"result": {"content": content}}});
-            let response = json!({"type": "response", "id": request["id"], "command": "session_rpc",
-                "success": true, "data": {"response": tool_response}});
-            for event in chat.hosts.receive(0, response) {
-                chat.on_hub_event(0, event, cx);
-            }
-        });
-        cx.run_until_parked();
-        assert_decoded(&chat, cx);
-    }
-}
+mod tests;

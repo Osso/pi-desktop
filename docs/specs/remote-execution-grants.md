@@ -20,7 +20,7 @@ This computer refuses remote tools and sub-agents (`server.allowRemoteExecution:
 
 ## Tests asserting this spec
 
-- Inline tests in `src/remote_grants.rs` (fake Pi server) and `src/app/row_menu.rs`.
+- Inline tests in `src/remote_grants.rs` (fake Pi server), and `src/app/row_menu/tests.rs`.
 - Pi: `test/suite/server-remote-grant.test.ts` (real processes).
 - Live (2026-12-01, `/tmp/grantprobe.py`): granted session ran `bash` and `spawn_agent` on aso; ungranted and revoked sessions were refused.
 - Live (2026-12-01): `src/remote_grants.rs` against the real local Pi server listed the grants and returned `not_managed` for a session that does not run.

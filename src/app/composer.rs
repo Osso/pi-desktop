@@ -56,11 +56,9 @@ impl Queue {
                 *counts.entry(text.as_str()).or_insert(0usize) += 1;
             }
             for text in new {
-                let count = counts.entry(text.as_str()).or_default();
-                if *count == 0 {
-                    added.push((follow_up, text.as_str()));
-                } else {
-                    *count -= 1;
+                match counts.get_mut(text.as_str()) {
+                    Some(remaining) if *remaining > 0 => *remaining -= 1,
+                    _ => added.push((follow_up, text.as_str())),
                 }
             }
         }
@@ -98,6 +96,8 @@ pub(super) fn queued_text(data: &Value) -> String {
 
 pub(super) struct Submission {
     pub id: String,
+    /// The session it was sent to; a reply after leaving it returns the text there.
+    pub owner: Option<Selected>,
     pub text: String,
     pub message: super::attach::WaitingSend,
 }
@@ -175,6 +175,27 @@ impl ChatView {
         }
     }
 
+    /// pi answered a send after its session was left: a rejection returns the
+    /// text and files to that session's draft.
+    pub(super) fn left_send_answered(&mut self, response: &Value) {
+        let Some(ix) = self.left_sends.iter().position(|s| response["id"] == s.id) else {
+            return;
+        };
+        let send = self.left_sends.remove(ix);
+        let Some(owner) = send.owner.filter(|_| response["success"] != true) else {
+            return;
+        };
+        let message = send.message;
+        if self.draft_owner.as_ref() == Some(&owner) {
+            self.attachments =
+                merge_attachments(message.files, std::mem::take(&mut self.attachments));
+        } else {
+            let draft = self.drafts.entry(owner.clone()).or_default();
+            draft.files = merge_attachments(message.files, std::mem::take(&mut draft.files));
+        }
+        self.restore_to_draft(Some(owner), message.typed);
+    }
+
     /// `queue_update` and the `get_commands` response; false for other events.
     pub(super) fn on_composer_event(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
         match (event["type"].as_str(), event["command"].as_str()) {
@@ -210,10 +231,14 @@ impl ChatView {
 
     /// Put `text` in front of the composer's text at the next render (needs the window).
     pub(super) fn restore_to_composer(&mut self, text: String) {
+        self.restore_to_draft(self.selected.clone(), text);
+    }
+
+    /// Put `text` in front of `owner`'s draft when that draft next renders.
+    fn restore_to_draft(&mut self, owner: Option<Selected>, text: String) {
         if text.is_empty() {
             return;
         }
-        let owner = self.selected.clone();
         let pending = self.composer_restores.entry(owner).or_default();
         if !pending.is_empty() {
             pending.push_str("\n\n");
@@ -228,22 +253,7 @@ impl ChatView {
         if open == self.draft_owner {
             return;
         }
-        // Messages still waiting for their copies were for the session left:
-        // their text goes back to its draft, their files to the attachments.
-        let mut texts = Vec::new();
-        let mut files = Vec::new();
-        for waiting in self.waiting.drain(..) {
-            texts.push(waiting.typed);
-            files = merge_attachments(files, waiting.files);
-        }
-        self.attachments = merge_attachments(files, std::mem::take(&mut self.attachments));
-        texts.push(self.input.read(cx).value().to_string());
-        texts.retain(|t| !t.is_empty());
-        let current = Draft {
-            text: texts.join("\n\n"),
-            files: std::mem::take(&mut self.attachments),
-            uploads: std::mem::take(&mut self.uploads),
-        };
+        let current = self.take_current_draft(cx);
         let owner = std::mem::replace(&mut self.draft_owner, open.clone());
         let draft = switch_draft(&mut self.drafts, owner, open, current);
         self.attachments = draft.files;
@@ -253,7 +263,27 @@ impl ChatView {
         });
     }
 
+    /// Messages waiting for file copies belong before the current input in the outgoing draft.
+    fn take_current_draft(&mut self, cx: &App) -> Draft {
+        let mut texts = Vec::new();
+        let mut files = Vec::new();
+        for waiting in self.waiting.drain(..) {
+            texts.push(waiting.typed);
+            files = merge_attachments(files, waiting.files);
+        }
+        texts.push(self.input.read(cx).value().to_string());
+        texts.retain(|t| !t.is_empty());
+        Draft {
+            text: texts.join("\n\n"),
+            files: merge_attachments(files, std::mem::take(&mut self.attachments)),
+            uploads: std::mem::take(&mut self.uploads),
+        }
+    }
+
     pub(super) fn apply_composer_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.summary_edit.is_some() {
+            return;
+        }
         let Some(text) = self.composer_restores.remove(&self.draft_owner) else {
             return;
         };
@@ -299,6 +329,9 @@ impl ChatView {
 
     /// Alt+Enter: queue the composer text until the agent finishes.
     pub(super) fn submit_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.summary_edit.is_some() {
+            return;
+        }
         let typed = self.input.read(cx).value().trim().to_owned();
         if self.composer_pending()
             || (typed.is_empty() && self.attachments.is_empty())
@@ -321,6 +354,9 @@ impl ChatView {
 
     /// Run the configured external editor and restore its text to the composer.
     pub(super) fn open_external_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.summary_edit.is_some() {
+            return;
+        }
         let Some(owner) = self.draft_owner.clone() else {
             return;
         };
@@ -398,6 +434,9 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.summary_edit.is_some() {
+            return false;
+        }
         let draft = self.input.read(cx).text();
         let empty = draft.len() == 0;
         if self.history.is_none() && (!empty || !older) {
@@ -420,24 +459,20 @@ impl ChatView {
         true
     }
 
-    /// Complete an active `/command` or `@file` token instead of submitting.
-    /// While the `@file` search still runs, the completion waits for it:
-    /// Enter (`submit`) then sends the text if nothing matched.
-    pub(super) fn complete_command(
-        &mut self,
-        submit: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let text = self.input.read(cx).value();
-        if let Some(completed) = self
-            .commands
-            .complete(text.trim_start(), self.suggestion.unwrap_or(0))
-        {
-            self.insert_completion(completed, window, cx);
-            return true;
+    /// Complete an active `/command` token instead of submitting.
+    pub(super) fn complete_command(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.summary_edit.is_some() {
+            return false;
         }
-        self.complete_file_token(&text, submit, window, cx)
+        let text = self.input.read(cx).value();
+        let completed = self
+            .commands
+            .complete(text.trim_start(), self.suggestion.unwrap_or(0));
+        let Some(completed) = completed else {
+            return false;
+        };
+        self.insert_completion(completed, window, cx);
+        true
     }
 
     fn insert_completion(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -455,6 +490,9 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.summary_edit.is_some() {
+            return false;
+        }
         let key = keystroke.key.as_str();
         if !matches!(key, "up" | "down" | "tab") {
             return false;
@@ -484,6 +522,9 @@ impl ChatView {
 
     /// A click on a suggestion: complete it.
     fn pick_suggestion(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.body_view() || self.summary_edit.is_some() {
+            return;
+        }
         let text = self.input.read(cx).value();
         let matches = self.commands.suggestions(text.trim_start());
         if let Some(command) = matches.iter().find(|command| command.name == name) {
@@ -493,12 +534,13 @@ impl ChatView {
     }
 
     pub(super) fn render_above_composer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.summary_edit.is_some() {
+            return None;
+        }
         let theme = cx.theme();
         let text = self.input.read(cx).value();
         // A trailing space ends completion: `/loop ` shows no suggestions.
         let suggestions = self.commands.suggestions(text.trim_start());
-        // Refreshed at the start of the render.
-        let file_suggestions = self.file_suggestions();
         let queued = self
             .queue
             .steering
@@ -565,19 +607,6 @@ impl ChatView {
                     )))
                     .into_any_element()
             }))
-            .chain(file_suggestions.iter().map(|path| {
-                h_flex()
-                    .debug_selector(|| format!("file-suggestion-{path}"))
-                    .gap_3()
-                    .child(
-                        div()
-                            .font_family(theme.mono_font_family.clone())
-                            .text_color(theme.foreground)
-                            .child(format!("@{path}")),
-                    )
-                    .child(div().text_color(tokens::muted_text(cx)).child("file"))
-                    .into_any_element()
-            }))
             .collect();
         if lines.is_empty() {
             return None;
@@ -635,8 +664,7 @@ fn run_external_editor(
     }
     let mut text = std::fs::read_to_string(path)
         .map_err(|error| format!("Could not read editor file {}: {error}", path.display()))?;
-    // Editors end the file with a newline; the TUI drops one, so the caret
-    // stays on the last line of text.
+    // Like the TUI, drop one final newline so the caret stays on the last line.
     if text.ends_with('\n') {
         text.pop();
     }
@@ -710,20 +738,6 @@ pub(super) fn set_value_at_end(
     input.set_value(value, window, cx);
     input.set_selected_range(end..end, cx);
 }
-
-/// A final `@` token with at least two query characters, and where it starts.
-fn file_query(text: &str) -> Option<(usize, &str)> {
-    let start = text
-        .char_indices()
-        .rev()
-        .find(|(_, ch)| ch.is_whitespace())
-        .map_or(0, |(index, ch)| index + ch.len_utf8());
-    let query = text[start..].strip_prefix('@')?;
-    query.chars().nth(1).map(|_| (start, query))
-}
-
-mod file_search;
-pub(super) use file_search::FileSearch;
 
 #[cfg(test)]
 mod tests;

@@ -8,7 +8,6 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
 
-use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -16,20 +15,22 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
+use super::child_background::ChildToolTarget;
 use super::image_view::{LinkOrigin, with_image_links};
 use super::rpx;
-use super::tools;
 use crate::theme::tokens;
-use crate::transcript::{Row, Splice, ToolRow, ToolStatus};
-use crate::worklog::{self, Slot, Tone};
+use crate::transcript::{Row, Splice};
+use crate::worklog::Slot;
 use gpui_kit::component::tooltip::Tooltip;
+
+mod worklog;
+
+use worklog::render_work_row;
 
 /// Max width of the transcript column (T3 Code's `max-w-3xl`).
 pub(super) const COLUMN_WIDTH: f32 = 768.;
 /// Space below each timeline row (`pb-4`).
 const ROW_GAP: f32 = 12.;
-/// Radius of a work group card (`rounded-xl`).
-const GROUP_RADIUS: f32 = 14.;
 
 /// Some expansion keys identify a row position; tool cards use their call ID.
 fn indexed_expansion(key: &str) -> Option<(&str, usize)> {
@@ -76,8 +77,7 @@ impl ChatView {
     /// Expand or collapse `key` (a tool call, thinking block or work group)
     /// and re-measure the rows it shows in.
     fn toggle_expanded(&mut self, rows: Range<usize>, key: &str, cx: &mut Context<Self>) {
-        // A click on the last frame can land after the shown transcript
-        // shrank (another agent, a reset): its rows are gone.
+        // Mouse-up can arrive after a shorter transcript replaces the one that drew the row.
         if rows.end > self.shown().rows().len() {
             return;
         }
@@ -114,6 +114,10 @@ pub(super) struct RowContext {
     pub row_times: Vec<Option<i64>>,
     pub view: WeakEntity<ChatView>,
     pub rollback_session: Option<super::hosts::Selected>,
+    /// The shown child's detachable calls; each row shows Background only for its own.
+    pub child_tools: Vec<ChildToolTarget>,
+    /// The open session's one running detachable call, which shows Background.
+    pub parent_tool: Option<super::parent_background::ParentToolTarget>,
     pub expanded: HashSet<String>,
     pub slots: Vec<Option<Slot>>,
     pub cwd: PathBuf,
@@ -168,6 +172,36 @@ impl RowContext {
                 ))
             })
             .into_any_element()
+    }
+
+    fn click_background_child_tool(
+        &self,
+        target: &ChildToolTarget,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let view = self.view.clone();
+        let target = target.clone();
+        move |_, _, cx| {
+            cx.stop_propagation();
+            if let Err(error) = view.update(cx, |chat, cx| chat.background_child_tool(&target, cx))
+            {
+                log::warn!("background child tool: {error}");
+            }
+        }
+    }
+
+    fn click_background_parent_tool(
+        &self,
+        target: &super::parent_background::ParentToolTarget,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let view = self.view.clone();
+        let target = target.clone();
+        move |_, _, cx| {
+            cx.stop_propagation();
+            if let Err(error) = view.update(cx, |chat, cx| chat.background_parent_tool(&target, cx))
+            {
+                log::warn!("background tool: {error}");
+            }
+        }
     }
 
     /// Click handler toggling `key` and re-measuring `rows`.
@@ -521,239 +555,5 @@ fn render_notice(text: &str, error: bool, cx: &App) -> AnyElement {
         // line box is gpui's default 1.618 × 13 ≈ 21 px tall.
         .child(Icon::new(icon).xsmall().mt(rpx(4.5)).flex_none())
         .child(div().min_w_0().child(text.to_owned()))
-        .into_any_element()
-}
-
-/// One row of a work group card: the card's top (with the group label) on the
-/// first row, its bottom on the last, and the entry unless the group hides it.
-fn render_work_row(ix: usize, row: &Row, slot: &Slot, rcx: &RowContext, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let group_key = format!("group:{}", slot.group.start);
-    let group_expanded = rcx.expanded.contains(&group_key);
-    let hidden = slot.is_hidden(group_expanded);
-    let card = v_flex()
-        .px_2()
-        .bg(theme.group_box.opacity(0.25))
-        .border_color(theme.border.opacity(0.45))
-        .border_l_1()
-        .border_r_1()
-        .when(slot.is_first(), |el| {
-            el.border_t_1()
-                .rounded_tl(px(GROUP_RADIUS))
-                .rounded_tr(px(GROUP_RADIUS))
-                .pt(rpx(6.))
-        })
-        .when(slot.is_last(), |el| {
-            el.border_b_1()
-                .rounded_bl(px(GROUP_RADIUS))
-                .rounded_br(px(GROUP_RADIUS))
-                .pb(rpx(6.))
-        })
-        .when(slot.is_first() && slot.shows_header(), |el| {
-            el.child(render_group_header(
-                slot,
-                group_expanded,
-                group_key,
-                rcx,
-                cx,
-            ))
-        })
-        .when(!hidden, |el| {
-            el.child(div().child(render_entry(ix, row, rcx, cx)))
-        });
-    column(card)
-        .when(slot.is_last(), |el| el.pb(rpx(ROW_GAP)))
-        .into_any_element()
-}
-
-/// "TOOL CALLS (8)" and, for long groups, "SHOW 2 MORE" / "SHOW LESS".
-fn render_group_header(
-    slot: &Slot,
-    expanded: bool,
-    key: String,
-    rcx: &RowContext,
-    cx: &App,
-) -> AnyElement {
-    let theme = cx.theme();
-    let label_color = tokens::muted_text(cx).opacity(0.75);
-    let hidden = slot.len().saturating_sub(worklog::MAX_VISIBLE_ENTRIES);
-    h_flex()
-        .mb(rpx(6.))
-        .px(rpx(2.))
-        .justify_between()
-        .text_size(rems(0.75))
-        .text_color(label_color)
-        .child(slot.label().to_uppercase())
-        .when(slot.has_overflow(), |el| {
-            let label = if expanded {
-                "SHOW LESS".to_owned()
-            } else {
-                format!("SHOW {hidden} MORE")
-            };
-            el.child(
-                div()
-                    .id(("group-more", slot.group.start))
-                    .cursor_pointer()
-                    .hover(|el| el.text_color(theme.foreground.opacity(0.75)))
-                    .on_click(rcx.toggle(slot.group.clone(), key))
-                    .child(label),
-            )
-        })
-        .into_any_element()
-}
-
-/// The icon T3 Code gives an activity of this kind.
-fn entry_icon(tool: &ToolRow) -> Lucide {
-    if tool.status == ToolStatus::Error {
-        return Lucide::CircleAlert;
-    }
-    match tool.name.as_str() {
-        "bash" => Lucide::Terminal,
-        "read" => Lucide::Eye,
-        "edit" | "write" => Lucide::SquarePen,
-        "web_search" => Lucide::Globe,
-        "grep" | "find" | "ls" | "outline" | "symbol" | "references" => Lucide::Search,
-        "ask_questions" => Lucide::MessageCircle,
-        name if name.contains("agent") => Lucide::Hammer,
-        _ => Lucide::Zap,
-    }
-}
-
-/// One work log line: icon, "Heading - preview", facts and a chevron; its
-/// details below while expanded (and a running command's output tail).
-fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let (icon, heading, preview, meta, key, error) = match row {
-        Row::Thinking(text) => {
-            let first = text.lines().map(str::trim).find(|l| !l.is_empty());
-            (
-                Lucide::Bot,
-                "Thinking".to_owned(),
-                first.unwrap_or_default().to_owned(),
-                Vec::new(),
-                format!("thinking:{ix}"),
-                false,
-            )
-        }
-        Row::Tool(tool) => (
-            entry_icon(tool),
-            worklog::heading(tool),
-            worklog::preview(tool, &rcx.cwd),
-            worklog::meta(tool, rcx.now_ms),
-            tool.id.clone(),
-            tool.status == ToolStatus::Error,
-        ),
-        _ => return div().into_any_element(),
-    };
-    let expanded = rcx.expanded.contains(&key);
-    let running = matches!(row, Row::Tool(t) if t.status == ToolStatus::Running);
-    let text_color = if error {
-        tokens::error()
-    } else {
-        tokens::muted_text(cx).opacity(0.85)
-    };
-    // Grey while running, green once done, red on failure.
-    let icon_color = match row {
-        Row::Tool(t) => match t.status {
-            ToolStatus::Done => tokens::completed(),
-            ToolStatus::Error => tokens::error(),
-            ToolStatus::Running | ToolStatus::Pending => tokens::muted_text(cx),
-        },
-        _ => theme.foreground.opacity(0.92),
-    };
-    let timing = match row {
-        Row::Tool(t) => worklog::timing_tooltip(t.started_at, t.finished_at),
-        _ => None,
-    };
-    let is_command = matches!(row, Row::Tool(t) if t.name == "bash");
-    let asking = matches!(row, Row::Tool(t) if t.name == "ask_questions");
-    let line = h_flex()
-        .id(("work-entry", ix))
-        .debug_selector(move || format!("work-entry-{ix}"))
-        .map(|line| {
-            if let Some(timing) = timing {
-                line.tooltip(move |window, cx| Tooltip::new(timing()).build(window, cx))
-            } else if let Some(label) = recorded_time(rcx.row_times[ix]) {
-                line.tooltip(move |window, cx| Tooltip::new(label()).build(window, cx))
-            } else {
-                line
-            }
-        })
-        .gap_2()
-        .px_1()
-        .py(rpx(2.))
-        .rounded_lg()
-        .cursor_pointer()
-        .hover(|el| el.bg(theme.accent))
-        .map(|line| match asking {
-            true => line.on_click(rcx.click_asking(ix..ix + 1, key)),
-            false => line.on_click(rcx.toggle(ix..ix + 1, key)),
-        })
-        .child(
-            div()
-                .size(rpx(20.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Icon::new(icon).size(rpx(13.)).text_color(icon_color)),
-        )
-        .child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .text_size(rpx(if is_command { 13. } else { 12.5 }))
-                .line_height(rpx(22.))
-                .child(div().flex_none().text_color(text_color).child(heading))
-                .when(!preview.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(if error {
-                                tokens::error()
-                            } else {
-                                tokens::muted_text(cx).opacity(0.75)
-                            })
-                            .child(format!(" - {preview}")),
-                    )
-                }),
-        )
-        .child(
-            h_flex()
-                .id(("work-meta", ix))
-                .flex_none()
-                .gap_1p5()
-                .text_size(rems(0.8125))
-                .children(meta.into_iter().map(|(text, tone)| {
-                    let color = match tone {
-                        Tone::Muted => tokens::muted_text(cx).opacity(0.75),
-                        Tone::Added => theme.success_foreground,
-                        Tone::Removed => theme.danger_foreground,
-                        Tone::Error => tokens::error(),
-                    };
-                    div().text_color(color).child(text)
-                }))
-                .child(
-                    Icon::new(if expanded {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .size(rpx(12.))
-                    .text_color(tokens::muted_text(cx).opacity(0.65)),
-                ),
-        );
-    let details = match row {
-        Row::Thinking(text) if expanded => Some(tools::render_thinking(text, cx)),
-        Row::Tool(tool) if expanded || (running && tool.name == "bash") => {
-            Some(tools::render_details(tool, expanded, rcx, cx))
-        }
-        _ => None,
-    };
-    v_flex()
-        .child(line)
-        .children(details.map(|d| div().pl(rpx(28.)).pr_1().pt_1().pb_1p5().child(d)))
         .into_any_element()
 }

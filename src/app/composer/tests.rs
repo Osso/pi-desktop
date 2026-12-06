@@ -1,6 +1,27 @@
 use serde_json::json;
 
-use super::{Queue, file_query, history_step, queued_text, switch_draft};
+use super::{Queue, history_step, queued_text, switch_draft};
+
+#[test]
+fn queue_updates_report_only_excess_copies_in_each_delivery_mode() {
+    let previous = Queue::from_update(&json!({
+        "steering": ["review", "build", "review"], "followUp": ["publish"]
+    }));
+    let next = Queue::from_update(&json!({
+        "steering": ["build", "review", "review", "review", "check", "check"],
+        "followUp": ["review", "publish"]
+    }));
+    assert_eq!(
+        next.additions(&previous),
+        [
+            (false, "review"),
+            (false, "check"),
+            (false, "check"),
+            (true, "review")
+        ]
+    );
+    assert!(next.additions(&next).is_empty());
+}
 
 #[test]
 fn stop_takes_queued_messages_back_before_aborting() {
@@ -37,21 +58,29 @@ fn external_editor_draft_is_private_and_removed_on_close() {
 }
 
 #[test]
-fn external_editor_text_drops_one_final_newline_like_the_tui() {
-    let file = super::write_external_editor_file("draft").unwrap();
-    let edit =
-        |script: &str| super::run_external_editor("sh", vec!["-c".into(), script.into()], &file);
-    assert_eq!(
-        edit("printf 'first\\nsecond\\n' > \"$0\"").unwrap(),
-        "first\nsecond"
-    );
-    assert_eq!(
-        edit("printf 'keep a blank line\\n\\n' > \"$0\"").unwrap(),
-        "keep a blank line\n"
-    );
-    assert_eq!(edit("printf 'no newline' > \"$0\"").unwrap(), "no newline");
-    assert!(edit("exit 3").unwrap_err().contains("exit status: 3"));
-    file.close().unwrap();
+fn external_editor_reads_the_edited_draft_only_after_a_successful_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("edited text.md");
+    let draft = dir.path().join("composer draft.md");
+    std::fs::write(&draft, "original draft").unwrap();
+
+    // Stand in for an editor that replaces the draft at its final path argument.
+    for (edited, expected) in [
+        ("  café\n\nsecond line\n", "  café\n\nsecond line"),
+        ("keep a blank line\n\n", "keep a blank line\n"),
+        ("no newline", "no newline"),
+    ] {
+        std::fs::write(&source, edited).unwrap();
+        let args = vec![source.to_str().unwrap().to_owned()];
+        assert_eq!(
+            super::run_external_editor("cp", args, &draft).unwrap(),
+            expected
+        );
+    }
+
+    // The file is still readable; the nonzero process status must take precedence.
+    let error = super::run_external_editor("false", vec![], &draft).unwrap_err();
+    assert_eq!(error, "External editor exited with exit status: 1");
 }
 
 #[test]
@@ -139,16 +168,4 @@ fn up_and_down_walk_prompt_history_and_return_to_an_empty_composer() {
     assert_eq!(history_step(3, Some(2), false), Some(None));
     assert_eq!(history_step(3, None, false), None);
     assert_eq!(history_step(0, None, true), None);
-}
-
-#[test]
-fn finds_an_at_file_token_after_existing_text() {
-    assert_eq!(
-        file_query("please read @src/main.rs"),
-        Some((12, "src/main.rs"))
-    );
-    assert_eq!(file_query("no file token"), None);
-    assert_eq!(file_query("@é"), None);
-    assert_eq!(file_query("@éx"), Some((0, "éx")));
-    assert_eq!(file_query("@éx "), None);
 }

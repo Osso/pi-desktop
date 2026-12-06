@@ -40,9 +40,14 @@ impl DiffLine {
 fn display_lines(diff: &str) -> impl Iterator<Item = (LineKind, Option<usize>, &str)> {
     diff.lines().filter_map(|raw| {
         let mut chars = raw.chars();
-        let marker = chars.next()?;
+        let kind = match chars.next()? {
+            '+' => LineKind::Added,
+            '-' => LineKind::Removed,
+            ' ' => LineKind::Context,
+            _ => return None,
+        };
         let rest = chars.as_str().trim_start();
-        if rest == "..." {
+        if kind == LineKind::Context && rest == "..." {
             return Some((LineKind::Gap, None, ""));
         }
         let digits = rest
@@ -50,12 +55,7 @@ fn display_lines(diff: &str) -> impl Iterator<Item = (LineKind, Option<usize>, &
             .unwrap_or(rest.len());
         let number = rest[..digits].parse().ok()?;
         // One space separates the number from the text.
-        let text = rest[digits..].strip_prefix(' ').unwrap_or(&rest[digits..]);
-        let kind = match marker {
-            '+' => LineKind::Added,
-            '-' => LineKind::Removed,
-            _ => LineKind::Context,
-        };
+        let text = rest[digits..].strip_prefix(' ')?;
         Some((kind, Some(number), text))
     })
 }
@@ -111,7 +111,7 @@ fn edit_replacements(args: &Value) -> impl Iterator<Item = (&str, &str)> {
 }
 
 /// Pi treats CRLF, lone CR and LF as one line break each.
-fn replacement_lines(mut text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn file_lines(mut text: &str) -> impl Iterator<Item = &str> {
     std::iter::from_fn(move || {
         if text.is_empty() {
             return None;
@@ -129,8 +129,8 @@ fn replacement_lines(mut text: &str) -> impl Iterator<Item = &str> {
 pub fn edit_arg_stats(args: &Value) -> (usize, usize) {
     edit_replacements(args).fold((0, 0), |(added, removed), (old, new)| {
         (
-            added + replacement_lines(new).count(),
-            removed + replacement_lines(old).count(),
+            added + file_lines(new).count(),
+            removed + file_lines(old).count(),
         )
     })
 }
@@ -144,7 +144,7 @@ pub fn diff_from_edit_args(args: &Value) -> Vec<DiffLine> {
             lines.push(DiffLine::gap());
         }
         for (kind, text) in [(LineKind::Removed, old), (LineKind::Added, new)] {
-            lines.extend(replacement_lines(text).map(|line| DiffLine {
+            lines.extend(file_lines(text).map(|line| DiffLine {
                 kind,
                 old: None,
                 new: None,
@@ -162,7 +162,7 @@ pub fn added_lines(content: &str) -> Vec<DiffLine> {
 
 /// The visible added lines and the number of file lines after them.
 pub fn added_preview(content: &str, limit: usize) -> (Vec<DiffLine>, usize) {
-    let mut lines = content.lines();
+    let mut lines = file_lines(content);
     let visible = lines
         .by_ref()
         .take(limit)
@@ -278,6 +278,31 @@ mod tests {
         let diff = "+  1 \tnew\r\n- 10 old\n   ...\n-not numbered\n+999999999999999999999999999 out of range\n+  2 ...\n 11 unchanged";
         assert_eq!(display_stats(diff), (2, 1));
         assert_eq!(stats(&parse_display_diff(diff)), (2, 1));
+    }
+
+    #[test]
+    fn numbered_rows_require_a_separator_even_when_the_source_line_is_empty() {
+        let diff = "+12oops\n-12\tbad\n+12\n+12 \n 13  indented";
+        assert_eq!(display_stats(diff), (1, 0));
+        assert_eq!(
+            parse_display_diff(diff),
+            [
+                line(LineKind::Added, None, Some(12), ""),
+                line(LineKind::Context, Some(13), Some(14), " indented"),
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_markers_do_not_create_context_or_gap_rows() {
+        let lines = parse_display_diff("?17 not source\n? ...\n+ ...\n- ...\n 17 ...\n    ...");
+        assert_eq!(
+            lines,
+            [
+                line(LineKind::Context, Some(17), Some(17), "..."),
+                DiffLine::gap()
+            ]
+        );
     }
 
     #[test]
@@ -397,7 +422,7 @@ mod tests {
 
     #[test]
     fn write_preview_reports_hidden_lines_without_changing_the_full_diff() {
-        let content = "one\r\n\ttwo\n\nlast\n";
+        let content = "one\r\ttwo\r\n\nlast\r";
         let (shown, hidden) = added_preview(content, 2);
         assert_eq!(
             shown,

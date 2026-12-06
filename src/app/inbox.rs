@@ -1,18 +1,22 @@
-//! The questions inbox, opened from the sidebar's Inbox button in place of
-//! the transcript: open `ask_questions` requests for the user from every
-//! machine behind the hub ([`crate::server::Hosts::inbox`]). A click opens
-//! the questions form above the composer; its answer goes to the question's
-//! machine as `answer_question`, without opening the session.
+//! The inbox, opened from the sidebar's Inbox button in place of the
+//! transcript: open `ask_questions` requests for the user from every machine
+//! behind the hub ([`crate::server::Hosts::inbox`]), then idle server
+//! sessions ([`crate::server::Hosts::idle_sessions`]). A question's click
+//! opens its form; its answer goes to the question's machine as
+//! `answer_question`, without opening the session. An idle session's click
+//! opens it and shows its last reply and the prompt box; a prompt sent there
+//! returns to the list.
 
-use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
+mod list;
+
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::rpx;
-use super::{ChatView, View};
+use super::{ChatView, InboxOpen, View, rows, sidebar};
 use crate::server::InboxState;
 use crate::theme::tokens;
+use crate::transcript::Row;
 
 impl ChatView {
     /// The sidebar's Inbox button: show the inbox in place of the transcript,
@@ -38,146 +42,68 @@ impl ChatView {
         cx.notify();
     }
 
-    pub(super) fn render_inbox_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.inbox_shown() {
-            return None;
-        }
-        let items = self.hosts.inbox();
-        let escalated_unavailable = self.hosts.question_store_offline();
-        let list_error = self.hosts.question_error();
-        let empty = items.is_empty();
-        let rows: Vec<AnyElement> = items
-            .into_iter()
-            .map(|item| {
-                let theme = cx.theme();
-                let open = self
-                    .inbox_open()
-                    .is_some_and(|(host, id)| *host == item.host && *id == item.question_id);
-                let unavailable =
-                    matches!(item.state, InboxState::Offline | InboxState::Unavailable);
-                let source = match &item.agent_id {
-                    Some(agent) => format!("{} · {} · {agent}", item.host_id, item.session),
-                    None => format!("{} · {}", item.host_id, item.session),
-                };
-                let (host, question_id) = (item.host, item.question_id);
-                h_flex()
-                    .id(SharedString::from(format!(
-                        "inbox-question-{host}-{question_id}"
-                    )))
-                    .debug_selector(|| format!("inbox-question-{host}-{question_id}"))
-                    .w_full()
-                    .px_2()
-                    .py_1()
-                    .gap_2()
-                    .items_start()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .map(|el| match open {
-                        true => el.bg(theme.accent.opacity(0.55)),
-                        false => el.hover(|el| el.bg(theme.accent)),
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.view = View::Inbox {
-                            open: Some((host, question_id.clone())),
-                        };
-                        cx.notify();
-                    }))
-                    .child(
-                        Icon::new(Lucide::MessageCircleQuestionMark)
-                            .size(rpx(14.))
-                            .mt(rpx(2.))
-                            .flex_none()
-                            .text_color(match unavailable {
-                                true => tokens::muted_text(cx).opacity(0.7),
-                                false => tokens::awaiting_input(),
-                            }),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(match unavailable {
-                                        true => tokens::muted_text(cx),
-                                        false => theme.foreground,
-                                    })
-                                    .child(item.title),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap_1()
-                                    .text_size(rems(0.75))
-                                    .text_color(tokens::muted_text(cx).opacity(0.85))
-                                    .child(div().min_w_0().truncate().child(source))
-                                    .child(div().flex_none().child("·"))
-                                    .child(div().flex_none().child(item.state.label())),
-                            ),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-        let list =
+    /// The idle session opened from the inbox: where it is, its last reply
+    /// and the prompt box.
+    pub(super) fn render_inbox_session(
+        &self,
+        show_composer: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let selected = self.inbox_session()?;
+        let host = &self.hosts.list[selected.host];
+        let label = host
+            .session(&selected.session_id)
+            .map_or_else(|| selected.session_id.clone(), |s| s.label());
+        let source = format!("From {} · {label}", host.host_id);
+        let reply = match self.loading {
+            true => None,
+            false => self.render_last_reply(cx),
+        };
+        let note = match (self.loading, reply.is_some()) {
+            (true, _) => Some("Loading…"),
+            (false, false) => Some("No reply yet."),
+            (false, true) => None,
+        };
+        Some(
             v_flex()
-                .gap_1()
+                .gap_2()
                 .child(
                     div()
-                        .pb_2()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child("Inbox"),
+                        .text_xs()
+                        .text_color(tokens::muted_text(cx))
+                        .child(source),
                 )
-                .when_some(list_error, |el, error| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .text_color(tokens::error())
-                            .child(format!("Questions unavailable: {error}")),
-                    )
+                .children(note.map(|note| {
+                    div()
+                        .text_sm()
+                        .text_color(tokens::muted_text(cx))
+                        .child(note)
+                }))
+                .children(reply.map(|reply| {
+                    div()
+                        .id("inbox-session-reply")
+                        .max_h(window.viewport_size().height * 0.4)
+                        .overflow_y_scroll()
+                        .child(reply)
+                }))
+                .children(self.render_worker_stopped(cx))
+                .when(show_composer && !self.worker_stopped, |el| {
+                    el.child(self.render_composer(window, cx))
                 })
-                .when(escalated_unavailable, |el| {
-                    el.child(div().text_xs().text_color(tokens::error()).child(
-                        "Escalated questions are unavailable while their machine is offline.",
-                    ))
-                })
-                .when(empty, |el| {
-                    el.child(
-                        div()
-                            .text_sm()
-                            .text_color(tokens::muted_text(cx))
-                            .child("No pending questions."),
-                    )
-                })
-                .children(rows);
-        Some(
-            div()
-                .id("inbox-view")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .px_5()
-                .pt_4()
-                .child(super::rows::column(list))
                 .into_any_element(),
         )
     }
 
-    /// Ctrl+I: open the next inbox question's form in the main panel,
-    /// cycling from the open one.
-    pub(super) fn open_next_question(&mut self, cx: &mut Context<Self>) {
-        let items = self.hosts.inbox();
-        let mut rows = items.iter();
-        let next = self.inbox_open().and_then(|(host, id)| {
-            rows.find(|item| item.host == *host && item.question_id == *id)?;
-            rows.next()
-        });
-        let open = next
-            .or_else(|| items.first())
-            .map(|item| (item.host, item.question_id.clone()));
-        self.view = View::Inbox { open };
-        cx.notify();
+    /// The open session's last assistant text, as the transcript shows it.
+    fn render_last_reply(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let rows = self.shown().rows();
+        let ix = rows.iter().rposition(|row| matches!(row, Row::Text(_)))?;
+        let markdown = self.markdown.get(ix)?.as_ref();
+        let row_cx = self.row_context(rows, cx);
+        Some(super::rows::render_row(
+            ix, &rows[ix], markdown, &row_cx, cx,
+        ))
     }
 
     /// "From <machine> · <session>" above an inbox question's form.
@@ -196,6 +122,54 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests {
+
+    #[gpui_kit::test]
+    fn a_question_click_requires_an_open_inbox_and_a_listed_question(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        let question = |revision, review: &str| json!({"type":"question_updated", "revision":revision, "question":{"questionId":"q", "sessionId":"other", "state":"pending", "review":review, "questions":[{"question":"Which build?"}]}});
+        let row = |cx: &mut gpui_kit::TestAppContext| {
+            draw(cx, window);
+            gpui_kit::VisualTestContext::from_window(window, cx)
+                .debug_bounds("inbox-question-0-q")
+                .expect("listed question")
+                .center()
+        };
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.hosts.receive(0, question(10, "none"));
+            chat.view = super::View::Inbox { open: None };
+            cx.notify();
+        });
+        let at = row(cx);
+        click_before_repaint(cx, window, &chat, at, |chat, cx| chat.toggle_settings(cx));
+        chat.read_with(cx, |chat, _| {
+            assert!(
+                matches!(chat.view, super::View::Settings),
+                "stale row reopened the inbox"
+            )
+        });
+        chat.update(cx, |chat, cx| {
+            chat.view = super::View::Inbox { open: None };
+            cx.notify();
+        });
+        let at = row(cx);
+        click_before_repaint(cx, window, &chat, at, |chat, cx| {
+            chat.hosts.receive(0, question(11, "supervisor"));
+            cx.notify();
+        });
+        chat.read_with(cx, |chat, _| assert_eq!(chat.inbox_open(), None));
+        chat.update(cx, |chat, cx| {
+            chat.hosts.receive(0, question(12, "none"));
+            cx.notify();
+        });
+        let at = row(cx);
+        gpui_kit::VisualTestContext::from_window(window, cx).simulate_click(at, Default::default());
+        chat.read_with(cx, |chat, _| assert_eq!(chat.inbox_open(), Some((0, "q"))));
+    }
 
     #[gpui_kit::test]
     fn an_inbox_refresh_cannot_redirect_a_click_to_a_different_question(
@@ -234,7 +208,7 @@ mod tests {
         chat.read_with(&visual, |chat, _| assert_eq!(chat.inbox_open(), None));
         visual.simulate_click(at, Default::default());
         chat.read_with(&visual, |chat, _| {
-            assert_eq!(chat.inbox_open(), Some(&(0, "replacement".into())))
+            assert_eq!(chat.inbox_open(), Some((0, "replacement")))
         });
     }
 
@@ -390,7 +364,7 @@ mod tests {
                 chat.open_next_question(cx);
                 let (host, id) = chat.inbox_open().unwrap();
                 assert_eq!(
-                    (chat.hosts.list[*host].host_id.as_str(), id.as_str()),
+                    (chat.hosts.list[host].host_id.as_str(), id),
                     (expected, "q")
                 );
             }
@@ -398,9 +372,316 @@ mod tests {
             chat.open_next_question(cx);
             let (host, id) = chat.inbox_open().unwrap();
             assert_eq!(
-                (chat.hosts.list[*host].host_id.as_str(), id.as_str()),
+                (chat.hosts.list[host].host_id.as_str(), id),
                 ("agent-server", "q")
             );
+        });
+    }
+
+    /// A running server session; `turn` is `(busy, since)`.
+    fn listed(
+        id: &str,
+        turn: Option<(bool, &str)>,
+        extra: serde_json::Value,
+    ) -> crate::server::SessionSummary {
+        let mut summary = serde_json::json!({"sessionId": id, "name": id, "cwd": "/p",
+            "status": "running", "owner": "server", "attachment": "rpc",
+            "runtimeInstanceId": if id == "s1" { "r1".to_owned() } else { format!("r-{id}") }});
+        if let Some((busy, since)) = turn {
+            summary["turn"] = serde_json::json!({"busy": busy, "since": since});
+        }
+        for (key, value) in extra.as_object().into_iter().flatten() {
+            summary[key] = value.clone();
+        }
+        crate::server::SessionSummary::from_value(&summary).unwrap()
+    }
+
+    fn open_inbox(chat: &mut super::ChatView, cx: &mut gpui_kit::Context<super::ChatView>) {
+        chat.links.clear();
+        chat.view = super::View::Inbox { open: None };
+        cx.notify();
+    }
+
+    #[gpui_kit::test]
+    fn an_idle_session_takes_a_prompt_in_the_inbox_and_returns_to_the_list(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.hosts.list[0].sessions = vec![listed(
+                "s1",
+                Some((false, "2026-11-28T10:00:00Z")),
+                json!({}),
+            )];
+            for text in ["First reply", "Build passed"] {
+                chat.apply_rpc(
+                    json!({"type": "message_end", "message": {"role": "assistant",
+                        "content": [{"type": "text", "text": text}]}}),
+                    cx,
+                );
+            }
+            open_inbox(chat, cx);
+        });
+        let last = chat.read_with(cx, |chat, _| chat.shown().rows().len() - 1);
+        let (last_text, earlier_text) = (
+            format!("message-text-{last}").leak() as &'static str,
+            format!("message-text-{}", last - 1).leak() as &'static str,
+        );
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        assert!(visual.debug_bounds(last_text).is_none());
+        let row = visual
+            .debug_bounds("inbox-session-0-s1")
+            .expect("idle row")
+            .center();
+        visual.simulate_click(row, Default::default());
+        assert!(
+            visual.debug_bounds(last_text).is_some(),
+            "the panel shows the last reply"
+        );
+        assert!(visual.debug_bounds(earlier_text).is_none());
+        visual.simulate_keystrokes("h i enter");
+        chat.update(&mut visual, |chat, _| {
+            let frames = chat.hosts.take_outbox(0);
+            let prompts: Vec<_> = frames
+                .iter()
+                .filter(|f| f["type"] == "session_rpc" && f["command"]["type"] == "prompt")
+                .collect();
+            assert_eq!(prompts.len(), 1, "{frames:?}");
+            assert_eq!(prompts[0]["sessionId"], "s1");
+            assert_eq!(prompts[0]["command"]["message"], "hi");
+            assert!(matches!(chat.view, super::View::Inbox { open: None }));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_inbox_badge_and_ctrl_i_take_questions_then_sessions_idle_longest(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::InboxOpen;
+        use serde_json::json;
+        let (_, chat) = crate::app::tests::open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.hosts.list[0].sessions = vec![
+                listed("s1", Some((false, "2026-11-28T10:05:00Z")), json!({})),
+                listed("s2", Some((false, "2026-11-28T10:00:00Z")), json!({})),
+                listed("busy", Some((true, "2026-11-28T09:00:00Z")), json!({})),
+                listed("sup", Some((false, "2026-11-28T09:00:00Z")), json!({"supervisor": true})),
+                listed("tui", Some((false, "2026-11-28T09:00:00Z")), json!({"owner": "external"})),
+                listed("old", None, json!({})),
+            ];
+            chat.hosts.receive(0, json!({"type":"question_updated", "hostId":"agent-server", "revision":10,
+                "question":{"questionId":"q", "sessionId":"s1", "state":"pending", "questions":[{"question":"Target?"}]}}));
+            assert_eq!(chat.inbox_badge_count(), 3);
+            let mut seen = Vec::new();
+            for _ in 0..4 {
+                chat.open_next_question(cx);
+                seen.push(chat.inbox_entry().cloned().unwrap());
+            }
+            assert_eq!(
+                seen,
+                [
+                    InboxOpen::Question(0, "q".into()),
+                    InboxOpen::Session(0, "s2".into()),
+                    InboxOpen::Session(0, "s1".into()),
+                    InboxOpen::Question(0, "q".into()),
+                ]
+            );
+            let attaches: Vec<_> = chat
+                .hosts
+                .take_outbox(0)
+                .into_iter()
+                .filter(|f| f["type"] == "attach_session")
+                .map(|f| f["sessionId"].clone())
+                .collect();
+            assert_eq!(attaches, [json!("s2"), json!("s1")]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_idle_rows_stop_ends_only_that_worker_without_opening_it(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.hosts.list[0].sessions = vec![
+                listed("s1", Some((false, "2026-11-28T10:00:00Z")), json!({})),
+                listed("s2", Some((false, "2026-11-28T10:05:00Z")), json!({})),
+            ];
+            open_inbox(chat, cx);
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        let stop = visual
+            .debug_bounds("inbox-stop-0-s2")
+            .expect("stop button")
+            .center();
+        visual.simulate_click(stop, Default::default());
+        chat.update(&mut visual, |chat, _| {
+            let stops: Vec<_> = chat
+                .hosts
+                .take_outbox(0)
+                .into_iter()
+                .filter(|f| f["type"] == "stop_session" || f["type"] == "attach_session")
+                .collect();
+            assert_eq!(stops.len(), 1, "{stops:?}");
+            assert_eq!(stops[0]["type"], "stop_session");
+            assert_eq!(stops[0]["sessionId"], "s2");
+            assert_eq!(stops[0]["runtimeInstanceId"], "r-s2");
+            assert!(matches!(chat.view, super::View::Inbox { open: None }));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_held_click_on_a_session_that_started_working_does_not_open_it(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.hosts.list[0].sessions = vec![
+                listed("s1", Some((false, "2026-11-28T10:00:00Z")), json!({})),
+                listed("s2", Some((false, "2026-11-28T10:05:00Z")), json!({})),
+            ];
+            open_inbox(chat, cx);
+        });
+        draw(cx, window);
+        let row = gpui_kit::VisualTestContext::from_window(window, cx)
+            .debug_bounds("inbox-session-0-s2")
+            .expect("idle row")
+            .center();
+        click_before_repaint(cx, window, &chat, row, |chat, _| {
+            chat.hosts.list[0].sessions[1] =
+                listed("s2", Some((true, "2026-11-28T10:06:00Z")), json!({}));
+        });
+        chat.read_with(cx, |chat, _| {
+            assert!(chat.inbox_entry().is_none());
+            assert_eq!(chat.selected.as_ref().unwrap().session_id, "s1");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_opened_idle_session_whose_worker_ended_closes_its_panel(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.hosts.list[0].sessions = vec![listed(
+                "s1",
+                Some((false, "2026-11-28T10:00:00Z")),
+                json!({}),
+            )];
+            open_inbox(chat, cx);
+            chat.open_next_question(cx);
+            assert!(chat.inbox_session().is_some());
+        });
+        draw(cx, window);
+        chat.update(cx, |chat, cx| {
+            let ended = json!({"sessionId": "s1", "cwd": "/p", "status": "ended"});
+            chat.hosts.list[0].sessions =
+                vec![crate::server::SessionSummary::from_value(&ended).unwrap()];
+            cx.notify();
+        });
+        draw(cx, window);
+        chat.read_with(cx, |chat, _| {
+            assert!(matches!(chat.view, super::View::Inbox { open: None }));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_shell_command_from_an_idle_panel_shows_its_output_in_the_transcript(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.hosts.list[0].sessions = vec![listed(
+                "s1",
+                Some((false, "2026-11-28T10:00:00Z")),
+                json!({}),
+            )];
+            open_inbox(chat, cx);
+            chat.open_next_question(cx);
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        visual.simulate_keystrokes("! e c h o space h i enter");
+        chat.update(&mut visual, |chat, _| {
+            let frames = chat.hosts.take_outbox(0);
+            let bash: Vec<_> = frames
+                .iter()
+                .filter(|f| f["type"] == "session_rpc" && f["command"]["type"] == "bash")
+                .collect();
+            assert_eq!(bash.len(), 1, "{frames:?}");
+            assert_eq!(bash[0]["sessionId"], "s1");
+            assert_eq!(bash[0]["command"]["command"], "echo hi");
+            assert!(matches!(chat.view, super::View::Transcript));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_idle_session_opened_from_the_inbox_attaches_and_takes_the_prompt(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        let attach = chat.update(cx, |chat, cx| {
+            chat.hosts.list[0].sessions = vec![
+                listed("s1", Some((true, "2026-11-28T10:00:00Z")), json!({})),
+                listed("s2", Some((false, "2026-11-28T10:05:00Z")), json!({})),
+            ];
+            open_inbox(chat, cx);
+            chat.open_next_question(cx);
+            assert_eq!(chat.selected.as_ref().unwrap().session_id, "s2");
+            chat.hosts
+                .take_outbox(0)
+                .into_iter()
+                .find(|f| f["type"] == "attach_session" && f["sessionId"] == "s2")
+                .expect("s2 attach")
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        assert!(
+            visual.debug_bounds("message-text-0").is_none(),
+            "still loading"
+        );
+        chat.update(&mut visual, |chat, cx| {
+            let reply = json!({"type": "response", "id": attach["id"], "command": "attach_session",
+                "success": true, "data": {"mode": "control", "runtimeInstanceId": "r-s2",
+                "firstSequence": 0, "snapshot": {"get_messages": {"messages": [
+                    {"role": "assistant", "content": [{"type": "text", "text": "Deployed."}]}]}}}});
+            for event in chat.hosts.receive(0, reply) {
+                chat.on_hub_event(0, event, cx);
+            }
+            cx.notify();
+        });
+        draw(&mut visual, window);
+        assert!(
+            visual.debug_bounds("message-text-0").is_some(),
+            "the panel shows s2's reply"
+        );
+        visual.simulate_keystrokes("o k enter");
+        chat.update(&mut visual, |chat, _| {
+            let prompts: Vec<_> = chat
+                .hosts
+                .take_outbox(0)
+                .into_iter()
+                .filter(|f| f["type"] == "session_rpc" && f["command"]["type"] == "prompt")
+                .collect();
+            assert_eq!(prompts.len(), 1);
+            assert_eq!(prompts[0]["sessionId"], "s2");
+            assert_eq!(prompts[0]["command"]["message"], "ok");
+            assert!(matches!(chat.view, super::View::Inbox { open: None }));
         });
     }
 }
