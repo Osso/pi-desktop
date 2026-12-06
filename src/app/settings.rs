@@ -1,5 +1,6 @@
 //! The settings panel the sidebar's Settings entry opens above the composer:
-//! Session thinking level and auto-compaction, plus local appearance settings.
+//! Session thinking level and auto-compaction (RPC), plus the saved theme,
+//! highlight and text brightness.
 //! Clicks delivered after leaving Settings do not apply changes or close the new view.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
