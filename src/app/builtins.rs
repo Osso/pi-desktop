@@ -28,6 +28,10 @@ const HOTKEYS: &[(&str, &str)] = &[
         "Ctrl+P",
         "Next model (a selected child agent: pick its model)",
     ),
+    (
+        "Shift+Ctrl+P",
+        "Previous model (a selected child agent: pick its model)",
+    ),
     ("Ctrl+O", "Expand or collapse all tool output"),
     ("Ctrl+T", "Expand or collapse all thinking"),
     ("Ctrl+B", "Detach running tool to background"),
@@ -438,7 +442,14 @@ mod tests {
         match parse_builtin("/hotkeys") {
             Some(Builtin::Notice(text, false)) => {
                 for keys in [
-                    "Ctrl+D", "Ctrl+P", "Ctrl+O", "Ctrl+T", "Ctrl+0", "Alt+0", "Ctrl+,",
+                    "Ctrl+D",
+                    "Ctrl+P",
+                    "Shift+Ctrl+P",
+                    "Ctrl+O",
+                    "Ctrl+T",
+                    "Ctrl+0",
+                    "Alt+0",
+                    "Ctrl+,",
                 ] {
                     assert!(text.contains(&format!("  {keys} — ")), "{keys} missing");
                 }

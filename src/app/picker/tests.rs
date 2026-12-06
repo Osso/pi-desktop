@@ -282,6 +282,52 @@ fn escape_closes_filtered_model_picker_without_interrupting_turn(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn model_cycle_keys_send_direction_or_open_child_picker(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.take_outbox(0);
+    });
+    draw(cx, window);
+    for (keys, expected) in [
+        ("ctrl-p", json!({"type":"cycle_model"})),
+        (
+            "ctrl-shift-p",
+            json!({"type":"cycle_model","direction":"backward"}),
+        ),
+    ] {
+        cx.simulate_keystrokes(window, keys);
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert_eq!(frames.len(), 1, "{keys}: {frames:?}");
+        let mut command = frames[0]["command"].clone();
+        assert!(
+            command
+                .as_object_mut()
+                .unwrap()
+                .remove("id")
+                .unwrap()
+                .is_string()
+        );
+        assert_eq!(command, expected);
+    }
+    chat.update(cx, |chat, cx| {
+        chat.agents.load(&[json!({"id":"agent_7", "displayName":"helper", "agentType":"implement", "lifecycle":"running"})]);
+        chat.select_agent(Some("agent_7".into()), cx);
+        chat.hosts.take_outbox(0);
+    });
+    draw(cx, window);
+    for keys in ["ctrl-p", "ctrl-shift-p"] {
+        cx.simulate_keystrokes(window, keys);
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert_eq!(frames.len(), 1, "{keys}: {frames:?}");
+        assert_eq!(
+            frames[0]["command"],
+            json!({"type":"get_available_models","id":"agent-models:agent_7"})
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn enter_in_a_filtered_model_picker_sends_the_choice_to_its_target(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {

@@ -7,7 +7,8 @@
 //! start or open sessions through the machine (`app/hosts.rs`); `/fork` and
 //! `/clone` have no server mapping yet and say so.
 //!
-//! Keys: Ctrl+M models, Ctrl+P next model, Shift+Tab next thinking level.
+//! Keys: Ctrl+M models, Ctrl+P next model, Shift+Ctrl+P previous model,
+//! Shift+Tab next thinking level.
 //! Tab and Shift+Tab are key bindings ([`bind_keys`]) so they win over
 //! gpui-kit's focus navigation.
 //! In a picker: type to filter, ↑/↓, Enter picks, Esc closes, Tab switches
@@ -230,9 +231,11 @@ impl ChatView {
             "m" if m.control && !m.shift && !m.alt => {
                 self.request_composer_model_picker("", cx);
             }
-            "p" if m.control && !m.shift && !m.alt => {
+            "p" if m.control && !m.alt => {
                 if self.child.is_some() {
                     self.request_composer_model_picker("", cx);
+                } else if m.shift {
+                    self.send(json!({"type": "cycle_model", "direction": "backward"}), cx);
                 } else {
                     self.send(json!({"type": "cycle_model"}), cx);
                 }
