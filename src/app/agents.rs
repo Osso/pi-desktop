@@ -6,7 +6,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
-use crate::agents::{Agent, Agents};
+use crate::agents::{Agent, Agents, LiveActivity};
 use crate::theme::tokens;
 use crate::transcript::{Splice, Transcript};
 
@@ -149,7 +149,19 @@ impl ChatView {
             self.notice(format!("get_agent_messages failed: {error}"), true, cx);
         } else if let Some(messages) = event["data"]["messages"].as_array() {
             child.context_percent = event["data"]["contextUsage"]["percent"].as_f64();
-            let splices = child.transcript.load_messages(messages);
+            let mut splices = child.transcript.load_messages(messages);
+            let running = self
+                .agents
+                .get(&child.id)
+                .and_then(|agent| match &agent.live {
+                    Some(LiveActivity::Tool {
+                        call_id,
+                        started_ms,
+                        ..
+                    }) => child.transcript.resume_call(call_id, *started_ms),
+                    _ => None,
+                });
+            splices.extend(running);
             child
                 .background
                 .read_targets(&event["data"], &child.transcript);

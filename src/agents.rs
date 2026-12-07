@@ -13,6 +13,9 @@ pub struct Agent {
     pub lifecycle: String,
     /// What the agent is doing now, else what it did last.
     pub activity: String,
+    /// The snapshot's `currentActivity`, with its start: the child view's
+    /// "Thinking..." line and its running call.
+    pub live: Option<LiveActivity>,
     /// Provider and model id from the agent snapshot, when available.
     pub model: Option<String>,
     /// Effort reported by the child, not the parent session.
@@ -34,6 +37,7 @@ impl Agent {
             agent_type: text("agentType"),
             lifecycle: text("lifecycle"),
             activity: text("activity"),
+            live: None,
             model: summary["model"].as_str().map(str::to_owned),
             thinking_level: None,
             slot: None,
@@ -44,6 +48,7 @@ impl Agent {
     fn from_snapshot(snapshot: &Value) -> Option<Self> {
         Some(Self {
             activity: activity(snapshot),
+            live: LiveActivity::from_snapshot(snapshot),
             model: snapshot["model"]["modelId"].as_str().map(|model_id| {
                 match snapshot["model"]["providerId"].as_str() {
                     Some(provider) => format!("{provider}/{model_id}"),
@@ -67,6 +72,43 @@ impl Agent {
     /// The agent can still take a steering message.
     pub fn is_active(&self) -> bool {
         !matches!(self.lifecycle.as_str(), "completed" | "failed" | "aborted")
+    }
+}
+
+/// What a running agent is doing, from its snapshot's `currentActivity`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LiveActivity {
+    /// The model is working between tool calls.
+    Thinking { started_ms: u64 },
+    Tool {
+        call_id: String,
+        name: String,
+        started_ms: u64,
+    },
+}
+
+impl LiveActivity {
+    fn from_snapshot(snapshot: &Value) -> Option<Self> {
+        let current = &snapshot["currentActivity"];
+        let started_ms = current["startedAt"]
+            .as_str()
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .and_then(|at| u64::try_from(at.timestamp_millis()).ok())?;
+        match current["phase"].as_str()? {
+            "thinking" => Some(Self::Thinking { started_ms }),
+            "tool" => Some(Self::Tool {
+                call_id: current["toolCallId"].as_str()?.to_owned(),
+                name: current["toolName"].as_str().unwrap_or("tool").to_owned(),
+                started_ms,
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn started_ms(&self) -> u64 {
+        match self {
+            Self::Thinking { started_ms } | Self::Tool { started_ms, .. } => *started_ms,
+        }
     }
 }
 
@@ -357,6 +399,43 @@ mod tests {
             ));
             assert_eq!(agents.get("reader").unwrap().activity, expected);
         }
+    }
+
+    #[test]
+    fn live_activity_keeps_the_phase_call_and_start() {
+        let mut agents = Agents::default();
+        let at = |phase: Value| json!({"currentActivity": phase});
+        agents.update(&snapshot(
+            "worker",
+            1,
+            "running",
+            at(json!({"phase": "thinking", "startedAt": "2026-12-07T18:00:00.000Z"})),
+        ));
+        assert_eq!(
+            agents.get("worker").unwrap().live,
+            Some(LiveActivity::Thinking {
+                started_ms: 1_796_666_400_000
+            })
+        );
+        agents.update(&snapshot(
+            "worker",
+            2,
+            "running",
+            at(
+                json!({"phase": "tool", "startedAt": "2026-12-07T18:00:05.250Z",
+                "toolCallId": "call-7", "toolName": "pyrun_eval"}),
+            ),
+        ));
+        assert_eq!(
+            agents.get("worker").unwrap().live,
+            Some(LiveActivity::Tool {
+                call_id: "call-7".into(),
+                name: "pyrun_eval".into(),
+                started_ms: 1_796_666_405_250
+            })
+        );
+        agents.update(&snapshot("worker", 3, "completed", json!({})));
+        assert_eq!(agents.get("worker").unwrap().live, None);
     }
 
     #[test]

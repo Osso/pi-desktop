@@ -219,24 +219,38 @@ impl Transcript {
             .iter()
             .rposition(|row| matches!(row, Row::User(..)))
             .map_or(0, |ix| ix + 1);
-        let mut splices = Vec::new();
-        for (ix, row) in self.rows.iter_mut().enumerate().skip(turn) {
-            let Row::Tool(tool) = row else { continue };
-            let Some(&start) = self.tool_starts.get(&tool.id) else {
-                continue;
-            };
-            if tool.status != ToolStatus::Pending || self.results.contains_key(&tool.id) {
-                continue;
-            }
-            let tool = Arc::make_mut(tool);
-            tool.status = ToolStatus::Running;
-            tool.started_at = Some(start);
-            splices.push(Splice {
-                range: ix..ix + 1,
-                count: 1,
-            });
+        let starts: Vec<_> = self.rows[turn..]
+            .iter()
+            .filter_map(|row| match row {
+                Row::Tool(tool) => Some((tool.id.clone(), *self.tool_starts.get(&tool.id)?)),
+                _ => None,
+            })
+            .collect();
+        starts
+            .into_iter()
+            .filter_map(|(id, start)| self.resume_call(&id, start))
+            .collect()
+    }
+
+    /// Call `id`, still without a result, is executing since `started_at`
+    /// (Unix ms): show it running, counting its duration.
+    pub fn resume_call(&mut self, id: &str, started_at: u64) -> Option<Splice> {
+        if self.results.contains_key(id) {
+            return None;
         }
-        splices
+        let ix = self.rows.iter().rposition(
+            |row| matches!(row, Row::Tool(tool) if tool.id == id && tool.status == ToolStatus::Pending),
+        )?;
+        let Row::Tool(tool) = &mut self.rows[ix] else {
+            return None;
+        };
+        let tool = Arc::make_mut(tool);
+        tool.status = ToolStatus::Running;
+        tool.started_at = Some(started_at);
+        Some(Splice {
+            range: ix..ix + 1,
+            count: 1,
+        })
     }
 
     /// The extension dialog waiting for an answer.

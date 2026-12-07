@@ -387,9 +387,9 @@ impl ChatView {
         view
     }
 
-    /// Once a second while a turn runs: advance "Thinking..." and the
-    /// elapsed time of running tool calls; while the hub is down, its retry
-    /// countdown.
+    /// Once a second while the shown transcript works (a turn of the main
+    /// session, a busy child agent): advance "Thinking..." and the elapsed
+    /// time of running tool calls; while the hub is down, its retry countdown.
     fn tick(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -397,7 +397,7 @@ impl ChatView {
                     .timer(std::time::Duration::from_secs(1))
                     .await;
                 let alive = this.update(cx, |this, cx| {
-                    if this.run_started.is_some() || this.has_review_countdown() {
+                    if this.working_status().is_some() || this.has_review_countdown() {
                         let splices = timer_row_updates(this.shown().rows());
                         this.refresh_rows(splices, cx);
                         cx.notify();

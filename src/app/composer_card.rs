@@ -21,12 +21,23 @@ use super::ChatView;
 use super::attach::{self, UploadState};
 use super::picker::ExternalEditor;
 use super::rpx;
+use crate::agents::LiveActivity;
 use crate::theme::tokens;
 
 /// Max width of the composer (T3 Code's `max-w-208`).
 pub(super) const COMPOSER_WIDTH: f32 = 832.;
 
 /// T3 Code's `formatWorkingTimer`: `12s`, `3m 5s`, `3m`, `1h 2m`, `1h`.
+/// What runs: "Waiting for agents..." during `wait_agent`, "Running
+/// <tool>..." during another tool, else the TUI's "Thinking...".
+fn working_label(tool: Option<&str>) -> String {
+    match tool {
+        Some("wait_agent") => "Waiting for agents...".into(),
+        Some(tool) => format!("Running {tool}..."),
+        None => "Thinking...".into(),
+    }
+}
+
 fn working_timer(secs: u64) -> String {
     if secs < 60 {
         return format!("{secs}s");
@@ -116,8 +127,7 @@ impl ChatView {
     /// The lit dot moves once a second with the timer's tick: an endless
     /// animation would redraw the whole window every frame.
     pub(super) fn render_working(&self, cx: &App) -> Option<AnyElement> {
-        let started = self.run_started?;
-        let secs = started.elapsed().as_secs();
+        let (label, secs) = self.working_status()?;
         let lit = usize::try_from(secs % 3).unwrap_or(0);
         let dots = (0..3usize).map(|i| {
             let opacity = if i == lit { 1.0 } else { 0.3 };
@@ -135,23 +145,30 @@ impl ChatView {
                 .text_color(tokens::muted_text(cx).opacity(0.85))
                 .child(h_flex().gap(rpx(3.)).children(dots))
                 // The TUI's words: its working message, by default "Thinking...", then the time.
-                .child(format!("{} {}", self.working_label(), working_timer(secs)))
+                .child(format!("{label} {}", working_timer(secs)))
                 .into_any_element(),
         )
     }
 
-    /// pi's working message, else what runs: "Waiting for agents..." during
-    /// `wait_agent`, "Running <tool>..." during another tool, else the TUI's
-    /// "Thinking...".
-    fn working_label(&self) -> String {
-        if let Some(message) = &self.working_message {
-            return message.clone();
+    /// The shown transcript's working line and seconds: a child agent's from
+    /// its reported activity and start, the main session's from its turn.
+    /// None while it is idle.
+    pub(super) fn working_status(&self) -> Option<(String, u64)> {
+        if self.child.is_some() {
+            let live = self.shown_agent()?.live.as_ref()?;
+            let secs = super::sidebar::unix_now_ms().saturating_sub(live.started_ms()) / 1000;
+            let tool = match live {
+                LiveActivity::Tool { name, .. } => Some(name.as_str()),
+                LiveActivity::Thinking { .. } => None,
+            };
+            return Some((working_label(tool), secs));
         }
-        match self.main.running_tool() {
-            Some("wait_agent") => "Waiting for agents...".into(),
-            Some(tool) => format!("Running {tool}..."),
-            None => "Thinking...".into(),
-        }
+        let secs = self.run_started?.elapsed().as_secs();
+        let label = match &self.working_message {
+            Some(message) => message.clone(),
+            None => working_label(self.main.running_tool()),
+        };
+        Some((label, secs))
     }
 
     fn render_submitting(&self, cx: &App) -> Option<AnyElement> {

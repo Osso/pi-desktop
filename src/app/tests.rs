@@ -85,6 +85,7 @@ pub(super) fn click_before_repaint(
         .unwrap();
 }
 
+mod child_activity;
 mod navigation;
 mod questions;
 mod remote_grants;

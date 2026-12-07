@@ -120,11 +120,11 @@ fn turn_state_events_drive_the_working_line(cx: &mut gpui_kit::TestAppContext) {
         chat.apply_rpc(state(true), cx);
         let start = chat.run_started.expect("mid-turn attach starts the timer");
         assert!(chat.main.is_running());
-        assert_eq!(chat.working_label(), "Thinking...");
+        assert_eq!(chat.working_status().unwrap().0, "Thinking...");
         chat.apply_rpc(json!({"type":"working_status", "message":"Waiting for Supervisor review..."}), cx);
-        assert_eq!(chat.working_label(), "Waiting for Supervisor review...");
+        assert_eq!(chat.working_status().unwrap().0, "Waiting for Supervisor review...");
         chat.apply_rpc(json!({"type":"working_status"}), cx);
-        assert_eq!(chat.working_label(), "Thinking...");
+        assert_eq!(chat.working_status().unwrap().0, "Thinking...");
         chat.apply_rpc(state(true), cx);
         assert_eq!(chat.run_started, Some(start));
         chat.apply_rpc(json!({"type":"response", "command":"get_state", "success":false, "error":"unavailable"}), cx);

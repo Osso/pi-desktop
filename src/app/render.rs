@@ -163,9 +163,7 @@ impl ChatView {
                 .children(self.render_inbox_session(show_composer, window, cx));
         }
         let bottom = bottom
-            .when(self.child.is_none(), |el| {
-                el.children(self.render_working(cx).map(rows::column))
-            })
+            .children(self.render_working(cx).map(rows::column))
             .children(self.render_settings(cx))
             .children(questions)
             .children(self.render_dialog(cx))
