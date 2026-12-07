@@ -127,6 +127,9 @@ impl ChatView {
         if let Some(page) = self.render_new_session_page(cx) {
             return page;
         }
+        if self.access_requests_shown() {
+            return self.render_access_requests(cx);
+        }
         if let Some(inbox) = self.render_inbox_view(cx) {
             return inbox;
         }

@@ -1,5 +1,6 @@
 //! The chat window: agents sidebar, transcript scroller over a composer.
 
+mod access_requests;
 mod agents;
 mod attach;
 mod builtins;
@@ -65,6 +66,7 @@ const MANUAL_DETACH_PREFIX: &str = "manual-detach-";
 enum View {
     Transcript,
     Settings,
+    AccessRequests,
     /// The inbox, with the question or idle session whose panel is open.
     Inbox {
         open: Option<InboxOpen>,
@@ -91,6 +93,7 @@ pub struct ChatView {
     update_state: crate::update::UpdateState,
     update_offer_id: usize,
     local_server_error: Option<String>,
+    access_request_error: Option<String>,
     /// The sidebar's project images (see [`crate::project_icons`]).
     project_icons: crate::project_icons::ProjectIcons,
     /// The machines and projects whose fold the user flipped in the
@@ -305,6 +308,7 @@ impl ChatView {
             update_state: Default::default(),
             update_offer_id: 0,
             local_server_error: None,
+            access_request_error: None,
             project_icons: crate::project_icons::ProjectIcons::load(),
             toggled_groups: Default::default(),
             links: vec![hosts::Link::default()],
@@ -636,12 +640,11 @@ impl ChatView {
         }
     }
 
-    /// The inbox, the sessions list or the New session page is shown in
-    /// place of the transcript.
+    /// A full-height page is shown in place of the transcript.
     fn body_view(&self) -> bool {
         matches!(
             self.view,
-            View::Inbox { .. } | View::Sessions(_) | View::NewSession(_)
+            View::Inbox { .. } | View::AccessRequests | View::Sessions(_) | View::NewSession(_)
         )
     }
 

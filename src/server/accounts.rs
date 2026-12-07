@@ -197,6 +197,35 @@ impl Hosts {
         result
     }
 
+    pub fn device_decision_pending(&self, host: usize, fingerprint: &str) -> bool {
+        self.account_of(host)
+            .pending
+            .values()
+            .any(|(target, pending)| {
+                let Pending::DecideDeviceRequest {
+                    fingerprint: key, ..
+                } = pending
+                else {
+                    return false;
+                };
+                *target == Some(host) && key == fingerprint
+            })
+    }
+
+    pub fn send_device_decision(
+        &mut self,
+        host: usize,
+        fingerprint: &str,
+        decision: DeviceDecision,
+    ) -> Result<(), String> {
+        if self.device_decision_pending(host, fingerprint) {
+            return Ok(());
+        }
+        self.on_host(host, |machine| {
+            machine.queue_device_decision(fingerprint, decision)
+        })
+    }
+
     /// Leaving the selection does not cancel the worker start. Its reply still updates inventory.
     pub fn leave_pending_resumes(&mut self) {
         for account in &mut self.accounts {
@@ -631,6 +660,7 @@ impl Hosts {
                     host.request_questions();
                 }
                 host.status = Status::Online;
+                host.request_device_requests();
                 self.drain(ix);
                 vec![Event::Host(ix, HostEvent::Online)]
             }

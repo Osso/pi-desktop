@@ -175,12 +175,18 @@ pub fn age(then: Option<i64>, now: i64) -> String {
     let Some(then) = then else {
         return String::new();
     };
-    match now - then {
+    if now.saturating_sub(then) >= 7 * 86_400 {
+        return date(then);
+    }
+    relative_age(then, now)
+}
+
+pub fn relative_age(then: i64, now: i64) -> String {
+    match now.saturating_sub(then) {
         age if age < 60 => "now".into(),
         age if age < 3_600 => format!("{}m", age / 60),
         age if age < 86_400 => format!("{}h", age / 3_600),
-        age if age < 7 * 86_400 => format!("{}d", age / 86_400),
-        _ => date(then),
+        age => format!("{}d", age / 86_400),
     }
 }
 

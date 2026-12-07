@@ -253,6 +253,7 @@ impl ChatView {
                 }
             }
             HostEvent::Answered { .. } => {}
+            HostEvent::DeviceRequestFailed(text) => self.notice_access_request_error(text, cx),
             HostEvent::Listed { path, dirs } => self.directory_listed(ix, &path, dirs, cx),
             HostEvent::MovePlanned(plan) => self.confirm_move(ix, *plan, cx),
             HostEvent::Moved(moved) => self.session_moved(ix, *moved, cx),

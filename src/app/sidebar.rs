@@ -310,6 +310,27 @@ fn machine_status(host: &Host, cx: &App) -> (String, Hsla, Option<String>) {
 }
 
 impl ChatView {
+    fn render_access_requests_entry(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let count = self.access_request_count();
+        menu_button(
+            "sidebar-access-requests",
+            Lucide::KeyRound,
+            "Access requests",
+            self.access_requests_shown(),
+            cx,
+        )
+        .debug_selector(|| "sidebar-access-requests".into())
+        .when(count > 0, |el| {
+            el.child(
+                div()
+                    .flex_none()
+                    .text_color(tokens::awaiting_input(cx))
+                    .child(count.to_string()),
+            )
+        })
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_access_requests(cx)))
+    }
+
     pub(super) fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let running = numbered_machine_rows(&self.hosts.list);
         let previous = self.sidebar.shown_block.take();
@@ -366,6 +387,7 @@ impl ChatView {
                                     |this, _, window, cx| this.toggle_inbox_view(window, cx),
                                 )),
                             )
+                            .child(self.render_access_requests_entry(cx))
                             .child(
                                 menu_button(
                                     "sidebar-search",

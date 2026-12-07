@@ -337,7 +337,7 @@ impl ChatView {
     }
 
     /// Esc: close Settings, the sessions list (not while renaming: Esc then
-    /// ends the rename), the inbox or the New session page. False when none
+    /// ends the rename), the inbox, Access requests or the New session page. False when none
     /// is shown.
     pub(super) fn close_body_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.new_session_shown() {
@@ -347,6 +347,10 @@ impl ChatView {
         if matches!(self.view, super::View::Settings) {
             self.view = super::View::Transcript;
             cx.notify();
+            return true;
+        }
+        if self.access_requests_shown() {
+            self.toggle_access_requests(cx);
             return true;
         }
         if self.inbox_shown() {

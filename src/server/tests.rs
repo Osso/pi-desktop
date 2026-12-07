@@ -2,6 +2,7 @@ use super::*;
 use crate::questions::QuestionsRequest;
 
 mod attachment_recovery;
+mod device_requests;
 mod directories_and_moves;
 mod hub_connections;
 mod inbox;
@@ -47,6 +48,12 @@ fn ix(hosts: &Hosts, host_id: &str) -> usize {
 /// (agent-server and aso online, travel-laptop offline) and the merged
 /// `sessions` and `questions` snapshots.
 fn hub(hello: Value, sessions: Vec<Value>, questions: Vec<Value>) -> Hosts {
+    let mut hosts = hub_with_device_discovery(hello, sessions, questions);
+    finish_device_discovery(&mut hosts, 0);
+    hosts
+}
+
+fn hub_with_device_discovery(hello: Value, sessions: Vec<Value>, questions: Vec<Value>) -> Hosts {
     let mut hosts = Hosts::new("agent-server", "aso.home");
     hosts.connected(0);
     let hello_command = sent(&mut hosts).remove(0);
@@ -133,6 +140,15 @@ fn link_account(hosts: &mut Hosts, account: usize, hub_id: &str, machines: Value
         account,
         ok(&lists[2]["id"], "list_questions", json!({"questions": []})),
     );
+    finish_device_discovery(hosts, account);
+}
+
+fn finish_device_discovery(hosts: &mut Hosts, account: usize) {
+    for request in hosts.take_outbox(account) {
+        let kind = request["type"].as_str().unwrap();
+        assert_eq!(kind, "list_device_requests");
+        hosts.receive(account, failed(&request["id"], kind, "unknown_command"));
+    }
 }
 
 fn failed(id: &Value, command: &str, code: &str) -> Value {

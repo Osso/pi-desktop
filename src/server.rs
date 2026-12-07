@@ -58,6 +58,8 @@ pub enum HostEvent {
     LeftRpc(Value),
     /// Sessions or questions changed.
     Changed,
+    /// The access requests view should show a device-listener error as a notice.
+    DeviceRequestFailed(String),
     Attached {
         session_id: String,
         read_only: bool,
@@ -115,6 +117,11 @@ enum Pending {
     ListMachines,
     ListSessions,
     ListQuestions,
+    ListDeviceRequests,
+    DecideDeviceRequest {
+        fingerprint: String,
+        decision: DeviceDecision,
+    },
     Start {
         resume: Option<String>,
         open: bool,
@@ -199,6 +206,7 @@ impl Pending {
             Self::ListMachines => "machines",
             Self::ListSessions | Self::ListArchived => "sessions",
             Self::ListQuestions => "questions",
+            Self::ListDeviceRequests => "requests",
             _ => return Ok(data),
         };
         if data[field].is_array() {
@@ -240,6 +248,7 @@ pub struct Host {
     pub questions: BTreeMap<String, QuestionSummary>,
     /// Questions with an `answer_question` in flight.
     answering: HashSet<String>,
+    pub device_requests: Vec<DeviceRequest>,
     attached: Option<Attachment>,
     /// The session an attach is pending for, and its early events.
     attaching: Option<(String, Vec<Value>)>,
@@ -276,6 +285,7 @@ impl Host {
             archived: Vec::new(),
             questions: BTreeMap::new(),
             answering: HashSet::new(),
+            device_requests: Vec::new(),
             attached: None,
             attaching: None,
             attach_attempt: 0,
@@ -293,6 +303,7 @@ impl Host {
     /// last known. Returns the session that was attached.
     fn reset_link(&mut self) -> Option<String> {
         self.answering.clear();
+        self.device_requests.clear();
         self.requests.clear();
         self.sessions_revision = None;
         self.questions_revision = None;
@@ -651,10 +662,12 @@ fn at(ix: usize, events: Vec<HostEvent>) -> Vec<Event> {
 }
 
 mod accounts;
+mod device_requests;
 mod inbox;
 mod incoming;
 mod summary;
 pub use accounts::{Account, Hosts, shown_order};
+pub use device_requests::{DeviceDecision, DeviceRequest};
 pub use inbox::{IdleSession, InboxState};
 #[cfg(test)]
 pub use summary::FolderAction;

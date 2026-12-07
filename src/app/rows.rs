@@ -530,7 +530,7 @@ fn render_custom(
         .into_any_element()
 }
 
-fn render_notice(text: &str, error: bool, cx: &App) -> AnyElement {
+pub(super) fn render_notice(text: &str, error: bool, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (icon, color) = if error {
         (IconName::CircleAlert, theme.danger_foreground)

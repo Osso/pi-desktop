@@ -10,6 +10,7 @@ impl Host {
             Some("session_updated") => self.on_session_updated(&message),
             Some("session_removed") => self.on_session_removed(&message),
             Some("question_updated") => self.on_question_updated(&message),
+            Some("device_requests_updated") => self.replace_device_requests(&message),
             Some("resync_required") => self.on_resync(&message),
             other => {
                 log::warn!("{}: unknown message type {other:?}", self.host_id);
@@ -33,6 +34,8 @@ impl Host {
                     parse_questions(data["questions"].as_array().into_iter().flatten());
                 vec![HostEvent::Changed]
             }
+            Pending::ListDeviceRequests => self.replace_device_requests(data),
+            Pending::DecideDeviceRequest { .. } => Vec::new(),
             Pending::Start { open, .. } => self.on_start_reply(data, open),
             Pending::Stop => {
                 let mut events = vec![HostEvent::Changed];
@@ -166,6 +169,16 @@ impl Host {
                     HostEvent::Changed,
                     HostEvent::Failed(format!("The answer was not taken by {machine}: {text}")),
                 ]
+            }
+            Pending::ListDeviceRequests if code == "unknown_command" => Vec::new(),
+            Pending::ListDeviceRequests => vec![HostEvent::DeviceRequestFailed(format!(
+                "Could not list access requests on {machine}: {text}"
+            ))],
+            Pending::DecideDeviceRequest { decision, .. } => {
+                let verb = decision.verb();
+                vec![HostEvent::DeviceRequestFailed(format!(
+                    "Could not {verb} the request on {machine}: {text}"
+                ))]
             }
             Pending::Start { open: false, .. } => {
                 log::warn!("Could not resume the previous session on {machine}: {text}");

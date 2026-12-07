@@ -19,6 +19,15 @@ fn attached_hub() -> Hosts {
     let lists = hosts.take_outbox(0);
     let machines = json!({"machines": [{"hostId": "agent-server", "status": "online"}]});
     hosts.receive(0, ok(&lists[0]["id"], "list_machines", machines));
+    let discovery = hosts.take_outbox(0).remove(0);
+    hosts.receive(
+        0,
+        ok(
+            &discovery["id"],
+            "list_device_requests",
+            json!({"requests": []}),
+        ),
+    );
     let session = json!({"sessionId": "s1", "name": null, "cwd": "/p", "status": "running",
             "owner": "server", "attachment": "rpc", "runtimeInstanceId": "r1",
             "lastActiveAt": "2026-11-28T10:00:00.000Z"});

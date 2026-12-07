@@ -158,7 +158,14 @@ fn a_spoke_going_offline_keeps_its_stale_lists_and_reopens_when_it_is_back() {
         .iter()
         .map(|c| (c["type"].as_str().unwrap(), c["hostId"].as_str().unwrap()))
         .collect();
-    assert_eq!(kinds, [("list_sessions", "aso"), ("list_questions", "aso")]);
+    assert_eq!(
+        kinds,
+        [
+            ("list_sessions", "aso"),
+            ("list_questions", "aso"),
+            ("list_device_requests", "aso")
+        ]
+    );
     hosts.receive(0, ok(
             &lists[0]["id"],
             "list_sessions",
