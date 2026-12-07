@@ -50,6 +50,11 @@ fn copy_fingerprint(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<
     visual.run_until_parked();
     visual.simulate_mouse_up(end, MouseButton::Left, Default::default());
     visual.run_until_parked();
+    assert_eq!(
+        visual.update(gpui_kit::base::TextSelection::selected_text),
+        FINGERPRINT,
+        "fingerprint bounds: {text:?}"
+    );
     visual.simulate_keystrokes("secondary-c");
     visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
 }

@@ -165,7 +165,7 @@ fn render_fingerprint(request: &DeviceRequest, cx: &App) -> TextView {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    TextView::html("fingerprint", format!("<code>{escaped}</code>"))
+    TextView::html("fingerprint", format!("<p>{escaped}</p>"))
         .selectable(true)
         .text_sm()
         .font_family(cx.theme().mono_font_family.clone())
