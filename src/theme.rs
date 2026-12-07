@@ -228,7 +228,9 @@ pub fn set_highlight(name: &str, cx: &mut App) -> Result<()> {
 }
 
 /// Text brightness: the lightness of the app's muted text (labels, work log,
-/// sidebar details), [`tokens::muted_text`]. "Normal" is `#e6e6e6`. The
+/// sidebar details), [`tokens::muted_text`], in a dark theme. "Normal" is
+/// `#e6e6e6`. A light theme mirrors it: brighter there means darker text,
+/// "Normal" `#1a1a1a`. The
 /// theme's own `muted_foreground` stays dim: gpui-kit draws input
 /// placeholders and other component hints in it, below typed text.
 pub const BRIGHTNESS: [(&str, f32); 6] = [
@@ -263,8 +265,13 @@ fn brightness_lightness(cx: &App) -> f32 {
     find_brightness(brightness(cx)).map_or(0.90, |(_, l)| l)
 }
 
-/// The theme's muted color at the chosen brightness's lightness.
-fn bright_muted(muted: gpui_kit::Hsla, lightness: f32) -> gpui_kit::Hsla {
+/// The theme's muted color at the chosen brightness's lightness, mirrored
+/// on a light theme's background.
+fn bright_muted(muted: gpui_kit::Hsla, lightness: f32, mode: ThemeMode) -> gpui_kit::Hsla {
+    let lightness = match mode {
+        ThemeMode::Dark => lightness,
+        ThemeMode::Light => 1.0 - lightness,
+    };
     gpui_kit::hsla(muted.h, muted.s, lightness, muted.a)
 }
 
@@ -298,7 +305,12 @@ pub mod tokens {
     /// The app's muted text (labels, work log, sidebar details) at the
     /// chosen text brightness ([`super::BRIGHTNESS`]).
     pub fn muted_text(cx: &App) -> Hsla {
-        super::bright_muted(cx.theme().muted_foreground, super::brightness_lightness(cx))
+        let theme = cx.theme();
+        super::bright_muted(
+            theme.muted_foreground,
+            super::brightness_lightness(cx),
+            theme.mode,
+        )
     }
 
     /// Pending input stays dim even when the user brightens other labels.
@@ -410,6 +422,43 @@ mod tests {
             assert!((label.r - 230. / 255.).abs() < 0.005, "{label:?}");
             assert_eq!((label.g, label.b), (label.r, label.r));
         });
+    }
+
+    /// WCAG contrast ratio of two colors.
+    fn contrast(a: gpui_kit::Hsla, b: gpui_kit::Hsla) -> f32 {
+        let luminance = |color: gpui_kit::Hsla| {
+            let rgb = gpui_kit::Rgba::from(color);
+            let channel = |c: f32| {
+                if c <= 0.03928 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(rgb.r) + 0.7152 * channel(rgb.g) + 0.0722 * channel(rgb.b)
+        };
+        let (x, y) = (luminance(a), luminance(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// The report: on a light theme, labels and the work log were near-white
+    /// on white. Every brightness level now reads on both kinds of theme.
+    #[gpui_kit::test]
+    fn muted_text_reads_on_light_and_dark_themes_at_every_brightness(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        for theme in [THEME_NAME, "Default Light"] {
+            for (name, _) in super::BRIGHTNESS {
+                theme_at_brightness(cx, name);
+                cx.update(|cx| {
+                    super::switch_theme(theme, cx).unwrap();
+                    let background = cx.theme().background;
+                    let ratio = contrast(super::tokens::muted_text(cx), background);
+                    // WCAG AA for normal text.
+                    assert!(ratio >= 4.5, "{theme} at {name}: contrast {ratio:.2}");
+                });
+            }
+        }
     }
 
     #[test]

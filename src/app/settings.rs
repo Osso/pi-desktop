@@ -1,6 +1,6 @@
 //! The settings panel the sidebar's Settings entry opens above the composer:
-//! Session thinking level and auto-compaction (RPC), plus the saved theme,
-//! highlight and text brightness.
+//! the session's auto-compaction (RPC), plus the saved theme, highlight and
+//! text brightness. The thinking level is per session: the composer's menu.
 //! Clicks delivered after leaving Settings do not apply changes or close the new view.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -57,17 +57,6 @@ impl ChatView {
                 )
                 .child(control)
         };
-        let thinking = self.footer.thinking().unwrap_or_default();
-        let levels: Vec<Choice> = self
-            .footer
-            .thinking_levels()
-            .iter()
-            .map(|level| Choice {
-                label: level.clone().into(),
-                selected: level == thinking,
-                command: json!({"type": "set_thinking_level", "level": level}),
-            })
-            .collect();
         let compaction = self.footer.auto_compaction();
         let compaction_choices = boolean_choices("set_auto_compaction", compaction);
         let current_theme = Theme::global(cx);
@@ -84,7 +73,6 @@ impl ChatView {
                 command: json!({"type": "select_theme", "name": theme.name.as_ref()}),
             })
             .collect();
-        let thinking = self.segmented("setting-thinking", levels, cx);
         let toggles = self.segmented("setting-compaction", compaction_choices, cx);
         let theme = self.segmented("setting-theme", theme_choices, cx);
         let current_highlight = crate::theme::highlight(cx);
@@ -133,7 +121,6 @@ impl ChatView {
                                 })),
                         ),
                 )
-                .child(row("Thinking level", thinking))
                 .child(row("Auto-compaction", toggles))
                 .child(row("Theme", theme))
                 .child(row("Highlight", highlight))
@@ -260,16 +247,14 @@ mod tests {
         });
         draw(cx, window);
         let mut visual = VisualTestContext::from_window(window, cx);
-        for (selector, expected) in [
-            (
-                "setting-thinking-4",
-                json!({"type":"set_thinking_level", "level":"high"}),
-            ),
-            (
-                "setting-compaction-1",
-                json!({"type":"set_auto_compaction", "enabled":false}),
-            ),
-        ] {
+        assert!(
+            visual.debug_bounds("setting-thinking-0").is_none(),
+            "the thinking level is per session: the composer's menu, not Settings"
+        );
+        for (selector, expected) in [(
+            "setting-compaction-1",
+            json!({"type":"set_auto_compaction", "enabled":false}),
+        )] {
             let at = visual.debug_bounds(selector).expect(selector).center();
             visual.simulate_click(at, Default::default());
             let frames = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
