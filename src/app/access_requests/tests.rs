@@ -1,5 +1,6 @@
-use super::*;
+use super::ChatView;
 use crate::app::tests::{draw, open_chat};
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 const FINGERPRINT: &str = "SHA256:5tTbVrX6cyfpA6dMYlJVLS2vTO8UhkEdmiPYCu5U0PE";
