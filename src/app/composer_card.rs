@@ -138,6 +138,7 @@ impl ChatView {
         });
         Some(
             h_flex()
+                .debug_selector(|| "working-line".into())
                 .pl(rpx(6.))
                 .pb_1()
                 .gap_2()

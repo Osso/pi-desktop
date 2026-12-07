@@ -69,6 +69,12 @@ fn a_busy_child_shows_its_running_call_and_its_thinking(cx: &mut TestAppContext)
         assert!(secs > 0, "counted from the reported start");
     });
     draw(cx, window);
+    let drawn = |cx: &mut TestAppContext| {
+        gpui_kit::VisualTestContext::from_window(window, cx)
+            .debug_bounds("working-line")
+            .is_some()
+    };
+    assert!(drawn(cx), "the child view draws its working line");
 
     // The call ended; the model thinks about its result.
     chat.update(cx, |chat, cx| {
@@ -93,6 +99,7 @@ fn a_busy_child_shows_its_running_call_and_its_thinking(cx: &mut TestAppContext)
         assert_eq!(label, "Thinking...");
     });
     draw(cx, window);
+    assert!(drawn(cx), "and keeps it while the child thinks");
 
     chat.update(cx, |chat, cx| {
         chat.apply_rpc(
@@ -105,7 +112,10 @@ fn a_busy_child_shows_its_running_call_and_its_thinking(cx: &mut TestAppContext)
             None,
             "a finished child is not working"
         );
+        cx.notify();
     });
+    draw(cx, window);
+    assert!(!drawn(cx));
 }
 
 /// The working line belongs to the shown transcript: a busy main session
