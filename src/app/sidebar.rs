@@ -286,10 +286,10 @@ fn machine_status(host: &Host, cx: &App) -> (String, Hsla, Option<String>) {
         HostStatus::Online => match host.load {
             Some(load) => (
                 format!("{}% · {}%", load.cpu, load.memory),
-                tokens::completed(),
+                tokens::completed(cx),
                 Some(format!("CPU {}% · RAM {}%", load.cpu, load.memory)),
             ),
-            None => ("Online".to_owned(), tokens::completed(), None),
+            None => ("Online".to_owned(), tokens::completed(cx), None),
         },
         HostStatus::Unknown => (
             "Unknown".to_owned(),
@@ -304,7 +304,7 @@ fn machine_status(host: &Host, cx: &App) -> (String, Hsla, Option<String>) {
                 seen => format!(" · last seen {seen} ago"),
             };
             let tip = format!("Offline: {reason}{seen}");
-            ("Offline".to_owned(), tokens::error(), Some(tip))
+            ("Offline".to_owned(), tokens::error(cx), Some(tip))
         }
     }
 }
@@ -358,7 +358,7 @@ impl ChatView {
                                     el.child(
                                         div()
                                             .flex_none()
-                                            .text_color(tokens::awaiting_input())
+                                            .text_color(tokens::awaiting_input(cx))
                                             .child(pending.to_string()),
                                     )
                                 })
@@ -451,15 +451,15 @@ impl ChatView {
                 .items_start()
                 .rounded_md()
                 .border_1()
-                .border_color(tokens::error().opacity(0.35))
-                .bg(tokens::error().opacity(0.08))
+                .border_color(tokens::error(cx).opacity(0.35))
+                .bg(tokens::error(cx).opacity(0.08))
                 .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
                 .child(
                     Icon::new(Lucide::ServerOff)
                         .size(rpx(14.))
                         .mt(rpx(2.))
                         .flex_none()
-                        .text_color(tokens::error()),
+                        .text_color(tokens::error(cx)),
                 )
                 .child(
                     v_flex()

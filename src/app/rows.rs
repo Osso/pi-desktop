@@ -446,7 +446,7 @@ fn render_supervisor(message: &str, review_at: Option<i64>, now: u64, cx: &App) 
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(tokens::awaiting_input())
+                .text_color(tokens::awaiting_input(cx))
                 .child("[Supervisor]"),
         )
         .child(
@@ -493,7 +493,7 @@ fn render_custom(
                     div()
                         .flex_none()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(tokens::awaiting_input())
+                        .text_color(tokens::awaiting_input(cx))
                         .child(card.label.clone()),
                 )
                 .child(

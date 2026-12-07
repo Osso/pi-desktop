@@ -191,14 +191,14 @@ impl ChatView {
                     .flex_none()
                     .size(rpx(8.))
                     .rounded_full()
-                    .when(entry.running, |el| el.bg(tokens::completed())),
+                    .when(entry.running, |el| el.bg(tokens::completed(cx))),
             )
             .child(div().flex_1().min_w_0().child(title))
             .children(note.map(|note| {
                 div()
                     .flex_none()
                     .text_xs()
-                    .text_color(tokens::error())
+                    .text_color(tokens::error(cx))
                     .child(note)
             }))
             .child(

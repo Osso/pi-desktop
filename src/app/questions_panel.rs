@@ -372,7 +372,7 @@ impl ChatView {
                     el.p_3()
                         .rounded_md()
                         .border_l_4()
-                        .border_color(tokens::awaiting_input())
+                        .border_color(tokens::awaiting_input(cx))
                         .bg(theme.foreground.opacity(0.04))
                 })
                 .when(!title.is_empty(), |el| {
@@ -380,7 +380,7 @@ impl ChatView {
                         div()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tokens::awaiting_input())
+                            .text_color(tokens::awaiting_input(cx))
                             .child(title),
                     )
                 })

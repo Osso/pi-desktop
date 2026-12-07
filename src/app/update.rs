@@ -129,7 +129,7 @@ impl ChatView {
                     div()
                         .px_2()
                         .text_xs()
-                        .text_color(tokens::error())
+                        .text_color(tokens::error(cx))
                         .child(err)
                 }))
                 .into_any_element(),

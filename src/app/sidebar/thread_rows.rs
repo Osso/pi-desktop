@@ -24,22 +24,22 @@ pub(super) struct Status {
 }
 
 impl Status {
-    fn working() -> Self {
+    fn working(cx: &App) -> Self {
         Self {
             label: "Working",
-            color: tokens::working(),
+            color: tokens::working(cx),
         }
     }
 }
 
 /// The status of an agent, by lifecycle.
-fn agent_status(agent: &Agent) -> Option<Status> {
+fn agent_status(agent: &Agent, cx: &App) -> Option<Status> {
     let (label, color) = match agent.lifecycle.as_str() {
-        "completed" => ("Completed", tokens::completed()),
-        "failed" => ("Failed", tokens::error()),
+        "completed" => ("Completed", tokens::completed(cx)),
+        "failed" => ("Failed", tokens::error(cx)),
         "aborted" => return None,
-        "waiting_for_input" => ("Awaiting Input", tokens::awaiting_input()),
-        _ => ("Working", tokens::working()),
+        "waiting_for_input" => ("Awaiting Input", tokens::awaiting_input(cx)),
+        _ => ("Working", tokens::working(cx)),
     };
     Some(Status { label, color })
 }
@@ -59,20 +59,20 @@ enum Lead {
 
 impl ChatView {
     /// The open session's status, as T3 Code's thread status pill.
-    fn session_status(&self) -> Option<Status> {
+    fn session_status(&self, cx: &App) -> Option<Status> {
         if self.main.active_dialog().is_some() {
             return Some(Status {
                 label: "Pending Approval",
-                color: tokens::pending_approval(),
+                color: tokens::pending_approval(cx),
             });
         }
         if self.main.active_questions().is_some() {
             return Some(Status {
                 label: "Awaiting Input",
-                color: tokens::awaiting_input(),
+                color: tokens::awaiting_input(cx),
             });
         }
-        self.main.is_running().then(Status::working)
+        self.main.is_running().then(|| Status::working(cx))
     }
 
     pub(super) fn render_session(
@@ -117,7 +117,7 @@ impl ChatView {
             .into_any_element();
         }
         let lead = match (open, session.is_live()) {
-            (true, _) => self.session_status().map_or(Lead::None, Lead::Status),
+            (true, _) => self.session_status(cx).map_or(Lead::None, Lead::Status),
             (false, true) => Lead::Live,
             (false, false) => Lead::None,
         };
@@ -252,7 +252,7 @@ fn agent_row(id: String, agent: &Agent, depth: usize, look: RowLook, cx: &App) -
         format!("{} · {}", agent.name, agent.activity)
     };
     let look = RowLook {
-        lead: agent_status(agent).map_or(Lead::None, Lead::Status),
+        lead: agent_status(agent, cx).map_or(Lead::None, Lead::Status),
         ..look
     };
     let trailing = match agent.model.as_deref() {
@@ -330,7 +330,7 @@ fn thread_row(
                 .flex_none()
                 .size(rpx(6.))
                 .rounded_full()
-                .bg(tokens::completed())
+                .bg(tokens::completed(cx))
                 .into_any_element(),
         ),
         Lead::Terminal => Some(

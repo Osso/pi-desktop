@@ -70,7 +70,7 @@ impl ChatView {
                             .flex_none()
                             .text_color(match unavailable {
                                 true => tokens::muted_text(cx).opacity(0.7),
-                                false => tokens::awaiting_input(),
+                                false => tokens::awaiting_input(cx),
                             }),
                     )
                     .child(
@@ -114,12 +114,12 @@ impl ChatView {
                     el.child(
                         div()
                             .text_xs()
-                            .text_color(tokens::error())
+                            .text_color(tokens::error(cx))
                             .child(format!("Questions unavailable: {error}")),
                     )
                 })
                 .when(escalated_unavailable, |el| {
-                    el.child(div().text_xs().text_color(tokens::error()).child(
+                    el.child(div().text_xs().text_color(tokens::error(cx)).child(
                         "Escalated questions are unavailable while their machine is offline.",
                     ))
                 })
@@ -264,7 +264,7 @@ impl ChatView {
                     .size(rpx(14.))
                     .mt(rpx(2.))
                     .flex_none()
-                    .text_color(tokens::awaiting_input()),
+                    .text_color(tokens::awaiting_input(cx)),
             )
             .child(
                 v_flex()

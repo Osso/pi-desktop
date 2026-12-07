@@ -225,8 +225,8 @@ fn entry_parts(ix: usize, row: &Row, rcx: &RowContext) -> Option<EntryParts> {
 fn entry_icon_color(row: &Row, cx: &App) -> Hsla {
     match row {
         Row::Tool(t) => match t.status {
-            ToolStatus::Done => tokens::completed(),
-            ToolStatus::Error => tokens::error(),
+            ToolStatus::Done => tokens::completed(cx),
+            ToolStatus::Error => tokens::error(cx),
             ToolStatus::Running | ToolStatus::Pending => tokens::muted_text(cx),
         },
         _ => cx.theme().foreground.opacity(0.92),
@@ -257,7 +257,7 @@ fn with_entry_tooltip(
 fn render_entry_text(row: &Row, parts: &EntryParts, cx: &App) -> Div {
     let is_command = matches!(row, Row::Tool(t) if t.name == "bash");
     let (heading_color, preview_color) = match parts.error {
-        true => (tokens::error(), tokens::error()),
+        true => (tokens::error(cx), tokens::error(cx)),
         false => (
             tokens::muted_text(cx).opacity(0.85),
             tokens::muted_text(cx).opacity(0.75),
@@ -310,7 +310,7 @@ fn render_entry_meta(
                 Tone::Muted => tokens::muted_text(cx).opacity(0.75),
                 Tone::Added => theme.success_foreground,
                 Tone::Removed => theme.danger_foreground,
-                Tone::Error => tokens::error(),
+                Tone::Error => tokens::error(cx),
             };
             div().text_color(color).child(text)
         }))

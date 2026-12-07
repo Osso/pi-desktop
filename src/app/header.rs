@@ -138,7 +138,7 @@ impl ChatView {
                         .id("local-server-error")
                         .debug_selector(|| "local-server-error".into())
                         .text_xs()
-                        .text_color(tokens::error())
+                        .text_color(tokens::error(cx))
                         .child("Local server unavailable")
                         .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx)),
                 )
@@ -179,14 +179,14 @@ impl ChatView {
         let pr = self.footer.pull_request()?;
         let theme = cx.theme();
         let color = match pr.state.as_str() {
-            "open" => tokens::completed(),
+            "open" => tokens::completed(cx),
             "merged" => theme.primary,
-            _ => tokens::error(),
+            _ => tokens::error(cx),
         };
         let checks = [
-            ("✓", pr.passed, tokens::completed()),
-            ("○", pr.running, tokens::working()),
-            ("✗", pr.failed, tokens::error()),
+            ("✓", pr.passed, tokens::completed(cx)),
+            ("○", pr.running, tokens::working(cx)),
+            ("✗", pr.failed, tokens::error(cx)),
         ];
         let url = pr.url.clone();
         let link = h_flex()
@@ -266,8 +266,8 @@ impl ChatView {
                 .gap_1p5()
                 .rounded(px(6.))
                 .border_1()
-                .border_color(tokens::error().opacity(0.35))
-                .bg(tokens::error().opacity(0.08))
+                .border_color(tokens::error(cx).opacity(0.35))
+                .bg(tokens::error(cx).opacity(0.08))
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(cx.theme().foreground)
@@ -275,7 +275,7 @@ impl ChatView {
                 .child(
                     Icon::new(Lucide::ServerOff)
                         .size(rpx(12.))
-                        .text_color(tokens::error()),
+                        .text_color(tokens::error(cx)),
                 )
                 .child("Hub unreachable")
                 .into_any_element(),

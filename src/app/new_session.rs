@@ -476,7 +476,7 @@ impl ChatView {
                 div()
                     .debug_selector(|| format!("new-session-note-{note}"))
                     .text_xs()
-                    .text_color(tokens::error())
+                    .text_color(tokens::error(cx))
                     .child(note)
             }))
             .child(

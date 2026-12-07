@@ -297,10 +297,19 @@ pub fn set_brightness(name: &str, cx: &mut App) -> Result<()> {
     write_setting(brightness_path(), name)
 }
 
-/// T3 Code colors outside gpui-kit's theme slots (Tailwind v4 values, dark variants).
+/// T3 Code colors outside gpui-kit's theme slots (Tailwind v4 values): the
+/// dark variants, and on a light theme the 700 shades, which read on white.
 pub mod tokens {
-    use gpui_kit::component::ActiveTheme as _;
+    use gpui_kit::component::{ActiveTheme as _, ThemeMode};
     use gpui_kit::{App, Hsla, rgba};
+
+    /// `dark` on a dark theme, else `light` (RGBA hex).
+    fn by_mode(cx: &App, dark: u32, light: u32) -> Hsla {
+        match cx.theme().mode {
+            ThemeMode::Dark => rgba(dark).into(),
+            ThemeMode::Light => rgba(light).into(),
+        }
+    }
 
     /// The app's muted text (labels, work log, sidebar details) at the
     /// chosen text brightness ([`super::BRIGHTNESS`]).
@@ -318,25 +327,25 @@ pub mod tokens {
         cx.theme().muted_foreground
     }
 
-    /// Thread status "Working" (`sky-300/80`).
-    pub fn working() -> Hsla {
-        rgba(0x74d4ffcc).into()
+    /// Thread status "Working" (`sky-300/80`; light `sky-700`).
+    pub fn working(cx: &App) -> Hsla {
+        by_mode(cx, 0x74d4ffcc, 0x0069a8ff)
     }
-    /// Thread status "Completed" (`emerald-300/90`).
-    pub fn completed() -> Hsla {
-        rgba(0x5ee9b5e6).into()
+    /// Thread status "Completed" (`emerald-300/90`; light `emerald-700`).
+    pub fn completed(cx: &App) -> Hsla {
+        by_mode(cx, 0x5ee9b5e6, 0x007a55ff)
     }
-    /// Thread status "Awaiting Input" (`indigo-300/90`).
-    pub fn awaiting_input() -> Hsla {
-        rgba(0xa3b3ffe6).into()
+    /// Thread status "Awaiting Input" (`indigo-300/90`; light `indigo-700`).
+    pub fn awaiting_input(cx: &App) -> Hsla {
+        by_mode(cx, 0xa3b3ffe6, 0x432dd7ff)
     }
-    /// Thread status "Pending Approval" (`amber-300/90`).
-    pub fn pending_approval() -> Hsla {
-        rgba(0xffd230e6).into()
+    /// Thread status "Pending Approval" (`amber-300/90`; light `amber-700`).
+    pub fn pending_approval(cx: &App) -> Hsla {
+        by_mode(cx, 0xffd230e6, 0xbb4d00ff)
     }
-    /// Failed work entries (`rose-300/50`) and failed agents.
-    pub fn error() -> Hsla {
-        rgba(0xffa1ad80).into()
+    /// Failed work entries (`rose-300/50`; light `rose-700`) and failed agents.
+    pub fn error(cx: &App) -> Hsla {
+        by_mode(cx, 0xffa1ad80, 0xc70036ff)
     }
     /// The composer's stop button (`rose-500/90`).
     pub fn stop() -> Hsla {
@@ -459,6 +468,28 @@ mod tests {
                 });
             }
         }
+    }
+
+    /// Status and error text ("Awaiting Input", failed calls, "Offline")
+    /// used the dark theme's pastel tints, unreadable on white.
+    #[gpui_kit::test]
+    fn status_colors_read_on_a_light_theme(cx: &mut gpui_kit::TestAppContext) {
+        use super::tokens;
+        theme_at_brightness(cx, "Normal");
+        cx.update(|cx| {
+            super::switch_theme("Default Light", cx).unwrap();
+            let background = cx.theme().background;
+            for (name, color) in [
+                ("working", tokens::working(cx)),
+                ("completed", tokens::completed(cx)),
+                ("awaiting_input", tokens::awaiting_input(cx)),
+                ("pending_approval", tokens::pending_approval(cx)),
+                ("error", tokens::error(cx)),
+            ] {
+                let ratio = contrast(color, background);
+                assert!(ratio >= 4.5, "{name}: contrast {ratio:.2}");
+            }
+        });
     }
 
     #[test]

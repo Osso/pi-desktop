@@ -125,7 +125,7 @@ pub(super) fn render_details(
 
 fn output_color(tool: &ToolRow, cx: &App) -> Hsla {
     if tool.status == ToolStatus::Error {
-        tokens::error()
+        tokens::error(cx)
     } else {
         cx.theme().foreground.opacity(0.8)
     }
@@ -143,7 +143,7 @@ fn render_bash(tool: &ToolRow, expanded: bool, rcx: &RowContext, cx: &App) -> An
     };
     let mut facts = Vec::new();
     if let Some(code) = exit_code {
-        let color = if code == 0 { muted } else { tokens::error() };
+        let color = if code == 0 { muted } else { tokens::error(cx) };
         facts.push((format!("exit {code}"), color));
     }
     if let Some(ms) = worklog::elapsed_ms(tool, rcx.now_ms) {
@@ -264,7 +264,7 @@ fn render_edit(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
             cx,
         ))
         .when(tool.status == ToolStatus::Error, |el| {
-            el.child(block(head(&tool.output, 8), tokens::error()))
+            el.child(block(head(&tool.output, 8), tokens::error(cx)))
         })
         .when(!applied && tool.status != ToolStatus::Error, |el| {
             el.children(footer(
@@ -307,7 +307,7 @@ fn render_write(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
         )
         .child(diffview::render_unified(&shown, hidden, cx))
         .when(tool.status == ToolStatus::Error, |el| {
-            el.child(block(head(&tool.output, 8), tokens::error()))
+            el.child(block(head(&tool.output, 8), tokens::error(cx)))
         })
         .into_any_element()
 }
@@ -364,10 +364,10 @@ fn question_answer_line(tool: &ToolRow, question: &str, cx: &App) -> (String, Hs
         return (format!("→ {answer}{by}"), cx.theme().foreground);
     }
     if tool.details()["queued"] == true {
-        return ("Queued".into(), tokens::awaiting_input());
+        return ("Queued".into(), tokens::awaiting_input(cx));
     }
     if matches!(tool.status, ToolStatus::Pending | ToolStatus::Running) {
-        return ("Waiting for an answer".into(), tokens::awaiting_input());
+        return ("Waiting for an answer".into(), tokens::awaiting_input(cx));
     }
     let label = if tool.details()["cancelled"] == true {
         "Cancelled"
