@@ -90,7 +90,10 @@ impl ChatView {
 
     /// With no prompt box, the root keeps the keyboard shortcuts. An open
     /// picker or page input owns the keyboard: it is not in the focus tree
-    /// until this frame is drawn, so it would look unfocused here.
+    /// until this frame is drawn, so it would look unfocused here. With
+    /// nothing focused at all (gpui blurs the window when the focused
+    /// element is released, as a closed menu or panel), the root takes the
+    /// keyboard whatever is shown: else no window key reaches the app.
     pub(super) fn keep_root_focus(
         &mut self,
         show_composer: bool,
@@ -106,7 +109,8 @@ impl ChatView {
             || self.image_viewer.is_open();
         let root_lost_focus =
             self.inbox_list_only() || !self.root_focus.contains_focused(window, cx);
-        if !input_owns_keyboard && root_lost_focus {
+        let nothing_focused = window.focused(cx).is_none();
+        if nothing_focused || (!input_owns_keyboard && root_lost_focus) {
             self.root_focus.focus(window, cx);
         }
     }

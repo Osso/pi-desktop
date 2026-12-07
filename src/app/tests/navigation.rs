@@ -441,3 +441,34 @@ fn clicking_a_drawn_session_does_not_open_a_new_arrival_in_its_place(cx: &mut Te
         });
     }
 }
+
+/// The report: with the prompt box shown, Ctrl+L did nothing until a click
+/// on the window. gpui blurs the window when the focused element is
+/// released (a closed menu or panel), and with no focused element no window
+/// key reached the app.
+#[gpui_kit::test]
+fn window_keys_work_after_the_focused_element_is_released(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    cx.update(|cx| {
+        super::picker::bind_keys(cx);
+        super::sessions_view::bind_keys(cx);
+    });
+    draw(cx, window);
+    cx.update_window(window, |_, window, cx| {
+        let released = cx.focus_handle();
+        window.focus(&released, cx);
+    })
+    .unwrap();
+    chat.update(cx, |_, cx| cx.notify());
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-l");
+    draw(cx, window);
+    chat.read_with(cx, |chat, _| assert!(chat.sessions_view().is_some()));
+    cx.simulate_keystrokes(window, "escape");
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "h i");
+    chat.read_with(cx, |chat, cx| {
+        assert!(chat.sessions_view().is_none());
+        assert_eq!(chat.input.read(cx).value(), "hi");
+    });
+}
