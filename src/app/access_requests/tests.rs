@@ -22,7 +22,7 @@ fn click(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &str) {
     draw(cx, window);
     let mut visual = VisualTestContext::from_window(window, cx);
     let bounds = visual
-        .debug_bounds(selector)
+        .debug_bounds(selector.to_owned())
         .unwrap_or_else(|| panic!("missing {selector}"));
     visual.simulate_click(bounds.center(), Default::default());
 }
@@ -85,6 +85,6 @@ fn access_requests_buttons_target_the_spoke_and_wait_for_server_updates(cx: &mut
     apply_frame(&chat, cx, device_event(vec![]));
     assert_eq!(chat.read_with(cx, |chat, _| chat.access_request_count()), 0);
     draw(cx, window);
-    let visual = VisualTestContext::from_window(window, cx);
-    assert!(visual.debug_bounds(&approve).is_none());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert!(visual.debug_bounds(approve).is_none());
 }

@@ -56,27 +56,10 @@ impl ChatView {
     }
 
     pub(super) fn render_access_requests(&self, cx: &mut Context<Self>) -> AnyElement {
-        let now = sidebar::unix_now();
-        let requests = self
-            .hosts
-            .list
-            .iter()
-            .enumerate()
-            .flat_map(|(host, machine)| {
-                machine
-                    .device_requests
-                    .iter()
-                    .map(move |request| (host, request))
-            });
-        let request_rows: Vec<_> = requests
-            .map(|(host, request)| self.render_access_request(host, request, now, cx))
-            .collect();
-        let empty = request_rows.is_empty().then(|| {
-            div()
-                .text_sm()
-                .text_color(tokens::muted_text(cx))
-                .child("No pending access requests.")
-        });
+        let visible_rows = self.render_access_request_rows(cx);
+        let empty = visible_rows
+            .is_empty()
+            .then(|| muted("No pending access requests.", cx));
         v_flex()
             .id("access-requests")
             .flex_1()
@@ -95,8 +78,26 @@ impl ChatView {
                     .map(|text| rows::render_notice(text, true, cx)),
             )
             .children(empty)
-            .children(request_rows)
+            .children(visible_rows)
             .into_any_element()
+    }
+
+    fn render_access_request_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let now = sidebar::unix_now();
+        let requests = self
+            .hosts
+            .list
+            .iter()
+            .enumerate()
+            .flat_map(|(host, machine)| {
+                machine
+                    .device_requests
+                    .iter()
+                    .map(move |request| (host, request))
+            });
+        requests
+            .map(|(host, request)| self.render_access_request(host, request, now, cx))
+            .collect()
     }
 
     fn render_access_request(
@@ -111,47 +112,47 @@ impl ChatView {
         let busy = self
             .hosts
             .device_decision_pending(host, &request.fingerprint);
-        let name = request
-            .device
-            .as_deref()
-            .filter(|name| !name.trim().is_empty())
-            .unwrap_or("Unnamed device");
-        let first = relative_age(request.first_seen, now);
-        let last = relative_age(request.last_seen, now);
-        let actions = h_flex()
-            .gap_2()
-            .mt_1()
-            .child(access_button(
-                host,
-                request,
-                DeviceDecision::Approve,
-                busy,
-                cx,
-            ))
-            .child(access_button(host, request, DeviceDecision::Deny, busy, cx));
         v_flex()
             .id(SharedString::from(id))
             .gap_1()
             .pt_2()
             .border_t_1()
             .border_color(cx.theme().border)
-            .child(div().font_weight(FontWeight::MEDIUM).child(name.to_owned()))
-            .child(render_fingerprint(request))
+            .child(render_device_details(request, &machine.label, now, cx))
             .child(
-                div()
-                    .text_sm()
-                    .text_color(tokens::muted_text(cx))
-                    .child(format!("{} · {}", request.source_ip, machine.label)),
+                h_flex().gap_2().mt_1().children(
+                    [DeviceDecision::Approve, DeviceDecision::Deny]
+                        .map(|decision| access_button(host, request, decision, busy, cx)),
+                ),
             )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(tokens::muted_text(cx))
-                    .child(format!("First seen: {first} · Last seen: {last}")),
-            )
-            .child(actions)
             .into_any_element()
     }
+}
+
+fn render_device_details(request: &DeviceRequest, host_label: &str, now: i64, cx: &App) -> Div {
+    let name = request
+        .device
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("Unnamed device");
+    let first = relative_age(request.first_seen, now);
+    let last = relative_age(request.last_seen, now);
+    v_flex()
+        .gap_1()
+        .child(div().font_weight(FontWeight::MEDIUM).child(name.to_owned()))
+        .child(render_fingerprint(request))
+        .child(muted(format!("{} · {host_label}", request.source_ip), cx))
+        .child(muted(
+            format!("First seen: {first} · Last seen: {last}"),
+            cx,
+        ))
+}
+
+fn muted(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_sm()
+        .text_color(tokens::muted_text(cx))
+        .child(text.into())
 }
 
 fn render_fingerprint(request: &DeviceRequest) -> TextView {
