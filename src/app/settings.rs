@@ -251,22 +251,30 @@ mod tests {
             visual.debug_bounds("setting-thinking-0").is_none(),
             "the thinking level is per session: the composer's menu, not Settings"
         );
-        for (selector, expected) in [(
-            "setting-compaction-1",
-            json!({"type":"set_auto_compaction", "enabled":false}),
-        )] {
-            let at = visual.debug_bounds(selector).expect(selector).center();
-            visual.simulate_click(at, Default::default());
-            let frames = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
-            let commands: Vec<_> = frames
-                .iter()
-                .map(|frame| {
-                    let mut command = frame["command"].clone();
-                    command.as_object_mut().unwrap().remove("id");
-                    command
-                })
-                .collect();
-            assert_eq!(commands, [expected, json!({"type":"get_state"})]);
-        }
+        assert!(
+            visual.debug_bounds("composer-effort-Low").is_some(),
+            "the composer keeps the session's thinking level"
+        );
+        let at = visual
+            .debug_bounds("setting-compaction-1")
+            .expect("auto-compaction Off")
+            .center();
+        visual.simulate_click(at, Default::default());
+        let frames = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
+        let commands: Vec<_> = frames
+            .iter()
+            .map(|frame| {
+                let mut command = frame["command"].clone();
+                command.as_object_mut().unwrap().remove("id");
+                command
+            })
+            .collect();
+        assert_eq!(
+            commands,
+            [
+                json!({"type":"set_auto_compaction", "enabled":false}),
+                json!({"type":"get_state"})
+            ]
+        );
     }
 }
