@@ -3,7 +3,14 @@ use crate::app::tests::{draw, open_chat};
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
-const FINGERPRINT: &str = "SHA256:5tTbVrX6cyfpA6dMYlJVLS2vTO8UhkEdmiPYCu5U0PE";
+macro_rules! fingerprint {
+    () => {
+        "SHA256:5tTbVrX6cyfpA6dMYlJVLS2vTO8UhkEdmiPYCu5U0PE"
+    };
+}
+const FINGERPRINT: &str = fingerprint!();
+const APPROVE: &str = concat!("approve-1-", fingerprint!());
+const DENY: &str = concat!("deny-1-", fingerprint!());
 
 fn device_event(requests: Vec<Value>) -> Value {
     json!({"type":"device_requests_updated", "hostId":"aso", "requests":requests})
@@ -18,11 +25,11 @@ fn apply_frame(chat: &Entity<ChatView>, cx: &mut TestAppContext, frame: Value) {
     });
 }
 
-fn click(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &str) {
+fn click(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static str) {
     draw(cx, window);
     let mut visual = VisualTestContext::from_window(window, cx);
     let bounds = visual
-        .debug_bounds(selector.to_owned())
+        .debug_bounds(selector)
         .unwrap_or_else(|| panic!("missing {selector}"));
     visual.simulate_click(bounds.center(), Default::default());
 }
@@ -43,9 +50,8 @@ fn access_requests_buttons_target_the_spoke_and_wait_for_server_updates(cx: &mut
     assert_eq!(chat.read_with(cx, |chat, _| chat.access_request_count()), 1);
     click(cx, window, "sidebar-access-requests");
 
-    let approve = format!("approve-1-{FINGERPRINT}");
-    click(cx, window, &approve);
-    click(cx, window, &approve);
+    click(cx, window, APPROVE);
+    click(cx, window, APPROVE);
     let [sent]: [Value; 1] = chat
         .update(cx, |chat, _| chat.hosts.take_outbox(0))
         .try_into()
@@ -67,7 +73,7 @@ fn access_requests_buttons_target_the_spoke_and_wait_for_server_updates(cx: &mut
         assert!(chat.shown().rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:true } if text == error)));
     });
 
-    click(cx, window, &format!("deny-1-{FINGERPRINT}"));
+    click(cx, window, DENY);
     let [sent]: [Value; 1] = chat
         .update(cx, |chat, _| chat.hosts.take_outbox(0))
         .try_into()
@@ -86,5 +92,5 @@ fn access_requests_buttons_target_the_spoke_and_wait_for_server_updates(cx: &mut
     assert_eq!(chat.read_with(cx, |chat, _| chat.access_request_count()), 0);
     draw(cx, window);
     let mut visual = VisualTestContext::from_window(window, cx);
-    assert!(visual.debug_bounds(approve).is_none());
+    assert!(visual.debug_bounds(APPROVE).is_none());
 }

@@ -140,7 +140,7 @@ fn render_device_details(request: &DeviceRequest, host_label: &str, now: i64, cx
     v_flex()
         .gap_1()
         .child(div().font_weight(FontWeight::MEDIUM).child(name.to_owned()))
-        .child(render_fingerprint(request))
+        .child(render_fingerprint(request, cx))
         .child(muted(format!("{} · {host_label}", request.source_ip), cx))
         .child(muted(
             format!("First seen: {first} · Last seen: {last}"),
@@ -155,7 +155,7 @@ fn muted(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-fn render_fingerprint(request: &DeviceRequest) -> TextView {
+fn render_fingerprint(request: &DeviceRequest, cx: &App) -> TextView {
     let escaped = request
         .fingerprint
         .replace('&', "&amp;")
@@ -164,6 +164,7 @@ fn render_fingerprint(request: &DeviceRequest) -> TextView {
     TextView::html("fingerprint", format!("<code>{escaped}</code>"))
         .selectable(true)
         .text_sm()
+        .font_family(cx.theme().mono_font_family.clone())
 }
 
 fn access_button(
