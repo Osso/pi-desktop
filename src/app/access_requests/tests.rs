@@ -1,6 +1,8 @@
 use super::ChatView;
 use crate::app::tests::{draw, open_chat};
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    AnyWindowHandle, Entity, MouseButton, TestAppContext, VisualTestContext, point, px,
+};
 use serde_json::{Value, json};
 
 macro_rules! fingerprint {
@@ -34,6 +36,24 @@ fn click(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static st
     visual.simulate_click(bounds.center(), Default::default());
 }
 
+fn copy_fingerprint(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let text = visual
+        .debug_bounds("device-fingerprint")
+        .expect("fingerprint");
+    let start = point(text.left() + px(1.), text.center().y);
+    let end = point(text.right() - px(1.), text.center().y);
+    visual.simulate_mouse_down(start, MouseButton::Left, Default::default());
+    visual.run_until_parked();
+    visual.simulate_mouse_move(end, MouseButton::Left, Default::default());
+    visual.run_until_parked();
+    visual.simulate_mouse_up(end, MouseButton::Left, Default::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("secondary-c");
+    visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+}
+
 #[gpui_kit::test]
 fn access_requests_buttons_target_the_spoke_and_wait_for_server_updates(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
@@ -49,6 +69,7 @@ fn access_requests_buttons_target_the_spoke_and_wait_for_server_updates(cx: &mut
     apply_frame(&chat, cx, device_event(vec![request]));
     assert_eq!(chat.read_with(cx, |chat, _| chat.access_request_count()), 1);
     click(cx, window, "sidebar-access-requests");
+    assert_eq!(copy_fingerprint(cx, window).as_deref(), Some(FINGERPRINT));
 
     click(cx, window, APPROVE);
     click(cx, window, APPROVE);

@@ -140,7 +140,11 @@ fn render_device_details(request: &DeviceRequest, host_label: &str, now: i64, cx
     v_flex()
         .gap_1()
         .child(div().font_weight(FontWeight::MEDIUM).child(name.to_owned()))
-        .child(render_fingerprint(request, cx))
+        .child(
+            div()
+                .debug_selector(|| "device-fingerprint".into())
+                .child(render_fingerprint(request, cx)),
+        )
         .child(muted(format!("{} · {host_label}", request.source_ip), cx))
         .child(muted(
             format!("First seen: {first} · Last seen: {last}"),
