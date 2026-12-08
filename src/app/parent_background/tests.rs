@@ -9,21 +9,33 @@ use crate::transcript::Row;
 
 /// The open session starts a turn and runs the calls `(id, tool)`.
 fn running(cx: &mut TestAppContext, calls: &[(&str, &str)]) -> (AnyWindowHandle, Entity<ChatView>) {
+    let calls: Vec<_> = calls
+        .iter()
+        .map(|&(id, tool)| (id, tool, json!({})))
+        .collect();
+    running_with_args(cx, &calls)
+}
+
+/// [`running`] with each call's arguments.
+fn running_with_args(
+    cx: &mut TestAppContext,
+    calls: &[(&str, &str, Value)],
+) -> (AnyWindowHandle, Entity<ChatView>) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         chat.links.clear();
         chat.apply_rpc(json!({"type":"agent_start"}), cx);
         let blocks: Vec<Value> = calls
             .iter()
-            .map(|(id, tool)| json!({"type":"toolCall", "id":id, "name":tool, "arguments":{}}))
+            .map(|(id, tool, args)| json!({"type":"toolCall", "id":id, "name":tool, "arguments":args}))
             .collect();
         chat.apply_rpc(
             json!({"type":"message_end", "message":{"role":"assistant", "content":blocks}}),
             cx,
         );
-        for (id, tool) in calls {
+        for (id, tool, args) in calls {
             chat.apply_rpc(
-                json!({"type":"tool_execution_start", "toolCallId":id, "toolName":tool, "args":{}}),
+                json!({"type":"tool_execution_start", "toolCallId":id, "toolName":tool, "args":args}),
                 cx,
             );
         }
@@ -108,6 +120,46 @@ fn two_running_detachable_calls_get_no_button_until_one_ends(cx: &mut TestAppCon
     assert!(
         button(cx, window, "two").is_some(),
         "the one call left gets the button"
+    );
+}
+
+/// 2026-12-08: a session on aso ran pyrun_eval with host="agent-server"; its card
+/// offered Background, and the click said no tool could move.
+#[gpui_kit::test]
+fn a_call_on_another_host_gets_no_button_and_does_not_hide_a_local_one(cx: &mut TestAppContext) {
+    let (window, chat) = running_with_args(
+        cx,
+        &[
+            (
+                "remote",
+                "pyrun_eval",
+                json!({"code":"wait()", "host":"aso"}),
+            ),
+            ("local", "bash", json!({"command":"sleep 60"})),
+        ],
+    );
+    assert!(
+        button(cx, window, "remote").is_none(),
+        "the runtime cannot detach a call that runs on aso"
+    );
+    let at = button(cx, window, "local").expect("the one local call keeps Background");
+    VisualTestContext::from_window(window, cx).simulate_click(at, Default::default());
+    chat.update(cx, |chat, _| assert_eq!(detach_requests(chat).len(), 1));
+}
+
+#[gpui_kit::test]
+fn a_call_that_names_the_session_host_keeps_its_button(cx: &mut TestAppContext) {
+    let (window, _chat) = running_with_args(
+        cx,
+        &[(
+            "eval",
+            "pyrun_eval",
+            json!({"code":"wait()", "host":"agent-server"}),
+        )],
+    );
+    assert!(
+        button(cx, window, "eval").is_some(),
+        "agent-server is the session's own host"
     );
 }
 

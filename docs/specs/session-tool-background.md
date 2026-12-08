@@ -7,6 +7,7 @@ Wire: `{type:"detach_running_tool", id}` in the session's `session_rpc`. The run
 ## What it must do
 
 - [x] Show Background on a running `bash` or `pyrun_eval` card of the open main session while its turn runs, only when it is the one such running call. With two or more, no card shows it; once one ends, the other does.
+- [x] A call whose `host` names another machine runs there, and the runtime cannot detach it: it shows no Background and is not counted. A call whose `host` names the session's own machine counts as local (bug 2026-12-08).
 - [x] A click sends one `detach_running_tool` to that session. A held click on a call that finished, or on another session's call after a switch, sends nothing.
 - [x] The reply shows "Detached tool to background job", or "No running tool could move to the background" when the runtime moved nothing (Ctrl+B shows the same).
 - [x] A child transcript shows only the child's own Background buttons.
