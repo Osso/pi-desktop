@@ -42,6 +42,8 @@ gpui-kit = { version = "0.13", features = [
 log = "0.4.35"
 # Match TextView's Markdown parser so linkification skips code blocks and existing links.
 markdown = "1"
+# Shared GPUI theme and bundled fonts.
+pi-theme = { git = "https://github.com/Osso/pi-theme" }
 # Desktop GPUI has no default HTTP client; fetch clicked image links off the UI thread.
 reqwest = { package = "gpui-pre-reqwest", version = "0.12.15", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
 # Typed JSON for Pi's remote-execution grants.

@@ -1,42 +1,25 @@
-//! pi-desktop's dark theme, following T3 Code's dark tokens
-//! (`apps/web/src/index.css`): `assets/theme.json` holds the gpui-kit theme
-//! (DM Sans, Liberation Mono, neutral surfaces a step lighter than T3's #161616/#1b1b1b,
-//! blue primary), and [`tokens`]
-//! the T3 colors gpui-kit has no theme slot for (status dots, stop button).
-//! DM Sans ships in `assets/fonts` (SIL OFL, `assets/fonts/OFL.txt`).
+//! The shared `pi-theme` palette and fonts, with pi-desktop's appearance settings
+//! and [`tokens`] for colors without gpui-kit theme slots (status dots, stop button).
 
-use std::borrow::Cow;
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
 use gpui_kit::App;
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
-
-const THEME_JSON: &str = include_str!("../assets/theme.json");
-const THEME_NAME: &str = "pi Dark";
-
-const FONTS: [&[u8]; 5] = [
-    include_bytes!("../assets/fonts/DMSans-Regular.ttf"),
-    include_bytes!("../assets/fonts/DMSans-Medium.ttf"),
-    include_bytes!("../assets/fonts/DMSans-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/DMSans-Bold.ttf"),
-    include_bytes!("../assets/fonts/DMSans-Italic.ttf"),
-];
+use pi_theme::{DARK, FONT_SIZE, MONO_FONT_SIZE, THEME_JSON, register_fonts, select};
 
 /// Register the fonts and the theme, and switch the app to it.
 pub fn apply(cx: &mut App) -> Result<()> {
-    cx.text_system()
-        .add_fonts(FONTS.iter().map(|font| Cow::Borrowed(*font)).collect())
-        .context("load DM Sans")?;
+    register_fonts(cx)?;
     ThemeRegistry::global_mut(cx)
         .load_themes_from_str(THEME_JSON)
-        .context("parse assets/theme.json")?;
-    let saved = read_setting(theme_path())?;
-    let name = saved.as_deref().unwrap_or(THEME_NAME);
-    switch_theme(name, cx).with_context(|| match &saved {
-        Some(_) => format!("saved in {}", theme_path().unwrap_or_default().display()),
-        None => "assets/theme.json".into(),
-    })
+        .context("load the shared pi-theme palette")?;
+    let path = theme_path();
+    match read_setting(path.clone())? {
+        Some(name) => switch_theme(&name, cx)
+            .with_context(|| format!("saved in {}", path.unwrap_or_default().display())),
+        None => switch_theme(DARK, cx).context("select the default pi-theme palette"),
+    }
 }
 
 /// The saved theme, per computer: `$XDG_CONFIG_HOME/pi-desktop/theme`.
@@ -66,17 +49,7 @@ fn write_setting(path: Option<PathBuf>, value: &str) -> Result<()> {
 
 /// Switch to the bundled theme `name`, keeping the chosen highlight.
 fn switch_theme(name: &str, cx: &mut App) -> Result<()> {
-    let theme = ThemeRegistry::global(cx)
-        .themes()
-        .get(name)
-        .cloned()
-        .with_context(|| format!("no bundled theme named {name:?}"))?;
-    let mode = theme.mode;
-    match mode {
-        ThemeMode::Light => Theme::global_mut(cx).light_theme = theme,
-        ThemeMode::Dark => Theme::global_mut(cx).dark_theme = theme,
-    }
-    Theme::change(mode, None, cx);
+    select(name, cx)?;
     apply_highlight(cx);
     Ok(())
 }
@@ -86,11 +59,6 @@ pub fn set_theme(name: &str, cx: &mut App) -> Result<()> {
     switch_theme(name, cx)?;
     write_setting(theme_path(), name)
 }
-
-/// Base text sizes (`assets/theme.json`); the rem size follows `font_size`,
-/// so zooming it scales all rem-based text.
-const FONT_SIZE: f32 = 20.;
-const MONO_FONT_SIZE: f32 = 18.;
 
 /// The zoomed base text size: `steps` of 1 px from the default, within 12–36 px.
 pub fn zoomed_size(current: f32, steps: i32) -> f32 {
@@ -356,11 +324,9 @@ pub mod tokens {
 #[cfg(test)]
 mod tests {
     use gpui_kit::component::ActiveTheme as _;
+    use pi_theme::{DARK, FONT_FAMILY, FONT_SIZE, MONO_FONT_FAMILY, MONO_FONT_SIZE, THEME_JSON};
 
-    use super::{
-        FONT_SIZE, MONO_FONT_SIZE, THEME_JSON, THEME_NAME, parse_text_size, read_setting,
-        write_setting, zoomed_size,
-    };
+    use super::{parse_text_size, read_setting, write_setting, zoomed_size};
 
     #[test]
     fn a_saved_setting_reads_back_and_a_missing_one_is_none() {
@@ -388,8 +354,22 @@ mod tests {
             gpui_kit::component::ThemeRegistry::global_mut(cx)
                 .load_themes_from_str(THEME_JSON)
                 .unwrap();
-            super::switch_theme(THEME_NAME, cx).unwrap();
+            super::switch_theme(DARK, cx).unwrap();
             cx.set_global(super::Brightness(name));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn changing_to_the_shared_dark_theme_keeps_the_desktop_highlight(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        theme_at_brightness(cx, "Normal");
+        cx.update(|cx| {
+            super::switch_theme("Default Light", cx).unwrap();
+            cx.set_global(super::Highlight("Emerald"));
+            super::switch_theme(DARK, cx).unwrap();
+            assert_eq!(cx.theme().mode, gpui_kit::component::ThemeMode::Dark);
+            assert_eq!(cx.theme().primary, gpui_kit::rgb(0x10b981).into());
         });
     }
 
@@ -456,7 +436,7 @@ mod tests {
     fn muted_text_reads_on_light_and_dark_themes_at_every_brightness(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        for theme in [THEME_NAME, "Default Light"] {
+        for theme in [DARK, "Default Light"] {
             for (name, _) in super::BRIGHTNESS {
                 theme_at_brightness(cx, name);
                 cx.update(|cx| {
@@ -497,7 +477,7 @@ mod tests {
         assert_eq!(zoomed_size(16., 1), 17.);
         assert_eq!(zoomed_size(12., -1), 12.);
         assert_eq!(zoomed_size(36., 1), 36.);
-        assert_eq!(zoomed_size(27., 0), 20.);
+        assert_eq!(zoomed_size(27., 0), FONT_SIZE);
     }
 
     #[test]
@@ -512,10 +492,10 @@ mod tests {
     fn theme_file_defines_the_lighter_t3_dark_theme() {
         let set: serde_json::Value = serde_json::from_str(THEME_JSON).unwrap();
         let themes = set["themes"].as_array().unwrap();
-        let theme = themes.iter().find(|t| t["name"] == THEME_NAME).unwrap();
+        let theme = themes.iter().find(|t| t["name"] == DARK).unwrap();
         assert_eq!(theme["mode"], "dark");
-        assert_eq!(theme["font.family"], "DM Sans");
-        assert_eq!(theme["mono_font.family"], "Liberation Mono");
+        assert_eq!(theme["font.family"], FONT_FAMILY);
+        assert_eq!(theme["mono_font.family"], MONO_FONT_FAMILY);
         assert_eq!(theme["font.size"], FONT_SIZE as f64);
         assert_eq!(theme["mono_font.size"], MONO_FONT_SIZE as f64);
         // T3 Code dark two steps lighter (user requests): #262626 body, #2e2e2e sidebar (a step lighter, as T3 Code), white 9% borders.
