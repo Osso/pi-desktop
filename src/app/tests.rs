@@ -2,7 +2,10 @@ use super::ChatView;
 use super::questions_panel::step_option;
 use super::{hosts, picker, questions_panel, sessions_view};
 use crate::server::Hosts;
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, WindowOptions};
+use futures::FutureExt as _;
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Entity, Render, TestAppContext, Window, WindowOptions,
+};
 use serde_json::{Value, json};
 
 fn ok(id: &Value, command: &str, data: Value) -> Value {
@@ -42,22 +45,33 @@ fn attached_hub() -> Hosts {
     hosts
 }
 
+pub(super) fn open_test_window<V: Render>(
+    cx: &mut TestAppContext,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> (AnyWindowHandle, Entity<V>) {
+    let opening = cx.update(|cx| {
+        gpui_kit::init(cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, build)
+    });
+    cx.run_until_parked();
+    opening
+        .now_or_never()
+        .expect("test window opening task finished")
+        .expect("open test window")
+}
+
 /// The chat window with session s1 of [`attached_hub`] open and loaded.
 pub(super) fn open_chat(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<ChatView>) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| {
-                let mut chat = ChatView::without_hub(None, window, cx);
-                chat.hosts = attached_hub();
-                chat.selected = Some(super::hosts::Selected {
-                    host: 0,
-                    session_id: "s1".into(),
-                });
-                chat
-            })
+    open_test_window(cx, |window, cx| {
+        cx.new(|cx| {
+            let mut chat = ChatView::without_hub(None, window, cx);
+            chat.hosts = attached_hub();
+            chat.selected = Some(super::hosts::Selected {
+                host: 0,
+                session_id: "s1".into(),
+            });
+            chat
         })
-        .expect("open test window")
     })
 }
 

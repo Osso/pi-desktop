@@ -1,6 +1,6 @@
 use super::ChatView;
 use crate::server::Hosts;
-use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
+use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::{Value, json};
 
 #[cfg(unix)]
@@ -663,16 +663,12 @@ fn a_padded_directory_lists_its_children_but_enter_starts_in_that_directory(
 
 #[gpui_kit::test]
 fn a_new_session_starts_on_this_computer_in_its_claude_directory(cx: &mut TestAppContext) {
-    let (window, chat) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| {
-                let mut chat = ChatView::without_hub(None, window, cx);
-                chat.hosts = hub_with_this_computer();
-                chat
-            })
+    let (window, chat) = crate::app::tests::open_test_window(cx, |window, cx| {
+        cx.new(|cx| {
+            let mut chat = ChatView::without_hub(None, window, cx);
+            chat.hosts = hub_with_this_computer();
+            chat
         })
-        .expect("open test window")
     });
     cx.update_window(window, |_, window, cx| {
         chat.update(cx, |chat, cx| {

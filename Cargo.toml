@@ -22,7 +22,7 @@ env_logger = "0.11.12"
 gethostname = "1"
 futures = "0.3.34"
 # Code-block highlighting in the transcript (JSON comes with tree-sitter).
-gpui-kit = { version = "0.11", features = [
+gpui-kit = { version = "0.13", features = [
     "tree-sitter-bash",
     "tree-sitter-css",
     "tree-sitter-diff",
@@ -66,4 +66,4 @@ opt-level = 2
 
 [dev-dependencies]
 # Window tests (gpui_kit::test) of rendered components.
-gpui-kit = { version = "0.11", features = ["test-support"] }
+gpui-kit = { version = "0.13", features = ["test-support"] }

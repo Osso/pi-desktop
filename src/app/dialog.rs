@@ -303,12 +303,12 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
         AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-        Styled as _, TestAppContext, VisualTestContext, Window, WindowOptions, div, point, px,
+        Styled as _, TestAppContext, VisualTestContext, Window, div, point, px,
     };
     use serde_json::json;
 
     use super::dialog_input;
-    use crate::app::tests::{draw, open_chat};
+    use crate::app::tests::{draw, open_chat, open_test_window};
 
     /// An `input` dialog's field alone, masked as a secret one starts.
     struct Field {
@@ -325,15 +325,11 @@ mod tests {
     }
 
     fn open_field(cx: &mut TestAppContext, secret: bool) -> AnyWindowHandle {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            let (window, _) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                let input = cx.new(|cx| InputState::new(window, cx).masked(secret));
-                cx.new(|_| Field { input, secret })
-            })
-            .expect("open test window");
-            window
-        })
+        let (window, _) = open_test_window(cx, move |window, cx| {
+            let input = cx.new(|cx| InputState::new(window, cx).masked(secret));
+            cx.new(|_| Field { input, secret })
+        });
+        window
     }
 
     #[gpui_kit::test]

@@ -64,24 +64,41 @@ fn main_window_options() -> WindowOptions {
     }
 }
 
-/// Open the chat window, start its background checks and any benchmark.
-fn open_main_window(
-    open: Option<(String, String)>,
-    bench: Option<bench::Mode>,
-    cx: &mut App,
-) -> anyhow::Result<()> {
-    gpui_kit::open_window(main_window_options(), cx, |window, cx| {
-        let view = cx.new(|cx| app::ChatView::new(open, window, cx));
-        view.update(cx, |view, cx| {
-            view.check_local_server(crate::local_server::ensure_running, cx);
-            view.start_update_checks(cx);
+/// Open the chat window before starting its background checks and any benchmark.
+fn open_main_window(open: Option<(String, String)>, bench: Option<bench::Mode>, cx: &mut App) {
+    let opening = gpui_kit::open_window(main_window_options(), cx, move |window, cx| {
+        cx.new(|cx| app::ChatView::new(open, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let (window, view) = match opening.await {
+            Ok(opened) => opened,
+            Err(err) => exit_with(err.context("open window"), 1),
+        };
+        let started = cx.update(|cx| {
+            window.update(cx, |_, window, cx| {
+                start_window_services(view, bench, window, cx)
+            })
         });
-        if let Some(mode) = bench {
-            bench::start(mode, view.clone(), window, cx);
+        if let Err(err) = started {
+            log::error!("start window services: {err:#}");
         }
-        view
-    })?;
-    Ok(())
+    })
+    .detach();
+}
+
+fn start_window_services(
+    view: Entity<app::ChatView>,
+    bench: Option<bench::Mode>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    view.update(cx, |view, cx| {
+        view.check_local_server(local_server::ensure_running, cx);
+        view.start_update_checks(cx);
+    });
+    if let Some(mode) = bench {
+        bench::start(mode, view, window, cx);
+    }
 }
 
 /// Print a startup failure and stop with `code`.
@@ -113,8 +130,6 @@ fn main() {
             }
         })
         .detach();
-        if let Err(err) = open_main_window(open, bench, cx) {
-            exit_with(err.context("open window"), 1);
-        }
+        open_main_window(open, bench, cx);
     });
 }
