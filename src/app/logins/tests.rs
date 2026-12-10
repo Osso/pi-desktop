@@ -1,6 +1,6 @@
 use super::ChatView;
 use crate::app::tests::{draw, open_chat};
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 fn apply_frame(chat: &Entity<ChatView>, cx: &mut TestAppContext, frame: Value) {
@@ -44,7 +44,7 @@ fn fail(
     );
 }
 
-fn click(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &str) {
+fn click(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static str) {
     draw(cx, window);
     let mut visual = VisualTestContext::from_window(window, cx);
     let bounds = visual
@@ -53,7 +53,7 @@ fn click(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &str) {
     visual.simulate_click(bounds.center(), Default::default());
 }
 
-fn visible(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &str) -> bool {
+fn visible(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static str) -> bool {
     draw(cx, window);
     VisualTestContext::from_window(window, cx)
         .debug_bounds(selector)
