@@ -100,49 +100,14 @@ impl ChatView {
                     .into_any_element()
             })
             .collect();
-        let list =
-            v_flex()
-                .gap_1()
-                .child(
-                    div()
-                        .pb_2()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child("Inbox"),
-                )
-                .when_some(list_error, |el, error| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .text_color(tokens::error(cx))
-                            .child(format!("Questions unavailable: {error}")),
-                    )
-                })
-                .when(escalated_unavailable, |el| {
-                    el.child(div().text_xs().text_color(tokens::error(cx)).child(
-                        "Escalated questions are unavailable while their machine is offline.",
-                    ))
-                })
-                .when(empty, |el| {
-                    el.child(
-                        div()
-                            .text_sm()
-                            .text_color(tokens::muted_text(cx))
-                            .child("No questions or idle sessions."),
-                    )
-                })
-                .children(rows)
-                .when(!idle_rows.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .pt_3()
-                            .pb_1()
-                            .text_xs()
-                            .text_color(tokens::muted_text(cx))
-                            .child("Idle sessions"),
-                    )
-                    .children(idle_rows)
-                });
+        let list = Self::render_inbox_list(
+            rows,
+            idle_rows,
+            list_error,
+            escalated_unavailable,
+            empty,
+            cx,
+        );
         Some(
             div()
                 .id("inbox-view")
@@ -154,6 +119,73 @@ impl ChatView {
                 .child(super::rows::column(list))
                 .into_any_element(),
         )
+    }
+
+    fn render_inbox_list(
+        rows: Vec<AnyElement>,
+        idle_rows: Vec<AnyElement>,
+        list_error: Option<String>,
+        escalated_unavailable: bool,
+        empty: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        v_flex()
+            .gap_1()
+            .child(
+                div()
+                    .pb_2()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Inbox"),
+            )
+            .children(Self::render_inbox_messages(
+                list_error,
+                escalated_unavailable,
+                empty,
+                cx,
+            ))
+            .children(rows)
+            .when(!idle_rows.is_empty(), |el| {
+                el.child(
+                    div()
+                        .pt_3()
+                        .pb_1()
+                        .text_xs()
+                        .text_color(tokens::muted_text(cx))
+                        .child("Idle sessions"),
+                )
+                .children(idle_rows)
+            })
+    }
+
+    fn render_inbox_messages(
+        list_error: Option<String>,
+        escalated_unavailable: bool,
+        empty: bool,
+        cx: &mut Context<Self>,
+    ) -> impl Iterator<Item = Div> {
+        [
+            list_error.map(|error| {
+                div()
+                    .text_xs()
+                    .text_color(tokens::error(cx))
+                    .child(format!("Questions unavailable: {error}"))
+            }),
+            escalated_unavailable.then(|| {
+                div()
+                    .text_xs()
+                    .text_color(tokens::error(cx))
+                    .child("Escalated questions are unavailable while their machine is offline.")
+            }),
+            empty.then(|| {
+                div()
+                    .text_sm()
+                    .text_color(tokens::muted_text(cx))
+                    .child("No questions or idle sessions.")
+            }),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     /// Idle sessions for the inbox and its badge. The open session counts as
@@ -234,13 +266,9 @@ impl ChatView {
 
     fn render_idle_row(&self, item: &IdleSession, now: i64, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let open = matches!(
-            self.inbox_entry(),
-            Some(InboxOpen::Session(host, id)) if *host == item.host && *id == item.session_id
-        );
+        let open = self.idle_row_is_open(item);
         let (idle, _) = crate::picker::turn_label(item.turn, None, now);
         let (host, session_id) = (item.host, item.session_id.clone());
-        let stop_id = session_id.clone();
         let key = format!("inbox-session-{host}-{session_id}");
         h_flex()
             .id(SharedString::from(key.clone()))
@@ -266,40 +294,54 @@ impl ChatView {
                     .flex_none()
                     .text_color(tokens::awaiting_input(cx)),
             )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_xs()
-                            .text_color(theme.foreground)
-                            .child(item.label.clone()),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(rems(0.75))
-                            .text_color(tokens::muted_text(cx).opacity(0.85))
-                            .child(format!("{} · {idle}", item.host_id)),
-                    ),
-            )
-            .child(
-                super::sidebar::icon_button(("inbox-stop-session", host), Lucide::CircleStop, cx)
-                    .debug_selector({
-                        let stop_id = stop_id.clone();
-                        move || format!("inbox-stop-{host}-{stop_id}")
-                    })
-                    .tooltip(|window, cx| {
-                        Tooltip::new("Stop session (ends its worker; resume it later)")
-                            .build(window, cx)
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.stop_session(host, &stop_id, cx);
-                    })),
-            )
+            .child(Self::render_idle_label(item, &idle, cx))
+            .child(Self::render_idle_stop(host, item.session_id.clone(), cx))
             .into_any_element()
+    }
+    fn idle_row_is_open(&self, item: &IdleSession) -> bool {
+        matches!(
+            self.inbox_entry(),
+            Some(InboxOpen::Session(host, id)) if *host == item.host && *id == item.session_id
+        )
+    }
+
+    fn render_idle_label(
+        item: &IdleSession,
+        idle: &str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .truncate()
+                    .text_xs()
+                    .text_color(theme.foreground)
+                    .child(item.label.clone()),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_size(rems(0.75))
+                    .text_color(tokens::muted_text(cx).opacity(0.85))
+                    .child(format!("{} · {idle}", item.host_id)),
+            )
+    }
+
+    fn render_idle_stop(host: usize, stop_id: String, cx: &mut Context<Self>) -> impl IntoElement {
+        super::sidebar::icon_button(("inbox-stop-session", host), Lucide::CircleStop, cx)
+            .debug_selector({
+                let stop_id = stop_id.clone();
+                move || format!("inbox-stop-{host}-{stop_id}")
+            })
+            .tooltip(|window, cx| {
+                Tooltip::new("Stop session (ends its worker; resume it later)").build(window, cx)
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.stop_session(host, &stop_id, cx);
+            }))
     }
 }
