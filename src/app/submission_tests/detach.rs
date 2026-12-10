@@ -19,10 +19,7 @@ fn an_automatic_detach_reply_does_not_consume_the_ctrl_b_confirmation(cx: &mut T
         assert_eq!(requests.len(), 2);
         chat.select_agent(Some("helper".into()), cx);
         for (request, detached) in requests.into_iter().zip([false, true]) {
-            let reply = json!({"type":"response","id":request["id"],"command":"session_rpc","success":true,
-                "data":{"response":{"type":"response","id":request["command"]["id"],"command":"detach_running_tool",
-                                    "success":true,"data":{"detached":detached}}}});
-            for event in chat.hosts.receive(0, reply) { chat.on_hub_event(0, event, cx); }
+            crate::app::tests::reply_to_detach(chat, request, detached, cx);
             let notices = chat.session.main.rows().iter().filter(|row| matches!(row, crate::transcript::Row::Notice { text, error:false } if text == "Detached tool to background job")).count();
             assert_eq!(notices, usize::from(detached));
             assert!(!chat.shown().rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, .. } if text.contains("Detached tool"))));
