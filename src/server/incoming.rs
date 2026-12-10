@@ -37,42 +37,18 @@ impl Host {
             Pending::ListDeviceRequests => self.replace_device_requests(data),
             Pending::DecideDeviceRequest { .. } => Vec::new(),
             Pending::Start { open, .. } => self.on_start_reply(data, open),
-            Pending::Stop => {
-                let mut events = vec![HostEvent::Changed];
-                if let Some(session) = SessionSummary::from_value(&data["session"]) {
-                    self.upsert_session(session, SessionIdSource::Listed);
-                    events.extend(self.check_attachment());
-                }
-                events
-            }
+            Pending::Stop => self.on_stop_reply(data),
             Pending::Remove { session_id, .. } => {
                 self.sessions.retain(|s| s.session_id != session_id);
                 vec![HostEvent::Changed]
             }
-            Pending::Rename { session_id } => {
-                let name = data["name"].as_str().map(str::to_owned);
-                if let Some(session) = self
-                    .sessions
-                    .iter_mut()
-                    .find(|s| s.session_id == session_id)
-                {
-                    session.name = name;
-                }
-                vec![HostEvent::Changed]
-            }
+            Pending::Rename { session_id } => self.on_rename_reply(session_id, data),
             Pending::ListArchived => {
                 self.archived = parse_list(&data["sessions"], SessionSummary::from_value);
                 vec![HostEvent::Changed]
             }
             Pending::Unarchive { session_id, open } => {
-                self.archived.retain(|s| s.session_id != session_id);
-                if let Some(session) = SessionSummary::from_value(&data["session"]) {
-                    self.upsert_session(session, SessionIdSource::Listed);
-                }
-                vec![
-                    HostEvent::Changed,
-                    HostEvent::Unarchived { session_id, open },
-                ]
+                self.on_unarchive_reply(session_id, open, data)
             }
             Pending::Attach {
                 session_id,
@@ -92,6 +68,43 @@ impl Host {
             } => self.on_move_reply(&session_id, dry_run, data),
             Pending::Detach | Pending::Hello | Pending::ListMachines => Vec::new(),
         }
+    }
+
+    fn on_stop_reply(&mut self, data: &Value) -> Vec<HostEvent> {
+        let mut events = vec![HostEvent::Changed];
+        if let Some(session) = SessionSummary::from_value(&data["session"]) {
+            self.upsert_session(session, SessionIdSource::Listed);
+            events.extend(self.check_attachment());
+        }
+        events
+    }
+
+    fn on_rename_reply(&mut self, session_id: String, data: &Value) -> Vec<HostEvent> {
+        let name = data["name"].as_str().map(str::to_owned);
+        if let Some(session) = self
+            .sessions
+            .iter_mut()
+            .find(|s| s.session_id == session_id)
+        {
+            session.name = name;
+        }
+        vec![HostEvent::Changed]
+    }
+
+    fn on_unarchive_reply(
+        &mut self,
+        session_id: String,
+        open: bool,
+        data: &Value,
+    ) -> Vec<HostEvent> {
+        self.archived.retain(|s| s.session_id != session_id);
+        if let Some(session) = SessionSummary::from_value(&data["session"]) {
+            self.upsert_session(session, SessionIdSource::Listed);
+        }
+        vec![
+            HostEvent::Changed,
+            HostEvent::Unarchived { session_id, open },
+        ]
     }
 
     fn on_answer_reply(&mut self, question_id: String, data: &Value) -> Vec<HostEvent> {
@@ -160,26 +173,9 @@ impl Host {
                 attempt,
                 ..
             } => self.on_rpc_failure(session_id, command, attempt, code, text),
-            Pending::Answer { question_id } => {
-                self.answering.remove(&question_id);
-                if matches!(code, "already_resolved" | "not_found") {
-                    self.questions.remove(&question_id);
-                }
-                vec![
-                    HostEvent::Changed,
-                    HostEvent::Failed(format!("The answer was not taken by {machine}: {text}")),
-                ]
-            }
-            Pending::ListDeviceRequests if code == "unknown_command" => Vec::new(),
-            Pending::ListDeviceRequests => vec![HostEvent::DeviceRequestFailed(format!(
-                "Could not list access requests on {machine}: {text}"
-            ))],
-            Pending::DecideDeviceRequest { decision, .. } => {
-                let verb = decision.verb();
-                vec![HostEvent::DeviceRequestFailed(format!(
-                    "Could not {verb} the request on {machine}: {text}"
-                ))]
-            }
+            Pending::Answer { .. }
+            | Pending::ListDeviceRequests
+            | Pending::DecideDeviceRequest { .. } => self.on_request_failure(pending, code, &text),
             Pending::Start { open: false, .. } => {
                 log::warn!("Could not resume the previous session on {machine}: {text}");
                 Vec::new()
@@ -213,6 +209,40 @@ impl Host {
             Pending::Move { to, .. } => vec![HostEvent::Failed(format!(
                 "Could not move the session from {machine} to {to}: {text}"
             ))],
+            Pending::ListDirectory { .. } => self.on_request_failure(pending, code, &text),
+            // Not attached (any more): what the detach was for.
+            Pending::Detach if matches!(code, "not_attached" | "stale_runtime") => Vec::new(),
+            Pending::ListSessions
+            | Pending::ListQuestions
+            | Pending::Detach
+            | Pending::Hello
+            | Pending::ListMachines => vec![HostEvent::Failed(format!("{machine}: {text}"))],
+        }
+    }
+
+    fn on_request_failure(&mut self, pending: Pending, code: &str, text: &str) -> Vec<HostEvent> {
+        let machine = &self.host_id;
+        match pending {
+            Pending::Answer { question_id } => {
+                self.answering.remove(&question_id);
+                if matches!(code, "already_resolved" | "not_found") {
+                    self.questions.remove(&question_id);
+                }
+                vec![
+                    HostEvent::Changed,
+                    HostEvent::Failed(format!("The answer was not taken by {machine}: {text}")),
+                ]
+            }
+            Pending::ListDeviceRequests if code == "unknown_command" => Vec::new(),
+            Pending::ListDeviceRequests => vec![HostEvent::DeviceRequestFailed(format!(
+                "Could not list access requests on {machine}: {text}"
+            ))],
+            Pending::DecideDeviceRequest { decision, .. } => {
+                let verb = decision.verb();
+                vec![HostEvent::DeviceRequestFailed(format!(
+                    "Could not {verb} the request on {machine}: {text}"
+                ))]
+            }
             Pending::ListDirectory { path } => {
                 // Typing passes through paths that do not exist yet.
                 if !matches!(code, "not_found" | "not_a_directory") {
@@ -223,13 +253,7 @@ impl Host {
                     dirs: Vec::new(),
                 }]
             }
-            // Not attached (any more): what the detach was for.
-            Pending::Detach if matches!(code, "not_attached" | "stale_runtime") => Vec::new(),
-            Pending::ListSessions
-            | Pending::ListQuestions
-            | Pending::Detach
-            | Pending::Hello
-            | Pending::ListMachines => vec![HostEvent::Failed(format!("{machine}: {text}"))],
+            _ => unreachable!("not a request failure"),
         }
     }
 
@@ -322,7 +346,16 @@ impl Host {
             read_only,
             next_sequence: data["firstSequence"].as_u64().unwrap_or(0),
         });
-        let mut events = vec![
+        let mut events = Self::attached_events(session_id, read_only, data);
+        for message in early {
+            events.extend(self.on_session_event(message));
+        }
+        self.send_waiting_commands();
+        events
+    }
+
+    fn attached_events(session_id: String, read_only: bool, data: &mut Value) -> Vec<HostEvent> {
+        vec![
             HostEvent::Changed,
             HostEvent::Attached {
                 session_id,
@@ -334,10 +367,10 @@ impl Host {
                     _ => Vec::new(),
                 },
             },
-        ];
-        for message in early {
-            events.extend(self.on_session_event(message));
-        }
+        ]
+    }
+
+    fn send_waiting_commands(&mut self) {
         let waiting = std::mem::take(&mut self.outbox);
         for (target, command, attempt) in waiting {
             let attached = self.attached.as_ref().map(|a| a.session_id.as_str());
@@ -347,7 +380,6 @@ impl Host {
                 log::warn!("{}: queued command not sent: {error}", self.host_id);
             }
         }
-        events
     }
 
     fn on_session_event(&mut self, mut message: Value) -> Vec<HostEvent> {

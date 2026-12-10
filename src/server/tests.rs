@@ -74,6 +74,16 @@ fn hub_with_device_discovery(hello: Value, sessions: Vec<Value>, questions: Vec<
         lists.iter().all(|c| c.get("hostId").is_none()),
         "the hub's merged lists"
     );
+    receive_hub_snapshots(&mut hosts, &lists, sessions, questions);
+    hosts
+}
+
+fn receive_hub_snapshots(
+    hosts: &mut Hosts,
+    lists: &[Value],
+    sessions: Vec<Value>,
+    questions: Vec<Value>,
+) {
     let machines = json!({"machines": [
         {"hostId": "agent-server", "status": "online", "lastSeenAt": "2026-11-26T10:00:00.000Z", "home": "/home/osso"},
         // An older pi on aso reports no home.
@@ -97,7 +107,6 @@ fn hub_with_device_discovery(hello: Value, sessions: Vec<Value>, questions: Vec<
             json!({"questions": questions, "revision": 3}),
         ),
     );
-    hosts
 }
 
 /// Attach `session_id` on machine `host` and running `runtime`, from

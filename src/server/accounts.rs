@@ -482,6 +482,16 @@ impl Hosts {
                 );
             }
         }
+        self.dispatch_response(account, host, pending, message)
+    }
+
+    fn dispatch_response(
+        &mut self,
+        account: usize,
+        host: Option<usize>,
+        pending: Pending,
+        message: Value,
+    ) -> Vec<Event> {
         let result = pending.response_data(message);
         match host {
             Some(ix) => {
@@ -602,6 +612,11 @@ impl Hosts {
         acc.question_store_host = data["questionStoreHost"].as_str().map(str::to_owned);
         acc.question_error = None;
         acc.status = Status::Online;
+        self.request_initial_snapshots(account);
+        vec![Event::HubOnline, Event::Changed]
+    }
+
+    fn request_initial_snapshots(&mut self, account: usize) {
         // Machines first: the merged lists name them.
         self.request(
             account,
@@ -621,7 +636,6 @@ impl Hosts {
             json!({"type": "list_questions"}),
             Pending::ListQuestions,
         );
-        vec![Event::HubOnline, Event::Changed]
     }
 
     /// Apply one `{hostId, status, lastSeenAt, home?, load?}` of `list_machines` or
@@ -650,6 +664,11 @@ impl Hosts {
         host.last_seen_at = unix_seconds_of(&machine["lastSeenAt"]);
         host.home = machine["home"].as_str().map(str::to_owned);
         host.load = Load::from_value(&machine["load"]);
+        self.update_machine_link(account, ix, online)
+    }
+
+    fn update_machine_link(&mut self, account: usize, ix: usize, online: bool) -> Vec<Event> {
+        let host = &mut self.list[ix];
         match (online, &host.status) {
             (true, Status::Online) | (false, Status::Offline(_)) => Vec::new(),
             (true, previous) => {
