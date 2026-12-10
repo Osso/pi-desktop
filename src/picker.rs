@@ -109,12 +109,11 @@ impl Picker {
             self.matches.extend(0..self.items.len());
             return;
         }
-        for (ix, item) in self.items.iter().enumerate() {
-            let text = format!("{} {}", item.label, item.detail).to_lowercase();
-            if words.iter().all(|word| text.contains(word)) {
-                self.matches.push(ix);
-            }
-        }
+        self.matches
+            .extend(self.items.iter().enumerate().filter_map(|(ix, item)| {
+                let text = format!("{} {}", item.label, item.detail).to_lowercase();
+                words.iter().all(|word| text.contains(word)).then_some(ix)
+            }));
     }
 
     pub fn selected(&self) -> usize {
