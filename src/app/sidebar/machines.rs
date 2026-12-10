@@ -24,10 +24,16 @@ impl ChatView {
             HostStatus::Unknown => return None,
             HostStatus::Offline(reason) => reason,
         };
-        Some(self.render_hub_error(account, hub, reason, cx))
+        Some(self.render_sidebar_hub_error(account, hub, reason, cx))
     }
 
-    fn render_hub_error(&self, account: usize, hub: &str, reason: &str, cx: &App) -> AnyElement {
+    fn render_sidebar_hub_error(
+        &self,
+        account: usize,
+        hub: &str,
+        reason: &str,
+        cx: &App,
+    ) -> AnyElement {
         // ssh puts the cause on its last line; the tooltip has all of it.
         let cause = reason
             .lines()
@@ -55,11 +61,17 @@ impl ChatView {
                     .flex_none()
                     .text_color(tokens::error(cx)),
             )
-            .child(self.render_hub_error_text(account, hub, cause, cx))
+            .child(self.render_sidebar_hub_error_text(account, hub, cause, cx))
             .into_any_element()
     }
 
-    fn render_hub_error_text(&self, account: usize, hub: &str, cause: &str, cx: &App) -> Div {
+    fn render_sidebar_hub_error_text(
+        &self,
+        account: usize,
+        hub: &str,
+        cause: &str,
+        cx: &App,
+    ) -> Div {
         let theme = cx.theme();
         v_flex()
             .flex_1()
