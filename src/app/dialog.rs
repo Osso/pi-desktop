@@ -151,7 +151,6 @@ impl ChatView {
 
     pub(super) fn render_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panel = self.dialog.as_ref()?;
-        let theme = cx.theme();
         let view = cx.weak_entity();
         let dialog_text = |part, text| {
             selectable_text(
@@ -162,30 +161,7 @@ impl ChatView {
             )
         };
         let body = match (&panel.dialog.kind, &panel.text) {
-            (DialogKind::Select { options }, _) => v_flex()
-                .gap_1()
-                .children(options.iter().enumerate().map(|(ix, option)| {
-                    let selected = ix == panel.selected;
-                    div()
-                        .id(("dialog-option", ix))
-                        .debug_selector(move || format!("dialog-option-{ix}"))
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .cursor_pointer()
-                        .when(selected, |el| {
-                            el.bg(theme.accent).text_color(theme.accent_foreground)
-                        })
-                        .hover(|el| el.bg(theme.accent))
-                        .child(format!("{}  {option}", ix + 1))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(panel) = this.dialog.as_mut() {
-                                panel.selected = ix;
-                            }
-                            this.answer_dialog(window, cx);
-                        }))
-                }))
-                .into_any_element(),
+            (DialogKind::Select { options }, _) => Self::render_dialog_options(panel, options, cx),
             (DialogKind::Confirm { message }, _) => {
                 dialog_text("message", message).into_any_element()
             }
@@ -242,6 +218,37 @@ impl ChatView {
                 .into_any_element(),
         )
     }
+    fn render_dialog_options(
+        panel: &DialogPanel,
+        options: &[String],
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        v_flex()
+            .gap_1()
+            .children(options.iter().enumerate().map(|(ix, option)| {
+                let selected = ix == panel.selected;
+                div()
+                    .id(("dialog-option", ix))
+                    .debug_selector(move || format!("dialog-option-{ix}"))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(selected, |el| {
+                        el.bg(theme.accent).text_color(theme.accent_foreground)
+                    })
+                    .hover(|el| el.bg(theme.accent))
+                    .child(format!("{}  {option}", ix + 1))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(panel) = this.dialog.as_mut() {
+                            panel.selected = ix;
+                        }
+                        this.answer_dialog(window, cx);
+                    }))
+            }))
+            .into_any_element()
+    }
 }
 
 /// An `input` dialog's field; a secret one has the show/hide password button.
@@ -257,22 +264,8 @@ fn open_panel(dialog: Dialog, window: &mut Window, cx: &mut Context<ChatView>) -
             placeholder,
             secret,
         } => {
-            let (placeholder, secret) = (placeholder.clone(), *secret);
-            let input = cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(placeholder)
-                    .masked(secret)
-            });
-            subscriptions.push(cx.subscribe_in(
-                &input,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { .. } = event {
-                        this.answer_dialog(window, cx);
-                    }
-                },
-            ));
-            input.update(cx, |input, cx| input.focus(window, cx));
+            let (input, subscription) = open_dialog_input(placeholder.clone(), *secret, window, cx);
+            subscriptions.push(subscription);
             Some(TextEntry::Input(input))
         }
         DialogKind::Editor { prefill } => {
@@ -295,6 +288,27 @@ fn open_panel(dialog: Dialog, window: &mut Window, cx: &mut Context<ChatView>) -
         text,
         _subscriptions: subscriptions,
     }
+}
+
+fn open_dialog_input(
+    placeholder: String,
+    secret: bool,
+    window: &mut Window,
+    cx: &mut Context<ChatView>,
+) -> (Entity<InputState>, Subscription) {
+    let input = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(placeholder)
+            .masked(secret)
+    });
+    let subscription =
+        cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.answer_dialog(window, cx);
+            }
+        });
+    input.update(cx, |input, cx| input.focus(window, cx));
+    (input, subscription)
 }
 
 #[cfg(test)]
@@ -374,16 +388,25 @@ mod tests {
         } else {
             crate::app::tests::click_before_repaint(cx, window, &chat, at, dismiss);
         }
-        chat.update(&mut visual, |chat, _| {
+        assert_select_after_dismiss(&mut visual, window, &chat, at);
+    }
+
+    fn assert_select_after_dismiss(
+        visual: &mut VisualTestContext,
+        window: AnyWindowHandle,
+        chat: &Entity<super::ChatView>,
+        at: gpui_kit::Point<gpui_kit::Pixels>,
+    ) {
+        chat.update(visual, |chat, _| {
             assert!(
                 chat.hosts.take_outbox(0).is_empty(),
                 "the old press must send no response"
             );
             assert_eq!(chat.main.active_dialog().unwrap().id, "size");
         });
-        draw(&mut visual, window);
+        draw(visual, window);
         visual.simulate_click(at, Default::default());
-        chat.update(&mut visual, |chat, _| {
+        chat.update(visual, |chat, _| {
             let frames = chat.hosts.take_outbox(0);
             assert_eq!(frames.len(), 1);
             assert_eq!(
