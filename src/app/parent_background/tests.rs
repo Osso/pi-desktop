@@ -1,9 +1,9 @@
-use gpui_kit::{AnyWindowHandle, Context, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use crate::app::{
     ChatView,
-    tests::{click_before_repaint, draw, open_chat},
+    tests::{click_before_repaint, draw, open_chat, reply_to_detach},
 };
 use crate::transcript::Row;
 
@@ -64,15 +64,6 @@ fn detach_requests(chat: &mut ChatView) -> Vec<Value> {
         .collect()
 }
 
-fn reply(chat: &mut ChatView, request: &Value, detached: bool, cx: &mut Context<ChatView>) {
-    let envelope = json!({"type":"response", "command":"session_rpc", "id":request["id"],
-        "success":true, "data":{"response":{"type":"response", "command":"detach_running_tool",
-        "id":request["command"]["id"], "success":true, "data":{"detached":detached}}}});
-    for event in chat.hosts.receive(0, envelope) {
-        chat.on_hub_event(0, event, cx);
-    }
-}
-
 fn notices(chat: &ChatView) -> Vec<String> {
     chat.session
         .main
@@ -98,7 +89,7 @@ fn background_on_the_running_pyrun_card_detaches_it(cx: &mut TestAppContext) {
         let requests = detach_requests(chat);
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0]["sessionId"], "s1");
-        reply(chat, &requests[0], true, cx);
+        reply_to_detach(chat, &requests[0], true, cx);
         assert_eq!(notices(chat), ["Detached tool to background job"]);
     });
 }
@@ -185,12 +176,17 @@ fn a_detach_that_moved_nothing_says_so(cx: &mut TestAppContext) {
     VisualTestContext::from_window(window, cx).simulate_click(at, Default::default());
     chat.update(cx, |chat, cx| {
         let requests = detach_requests(chat);
-        reply(chat, &requests[0], false, cx);
+        reply_to_detach(chat, &requests[0], false, cx);
         assert_eq!(
             notices(chat),
             ["No running tool could move to the background"]
         );
     });
+}
+
+fn build_read_result(id: &str) -> Value {
+    json!({"type":"tool_execution_end", "toolCallId":id, "toolName":"read",
+        "result":{"content":[{"type":"text", "text":"ok"}]}, "isError":false})
 }
 
 #[gpui_kit::test]
@@ -201,11 +197,7 @@ fn a_running_call_above_a_collapsed_groups_last_entries_keeps_its_button(cx: &mu
     let (window, chat) = running(cx, &calls);
     chat.update(cx, |chat, cx| {
         for id in &later {
-            chat.apply_rpc(
-                json!({"type":"tool_execution_end", "toolCallId":id, "toolName":"read",
-                    "result":{"content":[{"type":"text", "text":"ok"}]}, "isError":false}),
-                cx,
-            );
+            chat.apply_rpc(build_read_result(id), cx);
         }
         cx.notify();
     });
@@ -214,6 +206,17 @@ fn a_running_call_above_a_collapsed_groups_last_entries_keeps_its_button(cx: &mu
         button(cx, window, "cmd").is_some(),
         "the running call is not collapsed away"
     );
+}
+
+fn build_running_call_history(started: u64) -> Value {
+    json!({
+        "messages": [
+            {"role":"user", "timestamp":started - 1000, "content":"wait for the build"},
+            {"role":"assistant", "timestamp":started, "content":[
+                {"type":"toolCall", "id":"eval", "name":"pyrun_eval", "arguments":{"code":"wait()"}}]}
+        ],
+        "toolCallStarts": {"eval": started}
+    })
 }
 
 /// 2026-12-06: reopening a session whose pyrun call was still executing showed
@@ -225,14 +228,7 @@ fn a_reopened_session_resumes_its_running_call_with_duration_and_background(
     let (window, chat) = open_chat(cx);
     let started = crate::app::sidebar::unix_now_ms() - 65_000;
     chat.update(cx, |chat, cx| {
-        let splices = chat.session.main.load_attach_history(&json!({
-            "messages": [
-                {"role":"user", "timestamp":started - 1000, "content":"wait for the build"},
-                {"role":"assistant", "timestamp":started, "content":[
-                    {"type":"toolCall", "id":"eval", "name":"pyrun_eval", "arguments":{"code":"wait()"}}]}
-            ],
-            "toolCallStarts": {"eval": started}
-        }));
+        let splices = chat.session.main.load_attach_history(&build_running_call_history(started));
         chat.show_loaded_history(splices, cx);
         chat.apply_rpc(
             json!({"type":"response", "command":"get_state", "success":true, "data":{"isStreaming":true}}),

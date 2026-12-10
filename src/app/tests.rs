@@ -12,6 +12,20 @@ fn ok(id: &Value, command: &str, data: Value) -> Value {
     json!({"type": "response", "id": id, "command": command, "success": true, "data": data})
 }
 
+pub(super) fn reply_to_detach(
+    chat: &mut ChatView,
+    request: &Value,
+    detached: bool,
+    cx: &mut gpui_kit::Context<ChatView>,
+) {
+    let envelope = json!({"type":"response", "command":"session_rpc", "id":request["id"],
+        "success":true, "data":{"response":{"type":"response", "command":"detach_running_tool",
+        "id":request["command"]["id"], "success":true, "data":{"detached":detached}}}});
+    for event in chat.hosts.receive(0, envelope) {
+        chat.on_hub_event(0, event, cx);
+    }
+}
+
 pub(super) fn build_child_history_reply(id: &Value, text: &str) -> Value {
     let message = json!({"role":"assistant","content":[{"type":"text","text":text}]});
     json!({"type":"response","command":"get_agent_messages","id":id,"success":true,"data":{"messages":[message]}})
