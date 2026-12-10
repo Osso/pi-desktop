@@ -330,22 +330,26 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
         return div().into_any_element();
     };
     let expanded = rcx.expanded.contains(&parts.key);
+    let line = render_entry_line(ix, row, &mut parts, expanded, rcx, cx);
+    v_flex()
+        .child(line)
+        .children(entry_details(row, expanded, rcx, cx))
+        .into_any_element()
+}
+
+fn render_entry_line(
+    ix: usize,
+    row: &Row,
+    parts: &mut EntryParts,
+    expanded: bool,
+    rcx: &RowContext,
+    cx: &App,
+) -> Stateful<Div> {
     let asking = matches!(row, Row::Tool(t) if t.name == "ask_questions");
-    let icon = div()
-        .size(rpx(20.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            Icon::new(parts.icon)
-                .size(rpx(13.))
-                .text_color(entry_icon_color(row, cx)),
-        );
     let line = h_flex()
         .id(("work-entry", ix))
         .debug_selector(move || format!("work-entry-{ix}"));
-    let line = with_entry_tooltip(line, ix, row, rcx)
+    with_entry_tooltip(line, ix, row, rcx)
         .gap_2()
         .px_1()
         .py(rpx(2.))
@@ -356,8 +360,8 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
             true => line.on_click(rcx.click_asking(ix..ix + 1, parts.key.clone())),
             false => line.on_click(rcx.toggle(ix..ix + 1, parts.key.clone())),
         })
-        .child(icon)
-        .child(render_entry_text(row, &parts, cx))
+        .child(render_entry_icon(parts.icon, row, cx))
+        .child(render_entry_text(row, parts, cx))
         .child(render_entry_meta(
             ix,
             row,
@@ -365,11 +369,21 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
             expanded,
             rcx,
             cx,
-        ));
-    v_flex()
-        .child(line)
-        .children(entry_details(row, expanded, rcx, cx))
-        .into_any_element()
+        ))
+}
+
+fn render_entry_icon(icon: Lucide, row: &Row, cx: &App) -> Div {
+    div()
+        .size(rpx(20.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            Icon::new(icon)
+                .size(rpx(13.))
+                .text_color(entry_icon_color(row, cx)),
+        )
 }
 
 /// An expanded entry's details, or a running command's output tail.

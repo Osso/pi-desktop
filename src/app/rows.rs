@@ -340,63 +340,82 @@ fn render_incoming(
     let key = format!("incoming:{ix}");
     let expanded = rcx.expanded.contains(&key);
     let toggle = rcx.toggle(ix..ix + 1, key);
-    let content = match expanded {
-        // Only the chevron collapses it: clicks in the text select or open links.
-        true => h_flex()
-            .items_start()
-            .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(markdown_or_plain(text, markdown, rcx)),
-            )
-            .child(
-                div()
-                    .id(("incoming-collapse", ix))
-                    .debug_selector(move || format!("incoming-collapse-{ix}"))
-                    .flex_none()
-                    .cursor_pointer()
-                    .on_click(toggle)
-                    .child(
-                        Icon::new(IconName::ChevronDown)
-                            .xsmall()
-                            .text_color(tokens::muted_text(cx)),
-                    ),
-            )
-            .into_any_element(),
-        false => {
-            let (sender, preview) = incoming_preview(text);
-            h_flex()
-                .gap_2()
-                .min_w_0()
-                .child(
-                    div()
-                        .flex_none()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(sender.to_owned()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(preview.to_owned()),
-                )
-                .child(
-                    Icon::new(IconName::ChevronRight)
-                        .xsmall()
-                        .flex_none()
-                        .text_color(tokens::muted_text(cx)),
-                )
-                .id(("incoming", ix))
-                .debug_selector(move || format!("incoming-{ix}"))
-                .cursor_pointer()
-                .on_click(toggle)
-                .into_any_element()
-        }
+    let content = if expanded {
+        render_expanded_incoming(ix, text, markdown, rcx, toggle, cx)
+    } else {
+        render_collapsed_incoming(ix, text, toggle, cx)
     };
     user_row(user_bubble(content, cx))
+}
+
+/// Only the chevron collapses it: clicks in the text select or open links.
+fn render_expanded_incoming(
+    ix: usize,
+    text: &str,
+    markdown: Option<&Entity<TextViewState>>,
+    rcx: &RowContext,
+    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    h_flex()
+        .items_start()
+        .gap_2()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(markdown_or_plain(text, markdown, rcx)),
+        )
+        .child(
+            div()
+                .id(("incoming-collapse", ix))
+                .debug_selector(move || format!("incoming-collapse-{ix}"))
+                .flex_none()
+                .cursor_pointer()
+                .on_click(toggle)
+                .child(
+                    Icon::new(IconName::ChevronDown)
+                        .xsmall()
+                        .text_color(tokens::muted_text(cx)),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_collapsed_incoming(
+    ix: usize,
+    text: &str,
+    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let (sender, preview) = incoming_preview(text);
+    h_flex()
+        .gap_2()
+        .min_w_0()
+        .child(
+            div()
+                .flex_none()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(sender.to_owned()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(preview.to_owned()),
+        )
+        .child(
+            Icon::new(IconName::ChevronRight)
+                .xsmall()
+                .flex_none()
+                .text_color(tokens::muted_text(cx)),
+        )
+        .id(("incoming", ix))
+        .debug_selector(move || format!("incoming-{ix}"))
+        .cursor_pointer()
+        .on_click(toggle)
+        .into_any_element()
 }
 
 /// The sender line ("From main:") and the first non-empty line after it.
@@ -485,38 +504,7 @@ fn render_custom(
         .when(expandable, |el| {
             el.cursor_pointer().on_click(rcx.toggle(ix..ix + 1, key))
         })
-        .child(
-            h_flex()
-                .gap_2()
-                .min_w_0()
-                .child(
-                    div()
-                        .flex_none()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(tokens::awaiting_input(cx))
-                        .child(card.label.clone()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .when(!expanded, |el| el.truncate())
-                        .text_color(theme.foreground.opacity(0.85))
-                        .child(card.summary.clone()),
-                )
-                .when(expandable, |el| {
-                    el.child(
-                        Icon::new(if expanded {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .xsmall()
-                        .flex_none()
-                        .text_color(tokens::muted_text(cx)),
-                    )
-                }),
-        )
+        .child(render_custom_header(card, expandable, expanded, cx))
         .when(expanded, |el| {
             el.child(
                 div()
@@ -528,6 +516,45 @@ fn render_custom(
             )
         })
         .into_any_element()
+}
+
+fn render_custom_header(
+    card: &crate::custom_message::CustomMessage,
+    expandable: bool,
+    expanded: bool,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    h_flex()
+        .gap_2()
+        .min_w_0()
+        .child(
+            div()
+                .flex_none()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tokens::awaiting_input(cx))
+                .child(card.label.clone()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .when(!expanded, |el| el.truncate())
+                .text_color(theme.foreground.opacity(0.85))
+                .child(card.summary.clone()),
+        )
+        .when(expandable, |el| {
+            el.child(
+                Icon::new(if expanded {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .xsmall()
+                .flex_none()
+                .text_color(tokens::muted_text(cx)),
+            )
+        })
 }
 
 pub(super) fn render_notice(text: &str, error: bool, cx: &App) -> AnyElement {
