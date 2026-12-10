@@ -486,6 +486,11 @@ mod tests {
         });
     }
 
+    fn build_question_call(id: &str, question: &str) -> serde_json::Value {
+        let arguments = json!({"blocking":false,"questions":[{"question":question}]});
+        json!({"role":"assistant","content":[{"type":"toolCall","name":"ask_questions","id":id,"arguments":arguments}]})
+    }
+
     #[gpui_kit::test]
     fn expanded_question_shows_the_matching_inbox_reply_live_and_after_restore(
         cx: &mut gpui_kit::TestAppContext,
@@ -496,10 +501,6 @@ mod tests {
         let question = "How should I handle that session?";
         let answer =
             "Preserve all four (Recommended) (Supervisor: Do not proceed without all four.)";
-        let call = |id| {
-            json!({"role":"assistant","content":[{"type":"toolCall","name":"ask_questions","id":id,
-            "arguments":{"blocking":false,"questions":[{"question":question}]}}]})
-        };
         let receipt = |id| {
             json!({"role":"toolResult","toolCallId":id,"toolName":"ask_questions","content":[],
             "details":{"queued":true,"requestId":id,"answers":{}}})
@@ -509,9 +510,9 @@ mod tests {
             "From:\n- agent: {sender}\n\nMessage:\nSupervisor answered questions (request {id}):\n- {question} → {answer}")}]})
         };
         let mut messages = vec![
-            call("r1"),
+            build_question_call("r1", question),
             receipt("r1"),
-            call("r2"),
+            build_question_call("r2", question),
             receipt("r2"),
             reply("main", "interactive", "r1"),
             reply("child", "extension", "r1"),
