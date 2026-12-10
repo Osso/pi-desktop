@@ -148,23 +148,7 @@ impl ChatView {
             let error = event["error"].as_str().unwrap_or("unknown error");
             self.notice(format!("get_agent_messages failed: {error}"), true, cx);
         } else if let Some(messages) = event["data"]["messages"].as_array() {
-            child.context_percent = event["data"]["contextUsage"]["percent"].as_f64();
-            let mut splices = child.transcript.load_messages(messages);
-            let running = self
-                .agents
-                .get(&child.id)
-                .and_then(|agent| match &agent.live {
-                    Some(LiveActivity::Tool {
-                        call_id,
-                        started_ms,
-                        ..
-                    }) => child.transcript.resume_call(call_id, *started_ms),
-                    _ => None,
-                });
-            splices.extend(running);
-            child
-                .background
-                .read_targets(&event["data"], &child.transcript);
+            let splices = Self::load_child_messages(child, &self.agents, &event["data"], messages);
             self.sync_rows(splices, cx);
         } else {
             self.notice(
@@ -176,6 +160,27 @@ impl ChatView {
         if reload {
             self.refresh_child(cx);
         }
+    }
+
+    fn load_child_messages(
+        child: &mut ChildView,
+        agents: &Agents,
+        data: &Value,
+        messages: &[Value],
+    ) -> Vec<Splice> {
+        child.context_percent = data["contextUsage"]["percent"].as_f64();
+        let mut splices = child.transcript.load_messages(messages);
+        let running = agents.get(&child.id).and_then(|agent| match &agent.live {
+            Some(LiveActivity::Tool {
+                call_id,
+                started_ms,
+                ..
+            }) => child.transcript.resume_call(call_id, *started_ms),
+            _ => None,
+        });
+        splices.extend(running);
+        child.background.read_targets(data, &child.transcript);
+        splices
     }
 
     fn refresh_child(&mut self, cx: &mut Context<Self>) {
