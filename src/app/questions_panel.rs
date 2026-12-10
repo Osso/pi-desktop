@@ -18,10 +18,10 @@ impl ChatView {
                 .hosts
                 .question(host, id)
                 .map(|q| (Some(host), &q.request)),
-            None => match self.main.active_questions() {
+            None => match self.session.main.active_questions() {
                 Some(request) => Some((None, request)),
                 // Asked before this client attached: answer it through the server.
-                None => self.selected.as_ref().and_then(|s| {
+                None => self.session.selected.as_ref().and_then(|s| {
                     self.hosts
                         .session_question(s.host, &s.session_id, self.closed_questions.get(&s.host))
                         .map(|q| (Some(s.host), &q.request))
@@ -33,10 +33,10 @@ impl ChatView {
     /// Whether the open session's `ask_questions` call `tool_call_id` waits
     /// for an answer; a form the user closed for it is offered again.
     pub(super) fn reopen_questions_of_call(&mut self, tool_call_id: &str) -> bool {
-        if self.main.asks_in_call(tool_call_id) {
+        if self.session.main.asks_in_call(tool_call_id) {
             return true;
         }
-        let Some(selected) = &self.selected else {
+        let Some(selected) = &self.session.selected else {
             return false;
         };
         let listed =
@@ -77,6 +77,7 @@ impl ChatView {
             && let Some((host, listed_id)) = panel.listing_on_route_change(*inbox, request)
             && let Some(listed) = self.hosts.question(host, listed_id)
             && self
+                .session
                 .selected
                 .as_ref()
                 .is_some_and(|s| s.host == host && listed.pending_from_main_session(&s.session_id))
@@ -261,6 +262,7 @@ impl ChatView {
         };
         let id = &panel.form.request.id;
         if self
+            .session
             .main
             .active_questions()
             .is_none_or(|active| active.id != *id)
@@ -273,9 +275,9 @@ impl ChatView {
         } else {
             panel.form.cancel_response()
         };
-        self.main.close_questions(id);
+        self.session.main.close_questions(id);
         // The server lists the live dialog until it receives the response.
-        if let Some(selected) = &self.selected {
+        if let Some(selected) = &self.session.selected {
             self.closed_questions
                 .entry(selected.host)
                 .or_default()

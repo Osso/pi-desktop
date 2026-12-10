@@ -152,7 +152,7 @@ impl ChatView {
     }
 
     pub(super) fn request_composer_model_picker(&mut self, query: &str, cx: &mut Context<Self>) {
-        let Some(agent) = &self.child else {
+        let Some(agent) = &self.session.child else {
             self.request_model_picker(query, cx);
             return;
         };
@@ -168,7 +168,7 @@ impl ChatView {
 
     /// Send to the open session; with none open, start one here and send it there.
     fn send_or_start(&mut self, command: Value, cx: &mut Context<Self>) {
-        match self.selected {
+        match self.session.selected {
             Some(_) => self.send(command, cx),
             None => {
                 let started = self.queue_start_with_command(command);
@@ -190,6 +190,7 @@ impl ChatView {
     /// project on its machine, `All` every machine.
     pub(super) fn open_session_picker(&mut self, scope: SessionScope, query: &str) {
         let here = self
+            .session
             .selected
             .as_ref()
             .map(|s| s.host)
@@ -210,6 +211,7 @@ impl ChatView {
             })
             .filter(|l| scope == SessionScope::All || l.session.cwd == cwd);
         let current = self
+            .session
             .selected
             .as_ref()
             .map(|s| (s.host, s.session_id.as_str()));
@@ -229,7 +231,7 @@ impl ChatView {
                 self.request_composer_model_picker("", cx);
             }
             "p" if m.control && !m.alt => {
-                if self.child.is_some() {
+                if self.session.child.is_some() {
                     self.request_composer_model_picker("", cx);
                 } else if m.shift {
                     self.send(json!({"type": "cycle_model", "direction": "backward"}), cx);
@@ -271,12 +273,12 @@ impl ChatView {
 
     /// Expand all of `ids`, or collapse them when all are expanded already.
     fn toggle_all_expanded(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
-        let expand = ids.iter().any(|id| !self.expanded.contains(id));
+        let expand = ids.iter().any(|id| !self.row_display.expanded.contains(id));
         for id in ids {
             if expand {
-                self.expanded.insert(id);
+                self.row_display.expanded.insert(id);
             } else {
-                self.expanded.remove(&id);
+                self.row_display.expanded.remove(&id);
             }
         }
         cx.notify();
@@ -295,7 +297,7 @@ impl ChatView {
             return true;
         }
         if command == "navigate_tree" {
-            self.summarizing = false;
+            self.summary.summarizing = false;
         }
         if event["success"] != true {
             let error = event["error"].as_str().unwrap_or("unknown error");
@@ -345,7 +347,7 @@ impl ChatView {
                         .split_once('/')
                         .map_or((None, model), |(provider, id)| (Some(provider), id))
                 }),
-            None => self.footer.current_model(),
+            None => self.session.footer.current_model(),
         };
         let (mut items, current) = model_items(models, current);
         if let Some(id) = agent {
@@ -387,7 +389,7 @@ impl ChatView {
     }
 
     fn branch_session(&mut self, entry_id: Option<&str>, cx: &mut Context<Self>) {
-        let Some(selected) = &self.selected else {
+        let Some(selected) = &self.session.selected else {
             self.notice("Open a session first".into(), true, cx);
             return;
         };
@@ -527,7 +529,7 @@ impl ChatView {
     /// Move in the tree. Navigation stops a running turn, so queued messages
     /// first return to the composer, as in the TUI.
     fn navigate_tree(&mut self, command: Value, cx: &mut Context<Self>) {
-        if !self.queue.is_empty() {
+        if !self.composer.queue.is_empty() {
             self.send(json!({"type": "clear_queue"}), cx);
         }
         let summarize = command["summarize"] == true;
@@ -536,7 +538,7 @@ impl ChatView {
             return;
         }
         if summarize {
-            self.summarizing = true;
+            self.summary.summarizing = true;
             self.notice("Summarizing branch… (Esc cancels)".into(), false, cx);
         }
     }
@@ -561,7 +563,7 @@ impl ChatView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.child.is_none() {
+        if self.session.child.is_none() {
             self.send(json!({"type": "cycle_thinking_level"}), cx);
         }
     }

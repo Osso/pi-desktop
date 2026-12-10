@@ -74,7 +74,8 @@ fn reply(chat: &mut ChatView, request: &Value, detached: bool, cx: &mut Context<
 }
 
 fn notices(chat: &ChatView) -> Vec<String> {
-    chat.main
+    chat.session
+        .main
         .rows()
         .iter()
         .filter_map(|row| match row {
@@ -224,7 +225,7 @@ fn a_reopened_session_resumes_its_running_call_with_duration_and_background(
     let (window, chat) = open_chat(cx);
     let started = crate::app::sidebar::unix_now_ms() - 65_000;
     chat.update(cx, |chat, cx| {
-        let splices = chat.main.load_attach_history(&json!({
+        let splices = chat.session.main.load_attach_history(&json!({
             "messages": [
                 {"role":"user", "timestamp":started - 1000, "content":"wait for the build"},
                 {"role":"assistant", "timestamp":started, "content":[
@@ -237,7 +238,7 @@ fn a_reopened_session_resumes_its_running_call_with_duration_and_background(
             json!({"type":"response", "command":"get_state", "success":true, "data":{"isStreaming":true}}),
             cx,
         );
-        let tool = match &chat.main.rows()[1] {
+        let tool = match &chat.session.main.rows()[1] {
             Row::Tool(tool) => tool.clone(),
             row => panic!("expected the pyrun card, got {row:?}"),
         };

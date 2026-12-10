@@ -8,7 +8,7 @@ fn an_automatic_detach_reply_does_not_consume_the_ctrl_b_confirmation(cx: &mut T
     cx.update(super::picker::bind_keys);
     chat.update(cx, |chat, _| {
         chat.links.clear();
-        chat.main.set_running(true);
+        chat.session.main.set_running(true);
     });
     submit_text(cx, window, &chat, "check progress");
     draw(cx, window);
@@ -23,7 +23,7 @@ fn an_automatic_detach_reply_does_not_consume_the_ctrl_b_confirmation(cx: &mut T
                 "data":{"response":{"type":"response","id":request["command"]["id"],"command":"detach_running_tool",
                                     "success":true,"data":{"detached":detached}}}});
             for event in chat.hosts.receive(0, reply) { chat.on_hub_event(0, event, cx); }
-            let notices = chat.main.rows().iter().filter(|row| matches!(row, crate::transcript::Row::Notice { text, error:false } if text == "Detached tool to background job")).count();
+            let notices = chat.session.main.rows().iter().filter(|row| matches!(row, crate::transcript::Row::Notice { text, error:false } if text == "Detached tool to background job")).count();
             assert_eq!(notices, usize::from(detached));
             assert!(!chat.shown().rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, .. } if text.contains("Detached tool"))));
         }
@@ -36,7 +36,7 @@ fn ctrl_b_in_a_child_transcript_never_detaches_the_parent_tool(cx: &mut TestAppC
     cx.update(super::picker::bind_keys);
     chat.update(cx, |chat, cx| {
         chat.links.clear();
-        chat.main.set_running(true);
+        chat.session.main.set_running(true);
         chat.select_agent(Some("helper".into()), cx);
         chat.hosts.take_outbox(0);
     });
@@ -59,7 +59,7 @@ fn ctrl_b_reports_why_the_hub_refused_to_detach_the_tool(cx: &mut TestAppContext
     cx.update(super::picker::bind_keys);
     chat.update(cx, |chat, _| {
         chat.links.clear();
-        chat.main.set_running(true);
+        chat.session.main.set_running(true);
     });
     draw(cx, window);
     cx.simulate_keystrokes(window, "ctrl-b");
@@ -68,7 +68,7 @@ fn ctrl_b_reports_why_the_hub_refused_to_detach_the_tool(cx: &mut TestAppContext
         let reply = json!({"type":"response", "command":"session_rpc", "id":request["id"], "success":false,
             "error":{"code":"read_only", "message":"Another client controls the session"}});
         for event in chat.hosts.receive(0, reply) { chat.on_hub_event(0, event, cx); }
-        assert!(chat.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:true } if text.contains("Another client controls the session (read_only)"))));
-        assert!(chat.main.is_running());
+        assert!(chat.session.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:true } if text.contains("Another client controls the session (read_only)"))));
+        assert!(chat.session.main.is_running());
     });
 }

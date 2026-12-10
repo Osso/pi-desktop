@@ -47,7 +47,7 @@ fn removing_an_attachment_cannot_remove_a_file_that_moved_under_the_pointer(
         let original = PathBuf::from("original.txt");
         let restored = PathBuf::from("restored.txt");
         chat.update(cx, |chat, cx| {
-            chat.attachments.push(original.clone());
+            chat.composer.files.push(original.clone());
             cx.notify();
         });
         draw(cx, window);
@@ -55,7 +55,7 @@ fn removing_an_attachment_cannot_remove_a_file_that_moved_under_the_pointer(
         let at = visual.debug_bounds("remove-attachment-0").unwrap().center();
         visual.simulate_mouse_down(at, MouseButton::Left, Default::default());
         chat.update(&mut visual, |chat, cx| {
-            chat.attachments.insert(0, restored.clone());
+            chat.composer.files.insert(0, restored.clone());
             if repaint {
                 cx.notify();
             }
@@ -69,7 +69,7 @@ fn removing_an_attachment_cannot_remove_a_file_that_moved_under_the_pointer(
         } else {
             vec![restored]
         };
-        chat.read_with(&visual, |chat, _| assert_eq!(chat.attachments, expected));
+        chat.read_with(&visual, |chat, _| assert_eq!(chat.composer.files, expected));
     }
 }
 
@@ -85,7 +85,7 @@ fn an_attachment_remove_click_cannot_edit_a_draft_hidden_by_the_inbox(
     let (window, chat) = open_chat(cx);
     draw(cx, window);
     chat.update(cx, |chat, cx| {
-        chat.attachments.push("report.txt".into());
+        chat.composer.files.push("report.txt".into());
         cx.notify();
     });
     draw(cx, window);
@@ -99,7 +99,10 @@ fn an_attachment_remove_click_cannot_edit_a_draft_hidden_by_the_inbox(
     });
     chat.read_with(cx, |chat, _| {
         assert!(chat.inbox_shown());
-        assert_eq!(chat.attachments, [std::path::PathBuf::from("report.txt")]);
+        assert_eq!(
+            chat.composer.files,
+            [std::path::PathBuf::from("report.txt")]
+        );
     });
     cx.simulate_keystrokes(window, "escape");
     draw(cx, window);
@@ -108,7 +111,7 @@ fn an_attachment_remove_click_cannot_edit_a_draft_hidden_by_the_inbox(
         .debug_bounds("remove-attachment-0")
         .expect("attachment must survive the inbox visit");
     visual.simulate_click(chip.center(), Default::default());
-    chat.read_with(&visual, |chat, _| assert!(chat.attachments.is_empty()));
+    chat.read_with(&visual, |chat, _| assert!(chat.composer.files.is_empty()));
 }
 
 #[gpui_kit::test]
@@ -118,25 +121,25 @@ fn turn_state_events_drive_the_working_line(cx: &mut gpui_kit::TestAppContext) {
     chat.update(cx, |chat, cx| {
         let state = |streaming| json!({"type":"response", "command":"get_state", "success":true, "data":{"isStreaming":streaming}});
         chat.apply_rpc(state(true), cx);
-        let start = chat.run_started.expect("mid-turn attach starts the timer");
-        assert!(chat.main.is_running());
+        let start = chat.session.run_started.expect("mid-turn attach starts the timer");
+        assert!(chat.session.main.is_running());
         assert_eq!(chat.working_status().unwrap().0, "Thinking...");
         chat.apply_rpc(json!({"type":"working_status", "message":"Waiting for Supervisor review..."}), cx);
         assert_eq!(chat.working_status().unwrap().0, "Waiting for Supervisor review...");
         chat.apply_rpc(json!({"type":"working_status"}), cx);
         assert_eq!(chat.working_status().unwrap().0, "Thinking...");
         chat.apply_rpc(state(true), cx);
-        assert_eq!(chat.run_started, Some(start));
+        assert_eq!(chat.session.run_started, Some(start));
         chat.apply_rpc(json!({"type":"response", "command":"get_state", "success":false, "error":"unavailable"}), cx);
-        assert!(chat.main.is_running());
-        assert_eq!(chat.run_started, Some(start));
+        assert!(chat.session.main.is_running());
+        assert_eq!(chat.session.run_started, Some(start));
         chat.apply_rpc(state(false), cx);
-        assert!(!chat.main.is_running());
-        assert_eq!(chat.run_started, None);
+        assert!(!chat.session.main.is_running());
+        assert_eq!(chat.session.run_started, None);
         chat.apply_rpc(json!({"type":"agent_start"}), cx);
-        assert!(chat.run_started.is_some());
+        assert!(chat.session.run_started.is_some());
         chat.apply_rpc(json!({"type":"agent_settled"}), cx);
-        assert_eq!(chat.run_started, None);
+        assert_eq!(chat.session.run_started, None);
     });
 }
 
@@ -159,7 +162,7 @@ fn a_stop_click_only_aborts_the_visible_session_and_turn(cx: &mut gpui_kit::Test
         Some(|chat, cx| chat.apply_rpc(json!({"type":"agent_settled"}), cx)),
         Some(|chat, cx| {
             attach_test_session(chat, "s2", "r2", cx);
-            chat.main.set_running(true);
+            chat.session.main.set_running(true);
         }),
     ];
     for change in changes {
@@ -200,8 +203,8 @@ fn parent_queue_mode_does_not_label_or_send_child_input_as_a_follow_up(
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         chat.links.clear();
-        chat.main.set_running(true);
-        chat.enter_queues = true;
+        chat.session.main.set_running(true);
+        chat.composer.enter_queues = true;
         assert_eq!(chat.send_tooltip(), "Queue follow-up (Enter)");
         chat.agents
             .load(&[json!({"id":"reviewer", "lifecycle":"running"})]);
@@ -236,14 +239,17 @@ fn a_hidden_enter_mode_button_cannot_change_the_parent_setting(cx: &mut gpui_kit
         chat.select_agent(Some("helper".into()), cx)
     });
     chat.read_with(cx, |chat, _| {
-        assert!(!chat.enter_queues, "a child view has no Enter mode button")
+        assert!(
+            !chat.composer.enter_queues,
+            "a child view has no Enter mode button"
+        )
     });
     chat.update(cx, |chat, cx| chat.select_main(cx));
     draw(cx, window);
     let mut visual = VisualTestContext::from_window(window, cx);
     let at = visual.debug_bounds("composer-enter-mode").unwrap().center();
     visual.simulate_click(at, Default::default());
-    chat.read_with(&visual, |chat, _| assert!(chat.enter_queues));
+    chat.read_with(&visual, |chat, _| assert!(chat.composer.enter_queues));
 }
 
 #[gpui_kit::test]
@@ -625,7 +631,7 @@ fn a_child_missing_from_the_agent_list_cannot_show_the_parent_stop_button(
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         chat.links.clear();
-        chat.main.set_running(true);
+        chat.session.main.set_running(true);
         chat.agents.load(&[json!({"id":"child-1", "agentType":"implement", "lifecycle":"running"})]);
         chat.select_agent(Some("child-1".into()), cx);
         chat.apply_rpc(json!({"type":"response", "command":"get_agents", "success":true, "data":{"agents":[]}}), cx);

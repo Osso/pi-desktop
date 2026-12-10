@@ -8,19 +8,20 @@ fn esc_cancels_a_dialog_shown_during_a_turn_instead_of_aborting_it(cx: &mut Test
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         cx.notify();
-        chat.main.set_running(true);
-        chat.main
+        chat.session.main.set_running(true);
+        chat.session
+            .main
             .apply(&json!({"type": "extension_ui_request", "id": "d1",
                 "method": "select", "title": "Approve bash?", "options": ["Allow once", "Deny"]}));
     });
     draw(cx, window);
-    assert!(chat.read_with(cx, |chat, _| chat.dialog.is_some()));
+    assert!(chat.read_with(cx, |chat, _| chat.session.dialog.is_some()));
 
     cx.simulate_keystrokes(window, "escape");
     chat.read_with(cx, |chat, _| {
-        assert!(chat.dialog.is_none(), "the panel closed");
+        assert!(chat.session.dialog.is_none(), "the panel closed");
         assert!(
-            chat.main.active_dialog().is_none(),
+            chat.session.main.active_dialog().is_none(),
             "the dialog was answered"
         );
     });
@@ -31,7 +32,7 @@ fn releasing_a_click_on_a_replacement_question_does_not_select_its_option(cx: &m
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         for id in ["first", "second"] {
-            chat.main.apply(
+            chat.session.main.apply(
                 &json!({"type":"extension_ui_request", "method":"questions", "id":id,
                     "questions":[{"question":id,"options":[{"label":"Yes"}]}]}),
             );
@@ -43,7 +44,7 @@ fn releasing_a_click_on_a_replacement_question_does_not_select_its_option(cx: &m
     let at = visual.debug_bounds("question-choice-0-0").unwrap().center();
     visual.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
     chat.update(&mut visual, |chat, cx| {
-        chat.main.close_questions("first");
+        chat.session.main.close_questions("first");
         cx.notify();
     });
     draw(&mut visual, window);
@@ -85,7 +86,8 @@ fn check_withdrawn_question_key(cx: &mut TestAppContext, key: &str) {
     cx.simulate_input(window, "old answer");
     draw(cx, window);
     chat.update(cx, |chat, _| {
-        chat.main
+        chat.session
+            .main
             .apply(&json!({"type":"extension_ui_dismiss", "id":"first"}));
     });
     cx.simulate_keystrokes(window, key);
@@ -93,8 +95,8 @@ fn check_withdrawn_question_key(cx: &mut TestAppContext, key: &str) {
     let frames = sent(cx);
     assert!(frames.is_empty(), "{key} sent {frames:?} after dismissal");
     chat.read_with(cx, |chat, _| {
-        assert!(chat.main.is_running());
-        assert_eq!(chat.main.active_questions().unwrap().id, "second");
+        assert!(chat.session.main.is_running());
+        assert_eq!(chat.session.main.active_questions().unwrap().id, "second");
     });
     draw(cx, window);
     cx.simulate_input(window, "new answer");
@@ -109,9 +111,9 @@ fn check_withdrawn_question_key(cx: &mut TestAppContext, key: &str) {
 
 fn start_two_questions(chat: &mut ChatView) {
     chat.links.clear();
-    chat.main.apply(&json!({"type":"agent_start"}));
+    chat.session.main.apply(&json!({"type":"agent_start"}));
     for id in ["first", "second"] {
-        chat.main.apply(&json!({"type":"extension_ui_request", "method":"questions", "id":id, "questions":[{"question":id}]}));
+        chat.session.main.apply(&json!({"type":"extension_ui_request", "method":"questions", "id":id, "questions":[{"question":id}]}));
     }
 }
 
@@ -123,7 +125,8 @@ fn digits_typed_in_the_composer_stay_text_while_a_questions_form_shows(cx: &mut 
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         cx.notify();
-        chat.main
+        chat.session
+            .main
             .apply(&json!({"type": "extension_ui_request", "id": "q1",
                 "method": "questions", "questions": [{"question": "Which?",
                 "options": [{"label": "A"}, {"label": "B"}]}]}));
@@ -162,7 +165,7 @@ fn digits_typed_in_the_composer_stay_text_while_a_questions_form_shows(cx: &mut 
 fn up_and_down_move_the_caret_in_a_free_text_question(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
-        chat.main.apply(
+        chat.session.main.apply(
             &json!({"type":"extension_ui_request", "id":"notes", "method":"questions",
                 "questions":[{"question":"Release notes?"}]}),
         );
@@ -183,7 +186,7 @@ fn typing_digits_in_an_answer_does_not_pick_another_questions_option(cx: &mut Te
     let (window, chat) = open_chat(cx);
     for (method, options) in [("free", json!([])), ("other", json!([{"label":"Default"}]))] {
         chat.update(cx, |chat, cx| {
-                chat.main.apply(&json!({"type":"extension_ui_request", "id":method, "method":"questions",
+                chat.session.main.apply(&json!({"type":"extension_ui_request", "id":method, "method":"questions",
                     "questions":[{"question":"Version?", "options":options}, {"question":"Target?", "options":[{"label":"A"}, {"label":"B"}]}]}));
                 cx.notify();
             });
@@ -205,7 +208,7 @@ fn typing_digits_in_an_answer_does_not_pick_another_questions_option(cx: &mut Te
 fn an_empty_inbox_does_not_display_the_sessions_question(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
-            chat.main.apply(&json!({"type":"extension_ui_request", "id":"local", "method":"questions", "questions":[{"question":"Which build?"}]}));
+            chat.session.main.apply(&json!({"type":"extension_ui_request", "id":"local", "method":"questions", "questions":[{"question":"Which build?"}]}));
             cx.notify();
         });
     draw(cx, window);
@@ -221,7 +224,7 @@ fn an_empty_inbox_does_not_display_the_sessions_question(cx: &mut TestAppContext
     visual.simulate_keystrokes("ctrl-enter");
     chat.read_with(&visual, |chat, _| {
         assert!(
-            chat.main.active_questions().is_some(),
+            chat.session.main.active_questions().is_some(),
             "a hidden answer must not be submitted"
         )
     });
@@ -249,7 +252,8 @@ fn a_question_text_can_be_selected_and_copied(cx: &mut TestAppContext) {
             "options": [{"label": "Worked", "description": "the sign-in passed"}]}]);
     chat.update(cx, |chat, cx| {
         cx.notify();
-        chat.main
+        chat.session
+            .main
             .apply(&json!({"type": "extension_ui_request", "id": "q1",
                 "method": "questions", "toolCallId": "call-1", "questions": questions}));
     });
@@ -352,7 +356,7 @@ fn assert_inbox_question_starts_blank(cx: &mut TestAppContext, session: &str, ag
     let id = format!("{session}:listed");
     let questions = json!([{"question":"Notes?"}]);
     chat.update(cx, |chat, cx| {
-            chat.main.apply(&json!({"type":"extension_ui_request", "id":"q", "method":"questions", "toolCallId":"call-1", "questions":questions}));
+            chat.session.main.apply(&json!({"type":"extension_ui_request", "id":"q", "method":"questions", "toolCallId":"call-1", "questions":questions}));
             chat.hosts.receive(0, json!({"type":"question_updated", "revision":10, "question":{
                 "questionId":id, "sessionId":session, "agentId":agent, "toolCallId":"call-1", "state":"pending", "review":"escalated", "questions":questions}}));
             cx.notify();
@@ -384,7 +388,8 @@ fn a_reattach_keeps_the_answer_typed_in_an_open_questions_form(cx: &mut TestAppC
     let questions = json!([{"question": "Which?", "options": [{"label": "A"}]}]);
     chat.update(cx, |chat, cx| {
         cx.notify();
-        chat.main
+        chat.session
+            .main
             .apply(&json!({"type": "extension_ui_request", "id": "q1",
                 "method": "questions", "toolCallId": "call-1", "questions": questions}));
     });
@@ -397,7 +402,7 @@ fn a_reattach_keeps_the_answer_typed_in_an_open_questions_form(cx: &mut TestAppC
 
     chat.update(cx, |chat, cx| {
         cx.notify();
-        chat.main.restore_dialogs(&[]);
+        chat.session.main.restore_dialogs(&[]);
         chat.hosts.receive(
             0,
             json!({"type": "question_updated", "revision": 10,

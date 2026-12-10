@@ -48,7 +48,7 @@ fn fast_selector_follows_session_status_and_preserves_the_draft(cx: &mut gpui_ki
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         chat.links.clear();
-        chat.commands.load(&[json!({"name":"fast"})]);
+        chat.composer.commands.load(&[json!({"name":"fast"})]);
         chat.apply_rpc(json!({"type":"response","command":"get_state","success":true,"data":{"model":{"provider":"openai-codex","id":"gpt-test","reasoning":true},"thinkingLevel":"high", "extensionStatuses":{"codex-fast":"fast ultra"}}}), cx);
     });
     draw(cx, window);
@@ -75,7 +75,7 @@ fn fast_selector_follows_session_status_and_preserves_the_draft(cx: &mut gpui_ki
     draw(&mut visual, window);
     assert!(visual.debug_bounds("composer-fast-off").is_some());
     chat.update(&mut visual, |chat, cx| {
-        let owner = chat.selected.clone().unwrap();
+        let owner = chat.session.selected.clone().unwrap();
         chat.select_agent(Some("helper".into()), cx);
         chat.hosts.take_outbox(0);
         chat.apply_composer_fast_mode(&owner, "ultra", cx);

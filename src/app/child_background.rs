@@ -49,10 +49,15 @@ fn is_unfinished_call(transcript: &Transcript, id: &str) -> bool {
 impl ChatView {
     /// Every call of the shown child that a click may detach now.
     pub(super) fn child_tool_targets(&self) -> Vec<ChildToolTarget> {
-        let (Some(child), Some(owner)) = (self.child.as_ref(), self.selected.as_ref()) else {
+        let (Some(child), Some(owner)) =
+            (self.session.child.as_ref(), self.session.selected.as_ref())
+        else {
             return Vec::new();
         };
-        if self.body_view() || self.worker_stopped || child.background.pending_request.is_some() {
+        if self.body_view()
+            || self.session.worker_stopped
+            || child.background.pending_request.is_some()
+        {
             return Vec::new();
         }
         let target = |id: &String| ChildToolTarget {
@@ -76,13 +81,17 @@ impl ChatView {
         if !self.child_tool_targets().contains(target) {
             return;
         }
-        self.manual_detach_sequence += 1;
-        let id = format!("child-detach:{}", self.manual_detach_sequence);
+        self.session.manual_detach_sequence += 1;
+        let id = format!("child-detach:{}", self.session.manual_detach_sequence);
         let command = json!({"type":"detach_agent_tool", "id":id, "agentId":target.agent_id, "toolCallId":target.tool_call_id});
         match self.queue_rpc(command, cx) {
             Ok(()) => {
-                self.child.as_mut().unwrap().background.pending_request =
-                    Some((id, target.tool_call_id.clone()))
+                self.session
+                    .child
+                    .as_mut()
+                    .unwrap()
+                    .background
+                    .pending_request = Some((id, target.tool_call_id.clone()))
             }
             Err(error) => self.notice(error, true, cx),
         }
@@ -90,7 +99,9 @@ impl ChatView {
     }
 
     pub(super) fn child_background_reply(&mut self, event: &Value, cx: &mut Context<Self>) {
-        let Some(child) = &mut self.child else { return };
+        let Some(child) = &mut self.session.child else {
+            return;
+        };
         let Some((pending, call)) = child.background.pending_request.take() else {
             return;
         };

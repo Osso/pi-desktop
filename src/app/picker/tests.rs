@@ -105,16 +105,18 @@ fn branch_loaded(chat: &super::ChatView) -> bool {
 }
 
 fn new_branch_loaded(chat: &super::ChatView) -> bool {
-    !chat.loading
+    !chat.session.loading
         && chat
+            .session
             .selected
             .as_ref()
             .is_some_and(|s| s.session_id != "source")
 }
 
 fn imported_session_loaded(chat: &super::ChatView, session_id: &str) -> bool {
-    !chat.loading
+    !chat.session.loading
         && chat
+            .session
             .selected
             .as_ref()
             .is_some_and(|s| s.session_id == session_id)
@@ -126,7 +128,7 @@ fn fork_and_clone_open_new_sessions_through_fake_hub(cx: &mut TestAppContext) {
     let mut hub = BranchHub::start();
     chat.update(cx, |chat, _| {
         chat.links.clear();
-        chat.selected = None;
+        chat.session.selected = None;
         chat.hosts = crate::server::Hosts::new("agent-server", "aso");
         chat.hosts.connected(0);
     });
@@ -141,7 +143,7 @@ fn fork_and_clone_open_new_sessions_through_fake_hub(cx: &mut TestAppContext) {
         chat.open_session(aso, "source", cx);
         aso
     });
-    hub.until(&chat, cx, |chat| !chat.loading);
+    hub.until(&chat, cx, |chat| !chat.session.loading);
     chat.update(cx, |chat, cx| assert!(chat.run_builtin("/fork", cx)));
     hub.until(&chat, cx, |chat| chat.picker_labels().len() == 2);
     assert_eq!(
@@ -154,17 +156,17 @@ fn fork_and_clone_open_new_sessions_through_fake_hub(cx: &mut TestAppContext) {
     draw(cx, window);
     let fork_id = chat.update(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "Edit this prompt");
-        assert_eq!(chat.selected.as_ref().unwrap().host, aso);
-        let id = chat.selected.as_ref().unwrap().session_id.clone();
+        assert_eq!(chat.session.selected.as_ref().unwrap().host, aso);
+        let id = chat.session.selected.as_ref().unwrap().session_id.clone();
         chat.open_session(aso, "source", cx);
         id
     });
-    hub.until(&chat, cx, |chat| !chat.loading);
+    hub.until(&chat, cx, |chat| !chat.session.loading);
     chat.update(cx, |chat, cx| assert!(chat.run_builtin("/clone", cx)));
     hub.until(&chat, cx, new_branch_loaded);
     draw(cx, window);
     chat.update(cx, |chat, cx| {
-        let selected = chat.selected.as_ref().unwrap();
+        let selected = chat.session.selected.as_ref().unwrap();
         assert_eq!(selected.host, aso);
         assert_ne!(selected.session_id, fork_id);
         assert_eq!(chat.input.read(cx).value(), "");
@@ -193,7 +195,7 @@ fn import_opens_worker_on_local_or_selected_machine_through_fake_hub(cx: &mut Te
     let mut hub = BranchHub::start();
     chat.update(cx, |chat, _| {
         chat.links.clear();
-        chat.selected = None;
+        chat.session.selected = None;
         chat.hosts = crate::server::Hosts::new("agent-server", "agent-server");
         chat.hosts.connected(0);
     });
@@ -205,7 +207,7 @@ fn import_opens_worker_on_local_or_selected_machine_through_fake_hub(cx: &mut Te
         imported_session_loaded(chat, "local-import")
     });
     chat.update(cx, |chat, cx| {
-        let selected = chat.selected.as_ref().unwrap();
+        let selected = chat.session.selected.as_ref().unwrap();
         assert_eq!(chat.hosts.list[selected.host].host_id, "agent-server");
         assert_eq!(chat.session_cwd(), "/local/project");
         let aso = chat
@@ -216,7 +218,7 @@ fn import_opens_worker_on_local_or_selected_machine_through_fake_hub(cx: &mut Te
             .unwrap();
         chat.open_session(aso, "source", cx);
     });
-    hub.until(&chat, cx, |chat| !chat.loading);
+    hub.until(&chat, cx, |chat| !chat.session.loading);
     chat.update(cx, |chat, cx| {
         assert!(chat.run_builtin("/import /remote file.jsonl", cx))
     });
@@ -224,16 +226,16 @@ fn import_opens_worker_on_local_or_selected_machine_through_fake_hub(cx: &mut Te
         imported_session_loaded(chat, "remote-import")
     });
     chat.update(cx, |chat, cx| {
-        let selected = chat.selected.as_ref().unwrap();
+        let selected = chat.session.selected.as_ref().unwrap();
         assert_eq!(chat.hosts.list[selected.host].host_id, "aso");
         assert_eq!(chat.session_cwd(), "/remote/project");
         assert!(chat.run_builtin("/import /missing.jsonl", cx));
     });
-    hub.until(&chat, cx, |chat| chat.main.rows().iter().any(|r| matches!(r, crate::transcript::Row::Notice { text, error: true } if text.contains("Session file not found: /missing.jsonl"))));
+    hub.until(&chat, cx, |chat| chat.session.main.rows().iter().any(|r| matches!(r, crate::transcript::Row::Notice { text, error: true } if text.contains("Session file not found: /missing.jsonl"))));
     chat.update(cx, |chat, cx| {
-        assert_eq!(chat.selected.as_ref().unwrap().session_id, "remote-import");
+        assert_eq!(chat.session.selected.as_ref().unwrap().session_id, "remote-import");
         assert!(chat.run_builtin("/import", cx));
-        assert!(chat.main.rows().iter().any(|r| matches!(r, crate::transcript::Row::Notice { text, error: true } if text == "Usage: /import <path>")));
+        assert!(chat.session.main.rows().iter().any(|r| matches!(r, crate::transcript::Row::Notice { text, error: true } if text == "Usage: /import <path>")));
         assert!(chat.hosts.take_outbox(0).is_empty());
     });
     let imports: Vec<_> = hub
@@ -275,7 +277,7 @@ fn escape_stops_the_turn_after_a_branch_summary_request_is_refused(cx: &mut Test
     draw(cx, window);
     chat.update(cx, |chat, cx| {
         chat.links.clear();
-        chat.main.set_running(true);
+        chat.session.main.set_running(true);
         chat.navigate_tree(json!({"type":"navigate_tree", "entryId":"branch", "summarize":true}), cx);
         let frame = chat.hosts.take_outbox(0).into_iter().find(|f| f["command"]["type"] == "navigate_tree").unwrap();
         let reply = json!({"type":"response", "id":frame["id"], "command":"session_rpc", "success":false,
@@ -299,6 +301,7 @@ fn an_offline_tree_request_does_not_announce_a_running_summary(cx: &mut TestAppC
             cx,
         );
         let notices: Vec<_> = chat
+            .session
             .main
             .rows()
             .iter()
@@ -362,7 +365,7 @@ fn cancelled_tree_navigation_keeps_the_draft_and_only_an_abort_requests_the_tree
         draw(cx, window);
         chat.update(cx, |chat, cx| {
             assert_eq!(chat.input.read(cx).value(), "Unsent notes");
-            let notice_shown = chat.main.rows().iter().any(|row| {
+            let notice_shown = chat.session.main.rows().iter().any(|row| {
                 matches!(row, crate::transcript::Row::Notice { text, error: false } if text == expected_notice)
             });
             assert!(notice_shown, "missing notice: {expected_notice}");
@@ -406,7 +409,7 @@ fn missing_models_do_not_replace_a_filtered_picker(cx: &mut TestAppContext) {
         assert_eq!(chat.picker_labels(), ["test/choice-12"]);
         chat.apply_rpc(reply(json!({})), cx);
         assert_eq!(chat.picker_labels(), ["test/choice-12"]);
-        assert!(chat.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:true } if text.contains("get_available_models"))));
+        assert!(chat.session.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:true } if text.contains("get_available_models"))));
         chat.apply_rpc(reply(json!({"models":[]})), cx);
         assert!(chat.picker_labels().is_empty());
     });
@@ -503,7 +506,7 @@ fn escape_closes_filtered_model_picker_without_interrupting_turn(cx: &mut TestAp
 
     let (window, chat) = open_many_model_picker(cx);
     chat.update(cx, |chat, _| {
-        chat.main.set_running(true);
+        chat.session.main.set_running(true);
         chat.hosts.take_outbox(0);
     });
     cx.simulate_keystrokes(window, "1");
@@ -629,7 +632,7 @@ fn pick_filtered_model(
 fn model_pickers_keep_the_current_provider_for_a_shared_model_id(cx: &mut TestAppContext) {
     let (_, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
-        chat.footer.apply(
+        chat.session.footer.apply(
             &json!({"type":"response", "command":"get_state", "success":true,
             "data":{"model":{"provider":"second", "id":"shared"}}}),
         );

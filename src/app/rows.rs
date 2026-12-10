@@ -32,6 +32,17 @@ pub(super) const COLUMN_WIDTH: f32 = 768.;
 /// Space below each timeline row (`pb-4`).
 const ROW_GAP: f32 = 12.;
 
+/// Cached markdown, measured heights, and expansion state of transcript rows.
+#[derive(Default)]
+pub(super) struct TranscriptRowDisplay {
+    /// Expanded rows: tool calls by id, thinking blocks as `thinking:<row>`.
+    pub(super) expanded: std::collections::HashSet<String>,
+    /// Markdown state for each `Row::Text`, parallel to the shown transcript's rows.
+    pub(super) markdown: Vec<Option<Entity<TextViewState>>>,
+    /// Painted row heights, for PageUp/PageDown.
+    pub(super) row_heights: super::scroll::RowHeights,
+}
+
 /// Some expansion keys identify a row position; tool cards use their call ID.
 fn indexed_expansion(key: &str) -> Option<(&str, usize)> {
     let (kind, index) = key.split_once(':')?;
@@ -44,15 +55,19 @@ fn indexed_expansion(key: &str) -> Option<(&str, usize)> {
 impl ChatView {
     /// Expansion keys hold row indices: forget them when other rows are shown.
     pub(super) fn collapse_thinking(&mut self) {
-        self.expanded.retain(|key| indexed_expansion(key).is_none());
+        self.row_display
+            .expanded
+            .retain(|key| indexed_expansion(key).is_none());
     }
 
     /// Late attach status edits only replace Supervisor rows, never an expanded row.
     pub(super) fn shift_expanded_rows(&mut self, splices: &[Splice]) {
-        if self.expanded.is_empty() || splices.iter().all(|s| s.count == s.range.len()) {
+        if self.row_display.expanded.is_empty() || splices.iter().all(|s| s.count == s.range.len())
+        {
             return;
         }
-        self.expanded = self
+        self.row_display.expanded = self
+            .row_display
             .expanded
             .drain()
             .map(|key| {
@@ -81,8 +96,8 @@ impl ChatView {
         if rows.end > self.shown().rows().len() {
             return;
         }
-        if !self.expanded.remove(key) {
-            self.expanded.insert(key.to_owned());
+        if !self.row_display.expanded.remove(key) {
+            self.row_display.expanded.insert(key.to_owned());
         }
         let count = rows.len();
         self.sync_rows(vec![Splice { range: rows, count }], cx);

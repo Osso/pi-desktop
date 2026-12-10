@@ -8,11 +8,12 @@ impl ChatView {
         rows::RowContext {
             row_times: self.shown().row_times().to_vec(),
             view: cx.entity().downgrade(),
-            expanded: self.expanded.clone(),
+            expanded: self.row_display.expanded.clone(),
             rollback_session: self
+                .session
                 .selected
                 .clone()
-                .filter(|_| self.child.is_none() && !self.worker_stopped),
+                .filter(|_| self.session.child.is_none() && !self.session.worker_stopped),
             child_tools: self.child_tool_targets(),
             parent_tool: self.parent_tool_target(),
             slots: crate::worklog::slots(rows),
@@ -28,18 +29,18 @@ impl ChatView {
     pub(super) fn render_timeline(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.shown().rows().to_vec();
         // Collapsed mailbox rows show plain previews. Parse the body on first expansion.
-        for key in &self.expanded {
+        for key in &self.row_display.expanded {
             if let Some(ix) = key
                 .strip_prefix("incoming:")
                 .and_then(|ix| ix.parse::<usize>().ok())
                 && let Some(Row::Incoming(text)) = rows.get(ix)
-                && let Some(slot @ None) = self.markdown.get_mut(ix)
+                && let Some(slot @ None) = self.row_display.markdown.get_mut(ix)
             {
                 *slot = Some(image_view::sync_message_markdown(text, None, cx));
             }
         }
-        let markdown = self.markdown.clone();
-        let heights = self.row_heights.clone();
+        let markdown = self.row_display.markdown.clone();
+        let heights = self.row_display.row_heights.clone();
         let row_cx = self.row_context(&rows, cx);
         MessageScroller::new(
             "transcript",
@@ -133,10 +134,10 @@ impl ChatView {
         if let Some(inbox) = self.render_inbox_view(cx) {
             return inbox;
         }
-        if self.loading && self.child.is_none() {
+        if self.session.loading && self.session.child.is_none() {
             return self.render_loading(cx).into_any_element();
         }
-        if self.shown().rows().is_empty() && self.child.is_none() {
+        if self.shown().rows().is_empty() && self.session.child.is_none() {
             return self.render_empty_state(cx).into_any_element();
         }
         div()
@@ -174,7 +175,7 @@ impl ChatView {
             .children(self.render_widgets(WidgetPlacement::AboveEditor, cx))
             .children(self.render_above_composer(cx))
             .children(self.render_worker_stopped(cx));
-        match show_composer && !self.worker_stopped {
+        match show_composer && !self.session.worker_stopped {
             true => bottom.child(self.render_composer(window, cx)),
             false => bottom,
         }

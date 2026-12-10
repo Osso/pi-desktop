@@ -530,7 +530,7 @@ impl ChatView {
         let Some(question) = self.hosts.question(host, question_id) else {
             return false;
         };
-        let Some(selected) = &self.selected else {
+        let Some(selected) = &self.session.selected else {
             return false;
         };
         // The Supervisor stores escalated questions on its own machine.

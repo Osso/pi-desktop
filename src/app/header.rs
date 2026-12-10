@@ -200,12 +200,12 @@ impl ChatView {
             .child(header_title_line(title, detail, cx))
             .when_some(
                 machine.filter(|_| agent.is_none() && body_view.is_none()),
-                |el, machine| el.child(place_line(machine, cwd, self.branch.clone(), cx)),
+                |el, machine| el.child(place_line(machine, cwd, self.session.branch.clone(), cx)),
             )
     }
 
     fn render_sandbox_status(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        let status = self.footer.sandbox_status()?.to_owned();
+        let status = self.session.footer.sandbox_status()?.to_owned();
         Some(
             div()
                 .id("sandbox-status")
@@ -223,7 +223,7 @@ impl ChatView {
         if self.shown_agent().is_some() {
             return None;
         }
-        let pr = self.footer.pull_request()?;
+        let pr = self.session.footer.pull_request()?;
         let url = pr.url.clone();
         let link = render_pull_request_link(pr, cx);
         let ship = self.render_ship_button(&url, cx);
@@ -239,7 +239,7 @@ impl ChatView {
 
     fn render_ship_button(&self, url: &str, cx: &Context<Self>) -> Option<Button> {
         self.can_ship(url).then(|| {
-            let shown = (self.selected.clone(), url.to_owned());
+            let shown = (self.session.selected.clone(), url.to_owned());
             Button::new("ship-pr")
                 .label("Ship PR")
                 .outline()
@@ -248,7 +248,7 @@ impl ChatView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     // A click that lands before the repaint must not ship
                     // another session's branch, or one that is busy or closed.
-                    if this.selected == shown.0 && this.can_ship(&shown.1) {
+                    if this.session.selected == shown.0 && this.can_ship(&shown.1) {
                         this.send(json!({"type": "prompt", "message": "/ship"}), cx)
                     }
                 }))
@@ -258,8 +258,9 @@ impl ChatView {
     /// Ship PR applies to the main session's open pull request `url` while idle.
     fn can_ship(&self, url: &str) -> bool {
         self.shown_agent().is_none()
-            && !self.main.is_running()
+            && !self.session.main.is_running()
             && self
+                .session
                 .footer
                 .pull_request()
                 .is_some_and(|pr| pr.state == "open" && pr.url == url)
@@ -331,7 +332,10 @@ impl ChatView {
     /// or while no session is open.
     pub(super) fn render_empty_state(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
-        let (title, place) = match self.selected_host().filter(|_| self.selected.is_some()) {
+        let (title, place) = match self
+            .selected_host()
+            .filter(|_| self.session.selected.is_some())
+        {
             Some(host) => (
                 "What should pi work on?",
                 Some(format!("{}:{}", host.host_id, self.session_cwd())),

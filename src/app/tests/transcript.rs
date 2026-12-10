@@ -65,7 +65,7 @@ fn a_row_click_drawn_for_rows_that_are_gone_is_ignored(cx: &mut TestAppContext) 
     });
     chat.read_with(cx, |chat, _| {
         assert!(chat.shown().rows().is_empty());
-        assert!(!chat.expanded.contains("bash-3"));
+        assert!(!chat.row_display.expanded.contains("bash-3"));
     });
 }
 
@@ -121,7 +121,7 @@ fn late_status_keeps_the_clicked_mailbox_message_expanded(cx: &mut TestAppContex
             "content": format!("From:\n- agent: main\n\nMessage:\n{name}"), "timestamp": timestamp})
     };
     chat.update(cx, |chat, cx| {
-        let splices = chat.main.load_attach_history(&json!({"messages": [
+        let splices = chat.session.main.load_attach_history(&json!({"messages": [
             message("First", 1000), message("Second", 3000), message("Third", 4000)
         ]}));
         chat.show_loaded_history(splices, cx);
@@ -136,7 +136,7 @@ fn late_status_keeps_the_clicked_mailbox_message_expanded(cx: &mut TestAppContex
     assert!(cx.debug_bounds("incoming-collapse-1").is_some());
     chat.update(&mut cx, |chat, cx| {
             chat.apply_rpc(json!({"type":"response", "command":"get_entries", "success":true,
-                "id": format!("{}{}", super::hosts::ATTACH_STATUS_PREFIX, chat.attach_status_request),
+                "id": format!("{}{}", super::hosts::ATTACH_STATUS_PREFIX, chat.session.attach_status_request),
                 "data":{"entries":[{"type":"custom", "customType":"supervisor-status", "id":"s", "timestamp":2000,
                     "data":{"message":"Checking"}}]}}), cx);
             cx.notify();
@@ -199,17 +199,17 @@ fn background_compaction_start_stays_in_chat_after_footer_clears(cx: &mut TestAp
         );
         chat.apply_rpc(clear.clone(), cx);
         assert!(
-            chat.main.rows().is_empty(),
+            chat.session.main.rows().is_empty(),
             "attach did not witness a start"
         );
         chat.apply_rpc(start.clone(), cx);
         chat.apply_rpc(start, cx);
         assert_eq!(
-            chat.footer.status_line().as_deref(),
+            chat.session.footer.status_line().as_deref(),
             Some("compacting context")
         );
         chat.apply_rpc(clear, cx);
-        assert_eq!(chat.footer.status_line(), None);
+        assert_eq!(chat.session.footer.status_line(), None);
         let [crate::transcript::Row::Notice { text, error: false }] = chat.shown().rows() else {
             panic!(
                 "expected a single start notice, got {:?}",
@@ -237,7 +237,7 @@ fn an_extension_notification_is_a_transcript_line(cx: &mut TestAppContext) {
             cx,
         );
         assert_eq!(
-            chat.main.rows().last(),
+            chat.session.main.rows().last(),
             Some(&crate::transcript::Row::Notice {
                 text: "The Supervisor asked the user to answer: owner access".into(),
                 error: false

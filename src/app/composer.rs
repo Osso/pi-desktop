@@ -1,7 +1,6 @@
 //! Above the composer: slash-command suggestions and the pending steering and
 //! follow-up queue. Alt+Enter queues a follow-up, as in the TUI.
 
-use std::path::PathBuf;
 use std::process::Command;
 use std::thread;
 
@@ -13,16 +12,12 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
-use super::attach::Uploads;
 use super::hosts::Selected;
 use crate::theme::tokens;
 
-#[derive(Default)]
-pub(super) struct Draft {
-    text: String,
-    pub(super) files: Vec<PathBuf>,
-    pub(super) uploads: Uploads,
-}
+mod state;
+pub(super) use state::{ComposerState, Draft};
+use state::{merge_attachments, switch_draft};
 
 /// Messages pi holds until the agent can take them (`queue_update`).
 #[derive(Debug, Default)]
@@ -117,11 +112,12 @@ pub(super) fn waiting_label(waiting: &super::attach::WaitingSend) -> &str {
 
 impl ChatView {
     pub(super) fn pending_prompts(&self) -> impl Iterator<Item = &super::attach::WaitingSend> {
-        let agent = self.child.as_ref().map(|child| &child.id);
-        self.sending
+        let agent = self.session.child.as_ref().map(|child| &child.id);
+        self.composer
+            .sending
             .iter()
             .map(|s| &s.message)
-            .chain(&self.waiting)
+            .chain(&self.composer.waiting)
             .filter(move |message| message.agent.as_ref() == agent)
     }
 
@@ -131,26 +127,28 @@ impl ChatView {
 
     pub(super) fn restore_submission(&mut self, message: super::attach::WaitingSend) {
         self.restore_to_composer(message.typed);
-        self.attachments = merge_attachments(message.files, std::mem::take(&mut self.attachments));
+        self.composer.files =
+            merge_attachments(message.files, std::mem::take(&mut self.composer.files));
     }
 
     fn confirm_submission(&mut self, ix: usize) {
-        for file in self.sending.remove(ix).message.files {
-            let still_used = self.attachments.contains(&file)
+        for file in self.composer.sending.remove(ix).message.files {
+            let still_used = self.composer.files.contains(&file)
                 || self
+                    .composer
                     .waiting
                     .iter()
-                    .chain(self.sending.iter().map(|s| &s.message))
+                    .chain(self.composer.sending.iter().map(|s| &s.message))
                     .any(|message| message.files.contains(&file));
             if !still_used {
-                self.uploads.remove(&file);
+                self.composer.uploads.remove(&file);
             }
         }
     }
 
     /// Transcript echoes have no queue; queue updates must match the requested delivery mode.
     pub(super) fn confirm_echo(&mut self, text: &str, follow_up: Option<bool>) {
-        if let Some(ix) = self.sending.iter().position(|s| {
+        if let Some(ix) = self.composer.sending.iter().position(|s| {
             s.message.agent.is_none()
                 && s.text == text
                 && follow_up.is_none_or(|mode| mode == s.message.follow_up)
@@ -163,11 +161,16 @@ impl ChatView {
         if event["type"] != "response" {
             return;
         }
-        let Some(ix) = self.sending.iter().position(|s| event["id"] == s.id) else {
+        let Some(ix) = self
+            .composer
+            .sending
+            .iter()
+            .position(|s| event["id"] == s.id)
+        else {
             return;
         };
         if event["success"] != true {
-            let pending = self.sending.remove(ix);
+            let pending = self.composer.sending.remove(ix);
             self.restore_submission(pending.message);
         } else {
             // Pi confirms acceptance before it streams the transcript.
@@ -178,19 +181,24 @@ impl ChatView {
     /// pi answered a send after its session was left: a rejection returns the
     /// text and files to that session's draft.
     pub(super) fn left_send_answered(&mut self, response: &Value) {
-        let Some(ix) = self.left_sends.iter().position(|s| response["id"] == s.id) else {
+        let Some(ix) = self
+            .composer
+            .left_sends
+            .iter()
+            .position(|s| response["id"] == s.id)
+        else {
             return;
         };
-        let send = self.left_sends.remove(ix);
+        let send = self.composer.left_sends.remove(ix);
         let Some(owner) = send.owner.filter(|_| response["success"] != true) else {
             return;
         };
         let message = send.message;
-        if self.draft_owner.as_ref() == Some(&owner) {
-            self.attachments =
-                merge_attachments(message.files, std::mem::take(&mut self.attachments));
+        if self.composer.draft_owner.as_ref() == Some(&owner) {
+            self.composer.files =
+                merge_attachments(message.files, std::mem::take(&mut self.composer.files));
         } else {
-            let draft = self.drafts.entry(owner.clone()).or_default();
+            let draft = self.composer.drafts.entry(owner.clone()).or_default();
             draft.files = merge_attachments(message.files, std::mem::take(&mut draft.files));
         }
         self.restore_to_draft(Some(owner), message.typed);
@@ -201,10 +209,10 @@ impl ChatView {
         match (event["type"].as_str(), event["command"].as_str()) {
             (Some("queue_update"), _) => {
                 let next = Queue::from_update(event);
-                for (follow_up, text) in next.additions(&self.queue) {
+                for (follow_up, text) in next.additions(&self.composer.queue) {
                     self.confirm_echo(text, Some(follow_up));
                 }
-                self.queue = next;
+                self.composer.queue = next;
                 true
             }
             (Some("response"), Some("get_commands")) if event["success"] == true => {
@@ -213,9 +221,11 @@ impl ChatView {
                     return true;
                 };
                 let text = self.input.read(cx).value();
-                self.suggestion =
-                    self.commands
-                        .reload_selection(commands, text.trim_start(), self.suggestion);
+                self.composer.suggestion = self.composer.commands.reload_selection(
+                    commands,
+                    text.trim_start(),
+                    self.composer.suggestion,
+                );
                 true
             }
             _ => false,
@@ -224,14 +234,14 @@ impl ChatView {
 
     /// Alt+Up: move the pending queue back into the composer.
     pub(super) fn dequeue(&mut self, cx: &mut Context<Self>) {
-        if !self.queue.is_empty() {
+        if !self.composer.queue.is_empty() {
             self.send(json!({"type": "clear_queue"}), cx);
         }
     }
 
     /// Put `text` in front of the composer's text at the next render (needs the window).
     pub(super) fn restore_to_composer(&mut self, text: String) {
-        self.restore_to_draft(self.selected.clone(), text);
+        self.restore_to_draft(self.session.selected.clone(), text);
     }
 
     /// Put `text` in front of `owner`'s draft when that draft next renders.
@@ -239,7 +249,7 @@ impl ChatView {
         if text.is_empty() {
             return;
         }
-        let pending = self.composer_restores.entry(owner).or_default();
+        let pending = self.composer.composer_restores.entry(owner).or_default();
         if !pending.is_empty() {
             pending.push_str("\n\n");
         }
@@ -249,15 +259,15 @@ impl ChatView {
     /// When another session opened, keep the composer text with the session
     /// it was typed for and show the new session's draft.
     pub(super) fn swap_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.selected.clone();
-        if open == self.draft_owner {
+        let open = self.session.selected.clone();
+        if open == self.composer.draft_owner {
             return;
         }
         let current = self.take_current_draft(cx);
-        let owner = std::mem::replace(&mut self.draft_owner, open.clone());
-        let draft = switch_draft(&mut self.drafts, owner, open, current);
-        self.attachments = draft.files;
-        self.uploads = draft.uploads;
+        let owner = std::mem::replace(&mut self.composer.draft_owner, open.clone());
+        let draft = switch_draft(&mut self.composer.drafts, owner, open, current);
+        self.composer.files = draft.files;
+        self.composer.uploads = draft.uploads;
         self.input.update(cx, |input, cx| {
             set_value_at_end(input, draft.text, window, cx)
         });
@@ -267,7 +277,7 @@ impl ChatView {
     fn take_current_draft(&mut self, cx: &App) -> Draft {
         let mut texts = Vec::new();
         let mut files = Vec::new();
-        for waiting in self.waiting.drain(..) {
+        for waiting in self.composer.waiting.drain(..) {
             texts.push(waiting.typed);
             files = merge_attachments(files, waiting.files);
         }
@@ -275,16 +285,20 @@ impl ChatView {
         texts.retain(|t| !t.is_empty());
         Draft {
             text: texts.join("\n\n"),
-            files: merge_attachments(files, std::mem::take(&mut self.attachments)),
-            uploads: std::mem::take(&mut self.uploads),
+            files: merge_attachments(files, std::mem::take(&mut self.composer.files)),
+            uploads: std::mem::take(&mut self.composer.uploads),
         }
     }
 
     pub(super) fn apply_composer_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.summary_edit.is_some() {
+        if self.summary.edit.is_some() {
             return;
         }
-        let Some(text) = self.composer_restores.remove(&self.draft_owner) else {
+        let Some(text) = self
+            .composer
+            .composer_restores
+            .remove(&self.composer.draft_owner)
+        else {
             return;
         };
         let current = self.input.read(cx).value().to_string();
@@ -304,14 +318,14 @@ impl ChatView {
         message: super::attach::WaitingSend,
         cx: &mut Context<Self>,
     ) {
-        if self.child.is_none() && message.files.is_empty() && message.typed == "/archive" {
+        if self.session.child.is_none() && message.files.is_empty() && message.typed == "/archive" {
             if let Err(error) = self.abort_and_archive(cx) {
                 self.notice(error, true, cx);
                 self.restore_to_composer(message.typed);
             }
             return;
         }
-        self.waiting.push_back(message);
+        self.composer.waiting.push_back(message);
         self.send_copied(cx);
     }
 
@@ -322,25 +336,25 @@ impl ChatView {
     }
 
     pub(super) fn clear_submitted_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.history = None;
+        self.composer.history = None;
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
     }
 
     /// Alt+Enter: queue the composer text until the agent finishes.
     pub(super) fn submit_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.summary_edit.is_some() {
+        if self.summary.edit.is_some() {
             return;
         }
         let typed = self.input.read(cx).value().trim().to_owned();
         if self.composer_pending()
-            || (typed.is_empty() && self.attachments.is_empty())
-            || self.child.is_some()
+            || (typed.is_empty() && self.composer.files.is_empty())
+            || self.session.child.is_some()
         {
             return;
         }
         self.clear_submitted_draft(window, cx);
-        let files = std::mem::take(&mut self.attachments);
+        let files = std::mem::take(&mut self.composer.files);
         self.submit_message(
             super::attach::WaitingSend {
                 agent: None,
@@ -354,10 +368,10 @@ impl ChatView {
 
     /// Run the configured external editor and restore its text to the composer.
     pub(super) fn open_external_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.summary_edit.is_some() {
+        if self.summary.edit.is_some() {
             return;
         }
-        let Some(owner) = self.draft_owner.clone() else {
+        let Some(owner) = self.composer.draft_owner.clone() else {
             return;
         };
         let (program, arguments) = match configured_editor() {
@@ -412,11 +426,11 @@ impl ChatView {
             };
             if let Err(error) = handle.update(cx, |_, window, cx| {
                 view.update(cx, |this, cx| match result {
-                    Ok(text) if this.draft_owner.as_ref() == Some(&owner) => {
+                    Ok(text) if this.composer.draft_owner.as_ref() == Some(&owner) => {
                         this.input
                             .update(cx, |input, cx| set_value_at_end(input, text, window, cx));
                     }
-                    Ok(text) => this.drafts.entry(owner).or_default().text = text,
+                    Ok(text) => this.composer.drafts.entry(owner).or_default().text = text,
                     Err(error) => this.notice(error, true, cx),
                 });
             }) {
@@ -434,16 +448,17 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.summary_edit.is_some() {
+        if self.summary.edit.is_some() {
             return false;
         }
         let draft = self.input.read(cx).text();
         let empty = draft.len() == 0;
-        if self.history.is_none() && (!empty || !older) {
+        if self.composer.history.is_none() && (!empty || !older) {
             return false;
         }
-        let prompts = self.main.typed_prompts();
+        let prompts = self.session.main.typed_prompts();
         let browsing = self
+            .composer
             .history
             .filter(|ix| prompts.get(*ix).is_some_and(|prompt| draft == *prompt));
         if browsing.is_none() && !empty {
@@ -453,7 +468,7 @@ impl ChatView {
             return false;
         };
         let text = step.map(|ix| prompts[ix].to_owned()).unwrap_or_default();
-        self.history = step;
+        self.composer.history = step;
         self.input
             .update(cx, |input, cx| set_value_at_end(input, text, window, cx));
         true
@@ -461,13 +476,14 @@ impl ChatView {
 
     /// Complete an active `/command` token instead of submitting.
     pub(super) fn complete_command(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.summary_edit.is_some() {
+        if self.summary.edit.is_some() {
             return false;
         }
         let text = self.input.read(cx).value();
         let completed = self
+            .composer
             .commands
-            .complete(text.trim_start(), self.suggestion.unwrap_or(0));
+            .complete(text.trim_start(), self.composer.suggestion.unwrap_or(0));
         let Some(completed) = completed else {
             return false;
         };
@@ -478,7 +494,7 @@ impl ChatView {
     fn insert_completion(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.input
             .update(cx, |input, cx| set_value_at_end(input, text, window, cx));
-        self.suggestion = None;
+        self.composer.suggestion = None;
     }
 
     /// While slash-command suggestions show in the focused prompt box:
@@ -490,7 +506,7 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.summary_edit.is_some() {
+        if self.summary.edit.is_some() {
             return false;
         }
         let key = keystroke.key.as_str();
@@ -505,15 +521,15 @@ impl ChatView {
             return false;
         }
         let text = self.input.read(cx).value();
-        let matches = self.commands.suggestions(text.trim_start());
+        let matches = self.composer.commands.suggestions(text.trim_start());
         let count = matches.len();
         if count == 0 {
             return false;
         }
-        let highlighted = self.suggestion.unwrap_or(0).min(count - 1);
+        let highlighted = self.composer.suggestion.unwrap_or(0).min(count - 1);
         match key {
-            "down" => self.suggestion = Some((highlighted + 1) % count),
-            "up" => self.suggestion = Some((highlighted + count - 1) % count),
+            "down" => self.composer.suggestion = Some((highlighted + 1) % count),
+            "up" => self.composer.suggestion = Some((highlighted + count - 1) % count),
             _ => self.insert_completion(matches[highlighted].completion(), window, cx),
         }
         cx.notify();
@@ -522,11 +538,11 @@ impl ChatView {
 
     /// A click on a suggestion: complete it.
     fn pick_suggestion(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.body_view() || self.summary_edit.is_some() {
+        if self.body_view() || self.summary.edit.is_some() {
             return;
         }
         let text = self.input.read(cx).value();
-        let matches = self.commands.suggestions(text.trim_start());
+        let matches = self.composer.commands.suggestions(text.trim_start());
         if let Some(command) = matches.iter().find(|command| command.name == name) {
             self.insert_completion(command.completion(), window, cx);
         }
@@ -534,25 +550,28 @@ impl ChatView {
     }
 
     pub(super) fn render_above_composer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.summary_edit.is_some() {
+        if self.summary.edit.is_some() {
             return None;
         }
         let theme = cx.theme();
         let text = self.input.read(cx).value();
         // A trailing space ends completion: `/loop ` shows no suggestions.
-        let suggestions = self.commands.suggestions(text.trim_start());
+        let suggestions = self.composer.commands.suggestions(text.trim_start());
         let queued = self
+            .composer
             .queue
             .steering
             .iter()
             .map(|t| ("steer", t.as_str()))
             .chain(
-                self.queue
+                self.composer
+                    .queue
                     .follow_up
                     .iter()
                     .map(|t| ("follow-up", t.as_str())),
             );
         let highlighted = self
+            .composer
             .suggestion
             .unwrap_or(0)
             .min(suggestions.len().saturating_sub(1));
@@ -682,45 +701,6 @@ fn history_step(len: usize, browsing: Option<usize>, older: bool) -> Option<Opti
         (Some(ix), false) if ix + 1 < len => Some(Some(ix + 1)),
         (Some(_), false) => Some(None),
     }
-}
-
-/// Keep the first occurrence of a file when combining two attachment lists.
-fn merge_attachments(mut first: Vec<PathBuf>, second: Vec<PathBuf>) -> Vec<PathBuf> {
-    if first.is_empty() {
-        return second;
-    }
-    let mut seen: std::collections::HashSet<_> = first.iter().cloned().collect();
-    first.extend(second.into_iter().filter(|file| seen.insert(file.clone())));
-    first
-}
-
-/// Keep the old session's draft and take the new one's. Unowned input goes
-/// to the session that opens, after any draft it already has.
-fn switch_draft(
-    drafts: &mut std::collections::HashMap<Selected, Draft>,
-    owner: Option<Selected>,
-    open: Option<Selected>,
-    current: Draft,
-) -> Draft {
-    let saved = open.and_then(|session| drafts.remove(&session));
-    if let Some(owner) = owner {
-        if !current.files.is_empty() || !current.text.trim().is_empty() {
-            drafts.insert(owner, current);
-        }
-        return saved.unwrap_or_default();
-    }
-    let Some(mut saved) = saved else {
-        return current;
-    };
-    if !current.text.trim().is_empty() {
-        if !saved.text.is_empty() {
-            saved.text.push_str("\n\n");
-        }
-        saved.text.push_str(&current.text);
-    }
-    saved.files = merge_attachments(saved.files, current.files);
-    saved.uploads.extend(current.uploads);
-    saved
 }
 
 /// Replace the composer text with the caret after it: `set_value` leaves

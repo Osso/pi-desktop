@@ -11,11 +11,19 @@ use super::ChatView;
 use crate::theme::tokens;
 use crate::workflows::WidgetPlacement;
 
+/// The session’s workflow cards and which cards the user expanded.
+#[derive(Default)]
+pub(super) struct WorkflowDisplay {
+    /// Goal / mission cards shown in full (by command name); others show one line.
+    pub(super) expanded_workflows: std::collections::HashSet<&'static str>,
+    pub(super) workflows: crate::workflows::Workflows,
+}
+
 impl ChatView {
     /// Apply extension UI state. `setWidget` is handled here,
     /// while `setStatus` also passes through to the existing footer model.
     pub(super) fn on_workflow_event(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
-        let handled = self.workflows.apply(event);
+        let handled = self.workflow_display.workflows.apply(event);
         if handled {
             cx.notify();
         }
@@ -38,8 +46,8 @@ impl ChatView {
 
     fn workflow_status(&self, command: &str) -> Option<&str> {
         match command {
-            "goal" => self.footer.goal(),
-            _ => self.footer.mission(),
+            "goal" => self.session.footer.goal(),
+            _ => self.session.footer.mission(),
         }
     }
 
@@ -51,12 +59,12 @@ impl ChatView {
         command: &str,
         shown: &(Option<super::hosts::Selected>, String),
     ) -> bool {
-        self.selected == shown.0 && self.workflow_status(command) == Some(shown.1.as_str())
+        self.session.selected == shown.0 && self.workflow_status(command) == Some(shown.1.as_str())
     }
 
     fn toggle_workflow(&mut self, command: &'static str, cx: &mut Context<Self>) {
-        if !self.expanded_workflows.remove(command) {
-            self.expanded_workflows.insert(command);
+        if !self.workflow_display.expanded_workflows.remove(command) {
+            self.workflow_display.expanded_workflows.insert(command);
         }
         cx.notify();
     }
@@ -68,9 +76,9 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let status = WorkflowStatus::parse(command, raw_status);
-        let shown = (self.selected.clone(), raw_status.to_owned());
+        let shown = (self.session.selected.clone(), raw_status.to_owned());
         let theme = cx.theme();
-        let expanded = self.expanded_workflows.contains(command);
+        let expanded = self.workflow_display.expanded_workflows.contains(command);
         h_flex()
             .id(SharedString::from(format!("workflow-{command}")))
             .items_start()
@@ -97,7 +105,11 @@ impl ChatView {
         placement: WidgetPlacement,
         cx: &App,
     ) -> Option<AnyElement> {
-        let mut widgets = self.workflows.widgets(placement).peekable();
+        let mut widgets = self
+            .workflow_display
+            .workflows
+            .widgets(placement)
+            .peekable();
         widgets.peek()?;
         let theme = cx.theme();
         Some(
@@ -354,8 +366,8 @@ mod tests {
             }
             // The same status in s2 must not authorize a click drawn for s1.
             chat.apply_rpc(status, cx);
-            assert_eq!(chat.selected.as_ref().unwrap().session_id, "s2");
-            assert_eq!(chat.footer.goal(), Some("goal: ship it"));
+            assert_eq!(chat.session.selected.as_ref().unwrap().session_id, "s2");
+            assert_eq!(chat.session.footer.goal(), Some("goal: ship it"));
             chat.hosts.take_outbox(0);
         });
         let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));

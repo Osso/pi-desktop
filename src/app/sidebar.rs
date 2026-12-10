@@ -433,7 +433,8 @@ impl ChatView {
     }
 
     pub(super) fn is_open(&self, host: usize, session_id: &str) -> bool {
-        self.selected
+        self.session
+            .selected
             .as_ref()
             .is_some_and(|s| s.host == host && s.session_id == session_id)
     }

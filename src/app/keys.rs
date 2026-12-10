@@ -6,15 +6,16 @@ impl ChatView {
     /// Esc twice within 500 ms on an idle session with an empty composer
     /// opens the rollback picker, as in the TUI. True on the second Esc.
     pub(super) fn on_idle_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        let idle = self.selected.is_some()
+        let idle = self.session.selected.is_some()
             && !self.body_view()
             && self.questions.is_none()
             && self.input.read(cx).value().trim().is_empty();
         let now = std::time::Instant::now();
         let double = self
+            .rollback_state
             .last_escape
             .is_some_and(|at| now.duration_since(at) < std::time::Duration::from_millis(500));
-        self.last_escape = (idle && !double).then_some(now);
+        self.rollback_state.last_escape = (idle && !double).then_some(now);
         if idle && double {
             self.request_rollback_picker(cx);
         }
@@ -27,13 +28,13 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !std::mem::take(&mut self.focus_after_navigation) || !show_composer {
+        if !std::mem::take(&mut self.composer.focus_after_navigation) || !show_composer {
             return;
         }
-        if self.composer_pending() || self.worker_stopped {
+        if self.composer_pending() || self.session.worker_stopped {
             return;
         }
-        if self.questions.is_some() || self.dialog.is_some() || self.picker.is_some() {
+        if self.questions.is_some() || self.session.dialog.is_some() || self.picker.is_some() {
             return;
         }
         if !self.image_viewer.is_open() {
@@ -46,10 +47,10 @@ impl ChatView {
     /// prompts there.
     pub(super) fn composer_visible(&self) -> bool {
         let inbox_question = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
-        self.selected.is_some()
+        self.session.selected.is_some()
             && !inbox_question
             && (!self.body_view() || self.inbox_session().is_some())
-            && !self.loading
+            && !self.session.loading
     }
 
     /// Typing while the keyboard is elsewhere (the transcript, a click on
@@ -69,17 +70,18 @@ impl ChatView {
             return false;
         }
         if self
-            .summary_edit
+            .summary
+            .edit
             .as_ref()
             .is_some_and(|edit| !edit.is_editable())
         {
             return false;
         }
         let composer_shown = self.composer_visible()
-            && !self.worker_stopped
+            && !self.session.worker_stopped
             && !self.composer_pending()
             && self.questions.is_none()
-            && self.dialog.is_none()
+            && self.session.dialog.is_none()
             && self.picker.is_none();
         if !composer_shown || self.input.read(cx).focus_handle(cx).is_focused(window) {
             return false;
@@ -128,15 +130,15 @@ impl ChatView {
     /// Esc after the window-level views: cancel the dialog, close the picker,
     /// abort the branch summary or the turn, else the idle action.
     pub(super) fn on_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.dialog.is_some() {
+        if self.session.dialog.is_some() {
             self.cancel_dialog(window, cx);
         } else if self.picker.is_some() {
             self.close_picker(window, cx);
         } else if self.cancel_summary_edit(false, cx) {
             self.sync_summary_edit(window, cx);
-        } else if self.summarizing {
+        } else if self.summary.summarizing {
             self.send(json!({"type": "abort_branch_summary"}), cx);
-        } else if self.main.is_running() {
+        } else if self.session.main.is_running() {
             self.abort(cx);
         } else {
             return self.on_idle_escape(cx);
@@ -147,7 +149,7 @@ impl ChatView {
     /// Stop (Esc or the Stop button): the queued messages come back to the
     /// composer, then the turn stops.
     pub(super) fn abort(&mut self, cx: &mut Context<Self>) {
-        for command in self.queue.stop_commands() {
+        for command in self.composer.queue.stop_commands() {
             self.send(command, cx);
         }
     }

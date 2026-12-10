@@ -75,8 +75,8 @@ fn reattach_refreshes_the_selected_child_only_while_listed(cx: &mut gpui_kit::Te
             chat.apply_rpc(json!({"type":"response","command":"get_agent_messages","id":read["id"],"success":true,"data":{"messages":[{"role":"assistant","content":[{"type":"text","text":"new child history"}]}]}}), cx);
             assert_eq!(chat.shown().rows(), [Row::Text("new child history".into())]);
             chat.session_attached(false, &parent, json!({"agents":[]}), cx);
-            assert!(chat.child.is_none());
-            assert!(chat.main.rows().iter().any(|r| matches!(r, Row::User(text, _) if text.as_ref()=="new parent history")));
+            assert!(chat.session.child.is_none());
+            assert!(chat.session.main.rows().iter().any(|r| matches!(r, Row::User(text, _) if text.as_ref()=="new parent history")));
             assert!(!chat.hosts.take_outbox(0).iter().any(|f| f["command"]["type"]=="get_agent_messages"));
         });
 }
@@ -213,7 +213,7 @@ fn a_fallback_list_removes_older_updates_but_accepts_later_children(
         .advance_clock(std::time::Duration::from_secs(4));
     cx.run_until_parked();
     chat.update(cx, |chat, _| {
-        assert!(chat.child.is_none());
+        assert!(chat.session.child.is_none());
         let ids: Vec<_> = chat.agents.list().iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, ["new"]);
         assert!(
@@ -233,13 +233,13 @@ fn reattach_discards_old_queue_labels_until_a_new_queue_update(cx: &mut gpui_kit
     chat.update(cx, |chat, cx| {
             chat.links.clear();
             chat.apply_rpc(json!({"type":"queue_update","steering":["Check the index"],"followUp":["Publish the report"]}), cx);
-            assert!(!chat.queue.is_empty());
+            assert!(!chat.composer.queue.is_empty());
             chat.session_attached(false, &json!({"messages":[]}), json!({"agents":[]}), cx);
-            assert!(chat.queue.is_empty());
+            assert!(chat.composer.queue.is_empty());
             let outgoing = chat.hosts.take_outbox(0);
             assert!(!outgoing.iter().any(|frame| frame["command"]["type"] == "clear_queue"));
             chat.apply_rpc(json!({"type":"queue_update","steering":[],"followUp":["Review the summary"]}), cx);
-            assert!(!chat.queue.is_empty());
+            assert!(!chat.composer.queue.is_empty());
         });
 }
 

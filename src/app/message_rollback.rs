@@ -15,6 +15,14 @@ pub(super) struct RollbackRequest {
     prompt: Option<PromptKey>,
 }
 
+/// The rollback picker’s double-Esc gesture and pending message rollback request.
+#[derive(Default)]
+pub(super) struct RollbackState {
+    /// The first Esc of a double Esc (the rollback picker).
+    pub(super) last_escape: Option<std::time::Instant>,
+    pub(super) rollback: RollbackRequest,
+}
+
 impl ChatView {
     pub(super) fn request_message_rollback(
         &mut self,
@@ -22,27 +30,27 @@ impl ChatView {
         key: &PromptKey,
         cx: &mut Context<Self>,
     ) {
-        if self.child.is_some() || self.selected.as_ref() != Some(session) {
+        if self.session.child.is_some() || self.session.selected.as_ref() != Some(session) {
             return;
         }
-        self.rollback.sequence += 1;
-        let id = format!("{PREFIX}{}", self.rollback.sequence);
-        self.rollback.prompt = Some(key.clone());
+        self.rollback_state.rollback.sequence += 1;
+        let id = format!("{PREFIX}{}", self.rollback_state.rollback.sequence);
+        self.rollback_state.rollback.prompt = Some(key.clone());
         self.send(json!({"type":"get_tree", "id":id}), cx);
     }
 
     pub(super) fn cancel_message_rollback(&mut self) {
-        self.rollback.prompt = None;
+        self.rollback_state.rollback.prompt = None;
     }
 
     pub(super) fn on_message_rollback(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
         let Some(sequence) = event["id"].as_str().and_then(|id| id.strip_prefix(PREFIX)) else {
             return false;
         };
-        if sequence.parse::<u64>().ok() != Some(self.rollback.sequence) {
+        if sequence.parse::<u64>().ok() != Some(self.rollback_state.rollback.sequence) {
             return true;
         }
-        let Some(key) = self.rollback.prompt.take() else {
+        let Some(key) = self.rollback_state.rollback.prompt.take() else {
             return true;
         };
         if event["success"] != true {

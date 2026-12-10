@@ -14,27 +14,28 @@ use crate::theme::tokens;
 impl ChatView {
     /// Update footer data from `event`; true when the event is footer-only.
     pub(super) fn on_footer_event(&mut self, event: &Value, cx: &mut Context<Self>) -> bool {
-        let was_compacting = self.footer.background_compaction_active();
-        if self.footer.apply(event) {
+        let was_compacting = self.session.footer.background_compaction_active();
+        if self.session.footer.apply(event) {
             // A get_state snapshot can report ongoing work, but not when it started.
             if event["method"] == "setStatus"
                 && !was_compacting
-                && self.footer.background_compaction_active()
+                && self.session.footer.background_compaction_active()
             {
                 let at = chrono::Local::now();
                 let time = at.format("%H:%M:%S");
-                let splices = self.main.push_dated_notice(
+                let splices = self.session.main.push_dated_notice(
                     format!("[{time}] Background compaction started"),
                     false,
                     Some(at.timestamp_millis()),
                 );
-                if self.child.is_none() {
+                if self.session.child.is_none() {
                     self.sync_rows(splices, cx);
                 }
             }
             return true;
         }
-        self.footer
+        self.session
+            .footer
             .record_reply(event, crate::app::sidebar::unix_now_ms());
         match event["type"].as_str() {
             Some("agent_settled") => self.refresh_footer(cx),
@@ -56,7 +57,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         // The branch is read from disk, so only for a session on this computer.
-        self.branch = self.local_cwd().and_then(|dir| git_branch(&dir));
+        self.session.branch = self.local_cwd().and_then(|dir| git_branch(&dir));
         send(self, json!({"type": "get_state"}), cx);
         send(self, json!({"type": "get_session_stats"}), cx);
     }
@@ -64,8 +65,8 @@ impl ChatView {
     /// None when there is nothing to show.
     pub(super) fn render_footer(&self, cx: &App) -> Option<AnyElement> {
         let theme = cx.theme();
-        let stats = self.footer.stats();
-        let statuses = self.footer.status_line();
+        let stats = self.session.footer.stats();
+        let statuses = self.session.footer.status_line();
         if stats.is_empty() && statuses.is_none() {
             return None;
         }

@@ -57,7 +57,7 @@ impl ChatView {
                 )
                 .child(control)
         };
-        let compaction = self.footer.auto_compaction();
+        let compaction = self.session.footer.auto_compaction();
         let compaction_choices = boolean_choices("set_auto_compaction", compaction);
         let current_theme = Theme::global(cx);
         let current_theme_name = match current_theme.mode {
@@ -238,7 +238,7 @@ mod tests {
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
             chat.links.clear();
-            chat.footer.apply(&json!({"type":"response", "command":"get_state", "success":true,
+            chat.session.footer.apply(&json!({"type":"response", "command":"get_state", "success":true,
                 "data":{"model":{"id":"m", "reasoning":true}, "thinkingLevel":"low", "autoCompactionEnabled":true}}));
             chat.view = super::super::View::Settings;
             chat.hosts.take_outbox(0);

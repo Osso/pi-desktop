@@ -20,7 +20,9 @@ use crate::host::{HostConnection, Incoming};
 use crate::server::{Event, Host, SessionSummary};
 
 mod events;
+mod state;
 use crate::theme::tokens;
+pub(super) use state::OpenSessionState;
 
 pub(super) const ATTACH_STATUS_PREFIX: &str = "attach-status:";
 
@@ -160,8 +162,14 @@ impl ChatView {
         }
         let in_account = |ix: &usize| self.hosts.list[*ix].account == account;
         // A pending resume is lost with the link.
-        if self.selected.as_ref().is_none_or(|s| in_account(&s.host)) {
-            self.loading = still_opening(self.loading, self.selected.as_ref());
+        if self
+            .session
+            .selected
+            .as_ref()
+            .is_none_or(|s| in_account(&s.host))
+        {
+            self.session.loading =
+                still_opening(self.session.loading, self.session.selected.as_ref());
         }
         // So is the New session page's start: it gets no answer.
         if let Some(ix) = self.new_session_start_host().filter(in_account) {
@@ -229,13 +237,13 @@ impl ChatView {
             return;
         }
         self.end_turn_display();
-        self.loading = false;
-        self.worker_stopped = true;
+        self.session.loading = false;
+        self.session.worker_stopped = true;
         cx.notify();
     }
 
     fn start_failed(&mut self, ix: usize, text: String, cx: &mut Context<Self>) {
-        self.loading = still_opening(self.loading, self.selected.as_ref());
+        self.session.loading = still_opening(self.session.loading, self.session.selected.as_ref());
         if !self.end_new_session_start(ix, text.clone(), cx) {
             self.notice(text, true, cx);
         }
@@ -244,14 +252,14 @@ impl ChatView {
     /// The open session was shown stopped, but its machine lists it running
     /// again (a hub restart briefly reports it not live): reattach.
     fn reopen_running_again(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(selected) = self.selected.clone().filter(|s| s.host == ix) else {
+        let Some(selected) = self.session.selected.clone().filter(|s| s.host == ix) else {
             return;
         };
         let live = self.hosts.list[ix]
             .session(&selected.session_id)
             .is_some_and(|s| s.is_live());
-        if self.worker_stopped && live {
-            self.worker_stopped = false;
+        if self.session.worker_stopped && live {
+            self.session.worker_stopped = false;
             self.attach(&selected, cx);
             cx.notify();
         }
@@ -259,9 +267,9 @@ impl ChatView {
 
     /// The open session's turn no longer shows as running: its events stopped.
     fn end_turn_display(&mut self) {
-        self.main.set_running(false);
-        self.run_started = None;
-        for pending in std::mem::take(&mut self.sending) {
+        self.session.main.set_running(false);
+        self.session.run_started = None;
+        for pending in std::mem::take(&mut self.composer.sending) {
             self.restore_submission(pending.message);
         }
     }
@@ -270,7 +278,7 @@ impl ChatView {
     /// deleted elsewhere): close it.
     fn close_vanished_session(&mut self, ix: usize, cx: &mut Context<Self>) {
         let host = &self.hosts.list[ix];
-        let vanished = self.selected.as_ref().is_some_and(|s| {
+        let vanished = self.session.selected.as_ref().is_some_and(|s| {
             s.host == ix && host.is_online() && host.session(&s.session_id).is_none()
         });
         if !vanished {
@@ -297,13 +305,13 @@ impl ChatView {
 
     /// The open session's summary, when its machine lists it.
     pub(super) fn selected_session(&self) -> Option<&SessionSummary> {
-        let selected = self.selected.as_ref()?;
+        let selected = self.session.selected.as_ref()?;
         self.hosts.list[selected.host].session(&selected.session_id)
     }
 
     /// The open session's machine, else this computer.
     pub(super) fn selected_host(&self) -> Option<&Host> {
-        match &self.selected {
+        match &self.session.selected {
             Some(selected) => Some(&self.hosts.list[selected.host]),
             None => self.local_host().map(|ix| &self.hosts.list[ix]),
         }
@@ -324,7 +332,7 @@ impl ChatView {
     /// The working directory when its files are readable here (a session
     /// on this computer, or none open): for the git branch.
     pub(super) fn local_cwd(&self) -> Option<std::path::PathBuf> {
-        match &self.selected {
+        match &self.session.selected {
             Some(selected) if !self.hosts.list[selected.host].local => None,
             _ => Some(self.session_cwd().into()),
         }
@@ -334,8 +342,8 @@ impl ChatView {
     /// an ended session (TUI ones too) under the server. Running terminal
     /// sessions are not attached.
     pub(super) fn open_session(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
-        self.pending_command = None;
-        self.pending_agent = None;
+        self.session.pending_command = None;
+        self.session.pending_agent = None;
         // The chosen session shows in place of the inbox, the sessions
         // list or the New session page; a picker belonged to the previous one.
         self.view = super::View::Transcript;
@@ -357,7 +365,7 @@ impl ChatView {
             let cwd = session.cwd.clone();
             self.leave_session(cx);
             self.reset_session_view(cx);
-            self.loading = true;
+            self.session.loading = true;
             let resumed = self.hosts.start_session(ix, &cwd, Some(session_id));
             self.after_request(resumed, cx);
             return;
@@ -367,7 +375,7 @@ impl ChatView {
             session_id: session_id.to_owned(),
         };
         let host = &self.hosts.list[ix];
-        if self.selected.as_ref() == Some(&selected)
+        if self.session.selected.as_ref() == Some(&selected)
             && host.is_online()
             && host.open_session_id() == Some(session_id)
         {
@@ -375,9 +383,9 @@ impl ChatView {
             return;
         }
         self.leave_session(cx);
-        self.selected = Some(selected.clone());
+        self.session.selected = Some(selected.clone());
         self.reset_session_view(cx);
-        self.loading = true;
+        self.session.loading = true;
         self.attach(&selected, cx);
     }
 
@@ -404,16 +412,16 @@ impl ChatView {
 
     /// The live turn state is local only while the open session is attached.
     pub(super) fn attached_turn(&self) -> Option<(&Selected, bool)> {
-        let selected = self.selected.as_ref()?;
-        if self.loading || self.hosts.list.get(selected.host)?.attachment().is_none() {
+        let selected = self.session.selected.as_ref()?;
+        if self.session.loading || self.hosts.list.get(selected.host)?.attachment().is_none() {
             return None;
         }
-        Some((selected, self.main.is_running()))
+        Some((selected, self.session.main.is_running()))
     }
 
     fn attach(&mut self, selected: &Selected, cx: &mut Context<Self>) {
         let attached = self.hosts.attach(selected.host, &selected.session_id);
-        self.attach_started = attached.is_ok().then(Instant::now);
+        self.session.attach_started = attached.is_ok().then(Instant::now);
         self.after_request(attached, cx);
     }
 
@@ -427,7 +435,7 @@ impl ChatView {
 
     /// In place of the composer when the open session's worker stopped.
     pub(super) fn render_worker_stopped(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.worker_stopped || self.child.is_some() {
+        if !self.session.worker_stopped || self.session.child.is_some() {
             return None;
         }
         let card = super::header::panel(cx).child(
@@ -453,8 +461,8 @@ impl ChatView {
 
     /// The Resume button: start the stopped session's worker again.
     fn resume_stopped(&mut self, cx: &mut Context<Self>) {
-        if let Some(selected) = self.selected.clone() {
-            self.worker_stopped = false;
+        if let Some(selected) = self.session.selected.clone() {
+            self.session.worker_stopped = false;
             self.open_session(selected.host, &selected.session_id, cx);
         }
     }
@@ -463,7 +471,7 @@ impl ChatView {
     pub(super) fn leave_session(&mut self, cx: &mut Context<Self>) {
         self.cancel_summary_edit(true, cx);
         self.hosts.leave_pending_resumes();
-        if let Some(selected) = self.selected.take() {
+        if let Some(selected) = self.session.selected.take() {
             self.hosts.detach(selected.host);
             self.flush(cx);
         }
@@ -471,20 +479,26 @@ impl ChatView {
 
     /// Queue `/new` next to the open session, else on this computer.
     pub(super) fn queue_new_session_here(&mut self) -> Result<(), String> {
-        self.pending_command = None;
+        self.session.pending_command = None;
         let ix = self.session_start_host()?;
         let cwd = self.session_cwd();
         self.hosts.start_session(ix, &cwd, None)
     }
 
     pub(super) fn queue_import_session(&mut self, path: &str) -> Result<(), String> {
-        self.pending_command = None;
+        self.session.pending_command = None;
         let ix = self.session_start_host()?;
         self.hosts.import_session(ix, path)
     }
 
     fn session_start_host(&self) -> Result<usize, String> {
-        match self.selected.as_ref().map(|s| s.host).or(self.local_host()) {
+        match self
+            .session
+            .selected
+            .as_ref()
+            .map(|s| s.host)
+            .or(self.local_host())
+        {
             Some(ix) => Ok(ix),
             None => {
                 let why = self.hosts.require_hub(0).err().unwrap_or_else(|| {
@@ -499,7 +513,7 @@ impl ChatView {
     /// model list): start one here and send it once it opens.
     pub(super) fn queue_start_with_command(&mut self, command: Value) -> Result<(), String> {
         self.queue_new_session_here()?;
-        self.pending_command = Some(command);
+        self.session.pending_command = Some(command);
         Ok(())
     }
 
@@ -517,28 +531,28 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         // The snapshot has no queued text. Only queue updates on this attachment are current.
-        self.queue = Default::default();
+        self.composer.queue = Default::default();
         // A reattach refreshes the same parent. Resolve its selected child against the new list.
-        if !history["messages"].is_array() || self.moved_notice.is_some() {
+        if !history["messages"].is_array() || self.session.moved_notice.is_some() {
             self.select_main(cx);
-        } else if self.pending_agent.is_none() {
-            self.pending_agent = self.child.as_ref().map(|child| child.id.clone());
+        } else if self.session.pending_agent.is_none() {
+            self.session.pending_agent = self.session.child.as_ref().map(|child| child.id.clone());
         }
         // These updates arrived before this snapshot; its agent list sets membership.
-        if !self.agent_updates.is_empty() {
+        if !self.agent_sync.agent_updates.is_empty() {
             self.apply_agent_updates(cx);
         }
         self.collapse_thinking();
-        self.focus_after_navigation = self.loading;
-        self.loading = false;
+        self.composer.focus_after_navigation = self.session.loading;
+        self.session.loading = false;
         let received = Instant::now();
         // A sidebar child click needs the parent's history model, not its Markdown.
         // History errors and move notices still belong to the main transcript.
-        if history["messages"].is_array() && self.moved_notice.is_none() {
+        if history["messages"].is_array() && self.session.moved_notice.is_none() {
             self.select_snapshot_child(&agents, cx);
         }
         self.load_attach_history(history, cx);
-        if let Some(started) = self.attach_started.take() {
+        if let Some(started) = self.session.attach_started.take() {
             log::info!(
                 "session open: attach to snapshot {:?}, build transcript rows {:?}",
                 received.duration_since(started),
@@ -557,13 +571,13 @@ impl ChatView {
                 cx,
             );
         }
-        if let Some(command) = self.pending_command.take() {
+        if let Some(command) = self.session.pending_command.take() {
             self.send(command, cx);
         }
     }
 
     fn select_snapshot_child(&mut self, agents: &Value, cx: &mut Context<Self>) {
-        let child = self.pending_agent.take_if(|target| {
+        let child = self.session.pending_agent.take_if(|target| {
             agents["agents"].as_array().is_some_and(|list| {
                 list.iter()
                     .any(|agent| agent["id"].as_str() == Some(target.as_str()))
@@ -587,7 +601,7 @@ impl ChatView {
     }
 
     pub(super) fn send_attach_read(&mut self, command: Value, cx: &mut Context<Self>) {
-        let Some(selected) = &self.selected else {
+        let Some(selected) = &self.session.selected else {
             return;
         };
         let sent = self.hosts.attach_read(selected.host, command);
@@ -595,7 +609,7 @@ impl ChatView {
     }
 
     fn load_attach_history(&mut self, history: &Value, cx: &mut Context<Self>) {
-        self.attach_status_request += 1;
+        self.session.attach_status_request += 1;
         if !history["messages"].is_array() {
             self.notice(
                 "The attach snapshot did not contain session messages.".into(),
@@ -604,12 +618,12 @@ impl ChatView {
             );
             return;
         }
-        let splices = self.main.load_attach_history(history);
+        let splices = self.session.main.load_attach_history(history);
         self.show_loaded_history(splices, cx);
         self.request_status_entries(
             Some(format!(
                 "{ATTACH_STATUS_PREFIX}{}",
-                self.attach_status_request
+                self.session.attach_status_request
             )),
             cx,
         );
@@ -618,26 +632,26 @@ impl ChatView {
     /// Clear what belonged to the previous session before the next one loads.
     pub(super) fn reset_session_view(&mut self, cx: &mut Context<Self>) {
         self.cancel_message_rollback();
-        self.focus_after_navigation = false;
-        self.child = None;
-        self.main = Default::default();
-        self.commands = Default::default();
-        self.suggestion = None;
-        self.history = None;
-        self.agent_refresh = None;
-        super::agents::clear_session_agents(&mut self.agents, &mut self.agent_updates);
-        self.footer = Default::default();
-        self.branch = None;
-        self.queue = Default::default();
-        self.workflows = Default::default();
-        self.run_started = None;
-        self.left_sends.append(&mut self.sending);
-        self.working_message = None;
-        self.worker_stopped = false;
-        self.summarizing = false;
-        self.expanded.clear();
+        self.composer.focus_after_navigation = false;
+        self.session.child = None;
+        self.session.main = Default::default();
+        self.composer.commands = Default::default();
+        self.composer.suggestion = None;
+        self.composer.history = None;
+        self.agent_sync.agent_refresh = None;
+        super::agents::clear_session_agents(&mut self.agents, &mut self.agent_sync.agent_updates);
+        self.session.footer = Default::default();
+        self.session.branch = None;
+        self.composer.queue = Default::default();
+        self.workflow_display.workflows = Default::default();
+        self.session.run_started = None;
+        self.composer.left_sends.append(&mut self.composer.sending);
+        self.session.working_message = None;
+        self.session.worker_stopped = false;
+        self.summary.summarizing = false;
+        self.row_display.expanded.clear();
         let all = crate::transcript::Splice {
-            range: 0..self.markdown.len(),
+            range: 0..self.row_display.markdown.len(),
             count: 0,
         };
         self.sync_rows(vec![all], cx);

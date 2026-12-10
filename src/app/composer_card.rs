@@ -107,12 +107,12 @@ fn fast_mode_item(
 
 impl ChatView {
     fn toolbar_model_label(&self) -> String {
-        let model = match &self.child {
+        let model = match &self.session.child {
             Some(child) => self
                 .agents
                 .get(&child.id)
                 .and_then(|agent| agent.model.clone()),
-            None => self.footer.model_label(),
+            None => self.session.footer.model_label(),
         };
         model.unwrap_or_else(|| "No model".into())
     }
@@ -164,7 +164,7 @@ impl ChatView {
     /// its reported activity and start, the main session's from its turn.
     /// None while it is idle.
     pub(super) fn working_status(&self) -> Option<(String, u64)> {
-        if self.child.is_some() {
+        if self.session.child.is_some() {
             let live = self.shown_agent()?.live.as_ref()?;
             let secs = super::sidebar::unix_now_ms().saturating_sub(live.started_ms()) / 1000;
             let tool = match live {
@@ -173,10 +173,10 @@ impl ChatView {
             };
             return Some((working_label(tool), secs));
         }
-        let secs = self.run_started?.elapsed().as_secs();
-        let label = match &self.working_message {
+        let secs = self.session.run_started?.elapsed().as_secs();
+        let label = match &self.session.working_message {
             Some(message) => message.clone(),
-            None => working_label(self.main.running_tool()),
+            None => working_label(self.session.main.running_tool()),
         };
         Some((label, secs))
     }
@@ -219,12 +219,12 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
-        let attachments = if self.summary_edit.is_none() {
+        let attachments = if self.summary.edit.is_none() {
             self.render_attachments(cx)
         } else {
             None
         };
-        let toolbar = if self.summary_edit.is_none() {
+        let toolbar = if self.summary.edit.is_none() {
             self.render_toolbar(cx)
         } else {
             h_flex()
@@ -246,7 +246,7 @@ impl ChatView {
                     .pt_3()
                     .pb_1()
                     .children(attachments)
-                    .when_some(self.summary_edit.as_ref(), |el, edit| {
+                    .when_some(self.summary.edit.as_ref(), |el, edit| {
                         el.child(
                             div()
                                 .text_color(tokens::muted_text(cx))
@@ -275,14 +275,15 @@ impl ChatView {
                 }
             }))
             .capture_action(cx.listener(|this, _: &Paste, _, cx| {
-                if this.summary_edit.is_none() && this.paste_image(cx) {
+                if this.summary.edit.is_none() && this.paste_image(cx) {
                     cx.stop_propagation();
                 }
             }));
         Self::bind_prompt_navigation(prompt, cx)
             .child(
                 Textarea::new(&self.input).appearance(false).disabled(
-                    self.summary_edit
+                    self.summary
+                        .edit
                         .as_ref()
                         .is_some_and(|edit| !edit.is_editable()),
                 ),
@@ -332,8 +333,8 @@ impl ChatView {
 
     fn render_toolbar_primary(&self, cx: &Context<Self>) -> AnyElement {
         let has_content =
-            !self.input.read(cx).value().trim().is_empty() || !self.attachments.is_empty();
-        if self.child.is_none() && self.main.is_running() && !has_content {
+            !self.input.read(cx).value().trim().is_empty() || !self.composer.files.is_empty();
+        if self.session.child.is_none() && self.session.main.is_running() && !has_content {
             self.render_stop(cx)
         } else {
             self.render_send(has_content && self.composer_recipient_available(), cx)
@@ -359,7 +360,7 @@ impl ChatView {
             .when_some(self.render_fast_selector(cx), |el, fast| {
                 el.child(Self::separator(cx)).child(fast)
             })
-            .when(self.child.is_none(), |el| {
+            .when(self.session.child.is_none(), |el| {
                 el.child(Self::separator(cx)).child(
                     div()
                         .debug_selector(|| "composer-enter-mode".into())
@@ -408,7 +409,7 @@ impl ChatView {
 
     /// What Enter does while a turn runs: steer it or queue a follow-up.
     fn render_enter_mode(&self, color: Hsla, cx: &mut Context<Self>) -> Button {
-        let (icon, label, tip) = if self.enter_queues {
+        let (icon, label, tip) = if self.composer.enter_queues {
             (
                 Lucide::ListEnd,
                 "Queue",
@@ -429,8 +430,8 @@ impl ChatView {
             .text_color(color)
             .tooltip(tip)
             .on_click(cx.listener(|this, _, _, cx| {
-                if this.child.is_none() && !this.body_view() {
-                    this.enter_queues = !this.enter_queues;
+                if this.session.child.is_none() && !this.body_view() {
+                    this.composer.enter_queues = !this.composer.enter_queues;
                     cx.notify();
                 }
             }))
@@ -441,14 +442,15 @@ impl ChatView {
         owner: Option<&super::hosts::Selected>,
         child: Option<&str>,
     ) -> bool {
-        self.selected.as_ref() == owner && self.child.as_ref().map(|c| c.id.as_str()) == child
+        self.session.selected.as_ref() == owner
+            && self.session.child.as_ref().map(|c| c.id.as_str()) == child
     }
 
     /// Context usage for the toolbar, e.g. `30% context`.
     fn context_label(&self) -> Option<String> {
-        let percent = match &self.child {
+        let percent = match &self.session.child {
             Some(child) => child.context_percent,
-            None => self.footer.context_percent(),
+            None => self.session.footer.context_percent(),
         }?;
         Some(format!("{percent:.0}% context"))
     }
@@ -467,8 +469,8 @@ impl ChatView {
     }
 
     fn render_stop(&self, cx: &Context<Self>) -> AnyElement {
-        let session = self.selected.clone();
-        let started = self.run_started;
+        let session = self.session.selected.clone();
+        let started = self.session.run_started;
         // Preserve a held click across repaints of this turn, but not across turns or sessions.
         let id = SharedString::from(format!("composer-stop:{session:?}:{started:?}"));
         Self::primary_button(id, "composer-stop")
@@ -480,10 +482,10 @@ impl ChatView {
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.body_view()
-                    && this.selected == session
-                    && this.child.is_none()
-                    && this.main.is_running()
-                    && this.run_started == started
+                    && this.session.selected == session
+                    && this.session.child.is_none()
+                    && this.session.main.is_running()
+                    && this.session.run_started == started
                 {
                     this.abort(cx);
                 }
@@ -493,10 +495,10 @@ impl ChatView {
     }
 
     fn send_tooltip(&self) -> &'static str {
-        if self.child.is_some() {
+        if self.session.child.is_some() {
             return "Steer (Enter)";
         }
-        match (self.main.is_running(), self.enter_queues) {
+        match (self.session.main.is_running(), self.composer.enter_queues) {
             (true, true) => "Queue follow-up (Enter)",
             (true, false) => "Steer (Enter)",
             _ => "Send (Enter)",
@@ -507,8 +509,8 @@ impl ChatView {
         let theme = cx.theme();
         let tip = self.send_tooltip();
         // A repaint between press and release must not transfer the click to another recipient.
-        let owner = self.selected.clone();
-        let child = self.child.as_ref().map(|c| c.id.clone());
+        let owner = self.session.selected.clone();
+        let child = self.session.child.as_ref().map(|c| c.id.clone());
         let id = SharedString::from(format!("composer-send:{owner:?}:{child:?}"));
         Self::primary_button(id, "composer-send")
             .bg(theme.primary.opacity(0.9))

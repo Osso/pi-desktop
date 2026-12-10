@@ -5,13 +5,13 @@ use gpui_kit::component::menu::DropdownMenu as _;
 
 impl ChatView {
     pub(super) fn render_effort_selector(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let child = self.child.as_ref().map(|c| c.id.clone());
+        let child = self.session.child.as_ref().map(|c| c.id.clone());
         let (current, levels, tip) = self.effort_choices()?;
         let label = current
             .as_deref()
             .map(level_title)
             .unwrap_or_else(|| "Effort".into());
-        let owner = self.selected.clone();
+        let owner = self.session.selected.clone();
         let view = cx.entity().downgrade();
         let button = Button::new("composer-thinking")
             .ghost()
@@ -35,7 +35,7 @@ impl ChatView {
     }
 
     fn effort_choices(&self) -> Option<(Option<String>, Vec<String>, &'static str)> {
-        if self.child.is_some() {
+        if self.session.child.is_some() {
             let agent = self.shown_agent()?;
             if !agent.can_set_effort() {
                 return None;
@@ -49,12 +49,12 @@ impl ChatView {
                 "Set sub-agent effort",
             ))
         } else {
-            let levels = self.footer.thinking_levels();
+            let levels = self.session.footer.thinking_levels();
             if levels.len() <= 1 {
                 return None;
             }
             Some((
-                Some(self.footer.thinking().unwrap_or("off").to_owned()),
+                Some(self.session.footer.thinking().unwrap_or("off").to_owned()),
                 levels.to_vec(),
                 "Thinking level (Shift+Tab)",
             ))
@@ -62,15 +62,15 @@ impl ChatView {
     }
 
     fn composer_fast_mode(&self) -> Option<&'static str> {
-        if self.child.is_some() || !self.commands.contains("fast") {
+        if self.session.child.is_some() || !self.composer.commands.contains("fast") {
             return None;
         }
-        self.footer.fast_mode()
+        self.session.footer.fast_mode()
     }
 
     pub(super) fn render_fast_selector(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let current = self.composer_fast_mode()?;
-        let owner = self.selected.clone()?;
+        let owner = self.session.selected.clone()?;
         let attached = self.selected_host()?.attachment()?;
         let view = cx.entity().downgrade();
         let button = Button::new("composer-fast-mode")
@@ -102,7 +102,7 @@ impl ChatView {
         mode: &str,
         cx: &mut Context<Self>,
     ) {
-        if self.selected.as_ref() != Some(owner) || self.composer_fast_mode().is_none() {
+        if self.session.selected.as_ref() != Some(owner) || self.composer_fast_mode().is_none() {
             return;
         }
         if self

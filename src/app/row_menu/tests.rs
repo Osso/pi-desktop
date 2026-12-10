@@ -128,7 +128,7 @@ fn an_old_session_menu_cannot_change_or_stop_the_new_session(cx: &mut gpui_kit::
     let (effort, child_effort) = chat.update(cx, |chat, _| {
             chat.links.clear();
             chat.agents.load(std::slice::from_ref(&snapshot));
-            chat.footer.apply(&json!({"type":"response", "command":"get_state", "success":true, "data":{"model":{"id":"parent", "reasoning":true}, "thinkingLevel":"low"}}));
+            chat.session.footer.apply(&json!({"type":"response", "command":"get_state", "success":true, "data":{"model":{"id":"parent", "reasoning":true}, "thinkingLevel":"low"}}));
             chat.hosts.list[0].sessions.push(SessionSummary::from_value(&json!({"sessionId":"s2", "cwd":"/work", "owner":"server", "runtimeInstanceId":"r2"})).unwrap());
             let high = |target| chat.thinking_items(target).into_iter().find(|item| item.title == "High").unwrap();
             (high(&target), high(&child))
@@ -136,7 +136,7 @@ fn an_old_session_menu_cannot_change_or_stop_the_new_session(cx: &mut gpui_kit::
     switch_session_and_render(cx, window, &chat, "s2", "r2");
     cx.update_window(window, |_, window, cx| {
         chat.update(cx, |chat, cx| {
-            chat.main.set_running(true);
+            chat.session.main.set_running(true);
             chat.agents.load(&[snapshot]);
             (child_effort.pick)(chat, window, cx);
             chat.run_row_action(&child, SelectModel, window, cx);
@@ -158,10 +158,10 @@ fn child_row_effort_uses_that_agents_level_not_the_parent_model(cx: &mut gpui_ki
     let (window, chat) = open_chat(cx);
     cx.update_window(window, |_, window, cx| chat.update(cx, |chat, cx| {
             chat.links.clear();
-            chat.footer.apply(&json!({"type":"response", "command":"get_state", "success":true,
+            chat.session.footer.apply(&json!({"type":"response", "command":"get_state", "success":true,
                 "data":{"model":{"id":"parent", "reasoning":false}, "thinkingLevel":"off"}}));
             chat.agents.load(&[json!({"id":"child-2", "lifecycle":"running", "agentType":"implement", "model":{"modelId":"child-model", "thinkingLevel":"high"}})]);
-            let items = chat.thinking_items(&RowTarget::Agent { owner: chat.selected.clone().unwrap(), id:"child-2".into() });
+            let items = chat.thinking_items(&RowTarget::Agent { owner: chat.session.selected.clone().unwrap(), id:"child-2".into() });
             let checked: Vec<_> = items.iter().filter(|item| item.checked).map(|item| item.title.as_ref()).collect();
             assert_eq!(checked, ["High"]);
             let low = items.iter().find(|item| item.title == "Low").unwrap();
@@ -237,7 +237,7 @@ fn a_session_gone_after_its_stop_is_an_error_except_for_delete(cx: &mut gpui_kit
         chat.continue_after_stop(0, cx);
         assert!(chat.sidebar.stopping.is_empty());
         let notices: Vec<(&str, bool)> = chat
-            .main
+            .session.main
             .rows()
             .iter()
             .filter_map(|row| match row {

@@ -10,14 +10,14 @@ impl ChatView {
             return;
         }
         match event["type"].as_str() {
-            Some("agent_start") => self.run_started = Some(std::time::Instant::now()),
-            Some("agent_settled") => self.run_started = None,
+            Some("agent_start") => self.session.run_started = Some(std::time::Instant::now()),
+            Some("agent_settled") => self.session.run_started = None,
             Some("response") if event["command"] == "detach_running_tool" => {
                 self.report_manual_detach(&event, cx);
                 return;
             }
             Some("working_status") => {
-                self.working_message = event["message"].as_str().map(str::to_owned);
+                self.session.working_message = event["message"].as_str().map(str::to_owned);
                 return;
             }
             // Attached mid-turn: the turn is already running.
@@ -38,7 +38,7 @@ impl ChatView {
     }
 
     fn apply_transcript_event(&mut self, event: &Value, cx: &mut Context<Self>) {
-        let splices = self.main.apply(event);
+        let splices = self.session.main.apply(event);
         if !splices.is_empty()
             && event["message"]["role"] == "user"
             && event["message"]["inputSource"] != "extension"
@@ -53,7 +53,7 @@ impl ChatView {
             if event["success"] == true && super::summary_edit::is_summary_refresh(event) {
                 self.notice("Compaction summary updated".into(), false, cx);
             }
-        } else if self.child.is_none() {
+        } else if self.session.child.is_none() {
             self.sync_rows(splices, cx);
         }
     }
@@ -69,15 +69,17 @@ impl ChatView {
     }
 
     fn apply_turn_snapshot(&mut self, streaming: bool, cx: &mut Context<Self>) {
-        self.main.set_running(streaming);
+        self.session.main.set_running(streaming);
         if streaming {
-            self.run_started.get_or_insert_with(std::time::Instant::now);
-            let splices = self.main.resume_running_calls();
-            if self.child.is_none() {
+            self.session
+                .run_started
+                .get_or_insert_with(std::time::Instant::now);
+            let splices = self.session.main.resume_running_calls();
+            if self.session.child.is_none() {
                 self.sync_rows(splices, cx);
             }
         } else {
-            self.run_started = None;
+            self.session.run_started = None;
         }
     }
 
@@ -86,9 +88,9 @@ impl ChatView {
             .as_str()
             .and_then(|id| id.strip_prefix(hosts::ATTACH_STATUS_PREFIX));
         let splices = match attach_request {
-            Some(id) if id.parse::<u64>() == Ok(self.attach_status_request) => {
-                let splices = self.main.apply_attach_statuses(event);
-                if self.child.is_none() {
+            Some(id) if id.parse::<u64>() == Ok(self.session.attach_status_request) => {
+                let splices = self.session.main.apply_attach_statuses(event);
+                if self.session.child.is_none() {
                     self.shift_expanded_rows(&splices);
                 }
                 splices
@@ -96,18 +98,18 @@ impl ChatView {
             Some(_) => return,
             // A tree reload needs new history after it gets the status entries.
             None => {
-                let splices = self.main.apply(event);
+                let splices = self.session.main.apply(event);
                 self.send(json!({"type": "get_messages"}), cx);
                 splices
             }
         };
-        if self.child.is_none() {
+        if self.session.child.is_none() {
             self.sync_rows(splices, cx);
         }
     }
 
     pub(super) fn show_loaded_history(&mut self, splices: Vec<Splice>, cx: &mut Context<Self>) {
-        if self.child.is_none() {
+        if self.session.child.is_none() {
             self.sync_rows(splices, cx);
             self.scroller
                 .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
@@ -118,7 +120,7 @@ impl ChatView {
     /// Ctrl+B: move the open session's running tool call to a background
     /// job, as the TUI's `app.tool.background` does.
     pub(super) fn background_running_tool(&mut self, cx: &mut Context<Self>) {
-        if self.child.is_some() {
+        if self.session.child.is_some() {
             if let Some(target) = self.child_tool_target() {
                 self.background_child_tool(&target, cx);
             } else if !self.body_view() {
@@ -130,7 +132,7 @@ impl ChatView {
             }
             return;
         }
-        if self.selected.is_none() || !self.main.is_running() {
+        if self.session.selected.is_none() || !self.session.main.is_running() {
             return;
         }
         self.detach_parent_tool(cx);
@@ -138,8 +140,11 @@ impl ChatView {
 
     /// Ask the open session to move its running tool call to a background job.
     pub(super) fn detach_parent_tool(&mut self, cx: &mut Context<Self>) {
-        self.manual_detach_sequence += 1;
-        let id = format!("{MANUAL_DETACH_PREFIX}{}", self.manual_detach_sequence);
+        self.session.manual_detach_sequence += 1;
+        let id = format!(
+            "{MANUAL_DETACH_PREFIX}{}",
+            self.session.manual_detach_sequence
+        );
         self.send(json!({"type": "detach_running_tool", "id": id}), cx);
     }
 
@@ -158,18 +163,18 @@ impl ChatView {
         } else {
             ("No running tool could move to the background".into(), false)
         };
-        if self.child.is_none() {
+        if self.session.child.is_none() {
             self.notice(text, error, cx);
         } else {
             log::warn!("{text}");
-            self.main.push_notice(text, error);
+            self.session.main.push_notice(text, error);
         }
     }
 
     pub(super) fn notice(&mut self, text: String, error: bool, cx: &mut Context<Self>) {
         log::warn!("{text}");
         // A failure ends whatever was opening.
-        self.loading &= !error;
+        self.session.loading &= !error;
         let splices = self.shown_mut().push_notice(text, error);
         self.sync_rows(splices, cx);
     }
@@ -188,7 +193,7 @@ impl ChatView {
         command: Value,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let Some(host) = self.selected.as_ref().map(|s| s.host) else {
+        let Some(host) = self.session.selected.as_ref().map(|s| s.host) else {
             return Err(
                 "No session is open: pick one in the sidebar, or type a message to start one."
                     .into(),
@@ -209,7 +214,7 @@ impl ChatView {
         if command.is_empty() {
             return;
         }
-        let (id, splices) = self.main.start_shell(command);
+        let (id, splices) = self.session.main.start_shell(command);
         self.sync_rows(splices, cx);
         let bash =
             json!({"type": "bash", "id": id, "command": command, "excludeFromContext": exclude});
@@ -217,7 +222,7 @@ impl ChatView {
             // The card ends with the reason instead of running forever.
             let failed = json!({"type": "response", "command": "bash", "id": id,
                 "success": false, "error": error});
-            let splices = self.main.apply(&failed);
+            let splices = self.session.main.apply(&failed);
             self.sync_rows(splices, cx);
         }
         self.scroller
@@ -245,13 +250,13 @@ impl ChatView {
             None => paste::prompt_command(text, images, behavior),
         };
         command["id"] = json!(id);
-        if !message.follow_up && self.selected.is_none() {
+        if !message.follow_up && self.session.selected.is_none() {
             self.queue_start_with_command(command)?;
             self.flush(cx);
             return Ok(());
         }
         self.queue_rpc(command, cx)?;
-        if !message.follow_up && message.agent.is_none() && self.main.is_running() {
+        if !message.follow_up && message.agent.is_none() && self.session.main.is_running() {
             // A steer waits for the running tool call; move that call to a
             // background job so the agent reads the steer now.
             self.send(json!({"type": "detach_running_tool"}), cx);

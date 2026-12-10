@@ -6,9 +6,12 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
+
+mod state;
 use crate::agents::{Agent, Agents, LiveActivity};
 use crate::theme::tokens;
 use crate::transcript::{Splice, Transcript};
+pub(super) use state::AgentSyncState;
 
 /// A child agent's transcript, shown instead of the main one.
 pub(super) struct ChildView {
@@ -39,20 +42,20 @@ impl ChatView {
     /// Agents report activity many times a second; apply their updates, and
     /// reload the shown agent's transcript, at most once per `AGENT_REFRESH`.
     fn queue_agent_update(&mut self, snapshot: Value, cx: &mut Context<Self>) {
-        self.agent_updates.push(snapshot);
-        if self.agent_refresh.is_some() {
+        self.agent_sync.agent_updates.push(snapshot);
+        if self.agent_sync.agent_refresh.is_some() {
             return;
         }
-        self.agent_refresh = Some(cx.spawn(async move |this, cx| {
+        self.agent_sync.agent_refresh = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(AGENT_REFRESH).await;
             let _ = this.update(cx, |this, cx| this.apply_agent_updates(cx));
         }));
     }
 
     pub(super) fn apply_agent_updates(&mut self, cx: &mut Context<Self>) {
-        self.agent_refresh = None;
-        let shown = self.child.as_ref().map(|c| c.id.as_str());
-        if apply_queued_updates(&mut self.agents, &mut self.agent_updates, shown) {
+        self.agent_sync.agent_refresh = None;
+        let shown = self.session.child.as_ref().map(|c| c.id.as_str());
+        if apply_queued_updates(&mut self.agents, &mut self.agent_sync.agent_updates, shown) {
             self.refresh_child(cx);
         }
         cx.notify();
@@ -80,7 +83,7 @@ impl ChatView {
 
     /// Load a `get_agents` list, then open the child a click or recovery was waiting for.
     fn on_agent_list(&mut self, event: &Value, cx: &mut Context<Self>) {
-        let pending_agent = self.pending_agent.take();
+        let pending_agent = self.session.pending_agent.take();
         if let Some(error) = response_error(event) {
             self.clear_superseded_child_read(pending_agent.as_deref());
             self.notice(format!("get_agents failed: {error}"), true, cx);
@@ -107,10 +110,11 @@ impl ChatView {
 
     /// Apply older updates before the list replaces membership. Only refresh a retained child.
     fn load_agent_list(&mut self, snapshots: &[Value]) -> bool {
-        self.agent_refresh = None;
-        let shown = self.child.as_ref().map(|child| child.id.as_str());
+        self.agent_sync.agent_refresh = None;
+        let shown = self.session.child.as_ref().map(|child| child.id.as_str());
         let previous = shown.and_then(|id| self.agents.get(id)).cloned();
-        let queued_change = apply_queued_updates(&mut self.agents, &mut self.agent_updates, shown);
+        let queued_change =
+            apply_queued_updates(&mut self.agents, &mut self.agent_sync.agent_updates, shown);
         self.agents.load(snapshots);
         let Some(current) = shown.and_then(|id| self.agents.get(id)) else {
             return false;
@@ -121,7 +125,7 @@ impl ChatView {
 
     /// A failed recovery lookup cannot complete a read from the old attachment.
     fn clear_superseded_child_read(&mut self, target: Option<&str>) {
-        if let Some(child) = &mut self.child
+        if let Some(child) = &mut self.session.child
             && Some(child.id.as_str()) == target
         {
             child.pending_request = None;
@@ -132,7 +136,7 @@ impl ChatView {
     /// Apply a `get_agent_messages` response if it is for the shown agent;
     /// responses for an agent no longer shown are dropped, errors included.
     fn child_loaded(&mut self, event: &Value, cx: &mut Context<Self>) {
-        let Some(child) = self.child.as_mut() else {
+        let Some(child) = self.session.child.as_mut() else {
             return;
         };
         let Some(pending) = child.pending_request.as_deref() else {
@@ -184,28 +188,28 @@ impl ChatView {
     }
 
     fn refresh_child(&mut self, cx: &mut Context<Self>) {
-        if self.pending_agent.is_none() {
+        if self.session.pending_agent.is_none() {
             self.request_child_history(false, cx);
         }
     }
 
     fn request_child_history(&mut self, retry: bool, cx: &mut Context<Self>) {
-        let Some(child) = self.child.as_mut() else {
+        let Some(child) = self.session.child.as_mut() else {
             return;
         };
         if child.pending_request.is_some() {
             child.stale = true;
             return;
         }
-        self.child_request_sequence += 1;
-        let id = format!("agent-messages:{}", self.child_request_sequence);
+        self.agent_sync.child_request_sequence += 1;
+        let id = format!("agent-messages:{}", self.agent_sync.child_request_sequence);
         child.pending_request = Some(id.clone());
         let command = json!({
             "type": "get_agent_messages",
             "id": id,
             "agentId": child.id,
         });
-        if retry && let Some(selected) = &self.selected {
+        if retry && let Some(selected) = &self.session.selected {
             let sent = self.hosts.retry_child_read(selected.host, command);
             self.after_request(sent, cx);
         } else {
@@ -214,7 +218,7 @@ impl ChatView {
     }
 
     pub(super) fn select_pending_child(&mut self, id: String, cx: &mut Context<Self>) {
-        if let Some(child) = self.child.as_mut().filter(|child| child.id == id) {
+        if let Some(child) = self.session.child.as_mut().filter(|child| child.id == id) {
             let retry = child.pending_request.take().is_some();
             child.stale = false;
             self.request_child_history(retry, cx);
@@ -224,26 +228,27 @@ impl ChatView {
     }
 
     pub(super) fn select_main(&mut self, cx: &mut Context<Self>) {
-        self.pending_agent = None;
+        self.session.pending_agent = None;
         self.select_agent(None, cx);
     }
 
     /// Show agent `id`'s transcript, or the main one for `None`.
     pub(super) fn select_agent(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        if id.as_deref() == self.child.as_ref().map(|c| c.id.as_str()) {
+        if id.as_deref() == self.session.child.as_ref().map(|c| c.id.as_str()) {
             return;
         }
         self.cancel_message_rollback();
         self.collapse_thinking();
-        if let Some(selected) = &self.selected
+        if let Some(selected) = &self.session.selected
             && let Some(request) = self
+                .session
                 .child
                 .as_ref()
                 .and_then(|c| c.pending_request.as_deref())
         {
             self.hosts.leave_child_read(selected.host, request);
         }
-        self.child = id.map(|id| ChildView {
+        self.session.child = id.map(|id| ChildView {
             id,
             transcript: Transcript::default(),
             context_percent: None,
@@ -252,7 +257,7 @@ impl ChatView {
             stale: false,
         });
         let shown = Splice {
-            range: 0..self.markdown.len(),
+            range: 0..self.row_display.markdown.len(),
             count: self.shown().rows().len(),
         };
         self.sync_rows(vec![shown], cx);
@@ -264,13 +269,13 @@ impl ChatView {
 
     /// An explicit sidebar or keyboard selection also leaves the current page.
     pub(super) fn open_agent_transcript(&mut self, target: Option<String>, cx: &mut Context<Self>) {
-        if self.selected.is_none() {
+        if self.session.selected.is_none() {
             return;
         }
-        if target != self.pending_agent {
-            self.pending_agent = None;
+        if target != self.session.pending_agent {
+            self.session.pending_agent = None;
         }
-        self.focus_after_navigation |=
+        self.composer.focus_after_navigation |=
             !matches!(self.view, super::View::Transcript) || self.picker.is_some();
         self.view = super::View::Transcript;
         self.picker = None;
@@ -307,7 +312,7 @@ impl ChatView {
 
     /// The shown child agent, if it is one.
     pub(super) fn shown_agent(&self) -> Option<&Agent> {
-        self.agents.get(&self.child.as_ref()?.id)
+        self.agents.get(&self.session.child.as_ref()?.id)
     }
 
     /// Compact details for the selected agent, including its model when known.
@@ -345,7 +350,7 @@ impl ChatView {
     ) {
         self.open_session(host, session_id, cx);
         if self.is_open(host, session_id) {
-            self.pending_agent = Some(agent_id);
+            self.session.pending_agent = Some(agent_id);
         }
     }
 }
@@ -493,7 +498,10 @@ mod tests {
                     matches!(chat.view, crate::app::View::Transcript),
                     "{key} left search open"
                 );
-                assert_eq!(chat.child.as_ref().map(|child| child.id.as_str()), target);
+                assert_eq!(
+                    chat.session.child.as_ref().map(|child| child.id.as_str()),
+                    target
+                );
                 let frames = chat.hosts.take_outbox(0);
                 let reads: Vec<_> = frames
                     .iter()
@@ -523,7 +531,7 @@ mod tests {
             let request = frames.iter().find(|f| f["command"]["type"] == "get_agents").unwrap();
             chat.apply_rpc(json!({"id":request["command"]["id"], "type":"response", "command":"get_agents", "success":true, "data":{"agents":[snapshot("helper", 1)]}}), cx);
             assert!(chat.agents.get("helper").is_some(), "the sidebar still refreshes");
-            assert!(chat.child.is_none(), "a late reply reopened the child after Alt+0");
+            assert!(chat.session.child.is_none(), "a late reply reopened the child after Alt+0");
             assert!(!chat.hosts.take_outbox(0).iter().any(|f| f["command"]["type"] == "get_agent_messages"));
         });
     }

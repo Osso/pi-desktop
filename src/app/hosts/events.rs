@@ -3,7 +3,7 @@ use crate::server::HostEvent;
 
 impl ChatView {
     pub(super) fn on_host_event(&mut self, ix: usize, event: HostEvent, cx: &mut Context<Self>) {
-        let selected_here = self.selected.as_ref().is_some_and(|s| s.host == ix);
+        let selected_here = self.session.selected.as_ref().is_some_and(|s| s.host == ix);
         match event {
             HostEvent::Rpc(event) => {
                 self.apply_selected_rpc(selected_here, event, cx);
@@ -28,7 +28,7 @@ impl ChatView {
                 if self.is_open(ix, &session_id) {
                     // Dialogs sent before this attachment, e.g. while another
                     // session was open or the link was down.
-                    self.main.restore_dialogs(&dialogs);
+                    self.session.main.restore_dialogs(&dialogs);
                     self.session_attached(read_only, &history, agents, cx);
                 }
             }
@@ -56,7 +56,12 @@ impl ChatView {
     }
 
     fn reattach_selected_host(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if let Some(selected) = self.selected.clone().filter(|selected| selected.host == ix) {
+        if let Some(selected) = self
+            .session
+            .selected
+            .clone()
+            .filter(|selected| selected.host == ix)
+        {
             self.attach(&selected, cx);
         }
     }
@@ -76,9 +81,9 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         // The command waits for this session's attachment, not another one's.
-        let command = self.pending_command.take();
+        let command = self.session.pending_command.take();
         self.open_session(ix, session_id, cx);
-        self.pending_command = command;
+        self.session.pending_command = command;
         if let Some(text) = text {
             self.restore_to_composer(text);
         }

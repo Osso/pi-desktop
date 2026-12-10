@@ -55,8 +55,8 @@ impl ChatView {
         ) {
             Ok(path) => {
                 let attachment = path.to_path_buf();
-                self.pasted_images.0.push(path);
-                self.attach_file_for(self.selected.clone().as_ref(), attachment, cx);
+                self.composer.pasted_images.0.push(path);
+                self.attach_file_for(self.session.selected.clone().as_ref(), attachment, cx);
             }
             Err(error) => self.notice(
                 format!("Could not save the pasted image: {error}"),
@@ -102,7 +102,7 @@ impl ChatView {
     /// All recipients get attachment paths. Only remote main-session prompts need image bytes.
     fn prepare_message(&self, message: &WaitingSend) -> Result<(String, Vec<Value>), String> {
         let host = self.other_machine();
-        let paths = attach::message_paths(&message.files, host.as_deref(), &self.uploads)?;
+        let paths = attach::message_paths(&message.files, host.as_deref(), &self.composer.uploads)?;
         let images = if host.is_some() && message.agent.is_none() {
             image_contents(&message.files)?
         } else {
@@ -116,15 +116,15 @@ impl ChatView {
     /// and the files go back to the composer.
     pub(super) fn send_message(&mut self, message: WaitingSend, cx: &mut Context<Self>) {
         let sent = self.prepare_message(&message).and_then(|(text, images)| {
-            self.next_submission += 1;
-            let id = format!("composer-{}", self.next_submission);
+            self.composer.next_submission += 1;
+            let id = format!("composer-{}", self.composer.next_submission);
             self.send_prompt(&id, text.clone(), images, &message, cx)?;
             Ok((id, text))
         });
         match sent {
-            Ok((id, text)) => self.sending.push(super::composer::Submission {
+            Ok((id, text)) => self.composer.sending.push(super::composer::Submission {
                 id,
-                owner: self.selected.clone(),
+                owner: self.session.selected.clone(),
                 text,
                 message,
             }),
@@ -171,7 +171,7 @@ mod tests {
         cx.simulate_keystrokes(window, "secondary-v");
         chat.read_with(cx, |chat, cx| {
             assert_eq!(chat.input.read(cx).value(), "Review this");
-            assert!(chat.attachments.is_empty());
+            assert!(chat.composer.files.is_empty());
         });
 
         let bytes = b"\x89PNG\r\n\x1a\npaste fixture";
@@ -180,7 +180,7 @@ mod tests {
         cx.simulate_keystrokes(window, "secondary-v");
         let path = chat.read_with(cx, |chat, cx| {
             assert_eq!(chat.input.read(cx).value(), "Review this");
-            let [path] = chat.attachments.as_slice() else {
+            let [path] = chat.composer.files.as_slice() else {
                 panic!("expected one attachment")
             };
             assert!(

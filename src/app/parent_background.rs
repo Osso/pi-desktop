@@ -36,17 +36,21 @@ fn single_detachable_call<'a>(transcript: &'a Transcript, session_host: &str) ->
 impl ChatView {
     /// The open session's call that the Background button may detach now.
     pub(super) fn parent_tool_target(&self) -> Option<ParentToolTarget> {
-        let owner = self.selected.as_ref()?;
-        if self.child.is_some() || self.body_view() || self.worker_stopped || self.loading {
+        let owner = self.session.selected.as_ref()?;
+        if self.session.child.is_some()
+            || self.body_view()
+            || self.session.worker_stopped
+            || self.session.loading
+        {
             return None;
         }
-        if !self.main.is_running() {
+        if !self.session.main.is_running() {
             return None;
         }
         let session_host = &self.hosts.list.get(owner.host)?.host_id;
         Some(ParentToolTarget {
             owner: owner.clone(),
-            tool_call_id: single_detachable_call(&self.main, session_host)?.to_owned(),
+            tool_call_id: single_detachable_call(&self.session.main, session_host)?.to_owned(),
         })
     }
 

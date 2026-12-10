@@ -8,7 +8,7 @@ fn typing_a_command_prefix_then_down_and_tab_completes_the_highlighted_command(
 ) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| {
-        chat.commands.load(&[
+        chat.composer.commands.load(&[
             json!({"name":"report-daily"}),
             json!({"name":"report-weekly"}),
         ])
@@ -32,7 +32,7 @@ fn enter_completes_the_highlighted_extension_instead_of_running_the_exact_builti
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| {
         chat.links.clear();
-        chat.commands.load(&[json!({"name":"model-info"})]);
+        chat.composer.commands.load(&[json!({"name":"model-info"})]);
     });
     draw(cx, window);
     cx.simulate_input(window, "/model");
@@ -112,7 +112,7 @@ fn switching_sessions_clears_old_extension_command_suggestions(cx: &mut TestAppC
     );
     chat.read_with(cx, |chat, _| {
         assert_eq!(
-            chat.commands.complete("/session-i", 0).as_deref(),
+            chat.composer.commands.complete("/session-i", 0).as_deref(),
             Some("/session-id ")
         )
     });
@@ -187,7 +187,7 @@ fn tab_keeps_the_highlighted_command_after_a_malformed_refresh(cx: &mut TestAppC
     chat.update(cx, |chat, cx| {
         chat.apply_rpc(json!({"type":"response", "command":"get_commands", "success":true,
             "data":{"commands":null}}), cx);
-        assert!(chat.main.rows().iter().any(|row| matches!(row,
+        assert!(chat.session.main.rows().iter().any(|row| matches!(row,
             crate::transcript::Row::Notice { text, error: true } if text == "get_commands returned no commands array")));
     });
     draw(cx, window);
@@ -229,7 +229,9 @@ fn opening_the_inbox_during_a_suggestion_click_preserves_the_command_prefix(
     use crate::app::tests::click_before_repaint;
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| {
-        chat.commands.load(&[json!({"name":"report-weekly"})])
+        chat.composer
+            .commands
+            .load(&[json!({"name":"report-weekly"})])
     });
     draw(cx, window);
     cx.simulate_input(window, "/rep");
@@ -264,7 +266,7 @@ fn refreshing_commands_during_a_click_cannot_insert_the_replacement(cx: &mut Tes
     for repaint in [false, true] {
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, _| {
-            chat.commands.load(&[
+            chat.composer.commands.load(&[
                 json!({"name":"report-weekly"}),
                 json!({"name":"report-yearly"}),
             ])

@@ -37,11 +37,12 @@ fn attachment_preview(path: &Path) -> AnyElement {
 impl ChatView {
     /// Attachments as 64 px chips with a remove button.
     pub(super) fn render_attachments(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.attachments.is_empty() {
+        if self.composer.files.is_empty() {
             return None;
         }
         let chips = self
-            .attachments
+            .composer
+            .files
             .iter()
             .enumerate()
             .map(|(ix, path)| self.render_attachment_chip(ix, path, cx));
@@ -49,7 +50,7 @@ impl ChatView {
             h_flex()
                 .id(SharedString::from(format!(
                     "attachments:{:?}",
-                    self.draft_owner
+                    self.composer.draft_owner
                 )))
                 .mb_3()
                 .flex_wrap()
@@ -92,7 +93,7 @@ impl ChatView {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let theme = cx.theme();
-        let owner = self.draft_owner.clone();
+        let owner = self.composer.draft_owner.clone();
         div()
             .id("remove-attachment")
             .debug_selector(|| format!("remove-attachment-{ix}"))
@@ -108,7 +109,10 @@ impl ChatView {
             .hover(|el| el.bg(theme.background.opacity(0.9)))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.body_view() && this.draft_owner == owner && this.selected == owner {
+                if !this.body_view()
+                    && this.composer.draft_owner == owner
+                    && this.session.selected == owner
+                {
                     this.remove_attachment(&file, cx);
                 }
             }))

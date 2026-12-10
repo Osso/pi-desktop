@@ -302,7 +302,7 @@ fn a_local_message_image_opens_and_escape_or_the_backdrop_closes_it(cx: &mut Tes
                 "content": [{"type": "text", "text": link}]}}),
             cx,
         );
-        chat.main.set_running(true);
+        chat.session.main.set_running(true);
         cx.notify();
     });
     draw(cx, window);
@@ -313,7 +313,7 @@ fn a_local_message_image_opens_and_escape_or_the_backdrop_closes_it(cx: &mut Tes
     visual.simulate_keystrokes("escape");
     chat.read_with(&visual, |chat, _| {
         assert!(!chat.image_viewer.is_open());
-        assert!(chat.main.is_running());
+        assert!(chat.session.main.is_running());
     });
 
     draw(&mut visual, window);

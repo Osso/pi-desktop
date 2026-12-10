@@ -209,7 +209,10 @@ fn held_agent_click_does_not_open_the_same_child_id_in_another_session(
     });
     chat.read_with(cx, |chat, _| {
         assert!(chat.is_open(0, "s2"));
-        assert!(chat.child.is_none(), "the stale row opened s2's agent_1");
+        assert!(
+            chat.session.child.is_none(),
+            "the stale row opened s2's agent_1"
+        );
     });
     draw(cx, window);
     let mut visual = VisualTestContext::from_window(window, cx);
@@ -219,7 +222,7 @@ fn held_agent_click_does_not_open_the_same_child_id_in_another_session(
         .center();
     visual.simulate_click(at, Default::default());
     chat.read_with(&visual, |chat, _| {
-        assert_eq!(chat.child.as_ref().unwrap().id, "agent_1")
+        assert_eq!(chat.session.child.as_ref().unwrap().id, "agent_1")
     });
 }
 

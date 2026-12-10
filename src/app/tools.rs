@@ -533,7 +533,8 @@ mod tests {
         visual.simulate_click(at, Default::default());
         let labels = |cx: &mut VisualTestContext| {
             chat.read_with(cx, |chat, cx| {
-                chat.main
+                chat.session
+                    .main
                     .rows()
                     .iter()
                     .filter_map(|r| match r {

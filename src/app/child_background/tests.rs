@@ -101,8 +101,8 @@ fn running_child_with(
         chat.apply_rpc(json!({"type":"message_end", "message":tool_message(&["parent-call"])}), cx);
         chat.apply_rpc(json!({"type":"tool_execution_start", "toolCallId":"parent-call", "toolName":"bash",
             "args":{"command":"sleep 30"}}), cx);
-        assert!(chat.main.is_running());
-        assert!(matches!(chat.main.rows(), [Row::Tool(tool)] if tool.id == "parent-call" && tool.status == ToolStatus::Running));
+        assert!(chat.session.main.is_running());
+        assert!(matches!(chat.session.main.rows(), [Row::Tool(tool)] if tool.id == "parent-call" && tool.status == ToolStatus::Running));
         chat.apply_rpc(agents(1), cx);
         chat.select_agent(Some("cedar".into()), cx);
         history.load(chat, cx);
@@ -164,7 +164,7 @@ fn take_detach(chat: &mut ChatView, agent: &str, call: &str) -> Value {
 fn child_background_button_and_ctrl_b_target_only_the_child_tool(cx: &mut TestAppContext) {
     for keyboard in [false, true] {
         let (window, chat) = running_child(cx, true);
-        let parent = chat.read_with(cx, |chat, _| chat.main.rows().to_vec());
+        let parent = chat.read_with(cx, |chat, _| chat.session.main.rows().to_vec());
         if keyboard {
             cx.simulate_keystrokes(window, "ctrl-b");
         } else {
@@ -172,8 +172,8 @@ fn child_background_button_and_ctrl_b_target_only_the_child_tool(cx: &mut TestAp
         }
         chat.update(cx, |chat, _| {
             take_detach(chat, "cedar", "cedar-call");
-            assert!(chat.main.is_running());
-            assert_eq!(chat.main.rows(), parent);
+            assert!(chat.session.main.is_running());
+            assert_eq!(chat.session.main.rows(), parent);
         });
     }
 }
@@ -284,7 +284,7 @@ fn late_child_detach_replies_do_not_change_parent_or_sibling_transcripts(cx: &mu
         click_background(cx, window, "cedar-call");
         chat.update(cx, |chat, cx| {
             let request = take_detach(chat, "cedar", "cedar-call");
-            let parent = chat.main.rows().to_vec();
+            let parent = chat.session.main.rows().to_vec();
             leave_cedar(chat, sibling, cx);
             let shown = chat.shown().rows().to_vec();
             rpc_reply(chat, &request, detach_response(&request, success), cx);
@@ -294,11 +294,11 @@ fn late_child_detach_replies_do_not_change_parent_or_sibling_transcripts(cx: &mu
                 "late reply reached the shown transcript"
             );
             assert_eq!(
-                chat.main.rows(),
+                chat.session.main.rows(),
                 parent,
                 "late reply reached the parent transcript"
             );
-            assert!(chat.main.is_running());
+            assert!(chat.session.main.is_running());
         });
         if sibling {
             detach_maple_and_see_its_notice(cx, window, &chat);
@@ -353,7 +353,7 @@ fn a_mismatched_or_finished_call_cannot_be_backgrounded(cx: &mut TestAppContext)
                 sent.is_empty(),
                 "{advertised} finished={finished} sent {sent:?}"
             );
-            assert!(chat.main.is_running());
+            assert!(chat.session.main.is_running());
         });
     }
 }
@@ -361,7 +361,7 @@ fn a_mismatched_or_finished_call_cannot_be_backgrounded(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn a_runtime_without_detachable_tool_metadata_sends_no_detach(cx: &mut TestAppContext) {
     let (window, chat) = running_child(cx, false);
-    let parent = chat.read_with(cx, |chat, _| chat.main.rows().to_vec());
+    let parent = chat.read_with(cx, |chat, _| chat.session.main.rows().to_vec());
     assert!(
         VisualTestContext::from_window(window, cx)
             .debug_bounds(button("cedar-call"))
@@ -374,7 +374,7 @@ fn a_runtime_without_detachable_tool_metadata_sends_no_detach(cx: &mut TestAppCo
             sent.is_empty(),
             "runtime did not advertise a detachable call: {sent:?}"
         );
-        assert!(chat.main.is_running());
-        assert_eq!(chat.main.rows(), parent);
+        assert!(chat.session.main.is_running());
+        assert_eq!(chat.session.main.rows(), parent);
     });
 }

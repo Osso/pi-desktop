@@ -289,7 +289,7 @@ fn a_remote_machine_coming_back_lists_the_current_directory(cx: &mut TestAppCont
     cx.update_window(window, |_, window, cx| {
         chat.update(cx, |chat, cx| {
             chat.links.clear();
-            chat.selected = None;
+            chat.session.selected = None;
             chat.hosts = hub_with_this_computer();
             chat.open_new_session_page(Some(0), window, cx);
         });

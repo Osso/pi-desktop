@@ -123,6 +123,7 @@ impl ChatView {
         let archived_on = moved.archived_on.clone().unwrap_or(from_id);
         let folder = moved.folder_message.clone().unwrap_or_default();
         let was_open = self
+            .session
             .selected
             .as_ref()
             .is_some_and(|s| s.host == from && s.session_id == moved.session_id);
@@ -152,9 +153,11 @@ impl ChatView {
             .start_session(to, &moved.cwd, Some(&moved.session_id))
         {
             Ok(()) => {
-                self.moved_notice = Some((moved.session_id, text));
-                self.loading =
-                    super::hosts::opening_on_resume(self.loading, self.selected.as_ref());
+                self.session.moved_notice = Some((moved.session_id, text));
+                self.session.loading = super::hosts::opening_on_resume(
+                    self.session.loading,
+                    self.session.selected.as_ref(),
+                );
                 self.flush(cx);
             }
             Err(error) => {
@@ -166,8 +169,13 @@ impl ChatView {
 
     /// The moved session's history loaded on its new machine: say where it came from.
     pub(super) fn show_moved_notice(&mut self, cx: &mut Context<Self>) {
-        let open = self.selected.as_ref().map(|s| s.session_id.as_str());
+        let open = self
+            .session
+            .selected
+            .as_ref()
+            .map(|s| s.session_id.as_str());
         if let Some((_, text)) = self
+            .session
             .moved_notice
             .take_if(|(id, _)| open == Some(id.as_str()))
         {

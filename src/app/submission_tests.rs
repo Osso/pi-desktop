@@ -42,9 +42,11 @@ fn fixture_file(dir: &Path, name: &str) -> PathBuf {
 
 /// Supply an upload at the transfer boundary without launching ssh or scp.
 fn simulate_upload(chat: &mut super::ChatView, path: &Path, state: UploadState) {
-    chat.attachments.push(path.to_owned());
+    chat.composer.files.push(path.to_owned());
     let host = chat.other_machine().expect("fixture machine is remote");
-    chat.uploads.insert(path.to_owned(), Upload { host, state });
+    chat.composer
+        .uploads
+        .insert(path.to_owned(), Upload { host, state });
 }
 
 pub(super) fn switch_session_and_render(
@@ -56,7 +58,7 @@ pub(super) fn switch_session_and_render(
 ) {
     let attach = chat.update(cx, |chat, cx| {
         chat.open_session(0, session_id, cx);
-        assert!(chat.loading);
+        assert!(chat.session.loading);
         let frames = chat.hosts.take_outbox(0);
         assert!(
             frames
@@ -78,7 +80,7 @@ pub(super) fn switch_session_and_render(
         for event in chat.hosts.receive(0, response) {
             chat.on_hub_event(0, event, cx);
         }
-        assert!(!chat.loading);
+        assert!(!chat.session.loading);
         cx.notify();
     });
     draw(cx, window);

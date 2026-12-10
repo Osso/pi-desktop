@@ -15,6 +15,14 @@ use crate::update::{self, Update, UpdateState};
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
+/// The available application update and its tracked offer and install progress.
+#[derive(Default)]
+pub(super) struct UpdateOfferState {
+    /// A newer release and its install progress (`app/update.rs`).
+    pub(super) update_state: crate::update::UpdateState,
+    pub(super) update_offer_id: usize,
+}
+
 impl ChatView {
     /// Check for a newer release now and every [`CHECK_INTERVAL`]; nothing on
     /// platforms without release builds.
@@ -45,8 +53,8 @@ impl ChatView {
     ) {
         match result {
             Ok(found) => {
-                if self.update_state.apply_release_check(found) {
-                    self.update_offer_id += 1;
+                if self.update_offer.update_state.apply_release_check(found) {
+                    self.update_offer.update_offer_id += 1;
                     cx.notify();
                 }
             }
@@ -58,7 +66,7 @@ impl ChatView {
         let Some(asset) = update::asset_name() else {
             return;
         };
-        self.update_state = UpdateState::Installing(found.version.clone());
+        self.update_offer.update_state = UpdateState::Installing(found.version.clone());
         cx.notify();
         let download = found.clone();
         let task = cx.background_executor().spawn(async move {
@@ -73,7 +81,7 @@ impl ChatView {
             };
             log::error!("update to v{}: {err:#}", found.version);
             let _ = this.update(cx, |this, cx| {
-                this.update_state = UpdateState::Failed(found, format!("{err:#}"));
+                this.update_offer.update_state = UpdateState::Failed(found, format!("{err:#}"));
                 cx.notify();
             });
         })
@@ -83,7 +91,7 @@ impl ChatView {
     /// "Update to v…" above Settings while a newer release exists, then its progress or error.
     pub(super) fn render_update(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
-        let (label, error) = match &self.update_state {
+        let (label, error) = match &self.update_offer.update_state {
             UpdateState::Current => return None,
             UpdateState::Available(found) => (format!("Update to v{}", found.version), None),
             UpdateState::Installing(version) => (format!("Updating to v{version}…"), None),
@@ -92,8 +100,8 @@ impl ChatView {
                 Some(err.clone()),
             ),
         };
-        let offer_id = self.update_offer_id;
-        let clickable = !matches!(self.update_state, UpdateState::Installing(_));
+        let offer_id = self.update_offer.update_offer_id;
+        let clickable = !matches!(self.update_offer.update_state, UpdateState::Installing(_));
         Some(
             div()
                 .px_2()
@@ -113,10 +121,10 @@ impl ChatView {
                             el.cursor_pointer()
                                 .hover(|el| el.bg(theme.accent))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    if this.update_offer_id != offer_id {
+                                    if this.update_offer.update_offer_id != offer_id {
                                         return;
                                     }
-                                    let found = match &this.update_state {
+                                    let found = match &this.update_offer.update_state {
                                         UpdateState::Available(found)
                                         | UpdateState::Failed(found, _) => found.clone(),
                                         _ => return,
@@ -180,11 +188,11 @@ mod tests {
             }
             chat.update(cx, |chat, _| {
                 assert!(
-                    matches!(&chat.update_state,
+                    matches!(&chat.update_offer.update_state,
                         update::UpdateState::Available(found) if Some(found) == replacement.as_ref()
                     ),
                     "held click started a download (repaint={repaint}): {:?}",
-                    chat.update_state
+                    chat.update_offer.update_state
                 )
             });
         }
@@ -193,9 +201,9 @@ mod tests {
         visual.simulate_mouse_down(at, MouseButton::Left, Default::default());
         visual.simulate_mouse_up(at, MouseButton::Left, Default::default());
         cx.run_until_parked();
-        chat.update(cx, |chat, _| assert!(matches!(&chat.update_state,
+        chat.update(cx, |chat, _| assert!(matches!(&chat.update_offer.update_state,
             update::UpdateState::Failed(found, error) if Some(found) == replacement.as_ref() && error.contains("checksum mismatch")
-        ), "fresh click did not attempt the replacement: {:?}", chat.update_state));
+        ), "fresh click did not attempt the replacement: {:?}", chat.update_offer.update_state));
     }
 
     #[gpui_kit::test]

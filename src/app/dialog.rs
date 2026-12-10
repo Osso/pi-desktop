@@ -32,7 +32,7 @@ impl ChatView {
     /// Give the keyboard to the open dialog (its text field, else the panel);
     /// false when none is open.
     pub(super) fn focus_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(panel) = &self.dialog else {
+        let Some(panel) = &self.session.dialog else {
             return false;
         };
         match &panel.text {
@@ -47,21 +47,24 @@ impl ChatView {
 
     /// Rebuild the dialog panel when the active dialog changed.
     pub(super) fn sync_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let active = self.main.active_dialog();
-        if active.map(|d| &d.id) == self.dialog.as_ref().map(|p| &p.dialog.id) {
+        let active = self.session.main.active_dialog();
+        if active.map(|d| &d.id) == self.session.dialog.as_ref().map(|p| &p.dialog.id) {
             return;
         }
-        let closed = self.dialog.is_some();
-        self.dialog = active.cloned().map(|dialog| open_panel(dialog, window, cx));
-        if closed && self.dialog.is_none() && self.picker.is_none() {
+        let closed = self.session.dialog.is_some();
+        self.session.dialog = active.cloned().map(|dialog| open_panel(dialog, window, cx));
+        if closed && self.session.dialog.is_none() && self.picker.is_none() {
             // pi dismissed the dialog: give the keyboard back to the composer.
             self.input.update(cx, |input, cx| input.focus(window, cx));
         }
     }
 
     fn finish_dialog(&mut self, response: Value, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(panel) = &self.dialog else { return };
+        let Some(panel) = &self.session.dialog else {
+            return;
+        };
         if self
+            .session
             .main
             .active_dialog()
             .is_none_or(|active| active.id != panel.dialog.id)
@@ -69,8 +72,8 @@ impl ChatView {
             cx.notify();
             return;
         }
-        self.main.close_dialog(&panel.dialog.id);
-        self.dialog = None;
+        self.session.main.close_dialog(&panel.dialog.id);
+        self.session.dialog = None;
         self.send(response, cx);
         self.input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
@@ -78,7 +81,7 @@ impl ChatView {
 
     /// The answer for Enter, or for the Answer button.
     fn dialog_answer(&self, cx: &App) -> Option<Value> {
-        let panel = self.dialog.as_ref()?;
+        let panel = self.session.dialog.as_ref()?;
         let dialog = &panel.dialog;
         match (&dialog.kind, &panel.text) {
             (DialogKind::Select { .. }, _) => dialog.select_response(panel.selected),
@@ -101,13 +104,18 @@ impl ChatView {
 
     /// Esc (see `ChatView::render`) or Cancel.
     pub(super) fn cancel_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(response) = self.dialog.as_ref().map(|p| p.dialog.cancel_response()) {
+        if let Some(response) = self
+            .session
+            .dialog
+            .as_ref()
+            .map(|p| p.dialog.cancel_response())
+        {
             self.finish_dialog(response, window, cx);
         }
     }
 
     fn on_dialog_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(panel) = self.dialog.as_mut() else {
+        let Some(panel) = self.session.dialog.as_mut() else {
             return;
         };
         let key = event.keystroke.key.as_str();
@@ -150,7 +158,7 @@ impl ChatView {
     }
 
     pub(super) fn render_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let panel = self.dialog.as_ref()?;
+        let panel = self.session.dialog.as_ref()?;
         let view = cx.weak_entity();
         let dialog_text = |part, text| {
             selectable_text(
@@ -197,7 +205,7 @@ impl ChatView {
                             Button::new("dialog-cancel")
                                 .label(cancel)
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    match this.dialog.as_ref() {
+                                    match this.session.dialog.as_ref() {
                                         Some(panel) if confirm => {
                                             let response = panel.dialog.confirm_response(false);
                                             this.finish_dialog(response, window, cx);
@@ -241,7 +249,7 @@ impl ChatView {
                     .hover(|el| el.bg(theme.accent))
                     .child(format!("{}  {option}", ix + 1))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        if let Some(panel) = this.dialog.as_mut() {
+                        if let Some(panel) = this.session.dialog.as_mut() {
                             panel.selected = ix;
                         }
                         this.answer_dialog(window, cx);
@@ -360,7 +368,7 @@ mod tests {
         chat.update(cx, |chat, cx| {
             chat.links.clear(); // Keep outgoing responses in the test hub.
             for (id, option) in [("color", "Blue"), ("size", "Small")] {
-                chat.main.apply(
+                chat.session.main.apply(
                     &json!({"type":"extension_ui_request", "method":"select", "id":id,
                     "title":id, "options":[option]}),
                 );
@@ -402,7 +410,7 @@ mod tests {
                 chat.hosts.take_outbox(0).is_empty(),
                 "the old press must send no response"
             );
-            assert_eq!(chat.main.active_dialog().unwrap().id, "size");
+            assert_eq!(chat.session.main.active_dialog().unwrap().id, "size");
         });
         draw(visual, window);
         visual.simulate_click(at, Default::default());
@@ -438,7 +446,7 @@ mod tests {
     fn secret_dialog_title_opens_the_bare_link_over_https(cx: &mut TestAppContext) {
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
-            chat.main.apply(&json!({"type": "extension_ui_request", "id": "amo",
+            chat.session.main.apply(&json!({"type": "extension_ui_request", "id": "amo",
                 "method": "input", "secret": true, "title":
                 "AMO API key (JWT issuer, like user:12345:67) from addons.mozilla.org/developers/addon/api/key/"}));
             cx.notify();

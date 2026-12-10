@@ -45,7 +45,7 @@ fn a_steer_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppContext
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| {
         chat.links.clear();
-        chat.main.set_running(true);
+        chat.session.main.set_running(true);
     });
     submit_text(cx, window, &chat, "steer this turn");
     draw(cx, window);
@@ -96,8 +96,8 @@ fn a_follow_up_stays_pending_until_its_queue_acknowledgement(cx: &mut TestAppCon
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, _| {
         chat.links.clear();
-        chat.main.set_running(true);
-        chat.enter_queues = true;
+        chat.session.main.set_running(true);
+        chat.composer.enter_queues = true;
     });
     submit_text(cx, window, &chat, "follow up after this");
     draw(cx, window);

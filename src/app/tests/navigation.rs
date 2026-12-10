@@ -24,10 +24,10 @@ fn switching_projects_does_not_show_the_previous_git_branch_while_loading(cx: &m
         second.cwd = project("second-branch");
         host.sessions.push(second);
         chat.refresh_footer(cx);
-        assert_eq!(chat.branch.as_deref(), Some("first-branch"));
+        assert_eq!(chat.session.branch.as_deref(), Some("first-branch"));
         chat.open_session(0, "s2", cx);
-        assert!(chat.loading);
-        assert!(chat.branch.is_none());
+        assert!(chat.session.loading);
+        assert!(chat.session.branch.is_none());
         let request = chat
             .hosts
             .take_outbox(0)
@@ -43,7 +43,7 @@ fn switching_projects_does_not_show_the_previous_git_branch_while_loading(cx: &m
         for event in chat.hosts.receive(0, response) {
             chat.on_hub_event(0, event, cx);
         }
-        assert_eq!(chat.branch.as_deref(), Some("second-branch"));
+        assert_eq!(chat.session.branch.as_deref(), Some("second-branch"));
     });
 }
 
@@ -82,7 +82,8 @@ fn typing_after_ctrl_l_filters_the_sessions_list(cx: &mut TestAppContext) {
     // An open questions form: the sessions list hides it.
     chat.update(cx, |chat, cx| {
         cx.notify();
-        chat.main
+        chat.session
+            .main
             .apply(&json!({"type": "extension_ui_request", "id": "q1",
                 "method": "questions", "toolCallId": "call-1",
                 "questions": [{"question": "Which?", "options": [{"label": "A"}]}]}));
@@ -114,7 +115,7 @@ fn a_background_dialog_does_not_take_focus_from_session_search(cx: &mut TestAppC
     let request = |id: &str| json!({"type": "extension_ui_request", "id": id, "method": "input", "title": "Name?"});
     let mut deliver = |event: Value, keys: &str| {
         chat.update(cx, |chat, cx| {
-            chat.main.apply(&event);
+            chat.session.main.apply(&event);
             cx.notify();
         });
         draw(cx, window);
@@ -145,7 +146,7 @@ fn clicked_prompt_ignores_superseded_failure_and_navigates_to_newer_selection(
     let (_, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
             chat.links.clear();
-            let session = chat.selected.clone().unwrap();
+            let session = chat.session.selected.clone().unwrap();
             let message = |at: u64| json!({"role":"user","timestamp":at,"content":"again"});
             let request = |chat: &mut ChatView, at, cx: &mut gpui_kit::Context<ChatView>| {
                 chat.request_message_rollback(&session, &crate::tree::PromptKey::from_message(&message(at)).unwrap(), cx);
@@ -153,9 +154,9 @@ fn clicked_prompt_ignores_superseded_failure_and_navigates_to_newer_selection(
             };
             let first = request(chat, 1, cx);
             let second = request(chat, 2, cx);
-            let before = chat.main.rows().to_vec();
+            let before = chat.session.main.rows().to_vec();
             chat.on_picker_event(&json!({"id":first,"type":"response","command":"get_tree","success":false,"error":"old response"}), cx);
-            assert_eq!(chat.main.rows(),before);
+            assert_eq!(chat.session.main.rows(),before);
             let tree = json!([{"entry":{"type":"message","id":"first","message":message(1)},"children":[{"entry":{"type":"message","id":"second","message":message(2)},"children":[]}]}]);
             chat.on_picker_event(&json!({"id":second,"type":"response","command":"get_tree","success":true,"data":{"tree":tree.to_string(),"leafId":"second","branchSummarySkipPrompt":true}}), cx);
             let out = chat.hosts.take_outbox(0);
@@ -242,7 +243,7 @@ fn switch_to_browser(
     draw(cx, window);
     cx.run_until_parked();
     chat.read_with(cx, |chat, cx| {
-        assert!(!chat.loading);
+        assert!(!chat.session.loading);
         assert!(!chat.composer_pending());
         assert_eq!(chat.input.read(cx).value(), "");
     });
@@ -255,8 +256,8 @@ fn complete_browser_attachment(
     dialogs: Value,
 ) {
     let attach = chat.update(cx, |chat, cx| {
-        assert!(chat.loading);
-        assert_eq!(chat.selected.as_ref().unwrap().session_id, "s2");
+        assert!(chat.session.loading);
+        assert_eq!(chat.session.selected.as_ref().unwrap().session_id, "s2");
         assert_eq!(chat.input.read(cx).value(), "", "no input while loading");
         chat.hosts
             .take_outbox(0)
@@ -288,7 +289,12 @@ fn external_editor_return_keeps_session_search_focused(cx: &mut TestAppContext) 
     let (editor, result) = futures::channel::oneshot::channel();
     visual.update(|window, cx| {
         chat.update(cx, |chat, cx| {
-            chat.receive_editor_result(chat.draft_owner.clone().unwrap(), result, window, cx);
+            chat.receive_editor_result(
+                chat.composer.draft_owner.clone().unwrap(),
+                result,
+                window,
+                cx,
+            );
         })
     });
     visual.simulate_keystrokes("ctrl-l");
@@ -317,7 +323,7 @@ fn editor_return_after_switch_preserves_both_session_drafts(cx: &mut TestAppCont
     let (editor, result) = futures::channel::oneshot::channel();
     cx.update(|window, cx| {
         chat.update(cx, |chat, cx| {
-            let owner = chat.draft_owner.clone().unwrap();
+            let owner = chat.composer.draft_owner.clone().unwrap();
             chat.receive_editor_result(owner, result, window, cx);
         });
     });
@@ -370,12 +376,12 @@ fn sidebar_switch_gives_an_attached_dialog_the_keyboard(cx: &mut TestAppContext)
     );
     cx.update(|window, cx| {
         let chat = chat.read(cx);
-        assert!(chat.dialog.is_some());
+        assert!(chat.session.dialog.is_some());
         assert!(!chat.input.read(cx).focus_handle(cx).is_focused(window));
     });
     cx.simulate_keystrokes("b enter");
     chat.read_with(&cx, |chat, cx| {
-        assert!(chat.dialog.is_none());
+        assert!(chat.session.dialog.is_none());
         assert_eq!(chat.input.read(cx).value(), "");
     });
     let commands = chat.update(&mut cx, |chat, _| chat.hosts.take_outbox(0));
@@ -392,7 +398,7 @@ fn sidebar_switch_gives_an_attached_dialog_the_keyboard(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn a_click_on_a_running_session_in_the_sessions_list_opens_it(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
-    chat.update(cx, |chat, _| chat.selected = None);
+    chat.update(cx, |chat, _| chat.session.selected = None);
     cx.update_window(window, |_, window, cx| {
         chat.update(cx, |chat, cx| chat.toggle_sessions_view(window, cx));
     })
@@ -405,7 +411,10 @@ fn a_click_on_a_running_session_in_the_sessions_list_opens_it(cx: &mut TestAppCo
     chat.read_with(&cx, |chat, _| {
         assert!(chat.sessions_view().is_none(), "the list closed");
         assert_eq!(
-            chat.selected.as_ref().map(|s| s.session_id.as_str()),
+            chat.session
+                .selected
+                .as_ref()
+                .map(|s| s.session_id.as_str()),
             Some("s1")
         );
     });
@@ -417,7 +426,7 @@ fn clicking_a_drawn_session_does_not_open_a_new_arrival_in_its_place(cx: &mut Te
         let (window, chat) = open_chat(cx);
         cx.update_window(window, |_, window, cx| {
             chat.update(cx, |chat, cx| {
-                chat.selected = None;
+                chat.session.selected = None;
                 chat.toggle_sessions_view(window, cx);
             });
         })
@@ -444,7 +453,10 @@ fn clicking_a_drawn_session_does_not_open_a_new_arrival_in_its_place(cx: &mut Te
         chat.read_with(&visual, |chat, _| {
             // If a different row is now under the pointer, cancel the click.
             assert_eq!(
-                chat.selected.as_ref().map(|s| s.session_id.as_str()),
+                chat.session
+                    .selected
+                    .as_ref()
+                    .map(|s| s.session_id.as_str()),
                 (!repaint).then_some("s1")
             );
         });

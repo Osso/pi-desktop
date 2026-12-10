@@ -56,8 +56,8 @@ fn compaction_summary_pick_and_enter_update_exact_entry_and_reload(cx: &mut Test
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0]["command"]["type"], "get_messages");
         chat.apply_rpc(json!({"type":"response","id":frames[0]["command"]["id"],"command":"get_messages","success":true,"data":{"messages":[{"role":"compactionSummary","summary":"/literal summary\n  second line","tokensBefore":1000}]}}),cx);
-        assert!(chat.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:false } if text == "Compaction summary updated")));
-        assert!(format!("{:?}", chat.main.rows()).contains("/literal summary"));
+        assert!(chat.session.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:false } if text == "Compaction summary updated")));
+        assert!(format!("{:?}", chat.session.main.rows()).contains("/literal summary"));
     });
     draw(cx, window);
     chat.read_with(cx, |chat, cx| {
@@ -73,7 +73,7 @@ fn compaction_summary_escape_restores_draft_without_sending(cx: &mut TestAppCont
     chat.update(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "Unsent draft");
         assert!(chat.hosts.take_outbox(0).is_empty());
-        assert!(chat.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:false } if text == "Compaction summary edit cancelled")));
+        assert!(chat.session.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:false } if text == "Compaction summary edit cancelled")));
     });
 }
 

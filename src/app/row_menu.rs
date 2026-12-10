@@ -445,7 +445,7 @@ impl ChatView {
 
     fn thinking_items(&self, target: &RowTarget) -> Vec<SubItem> {
         let current = match target {
-            RowTarget::Session { .. } => self.footer.thinking(),
+            RowTarget::Session { .. } => self.session.footer.thinking(),
             RowTarget::Agent { id, .. } => self
                 .agents
                 .get(id)
@@ -462,6 +462,7 @@ impl ChatView {
         };
         match target {
             RowTarget::Session { .. } => self
+                .session
                 .footer
                 .thinking_levels()
                 .iter()
@@ -505,7 +506,8 @@ impl ChatView {
             (RowTarget::Session { host, session_id }, action) => {
                 self.run_session_action(*host, session_id.clone(), action, window, cx)
             }
-            (RowTarget::Agent { owner, .. }, _) if self.selected.as_ref() != Some(owner) => (),
+            (RowTarget::Agent { owner, .. }, _)
+                if self.session.selected.as_ref() != Some(owner) => {}
             (RowTarget::Agent { id, .. }, RowAction::SelectModel) => {
                 let request = serde_json::json!({
                     "type": "get_available_models",
@@ -556,7 +558,7 @@ impl ChatView {
                 }
             }
             RowTarget::Agent { id, owner } => {
-                if self.selected.as_ref() == Some(owner) {
+                if self.session.selected.as_ref() == Some(owner) {
                     self.set_child_effort(id, level, cx);
                 }
             }

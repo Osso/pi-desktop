@@ -188,7 +188,7 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let heights = self.row_heights.clone();
+        let heights = self.row_display.row_heights.clone();
         let count = self.scroller.read(cx).item_count();
         let target = scroll_target(top, delta, count, |ix| heights.get(ix));
         // Diagnostics for page keys that stop scrolling (see the laptop log).
@@ -223,7 +223,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         cx.on_next_frame(window, move |this, window, cx| {
-            match this.row_heights.get(row) {
+            match this.row_display.row_heights.get(row) {
                 Some(height) => {
                     let top = ListOffset {
                         item_ix: row,

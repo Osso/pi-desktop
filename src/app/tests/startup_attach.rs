@@ -3,7 +3,7 @@ use super::*;
 fn startup_requests(cx: &mut TestAppContext, status: &str, sessions_first: bool) -> Vec<Value> {
     let (_, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
-            chat.selected = None;
+            chat.session.selected = None;
             chat.links.clear();
             chat.open_on_start = Some(("build".into(), "s2".into()));
             chat.hosts = Hosts::new("hub", "local");
@@ -89,7 +89,7 @@ fn an_ended_session_resumes_once_and_does_not_reopen_after_switching(cx: &mut Te
             let reply = ok(&resumes[0]["id"], "start_session", json!({"session":running}));
             for event in chat.hosts.receive(0, reply) {chat.on_hub_event(0, event, cx);}
             assert!(chat.hosts.list[0].session("ended").unwrap().is_live());
-            assert_eq!(chat.selected.as_ref().unwrap().session_id, "s1");
+            assert_eq!(chat.session.selected.as_ref().unwrap().session_id, "s1");
             assert!(chat.hosts.take_outbox(0).is_empty());
         });
 }
@@ -111,7 +111,7 @@ fn selecting_a_session_twice_shares_the_attach_but_can_retry_a_failure(cx: &mut 
             for event in chat.hosts.receive(0, failure) {
                 chat.on_hub_event(0, event, cx);
             }
-            assert!(!chat.loading);
+            assert!(!chat.session.loading);
             chat.open_session(0, "s1", cx);
             let retry = chat.hosts.take_outbox(0);
             assert!(matches!(retry.as_slice(), [frame] if frame["type"] == "attach_session" && frame["sessionId"] == "s1" && frame["id"] != first["id"]));
@@ -128,7 +128,7 @@ fn opening_a_session_paints_snapshot_history_before_status_entries(cx: &mut Test
         chat.links.clear();
         chat.leave_session(cx);
         chat.open_session(0, "s1", cx);
-        assert!(chat.loading);
+        assert!(chat.session.loading);
         chat.hosts
             .take_outbox(0)
             .into_iter()
@@ -190,7 +190,7 @@ fn opening_a_session_paints_snapshot_history_before_status_entries(cx: &mut Test
     );
     draw(cx, window);
     let entries = chat.update(cx, |chat, _| {
-        assert!(!chat.loading);
+        assert!(!chat.session.loading);
         assert_eq!(
             chat.shown().rows(),
             [
@@ -332,9 +332,9 @@ fn attach_loads_agents_before_buffered_updates_and_refreshes_state(cx: &mut Test
     let state = chat.update(cx, |chat, _| {
         assert!(chat.agents.is_loaded());
         assert!(chat.agents.get("helper").unwrap().is_active());
-        assert!(chat.main.is_running());
+        assert!(chat.session.main.is_running());
         assert!(
-            chat.footer.model_label().is_none(),
+            chat.session.footer.model_label().is_none(),
             "the pre-watermark state is not current"
         );
         let frames = chat.hosts.take_outbox(0);
@@ -373,9 +373,12 @@ fn attach_loads_agents_before_buffered_updates_and_refreshes_state(cx: &mut Test
     chat.update(cx, |chat, cx| {
         assert!(!chat.agents.get("helper").unwrap().is_active());
         assert!(chat.agents.get("covered").is_none());
-        assert!(chat.main.is_running());
-        assert_eq!(chat.footer.model_label().as_deref(), Some("current-model"));
-        assert_eq!(chat.footer.thinking(), Some("high"));
+        assert!(chat.session.main.is_running());
+        assert_eq!(
+            chat.session.footer.model_label().as_deref(),
+            Some("current-model")
+        );
+        assert_eq!(chat.session.footer.thinking(), Some("high"));
         chat.refresh_session_metadata(cx);
         let frames = chat.hosts.take_outbox(0);
         let commands: Vec<_> = frames
@@ -437,7 +440,7 @@ fn reconnect_closes_a_session_missing_from_the_new_inventory(cx: &mut TestAppCon
             };
             chat.apply_rpc(json!({"type":"message_end", "message":{"role":"user", "content":"Old transcript"}}), cx);
             chat.hosts.disconnected(0, "lost link".into());
-            assert!(chat.selected.is_some());
+            assert!(chat.session.selected.is_some());
             assert!(matches!(chat.shown().rows(), [crate::transcript::Row::User(text, _)] if text == "Old transcript"));
             chat.hosts.connected(0);
             let hello = chat.hosts.take_outbox(0).remove(0);
@@ -447,10 +450,10 @@ fn reconnect_closes_a_session_missing_from_the_new_inventory(cx: &mut TestAppCon
             let lists = chat.hosts.take_outbox(0);
             let request = |kind: &str| &lists.iter().find(|f| f["type"] == kind).unwrap()["id"];
             receive(chat, ok(request("list_machines"), "list_machines", json!({"machines":[{"hostId":"agent-server", "status":"online"}]})), cx);
-            assert!(chat.selected.is_some(), "machine status alone does not remove a session");
+            assert!(chat.session.selected.is_some(), "machine status alone does not remove a session");
             receive(chat, ok(request("list_sessions"), "list_sessions", json!({"sessions":[]})), cx);
             assert!(chat.hosts.list[0].sessions.is_empty());
-            assert!(chat.selected.is_none(), "the missing session is no longer open");
+            assert!(chat.session.selected.is_none(), "the missing session is no longer open");
             assert!(matches!(chat.shown().rows(), [crate::transcript::Row::Notice { text, .. }] if text == "The session was deleted or archived."));
         });
 }
@@ -484,7 +487,7 @@ fn a_session_listed_running_again_after_a_hub_restart_is_not_shown_stopped(
     chat.update(cx, |chat, _| chat.links.clear());
     cx.simulate_keystrokes(window, "a");
     receive(update(2, Value::Null), cx);
-    assert!(chat.read_with(cx, |chat, _| chat.worker_stopped));
+    assert!(chat.read_with(cx, |chat, _| chat.session.worker_stopped));
     cx.update_window(window, |_, window, cx| {
         chat.read(cx).root_focus.clone().focus(window, cx)
     })
@@ -494,7 +497,7 @@ fn a_session_listed_running_again_after_a_hub_restart_is_not_shown_stopped(
     receive(update(3, json!("r2")), cx);
     chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), "a"));
     chat.update(cx, |chat, _| {
-        assert!(!chat.worker_stopped, "the banner went");
+        assert!(!chat.session.worker_stopped, "the banner went");
         let sent = chat.hosts.take_outbox(0);
         assert!(
             sent.iter()

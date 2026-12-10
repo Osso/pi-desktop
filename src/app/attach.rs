@@ -241,7 +241,7 @@ fn uploaded_message_path(path: &Path, host: &str, uploads: &Uploads) -> Result<S
 impl ChatView {
     /// The paperclip: pick files to attach.
     pub(super) fn pick_attachments(&mut self, cx: &mut Context<Self>) {
-        let Some(owner) = self.selected.clone() else {
+        let Some(owner) = self.session.selected.clone() else {
             return;
         };
         let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -274,7 +274,7 @@ impl ChatView {
 
     /// Attach `paths` (dropped or picked); folders are refused.
     pub(super) fn attach_files(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        self.attach_files_for(self.selected.clone().as_ref(), paths, cx);
+        self.attach_files_for(self.session.selected.clone().as_ref(), paths, cx);
     }
 
     fn attach_files_for(
@@ -283,7 +283,7 @@ impl ChatView {
         paths: &[PathBuf],
         cx: &mut Context<Self>,
     ) {
-        if owner == self.selected.as_ref() && self.composer_pending() {
+        if owner == self.session.selected.as_ref() && self.composer_pending() {
             return;
         }
         let mut seen: std::collections::HashSet<_> =
@@ -303,11 +303,12 @@ impl ChatView {
 
     fn attachment_paths_for(&self, owner: Option<&Selected>) -> &[PathBuf] {
         match owner {
-            Some(owner) if Some(owner) != self.draft_owner.as_ref() => self
+            Some(owner) if Some(owner) != self.composer.draft_owner.as_ref() => self
+                .composer
                 .drafts
                 .get(owner)
                 .map_or(&[], |draft| draft.files.as_slice()),
-            _ => &self.attachments,
+            _ => &self.composer.files,
         }
     }
 
@@ -330,11 +331,11 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         let (files, uploads) = match owner {
-            Some(owner) if Some(owner) != self.draft_owner.as_ref() => {
-                let draft = self.drafts.entry(owner.clone()).or_default();
+            Some(owner) if Some(owner) != self.composer.draft_owner.as_ref() => {
+                let draft = self.composer.drafts.entry(owner.clone()).or_default();
                 (&mut draft.files, &mut draft.uploads)
             }
-            _ => (&mut self.attachments, &mut self.uploads),
+            _ => (&mut self.composer.files, &mut self.composer.uploads),
         };
         files.push(path.clone());
         cx.notify();
@@ -368,7 +369,7 @@ impl ChatView {
     ) {
         let copying = {
             let (path, remote) = (path.clone(), remote.clone());
-            let copies = self.remote_copies.clone();
+            let copies = self.composer.remote_copies.clone();
             cx.background_executor().spawn(async move {
                 copies.copy_with(&host, &remote, || copy_to_host(&host, &path, &remote))
             })
@@ -392,10 +393,11 @@ impl ChatView {
         result: Result<()>,
         cx: &mut Context<Self>,
     ) {
-        let upload = if self.draft_owner.as_ref() == Some(owner) {
-            self.uploads.get_mut(path)
+        let upload = if self.composer.draft_owner.as_ref() == Some(owner) {
+            self.composer.uploads.get_mut(path)
         } else {
-            self.drafts
+            self.composer
+                .drafts
                 .get_mut(owner)
                 .and_then(|draft| draft.uploads.get_mut(path))
         };
@@ -409,7 +411,7 @@ impl ChatView {
             Ok(()) => UploadState::Copied(remote),
             Err(error) => UploadState::Failed(format!("{error:#}")),
         };
-        if self.selected.as_ref() == Some(owner) {
+        if self.session.selected.as_ref() == Some(owner) {
             if let UploadState::Failed(error) = &upload.state {
                 let notice = format!("Could not copy {}: {error}", path.display());
                 self.notice(notice, true, cx);
@@ -421,9 +423,9 @@ impl ChatView {
 
     /// Remove the selected file and its copy state, even if its chip moved.
     pub(super) fn remove_attachment(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if let Some(ix) = self.attachments.iter().position(|file| file == path) {
-            self.attachments.remove(ix);
-            self.uploads.remove(path);
+        if let Some(ix) = self.composer.files.iter().position(|file| file == path) {
+            self.composer.files.remove(ix);
+            self.composer.uploads.remove(path);
             cx.notify();
         }
     }
@@ -432,11 +434,15 @@ impl ChatView {
     pub(super) fn send_copied(&mut self, cx: &mut Context<Self>) {
         // Another session opened since: the next render returns the waiting
         // messages to the draft of the session they were for (`swap_draft`).
-        if self.selected != self.draft_owner {
+        if self.session.selected != self.composer.draft_owner {
             return;
         }
         let host = self.other_machine();
-        for message in take_copied(&mut self.waiting, host.as_deref(), &self.uploads) {
+        for message in take_copied(
+            &mut self.composer.waiting,
+            host.as_deref(),
+            &self.composer.uploads,
+        ) {
             self.send_message(message, cx);
         }
         cx.notify();
@@ -444,7 +450,7 @@ impl ChatView {
 
     /// The copy state of an attachment, for its chip.
     pub(super) fn upload_state(&self, path: &Path) -> Option<&UploadState> {
-        self.uploads.get(path).map(|u| &u.state)
+        self.composer.uploads.get(path).map(|u| &u.state)
     }
 }
 

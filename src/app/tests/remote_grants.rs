@@ -29,7 +29,7 @@ async fn live_session_menu_grants_and_revokes_remote_execution(cx: &mut TestAppC
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         chat.hosts = live_grant_hosts(&session_id);
-        chat.selected = None;
+        chat.session.selected = None;
         cx.notify();
     });
     let mut cx = VisualTestContext::from_window(window, cx);

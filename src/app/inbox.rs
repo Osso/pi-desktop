@@ -56,11 +56,11 @@ impl ChatView {
             .session(&selected.session_id)
             .map_or_else(|| selected.session_id.clone(), |s| s.label());
         let source = format!("From {} · {label}", host.host_id);
-        let reply = match self.loading {
+        let reply = match self.session.loading {
             true => None,
             false => self.render_last_reply(cx),
         };
-        let note = match (self.loading, reply.is_some()) {
+        let note = match (self.session.loading, reply.is_some()) {
             (true, _) => Some("Loading…"),
             (false, false) => Some("No reply yet."),
             (false, true) => None,
@@ -88,7 +88,7 @@ impl ChatView {
                         .child(reply)
                 }))
                 .children(self.render_worker_stopped(cx))
-                .when(show_composer && !self.worker_stopped, |el| {
+                .when(show_composer && !self.session.worker_stopped, |el| {
                     el.child(self.render_composer(window, cx))
                 })
                 .into_any_element(),
@@ -99,7 +99,7 @@ impl ChatView {
     fn render_last_reply(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rows = self.shown().rows();
         let ix = rows.iter().rposition(|row| matches!(row, Row::Text(_)))?;
-        let markdown = self.markdown.get(ix)?.as_ref();
+        let markdown = self.row_display.markdown.get(ix)?.as_ref();
         let row_cx = self.row_context(rows, cx);
         Some(super::rows::render_row(
             ix, &rows[ix], markdown, &row_cx, cx,
@@ -562,7 +562,7 @@ mod tests {
         });
         chat.read_with(cx, |chat, _| {
             assert!(chat.inbox_entry().is_none());
-            assert_eq!(chat.selected.as_ref().unwrap().session_id, "s1");
+            assert_eq!(chat.session.selected.as_ref().unwrap().session_id, "s1");
         });
     }
 
@@ -642,7 +642,7 @@ mod tests {
             ];
             open_inbox(chat, cx);
             chat.open_next_question(cx);
-            assert_eq!(chat.selected.as_ref().unwrap().session_id, "s2");
+            assert_eq!(chat.session.selected.as_ref().unwrap().session_id, "s2");
             chat.hosts
                 .take_outbox(0)
                 .into_iter()

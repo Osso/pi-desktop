@@ -77,8 +77,8 @@ fn a_prompt_the_hub_cannot_take_returns_to_the_composer(cx: &mut TestAppContext)
     let (_, chat) = submit_with_hub_down(cx, "fix the bug");
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "fix the bug");
-        assert!(chat.sending.is_empty());
-        assert!(chat.run_started.is_none());
+        assert!(chat.composer.sending.is_empty());
+        assert!(chat.session.run_started.is_none());
     });
 }
 
@@ -91,8 +91,8 @@ fn archive_cancels_the_open_turn_even_when_enter_queues(cx: &mut TestAppContext)
             chat.update(cx, |chat, cx| {
                 chat.links.clear();
                 chat.hosts.take_outbox(0);
-                chat.main.set_running(true);
-                chat.enter_queues = enter_queues;
+                chat.session.main.set_running(true);
+                chat.composer.enter_queues = enter_queues;
                 chat.input
                     .update(cx, |input, cx| input.set_value("/archive", window, cx));
                 chat.submit(window, cx);
@@ -104,7 +104,7 @@ fn archive_cancels_the_open_turn_even_when_enter_queues(cx: &mut TestAppContext)
                     assert_eq!(frame["sessionId"], "s1");
                     assert_eq!(frame["runtimeInstanceId"], "r1");
                 }
-                assert!(chat.sending.is_empty());
+                assert!(chat.composer.sending.is_empty());
             });
         })
         .unwrap();
@@ -118,6 +118,7 @@ fn a_shell_command_the_hub_cannot_take_does_not_stay_running(cx: &mut TestAppCon
     let (_, chat) = submit_with_hub_down(cx, "!ls");
     chat.read_with(cx, |chat, _| {
         let shell = chat
+            .session
             .main
             .rows()
             .iter()
@@ -141,7 +142,7 @@ fn esc_closes_a_picker_opened_during_a_turn_instead_of_aborting_it(cx: &mut Test
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         cx.notify();
-        chat.main.set_running(true);
+        chat.session.main.set_running(true);
         let picker = Picker::new(PickerKind::Model, Vec::new(), None);
         chat.picker = Some(super::picker::PickerState::Pending(picker));
     });
@@ -159,9 +160,9 @@ fn esc_closes_a_picker_opened_during_a_turn_instead_of_aborting_it(cx: &mut Test
 fn esc_in_the_next_session_aborts_its_turn_after_leaving_a_summary(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
-        chat.summarizing = true;
+        chat.summary.summarizing = true;
         chat.reset_session_view(cx);
-        chat.main.set_running(true);
+        chat.session.main.set_running(true);
     });
     cx.update_window(window, |_, window, cx| {
         chat.update(cx, |chat, cx| window.focus(&chat.root_focus, cx));

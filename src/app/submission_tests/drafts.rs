@@ -227,7 +227,7 @@ fn switching_sessions_restores_only_their_own_text_and_attachments(cx: &mut Test
     assert!(!pending_is_visible(cx, window));
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "");
-        assert!(chat.attachments.is_empty());
+        assert!(chat.composer.files.is_empty());
         assert!(chat.upload_state(&copied).is_none());
         assert!(chat.upload_state(&copying).is_none());
     });
@@ -250,7 +250,7 @@ fn switching_sessions_restores_only_their_own_text_and_attachments(cx: &mut Test
     assert!(!pending_is_visible(cx, window));
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "A prompt waiting for its files");
-        assert_eq!(chat.attachments, [copied.clone(), copying.clone()]);
+        assert_eq!(chat.composer.files, [copied.clone(), copying.clone()]);
         assert!(matches!(chat.upload_state(&copied), Some(UploadState::Copied(path)) if path == "/fixture/a-copy.txt"));
         assert!(matches!(chat.upload_state(&copying), Some(UploadState::Copying(_))));
         assert!(chat.upload_state(&other).is_none());
@@ -260,7 +260,7 @@ fn switching_sessions_restores_only_their_own_text_and_attachments(cx: &mut Test
     assert!(!pending_is_visible(cx, window));
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "B draft");
-        assert_eq!(chat.attachments.as_slice(), std::slice::from_ref(&other));
+        assert_eq!(chat.composer.files.as_slice(), std::slice::from_ref(&other));
         assert!(matches!(chat.upload_state(&other), Some(UploadState::Copied(path)) if path == "/fixture/b-copy.txt"));
         assert!(chat.upload_state(&copied).is_none());
         assert!(chat.upload_state(&copying).is_none());
@@ -271,7 +271,7 @@ fn switching_sessions_restores_only_their_own_text_and_attachments(cx: &mut Test
 fn an_unqueueable_session_start_keeps_the_first_prompt_editable(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
-        chat.selected = None;
+        chat.session.selected = None;
         chat.hosts.disconnected(0, "hub unreachable".into());
         cx.notify();
     });
@@ -281,7 +281,7 @@ fn an_unqueueable_session_start_keeps_the_first_prompt_editable(cx: &mut TestApp
     assert!(!pending_is_visible(cx, window));
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "keep this draft");
-        assert!(chat.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:true } if text.contains("hub unreachable"))));
+        assert!(chat.session.main.rows().iter().any(|row| matches!(row, crate::transcript::Row::Notice { text, error:true } if text.contains("hub unreachable"))));
     });
 }
 

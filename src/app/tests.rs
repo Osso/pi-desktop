@@ -66,7 +66,7 @@ pub(super) fn open_chat(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Cha
         cx.new(|cx| {
             let mut chat = ChatView::without_hub(None, window, cx);
             chat.hosts = attached_hub();
-            chat.selected = Some(super::hosts::Selected {
+            chat.session.selected = Some(super::hosts::Selected {
                 host: 0,
                 session_id: "s1".into(),
             });

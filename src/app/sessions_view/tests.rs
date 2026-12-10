@@ -341,7 +341,7 @@ fn assert_archived_restore_result(chat: &mut super::ChatView, open: bool) {
         assert_eq!(starts[0]["cwd"], "/b");
     } else {
         assert!(chat.archived_shown());
-        assert_eq!(chat.selected.as_ref().unwrap().session_id, "s1");
+        assert_eq!(chat.session.selected.as_ref().unwrap().session_id, "s1");
         assert!(sent.is_empty());
     }
 }

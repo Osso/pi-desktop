@@ -46,15 +46,13 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
-use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::agents::Agents;
-use crate::commands::Commands;
-use crate::footer::Footer;
 use crate::questions::QuestionsForm;
 use crate::server::Hosts;
 use crate::transcript::{Row, Splice, ToolStatus, Transcript};
@@ -89,9 +87,7 @@ pub struct ChatView {
     /// The hub connection's state and the machines it reports: status,
     /// sessions and questions.
     hosts: Hosts,
-    /// A newer release and its install progress (`app/update.rs`).
-    update_state: crate::update::UpdateState,
-    update_offer_id: usize,
+    update_offer: update::UpdateOfferState,
     local_server_error: Option<String>,
     access_request_error: Option<String>,
     /// The sidebar's project images (see [`crate::project_icons`]).
@@ -102,112 +98,35 @@ pub struct ChatView {
     /// The hub transport.
     /// One hub transport per account, as [`Hosts::accounts`].
     links: Vec<hosts::Link>,
-    /// The open session, attached or attaching.
-    selected: Option<hosts::Selected>,
-    /// A command given with no session open (a prompt, Ctrl+M), sent once the session started for it opens.
-    pending_command: Option<Value>,
-    /// Child selection to resolve against the attachment's agent list.
-    pending_agent: Option<String>,
+    session: hosts::OpenSessionState,
     /// `--session <machine>:<id>`, opened once its machine lists it.
     open_on_start: Option<(String, String)>,
-    /// A Move to…'s result for session `.0`, shown once its history loads
-    /// on the new machine (opening clears the transcript's notices).
-    moved_notice: Option<(String, String)>,
-    /// The main session's transcript.
-    main: Transcript,
     agents: Agents,
-    /// `agent_updated` snapshots not yet applied; flushed every 3 s.
-    agent_updates: Vec<serde_json::Value>,
-    agent_refresh: Option<Task<()>>,
-    child_request_sequence: u64,
+    agent_sync: agents::AgentSyncState,
     /// What the main body shows.
     view: View,
-    /// A session is opening: set until its history arrives or it fails.
-    loading: bool,
-    attach_started: Option<std::time::Instant>,
-    /// The suggestion chosen with Up/Down. None highlights the first match as the user types.
-    suggestion: Option<usize>,
-    /// Distinguishes status requests from successive attachments of a session.
-    attach_status_request: u64,
-    /// The open session's worker stopped: a Resume button replaces the composer.
-    worker_stopped: bool,
-    footer: Footer,
-    /// Slash commands for completion.
-    commands: Commands,
-    queue: composer::Queue,
-    /// Returned text to prepend when its draft renders (`None`: no session selected).
-    composer_restores: std::collections::HashMap<Option<hosts::Selected>, String>,
-    /// The first Esc of a double Esc (the rollback picker).
-    last_escape: Option<std::time::Instant>,
-    rollback: message_rollback::RollbackRequest,
-    /// Unsent text, files and their copy state for sessions not open.
-    drafts: std::collections::HashMap<hosts::Selected, composer::Draft>,
-    /// The session whose draft the composer holds (`None`: no session open).
-    draft_owner: Option<hosts::Selected>,
-    /// Goal / mission cards shown in full (by command name); others show one line.
-    expanded_workflows: std::collections::HashSet<&'static str>,
-    /// A `/tree` branch summary is running; Esc stops it.
-    summarizing: bool,
-    summary_edit: Option<summary_edit::SummaryEdit>,
-    summary_edit_sequence: u64,
-    pasted_images: paste::PastedImages,
-    /// Expanded rows: tool calls by id, thinking blocks as `thinking:<row>`.
-    expanded: std::collections::HashSet<String>,
+    composer: composer::ComposerState,
+    rollback_state: message_rollback::RollbackState,
+    workflow_display: workflows::WorkflowDisplay,
+    summary: summary_edit::SummaryState,
+    row_display: rows::TranscriptRowDisplay,
     /// Ctrl+Shift+B hides the sidebar.
     sidebar: sidebar::SidebarState,
     /// The right-side diff panel (header toggle).
     diff: diffview::DiffPanel,
-    /// Pasted images waiting to be sent with the next message.
-    attachments: Vec<std::path::PathBuf>,
-    /// Their copies on the session's machine when it is another one.
-    uploads: attach::Uploads,
-    remote_copies: attach::RemoteCopies,
-    /// Messages sent while their attachments still copied, oldest first.
-    waiting: std::collections::VecDeque<attach::WaitingSend>,
-    /// While a turn runs, Enter queues a follow-up instead of steering.
-    enter_queues: bool,
-    /// When the running turn started (`agent_start`), for "Thinking... 12s".
-    run_started: Option<std::time::Instant>,
-    /// Submitted messages stay in the composer until pi displays or rejects them.
-    sending: Vec<composer::Submission>,
-    /// Sends of sessions left before pi answered: a rejection returns them to their draft.
-    left_sends: Vec<composer::Submission>,
-    next_submission: u64,
     /// Dismissed question IDs by storage machine. They remain in the Inbox.
     closed_questions: std::collections::HashMap<usize, std::collections::HashSet<String>>,
-    /// pi's `working_status` message (e.g. a Supervisor wait), shown in
-    /// place of "Working".
-    working_message: Option<String>,
-    /// Distinguishes Ctrl+B requests from automatic detaches after steering.
-    manual_detach_sequence: u64,
-    /// Git branch of the working directory, refreshed when a run settles.
-    branch: Option<String>,
-    /// The child agent shown instead of the main session.
-    child: Option<agents::ChildView>,
-    /// Markdown state for each `Row::Text`, parallel to the shown transcript's rows.
-    markdown: Vec<Option<Entity<TextViewState>>>,
-    scroller: Entity<MessageScrollerState>,
-    /// Index of the earlier prompt Up/Down recalled into the composer.
-    history: Option<usize>,
-    /// Painted row heights, for PageUp/PageDown.
-    row_heights: scroll::RowHeights,
-    input: Entity<TextareaState>,
-    /// Text of the synthetic message `PI_DESKTOP_BENCH=stream` grows.
-    bench_text: String,
-    /// Model or session picker.
-    picker: Option<picker::PickerState>,
-    /// Panel for the main session's active extension dialog.
-    dialog: Option<dialog::DialogPanel>,
     /// Form for the transcript's active `ask_questions` request.
     questions: Option<QuestionsPanel>,
+    scroller: Entity<MessageScrollerState>,
+    input: Entity<TextareaState>,
+    /// Model or session picker.
+    picker: Option<picker::PickerState>,
     image_viewer: image_view::ImageViewer,
     /// Keep downloaded PDFs available to the external viewer until Desktop closes.
     pdf_copies: Vec<tempfile::TempPath>,
-    workflows: crate::workflows::Workflows,
     /// Keeps the window's shortcuts working while no composer is shown.
     root_focus: FocusHandle,
-    /// Restore the composer keyboard when navigation shows a transcript.
-    focus_after_navigation: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -235,7 +154,8 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self::without_hub(open, window, cx);
-        view.remote_copies
+        view.composer
+            .remote_copies
             .remove_on_quit(cx, attach::run_cleanup_command);
         match crate::hub::load().and_then(|hubs| Ok((hubs, crate::hub::hostname()?))) {
             Ok((hubs, hostname)) => {
@@ -285,95 +205,9 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
-        let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(1, 12)
-                .submit_on_enter(true)
-                .placeholder("Ask anything, or / for commands")
-        });
-        let subscription = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.suggestion = None;
-                cx.notify();
-            }
-        });
-        input.update(cx, |input, cx| input.focus(window, cx));
-        cx.on_app_quit(|this: &mut Self, _| {
-            this.pasted_images.remove_all();
-            async {}
-        })
-        .detach();
-        let mut view = Self {
-            hosts: Hosts::new("", ""),
-            update_state: Default::default(),
-            update_offer_id: 0,
-            local_server_error: None,
-            access_request_error: None,
-            project_icons: crate::project_icons::ProjectIcons::load(),
-            toggled_groups: Default::default(),
-            links: vec![hosts::Link::default()],
-            selected: None,
-            pending_command: None,
-            pending_agent: None,
-            open_on_start: open,
-            moved_notice: None,
-            root_focus: cx.focus_handle(),
-            focus_after_navigation: false,
-            main: Transcript::default(),
-            agents: Agents::default(),
-            agent_updates: Vec::new(),
-            agent_refresh: None,
-            child_request_sequence: 0,
-            view: View::Transcript,
-            loading: false,
-            attach_started: None,
-            suggestion: None,
-            attach_status_request: 0,
-            worker_stopped: false,
-            footer: Footer::default(),
-            commands: Commands::default(),
-            queue: composer::Queue::default(),
-            composer_restores: Default::default(),
-            last_escape: None,
-            rollback: Default::default(),
-            drafts: Default::default(),
-            draft_owner: None,
-            expanded_workflows: Default::default(),
-            summarizing: false,
-            summary_edit: None,
-            summary_edit_sequence: 0,
-            pasted_images: paste::PastedImages::default(),
-            expanded: Default::default(),
-            sidebar: Default::default(),
-            diff: Default::default(),
-            attachments: Vec::new(),
-            uploads: attach::Uploads::new(),
-            remote_copies: Default::default(),
-            waiting: Default::default(),
-            enter_queues: false,
-            run_started: None,
-            sending: Vec::new(),
-            left_sends: Vec::new(),
-            next_submission: 0,
-            closed_questions: Default::default(),
-            working_message: None,
-            manual_detach_sequence: 0,
-            branch: None,
-            child: None,
-            markdown: Vec::new(),
-            scroller,
-            row_heights: Default::default(),
-            history: None,
-            input,
-            bench_text: String::new(),
-            picker: None,
-            dialog: None,
-            questions: None,
-            image_viewer: image_view::ImageViewer::new(cx),
-            pdf_copies: Vec::new(),
-            workflows: crate::workflows::Workflows::default(),
-            _subscriptions: vec![subscription],
-        };
+        let (input, subscription) = Self::create_prompt_input(window, cx);
+        Self::register_pasted_image_cleanup(cx);
+        let mut view = Self::from_input_and_scroller(open, input, scroller, subscription, cx);
         // The prompt box's own Up/Down/Tab bindings run before key listeners:
         // the suggestion keys are taken ahead of them here.
         let this = cx.entity().downgrade();
@@ -389,6 +223,73 @@ impl ChatView {
             }));
         view.tick(cx);
         view
+    }
+
+    fn create_prompt_input(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<TextareaState>, Subscription) {
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 12)
+                .submit_on_enter(true)
+                .placeholder("Ask anything, or / for commands")
+        });
+        let subscription = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.composer.suggestion = None;
+                cx.notify();
+            }
+        });
+        input.update(cx, |input, cx| input.focus(window, cx));
+        (input, subscription)
+    }
+
+    fn register_pasted_image_cleanup(cx: &mut Context<Self>) {
+        cx.on_app_quit(|this: &mut Self, _| {
+            this.composer.pasted_images.remove_all();
+            async {}
+        })
+        .detach();
+    }
+
+    fn from_input_and_scroller(
+        open: Option<(String, String)>,
+        input: Entity<TextareaState>,
+        scroller: Entity<MessageScrollerState>,
+        subscription: Subscription,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            hosts: Hosts::new("", ""),
+            update_offer: Default::default(),
+            local_server_error: None,
+            access_request_error: None,
+            project_icons: crate::project_icons::ProjectIcons::load(),
+            toggled_groups: Default::default(),
+            links: vec![hosts::Link::default()],
+            session: Default::default(),
+            open_on_start: open,
+            root_focus: cx.focus_handle(),
+            composer: Default::default(),
+            agents: Agents::default(),
+            agent_sync: Default::default(),
+            view: View::Transcript,
+            rollback_state: Default::default(),
+            workflow_display: Default::default(),
+            summary: Default::default(),
+            row_display: Default::default(),
+            sidebar: Default::default(),
+            diff: Default::default(),
+            closed_questions: Default::default(),
+            questions: None,
+            scroller,
+            input,
+            picker: None,
+            image_viewer: image_view::ImageViewer::new(cx),
+            pdf_copies: Vec::new(),
+            _subscriptions: vec![subscription],
+        }
     }
 
     /// Once a second while the shown transcript works (a turn of the main
@@ -432,15 +333,16 @@ impl ChatView {
     }
 
     fn shown(&self) -> &Transcript {
-        self.child
+        self.session
+            .child
             .as_ref()
-            .map_or(&self.main, |child| &child.transcript)
+            .map_or(&self.session.main, |child| &child.transcript)
     }
 
     fn shown_mut(&mut self) -> &mut Transcript {
-        match self.child.as_mut() {
+        match self.session.child.as_mut() {
             Some(child) => &mut child.transcript,
-            None => &mut self.main,
+            None => &mut self.session.main,
         }
     }
 
@@ -469,9 +371,14 @@ impl ChatView {
     fn refresh_rows(&mut self, splices: Vec<Splice>, cx: &mut Context<Self>) {
         for Splice { range, count } in splices {
             // Borrow the fields directly: `shown()` would borrow all of `self`.
-            let shown = self.child.as_ref().map_or(&self.main, |c| &c.transcript);
+            let shown = self
+                .session
+                .child
+                .as_ref()
+                .map_or(&self.session.main, |c| &c.transcript);
             let rows = &shown.rows()[range.start..range.start + count];
             let mut old = self
+                .row_display
                 .markdown
                 .drain(range.clone())
                 .collect::<Vec<_>>()
@@ -489,7 +396,9 @@ impl ChatView {
                     _ => None,
                 });
             }
-            self.markdown.splice(range.start..range.start, new);
+            self.row_display
+                .markdown
+                .splice(range.start..range.start, new);
             self.refresh_row_layout(range, count, cx);
         }
     }
@@ -500,14 +409,18 @@ impl ChatView {
         count: usize,
         cx: &mut Context<Self>,
     ) {
-        self.row_heights.forget_changed(&range, count);
+        self.row_display.row_heights.forget_changed(&range, count);
         self.scroller.update(cx, |scroller, cx| {
             scroll::update_list_rows(scroller, range, count, cx)
         });
     }
 
     fn composer_recipient_available(&self) -> bool {
-        self.child.is_none() || self.shown_agent().is_some_and(|agent| agent.is_active())
+        self.session.child.is_none() || self.shown_agent().is_some_and(|agent| agent.is_active())
+    }
+
+    fn queue_on_enter(&self) -> bool {
+        self.composer.enter_queues && self.session.main.is_running() && self.session.child.is_none()
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -518,10 +431,11 @@ impl ChatView {
             return;
         }
         let typed = self.input.read(cx).value().trim().to_owned();
-        if (typed.is_empty() && self.attachments.is_empty()) || self.complete_command(window, cx) {
+        if (typed.is_empty() && self.composer.files.is_empty()) || self.complete_command(window, cx)
+        {
             return;
         }
-        if self.enter_queues && self.main.is_running() && self.child.is_none() {
+        if self.queue_on_enter() {
             self.submit_follow_up(window, cx);
             return;
         }
@@ -529,12 +443,12 @@ impl ChatView {
         // From an idle session's inbox panel, a command's output shows in
         // the transcript; a prompt goes back to the inbox list.
         let from_inbox = self.inbox_session().is_some();
-        if self.attachments.is_empty() && self.run_builtin(&typed, cx) {
+        if self.composer.files.is_empty() && self.run_builtin(&typed, cx) {
             self.leave_inbox_panel(from_inbox, View::Transcript);
             return;
         }
-        if self.child.is_none()
-            && self.attachments.is_empty()
+        if self.session.child.is_none()
+            && self.composer.files.is_empty()
             && let Some(command) = typed.strip_prefix('!')
         {
             self.run_shell(command, cx);
@@ -542,10 +456,10 @@ impl ChatView {
             return;
         }
         self.leave_inbox_panel(from_inbox, View::Inbox { open: None });
-        let files = std::mem::take(&mut self.attachments);
+        let files = std::mem::take(&mut self.composer.files);
         self.submit_message(
             attach::WaitingSend {
-                agent: self.child.as_ref().map(|c| c.id.clone()),
+                agent: self.session.child.as_ref().map(|c| c.id.clone()),
                 typed,
                 files,
                 follow_up: false,
@@ -566,8 +480,8 @@ impl ChatView {
     /// open an assistant message, as a live turn does.
     pub fn bench_prepare(&mut self, mode: crate::bench::Mode, cx: &mut Context<Self>) {
         if mode == crate::bench::Mode::Stream {
-            self.main.apply(&json!({"type": "agent_start"}));
-            let splices = self.main.apply(&json!({
+            self.session.main.apply(&json!({"type": "agent_start"}));
+            let splices = self.session.main.apply(&json!({
                 "type": "message_start",
                 "message": {"role": "assistant", "content": []},
             }));
@@ -580,17 +494,17 @@ impl ChatView {
 
     /// Benchmark step: grow the open assistant message by `chunk`, as a `message_update` does.
     pub fn bench_stream(&mut self, chunk: &str, cx: &mut Context<Self>) {
-        self.bench_text.push_str(chunk);
-        let splices = self.main.apply(&json!({
+        self.session.bench_text.push_str(chunk);
+        let splices = self.session.main.apply(&json!({
             "type": "message_update",
-            "message": {"role": "assistant", "content": [{"type": "text", "text": self.bench_text}]},
+            "message": {"role": "assistant", "content": [{"type": "text", "text": self.session.bench_text}]},
         }));
         self.sync_rows(splices, cx);
         cx.notify();
     }
 
     pub fn bench_row_count(&self) -> usize {
-        self.main.rows().len()
+        self.session.main.rows().len()
     }
 
     fn inbox_shown(&self) -> bool {
@@ -621,7 +535,8 @@ impl ChatView {
         let InboxOpen::Session(host, id) = self.inbox_entry()? else {
             return None;
         };
-        self.selected
+        self.session
+            .selected
             .as_ref()
             .filter(|s| s.host == *host && s.session_id == *id)
     }

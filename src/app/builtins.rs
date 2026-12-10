@@ -302,17 +302,21 @@ impl ChatView {
                 self.after_request(imported, cx);
             }
             Builtin::Session => {
-                let file = self.footer.session_file().unwrap_or("(no session file)");
-                let place = match (&self.selected, self.selected_host()) {
+                let file = self
+                    .session
+                    .footer
+                    .session_file()
+                    .unwrap_or("(no session file)");
+                let place = match (&self.session.selected, self.selected_host()) {
                     (Some(selected), Some(host)) => {
                         format!("{} on {}", selected.session_id, host.host_id)
                     }
                     _ => "No session open".to_owned(),
                 };
-                let text = format!("Session {place}\n{file}\n{}", self.footer.stats());
+                let text = format!("Session {place}\n{file}\n{}", self.session.footer.stats());
                 self.notice(text, false, cx);
             }
-            Builtin::CopySessionId => match &self.selected {
+            Builtin::CopySessionId => match &self.session.selected {
                 Some(selected) => {
                     let id = selected.session_id.clone();
                     cx.write_to_clipboard(ClipboardItem::new_string(id.clone()));
@@ -505,7 +509,7 @@ mod tests {
         cx.simulate_keystrokes(window, "enter");
         chat.update(cx, |chat, _| {
             assert!(chat.hosts.take_outbox(0).is_empty());
-            assert!(chat.main.rows().iter().any(|row| matches!(row,
+            assert!(chat.session.main.rows().iter().any(|row| matches!(row,
                 crate::transcript::Row::Notice { text, error: false } if text.starts_with("Agents are listed in the sidebar"))));
         });
     }

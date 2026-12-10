@@ -60,19 +60,19 @@ enum Lead {
 impl ChatView {
     /// The open session's status, as T3 Code's thread status pill.
     fn session_status(&self, cx: &App) -> Option<Status> {
-        if self.main.active_dialog().is_some() {
+        if self.session.main.active_dialog().is_some() {
             return Some(Status {
                 label: "Pending Approval",
                 color: tokens::pending_approval(cx),
             });
         }
-        if self.main.active_questions().is_some() {
+        if self.session.main.active_questions().is_some() {
             return Some(Status {
                 label: "Awaiting Input",
                 color: tokens::awaiting_input(cx),
             });
         }
-        self.main.is_running().then(|| Status::working(cx))
+        self.session.main.is_running().then(|| Status::working(cx))
     }
 
     pub(super) fn render_session(
@@ -84,7 +84,7 @@ impl ChatView {
     ) -> AnyElement {
         let id = SharedString::from(format!("session:{host}:{}", session.session_id));
         let open = self.is_open(host, &session.session_id);
-        let actions = session_actions(open, self.main.is_running(), session.is_live());
+        let actions = session_actions(open, self.session.main.is_running(), session.is_live());
         let menu = self.row_menu(
             RowTarget::Session {
                 host,
@@ -125,11 +125,11 @@ impl ChatView {
         let (trailing, turn_busy) = session_trailing(
             session,
             local_busy,
-            open.then(|| self.footer.reply_speed()).flatten(),
+            open.then(|| self.session.footer.reply_speed()).flatten(),
             unix_now(),
         );
         let look = RowLook {
-            selected: open && self.child.is_none() && !self.body_view(),
+            selected: open && self.session.child.is_none() && !self.body_view(),
             active: open,
             lead,
             muted: false,
@@ -163,10 +163,10 @@ impl ChatView {
     /// (completed pyrun/bash jobs, done sub-agents) are hidden as in the
     /// TUI, except the one being viewed.
     pub(super) fn render_agent_rows(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Some(owner) = self.selected.as_ref() else {
+        let Some(owner) = self.session.selected.as_ref() else {
             return Vec::new();
         };
-        let selected = self.child.as_ref().map(|c| c.id.clone());
+        let selected = self.session.child.as_ref().map(|c| c.id.clone());
         self.agents
             .visible(selected.as_deref())
             .map(|agent| {
@@ -193,7 +193,7 @@ impl ChatView {
                 });
                 let owner = owner.clone();
                 let row = row.on_click(cx.listener(move |this, _, _, cx| {
-                    if this.selected.as_ref() == Some(&owner) {
+                    if this.session.selected.as_ref() == Some(&owner) {
                         this.open_agent_transcript(Some(id.clone()), cx);
                     }
                 }));

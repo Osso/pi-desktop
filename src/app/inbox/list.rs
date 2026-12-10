@@ -247,7 +247,7 @@ impl ChatView {
         if let InboxOpen::Session(host, session_id) = &entry {
             self.open_session(*host, session_id, cx);
             // The prompt box takes the keyboard once the session shows.
-            self.focus_after_navigation = true;
+            self.composer.focus_after_navigation = true;
         }
         self.view = View::Inbox { open: Some(entry) };
         cx.notify();

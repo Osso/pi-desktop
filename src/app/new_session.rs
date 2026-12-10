@@ -360,7 +360,7 @@ impl ChatView {
                 return;
             }
         };
-        self.pending_command = None;
+        self.session.pending_command = None;
         match self.hosts.start_session(ix, &cwd, None) {
             Ok(()) => {
                 if let Some(page) = self.new_session_page_mut() {
