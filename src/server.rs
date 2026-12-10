@@ -580,6 +580,16 @@ impl Host {
 
     /// Answer an inbox question at its origin machine.
     fn answer(&mut self, question_id: &str, answers: Map<String, Value>) -> Result<(), String> {
+        self.send_answer(question_id, "answers", Value::Object(answers))
+    }
+
+    /// Dismiss an inbox question at its origin machine, so its asker stops waiting.
+    fn cancel(&mut self, question_id: &str) -> Result<(), String> {
+        self.send_answer(question_id, "cancelled", Value::Bool(true))
+    }
+
+    /// `field` is `answers` or `cancelled`.
+    fn send_answer(&mut self, question_id: &str, field: &str, value: Value) -> Result<(), String> {
         self.require_online()?;
         if !self.questions.contains_key(question_id) {
             return Err("The question is no longer open".to_owned());
@@ -588,7 +598,7 @@ impl Host {
             return Err("An answer is already being sent for this question".to_owned());
         }
         self.request(
-            json!({"type": "answer_question", "questionId": question_id, "answers": answers}),
+            json!({"type": "answer_question", "questionId": question_id, field: value}),
             Pending::Answer {
                 question_id: question_id.to_owned(),
             },

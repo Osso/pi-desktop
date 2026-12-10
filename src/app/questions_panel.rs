@@ -226,7 +226,8 @@ impl ChatView {
     }
 
     /// An inbox question: the answer goes to its machine; closing the form
-    /// leaves it open there. False when the answer cannot be sent.
+    /// leaves it open there, except a Secrets Broker approval, which closing
+    /// denies at once. False when the answer cannot be sent.
     fn close_inbox_questions(
         &mut self,
         host: usize,
@@ -237,7 +238,13 @@ impl ChatView {
             return false;
         };
         let id = &panel.form.request.id;
-        if answered && let Err(error) = self.hosts.answer(host, id, panel.form.answers()) {
+        let cancel = !answered && panel.form.request.is_approval();
+        let sent = match (answered, cancel) {
+            (true, _) => self.hosts.answer(host, id, panel.form.answers()),
+            (false, true) => self.hosts.cancel(host, id),
+            (false, false) => Ok(()),
+        };
+        if let Err(error) = sent {
             self.notice(error, true, cx);
             return false;
         }
@@ -248,7 +255,7 @@ impl ChatView {
         if let View::Inbox { open } = &mut self.view {
             *open = None;
         }
-        if answered {
+        if answered || cancel {
             self.flush(cx);
         }
         true

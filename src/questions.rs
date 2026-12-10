@@ -72,6 +72,13 @@ impl QuestionsRequest {
             tool_call_id: tool_call_id.map(str::to_owned),
         })
     }
+
+    /// A Secrets Broker approval the pi server shows for the broker (`approval-<uuid>`).
+    pub fn is_approval(&self) -> bool {
+        self.tool_call_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with("approval-"))
+    }
 }
 
 const USER_ANSWER_TITLE: &str = "User answered questions (request ";

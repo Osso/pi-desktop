@@ -1,0 +1,18 @@
+# Secrets Broker approvals in the inbox
+
+The pi server shows each Secrets Broker unlock approval for an attested pi session as an ordinary inbox question of that session. Its `toolCallId` is `approval-<uuid>`, and its options are `Allow once`, `Allow for this pi session` and `Deny` (pi-rust `docs/specs/session-grants.md`).
+
+## What it must do
+
+- [x] List and answer an approval like any other inbox question, on the machine that stores it.
+- [x] Closing an approval's form without answering sends `answer_question` with `"cancelled": true` to that machine, so the broker denies the unlock at once instead of waiting for its timeout. Closing any other inbox question only hides it locally, and it stays open at its machine. (User-approved 2026-12-10.)
+
+## Implementation inventory
+
+- `src/questions.rs`: `QuestionsRequest::is_approval` recognizes the `approval-` prefix.
+- `src/server.rs`: `Host::cancel` sends the cancellation through the hub.
+- `src/app/questions_panel.rs`: `close_inbox_questions` cancels approvals on Close.
+
+## Tests asserting this spec
+
+- `app::inbox::tests::closing_a_secrets_broker_approval_denies_it_and_other_questions_stay_open`

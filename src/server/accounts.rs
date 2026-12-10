@@ -381,6 +381,10 @@ impl Hosts {
         self.on_host(ix, |host| host.answer(question_id, answers))
     }
 
+    pub fn cancel(&mut self, ix: usize, question_id: &str) -> Result<(), String> {
+        self.on_host(ix, |host| host.cancel(question_id))
+    }
+
     pub fn list_directory(&mut self, ix: usize, path: &str) -> Result<(), String> {
         self.on_host(ix, |host| host.list_directory(path))
     }

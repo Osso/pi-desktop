@@ -296,6 +296,63 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn closing_a_secrets_broker_approval_denies_it_and_other_questions_stay_open(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app::tests::{draw, open_chat};
+        use gpui_kit::AppContext as _;
+        use serde_json::json;
+
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, _| {
+            chat.links.clear(); // Inspect commands queued for the hub.
+            chat.hosts.receive(
+                0,
+                json!({"type":"machine_updated","machine":{"hostId":"aso","status":"online"}}),
+            );
+        });
+        let close = |cx: &mut gpui_kit::TestAppContext, call: &str| {
+            chat.update(cx, |chat, cx| {
+                chat.hosts.receive(0, json!({
+                    "type":"question_updated", "hostId":"aso", "revision":10,
+                    "question":{"questionId":format!("s1:{call}"), "sessionId":"s1", "toolCallId":call,
+                                "state":"pending", "review":"none",
+                                "questions":[{"question":"Unlock?","options":[{"label":"Deny"}]}]}
+                }));
+                chat.hosts.take_outbox(0);
+                chat.open_next_question(cx);
+            });
+            draw(cx, window);
+            cx.update_window(window, |_, window, cx| {
+                chat.update(cx, |chat, cx| chat.finish_questions(false, window, cx));
+            })
+            .unwrap();
+            chat.update(cx, |chat, _| {
+                let frames = chat.hosts.take_outbox(0);
+                frames
+                    .into_iter()
+                    .filter(|f| f["type"] == "answer_question")
+                    .collect::<Vec<_>>()
+            })
+        };
+        let approval = close(cx, "approval-7");
+        assert_eq!(approval.len(), 1);
+        assert_eq!(
+            (
+                &approval[0]["questionId"],
+                &approval[0]["hostId"],
+                &approval[0]["cancelled"]
+            ),
+            (&json!("s1:approval-7"), &json!("aso"), &json!(true))
+        );
+        assert!(approval[0].get("answers").is_none());
+        assert!(
+            close(cx, "call_1").is_empty(),
+            "an ordinary question stays open at its machine"
+        );
+    }
+
+    #[gpui_kit::test]
     fn an_offline_question_keeps_its_draft_until_the_user_retries(
         cx: &mut gpui_kit::TestAppContext,
     ) {
