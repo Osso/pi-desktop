@@ -12,6 +12,14 @@ fn ok(id: &Value, command: &str, data: Value) -> Value {
     json!({"type": "response", "id": id, "command": command, "success": true, "data": data})
 }
 
+pub(super) fn build_attach_reply(id: &Value, runtime: &str, snapshot: Value) -> Value {
+    ok(
+        id,
+        "attach_session",
+        json!({"mode":"control", "runtimeInstanceId":runtime, "firstSequence":0, "snapshot":snapshot}),
+    )
+}
+
 /// The hub agent-server online, its running session s1 attached.
 fn attached_hub() -> Hosts {
     let mut hosts = Hosts::new("agent-server", "elsewhere");
