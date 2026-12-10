@@ -359,8 +359,11 @@ mod tests {
                 .into_iter()
                 .find(|frame| frame["type"] == "attach_session")
                 .unwrap();
-            let response = json!({"type":"response", "id":attach["id"], "command":"attach_session", "success":true,
-                "data":{"mode":"control", "runtimeInstanceId":"r2", "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}}});
+            let response = crate::app::tests::build_attach_reply(
+                &attach["id"],
+                "r2",
+                json!({"get_messages":{"messages":[]}}),
+            );
             for event in chat.hosts.receive(0, response) {
                 chat.on_hub_event(0, event, cx);
             }
