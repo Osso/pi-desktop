@@ -197,6 +197,19 @@ impl Hosts {
         result
     }
 
+    pub fn list_logins(&mut self, host: usize) -> Result<(), String> {
+        self.on_host(host, Host::request_logins)
+    }
+
+    pub fn send_login_action(
+        &mut self,
+        host: usize,
+        id: &str,
+        action: LoginAction<'_>,
+    ) -> Result<(), String> {
+        self.on_host(host, |machine| machine.queue_login_action(id, action))
+    }
+
     pub fn device_decision_pending(&self, host: usize, fingerprint: &str) -> bool {
         self.account_of(host)
             .pending

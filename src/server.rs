@@ -60,6 +60,11 @@ pub enum HostEvent {
     Changed,
     /// The access requests view should show a device-listener error as a notice.
     DeviceRequestFailed(String),
+    /// Result of a subscription login action; list failures stay in Host::logins.
+    LoginAction {
+        id: String,
+        result: Result<Option<LoginFlow>, String>,
+    },
     Attached {
         session_id: String,
         read_only: bool,
@@ -118,6 +123,11 @@ enum Pending {
     ListSessions,
     ListQuestions,
     ListDeviceRequests,
+    ListLogins,
+    LoginAction {
+        id: String,
+        start: bool,
+    },
     DecideDeviceRequest {
         fingerprint: String,
         decision: DeviceDecision,
@@ -207,6 +217,7 @@ impl Pending {
             Self::ListSessions | Self::ListArchived => "sessions",
             Self::ListQuestions => "questions",
             Self::ListDeviceRequests => "requests",
+            Self::ListLogins => "logins",
             _ => return Ok(data),
         };
         if data[field].is_array() {
@@ -249,6 +260,7 @@ pub struct Host {
     /// Questions with an `answer_question` in flight.
     answering: HashSet<String>,
     pub device_requests: Vec<DeviceRequest>,
+    pub logins: LoginList,
     attached: Option<Attachment>,
     /// The session an attach is pending for, and its early events.
     attaching: Option<(String, Vec<Value>)>,
@@ -286,6 +298,7 @@ impl Host {
             questions: BTreeMap::new(),
             answering: HashSet::new(),
             device_requests: Vec::new(),
+            logins: LoginList::default(),
             attached: None,
             attaching: None,
             attach_attempt: 0,
@@ -304,6 +317,7 @@ impl Host {
     fn reset_link(&mut self) -> Option<String> {
         self.answering.clear();
         self.device_requests.clear();
+        self.logins = LoginList::default();
         self.requests.clear();
         self.sessions_revision = None;
         self.questions_revision = None;
@@ -675,10 +689,12 @@ mod accounts;
 mod device_requests;
 mod inbox;
 mod incoming;
+mod logins;
 mod summary;
 pub use accounts::{Account, Hosts, shown_order};
 pub use device_requests::{DeviceDecision, DeviceRequest};
 pub use inbox::{IdleSession, InboxState};
+pub use logins::{Login, LoginAction, LoginFlow, LoginList};
 #[cfg(test)]
 pub use summary::FolderAction;
 pub use summary::{Load, QuestionSummary, SessionMove, SessionSummary, SessionTurn};

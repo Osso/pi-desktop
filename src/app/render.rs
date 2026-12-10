@@ -82,6 +82,7 @@ impl ChatView {
             // Opening or dismissing a hidden transcript dialog must not move keyboard focus.
             self.sync_dialog(window, cx);
         }
+        self.sync_login_inputs(window, cx);
         self.sync_picker(window, cx);
         self.sync_new_session_machines(window, cx);
         self.sync_summary_edit(window, cx);
@@ -106,6 +107,7 @@ impl ChatView {
             || questions_visible
             || self.sessions_view().is_some()
             || self.new_session_shown()
+            || self.logins_shown()
             || self.picker.is_some()
             || self.image_viewer.is_open();
         let root_lost_focus =
@@ -130,6 +132,9 @@ impl ChatView {
         }
         if self.access_requests_shown() {
             return self.render_access_requests(cx);
+        }
+        if self.logins_shown() {
+            return self.render_logins(cx);
         }
         if let Some(inbox) = self.render_inbox_view(cx) {
             return inbox;

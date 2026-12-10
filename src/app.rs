@@ -15,6 +15,7 @@ mod hosts;
 mod image_view;
 mod inbox;
 mod keys;
+mod logins;
 mod message_rollback;
 mod move_session;
 pub mod new_session;
@@ -65,6 +66,7 @@ enum View {
     Transcript,
     Settings,
     AccessRequests,
+    Logins,
     /// The inbox, with the question or idle session whose panel is open.
     Inbox {
         open: Option<InboxOpen>,
@@ -90,6 +92,7 @@ pub struct ChatView {
     update_offer: update::UpdateOfferState,
     local_server_error: Option<String>,
     access_request_error: Option<String>,
+    login_panels: logins::LoginPanels,
     /// The sidebar's project images (see [`crate::project_icons`]).
     project_icons: crate::project_icons::ProjectIcons,
     /// The machines and projects whose fold the user flipped in the
@@ -265,6 +268,7 @@ impl ChatView {
             update_offer: Default::default(),
             local_server_error: None,
             access_request_error: None,
+            login_panels: Default::default(),
             project_icons: crate::project_icons::ProjectIcons::load(),
             toggled_groups: Default::default(),
             links: vec![hosts::Link::default()],
@@ -431,6 +435,11 @@ impl ChatView {
             return;
         }
         let typed = self.input.read(cx).value().trim().to_owned();
+        if matches!(typed.as_str(), "/login" | "/logout") && self.composer.files.is_empty() {
+            self.clear_submitted_draft(window, cx);
+            self.run_builtin(&typed, cx);
+            return;
+        }
         if (typed.is_empty() && self.composer.files.is_empty()) || self.complete_command(window, cx)
         {
             return;
@@ -559,7 +568,11 @@ impl ChatView {
     fn body_view(&self) -> bool {
         matches!(
             self.view,
-            View::Inbox { .. } | View::AccessRequests | View::Sessions(_) | View::NewSession(_)
+            View::Inbox { .. }
+                | View::AccessRequests
+                | View::Logins
+                | View::Sessions(_)
+                | View::NewSession(_)
         )
     }
 

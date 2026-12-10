@@ -35,6 +35,8 @@ impl Host {
                 vec![HostEvent::Changed]
             }
             Pending::ListDeviceRequests => self.replace_device_requests(data),
+            Pending::ListLogins => self.replace_logins(data),
+            Pending::LoginAction { id, start } => self.login_reply(id, start, data),
             Pending::DecideDeviceRequest { .. } => Vec::new(),
             Pending::Start { open, .. } => self.on_start_reply(data, open),
             Pending::Stop => self.on_stop_reply(data),
@@ -175,6 +177,14 @@ impl Host {
             } => self.on_rpc_failure(session_id, command, attempt, code, text),
             Pending::Answer { question_id } => self.on_answer_failure(question_id, code, &text),
             Pending::ListDeviceRequests => list_device_requests_failure(&machine, code, &text),
+            Pending::ListLogins => {
+                self.logins = LoginList::Unavailable;
+                Vec::new()
+            }
+            Pending::LoginAction { id, .. } => vec![HostEvent::LoginAction {
+                id,
+                result: Err(text),
+            }],
             Pending::DecideDeviceRequest { decision, .. } => {
                 let verb = decision.verb();
                 vec![HostEvent::DeviceRequestFailed(format!(

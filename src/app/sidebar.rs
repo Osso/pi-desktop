@@ -391,6 +391,17 @@ impl ChatView {
                             .child(self.render_access_requests_entry(cx))
                             .child(
                                 menu_button(
+                                    "sidebar-logins",
+                                    Lucide::LogIn,
+                                    "Logins",
+                                    self.logins_shown(),
+                                    cx,
+                                )
+                                .debug_selector(|| "sidebar-logins".into())
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_logins(cx))),
+                            )
+                            .child(
+                                menu_button(
                                     "sidebar-search",
                                     Lucide::Search,
                                     "Search sessions",

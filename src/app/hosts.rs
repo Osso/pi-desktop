@@ -160,6 +160,8 @@ impl ChatView {
         if self.hosts.disconnected(account, reason).is_some() {
             self.end_turn_display();
         }
+        self.login_panels
+            .retain(|(ix, _), _| self.hosts.list[*ix].account != account);
         let in_account = |ix: &usize| self.hosts.list[*ix].account == account;
         // A pending resume is lost with the link.
         if self

@@ -1,7 +1,7 @@
 //! The pi TUI's built-in slash commands that run over RPC (`/compact`,
 //! `/name`, `/copy`, `/export`, `/tools`, `/share`, `/trust`, …). `/login` and
-//! `/logout` are interactive OAuth flows that only the TUI offers: they show a
-//! notice instead of reaching the model as a prompt. `/import` starts a
+//! `/logout` open the machine Logins page instead of reaching the model.
+//! `/import` starts a
 //! separate server worker.
 
 use gpui_kit::*;
@@ -95,6 +95,7 @@ enum Builtin {
     /// `/session-id`: copy the open session's id.
     CopySessionId,
     Quit,
+    Logins,
     /// Text shown in the transcript; `true` marks a refusal.
     Notice(String, bool),
 }
@@ -142,12 +143,7 @@ fn builtin_action(name: &str, args: &str) -> Option<Builtin> {
         )),
         "session" => Some(Builtin::Session),
         "quit" => Some(Builtin::Quit),
-        "login" | "logout" => Some(Builtin::Notice(
-            format!(
-                "/{name} runs an interactive sign-in; use `pi` in a terminal, then restart pi-desktop. Nothing was sent"
-            ),
-            true,
-        )),
+        "login" | "logout" => Some(Builtin::Logins),
         _ => builtin_with_args(name, args),
     }
 }
@@ -325,6 +321,7 @@ impl ChatView {
                 None => self.notice("No session open".into(), true, cx),
             },
             Builtin::Quit => cx.quit(),
+            Builtin::Logins => self.open_logins(cx),
             Builtin::Notice(text, error) => self.notice(text, error, cx),
         }
         true
@@ -484,10 +481,8 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        assert!(matches!(
-            parse_builtin("/login"),
-            Some(Builtin::Notice(_, true))
-        ));
+        assert_eq!(parse_builtin("/login"), Some(Builtin::Logins));
+        assert_eq!(parse_builtin("/logout"), Some(Builtin::Logins));
         assert_eq!(parse_builtin("/quit"), Some(Builtin::Quit));
         // Extension commands and plain text are not built-ins.
         assert_eq!(parse_builtin("/goal fix it"), None);

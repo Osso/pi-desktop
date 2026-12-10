@@ -353,6 +353,10 @@ impl ChatView {
             self.toggle_access_requests(cx);
             return true;
         }
+        if self.logins_shown() {
+            self.toggle_logins(cx);
+            return true;
+        }
         if self.inbox_shown() {
             self.toggle_inbox_view(window, cx);
             return true;

@@ -13,8 +13,12 @@ impl ChatView {
                 // Reopen the session that was open when the machine or the
                 // hub went away.
                 self.reattach_selected_host(ix, cx);
+                if self.logins_shown() {
+                    self.refresh_logins(ix, cx);
+                }
             }
             HostEvent::Offline { attached } => {
+                self.clear_login_panels(ix);
                 self.host_went_offline(ix, selected_here && attached.is_some(), cx)
             }
             HostEvent::Changed => self.refresh_changed_host(ix, cx),
@@ -38,6 +42,7 @@ impl ChatView {
             }
             HostEvent::Answered { .. } => {}
             HostEvent::DeviceRequestFailed(text) => self.notice_access_request_error(text, cx),
+            HostEvent::LoginAction { id, result } => self.login_action_result(ix, id, result, cx),
             HostEvent::Listed { path, dirs } => self.directory_listed(ix, &path, dirs, cx),
             HostEvent::MovePlanned(plan) => self.confirm_move(ix, *plan, cx),
             HostEvent::Moved(moved) => self.session_moved(ix, *moved, cx),

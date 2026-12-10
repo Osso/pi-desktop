@@ -170,6 +170,8 @@ impl ChatView {
             Some("Inbox")
         } else if self.sessions_view().is_some() {
             Some("")
+        } else if self.logins_shown() {
+            Some("Logins")
         } else if self.new_session_shown() {
             Some("New session")
         } else {
