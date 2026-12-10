@@ -489,3 +489,24 @@ fn up_down_walk_every_question_option_and_wrap() {
     assert_eq!(step_option(&counts, Some((1, 0)), false), Some((2, 0)));
     assert_eq!(step_option(&[0], None, true), None);
 }
+
+/// The report: while the open session's question came from the server's list
+/// (asked before this client attached, or by its child agent), the prompt box
+/// was gone. Only a question opened from the Inbox replaces it.
+#[gpui_kit::test]
+fn the_composer_stays_while_the_open_sessions_listed_question_shows(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        let question = json!({"questionId":"listed", "sessionId":"s1", "createdAt":10, "review":"none",
+            "state":"pending", "questions":[{"question":"Which magazine rule?"}]});
+        chat.hosts.receive(0, build_listed_question_update(10, question));
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    assert!(visual.debug_bounds("question-text-0").is_some());
+    assert!(
+        visual.debug_bounds("composer-enter-mode").is_some(),
+        "the prompt box shows below the question"
+    );
+}

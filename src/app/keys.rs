@@ -46,9 +46,10 @@ impl ChatView {
     /// shown, has no prompt box. An idle session opened from the inbox takes
     /// prompts there.
     pub(super) fn composer_visible(&self) -> bool {
-        let inbox_question = self.questions.as_ref().is_some_and(|p| p.inbox.is_some());
+        // A question opened from the Inbox replaces the prompt box; the open
+        // session's own question listed by the server does not.
         self.session.selected.is_some()
-            && !inbox_question
+            && self.inbox_open().is_none()
             && (!self.body_view() || self.inbox_session().is_some())
             && !self.session.loading
     }
