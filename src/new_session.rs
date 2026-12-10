@@ -7,7 +7,7 @@
 //! none; it reads a `cwd` of exactly `~` as its own home, so a bare `~`
 //! still starts there.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashSet};
 
 /// Suggestions shown at once.
 pub const MAX_SUGGESTIONS: usize = 50;
@@ -217,23 +217,31 @@ fn path_suggestions<L: AsRef<[String]>>(
     let Some(listed) = list_dir(&dir) else {
         return found;
     };
+    append_directory_suggestions(&mut found, listed.as_ref(), &dir, prefix);
+    found
+}
+
+fn append_directory_suggestions(
+    found: &mut Vec<String>,
+    listed: &[String],
+    dir: &str,
+    prefix: &str,
+) {
     let mut names: Vec<_> = listed
-        .as_ref()
         .iter()
         .filter(|name| name.starts_with(prefix))
         .filter(|name| prefix.starts_with('.') || !name.starts_with('.'))
         .collect();
     names.sort_by_cached_key(|name| name.to_lowercase());
-    for name in names {
-        let path = format!("{dir}{name}");
-        if !found.contains(&path) {
-            found.push(path);
-            if found.len() == MAX_SUGGESTIONS {
-                break;
-            }
-        }
-    }
-    found
+    let mut seen: HashSet<_> = found.iter().cloned().collect();
+    let remaining = MAX_SUGGESTIONS - found.len();
+    found.extend(
+        names
+            .into_iter()
+            .map(|name| format!("{dir}{name}"))
+            .filter(|path| seen.insert(path.clone()))
+            .take(remaining),
+    );
 }
 
 #[cfg(test)]
