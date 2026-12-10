@@ -1,0 +1,98 @@
+use super::*;
+use crate::server::HostEvent;
+
+impl ChatView {
+    pub(super) fn on_host_event(&mut self, ix: usize, event: HostEvent, cx: &mut Context<Self>) {
+        let selected_here = self.selected.as_ref().is_some_and(|s| s.host == ix);
+        match event {
+            HostEvent::Rpc(event) => {
+                self.apply_selected_rpc(selected_here, event, cx);
+            }
+            HostEvent::LeftRpc(response) => self.left_send_answered(&response),
+            HostEvent::Online => {
+                // Reopen the session that was open when the machine or the
+                // hub went away.
+                self.reattach_selected_host(ix, cx);
+            }
+            HostEvent::Offline { attached } => {
+                self.host_went_offline(ix, selected_here && attached.is_some(), cx)
+            }
+            HostEvent::Changed => self.refresh_changed_host(ix, cx),
+            HostEvent::Attached {
+                session_id,
+                read_only,
+                dialogs,
+                history,
+                agents,
+            } => {
+                if self.is_open(ix, &session_id) {
+                    // Dialogs sent before this attachment, e.g. while another
+                    // session was open or the link was down.
+                    self.main.restore_dialogs(&dialogs);
+                    self.session_attached(read_only, &history, agents, cx);
+                }
+            }
+            HostEvent::AttachmentEnded { session_id } => self.attachment_ended(ix, &session_id, cx),
+            HostEvent::Started { session_id, text } => {
+                self.open_started_session(ix, &session_id, text, cx);
+            }
+            HostEvent::Answered { .. } => {}
+            HostEvent::DeviceRequestFailed(text) => self.notice_access_request_error(text, cx),
+            HostEvent::Listed { path, dirs } => self.directory_listed(ix, &path, dirs, cx),
+            HostEvent::MovePlanned(plan) => self.confirm_move(ix, *plan, cx),
+            HostEvent::Moved(moved) => self.session_moved(ix, *moved, cx),
+            HostEvent::Unarchived { session_id, open } => {
+                self.open_unarchived_session(ix, &session_id, open, cx);
+            }
+            HostEvent::StartFailed(text) => self.start_failed(ix, text, cx),
+            HostEvent::Failed(text) => self.notice(text, true, cx),
+        }
+    }
+
+    fn apply_selected_rpc(&mut self, selected_here: bool, event: Value, cx: &mut Context<Self>) {
+        if selected_here {
+            self.apply_rpc(event, cx);
+        }
+    }
+
+    fn reattach_selected_host(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(selected) = self.selected.clone().filter(|selected| selected.host == ix) {
+            self.attach(&selected, cx);
+        }
+    }
+
+    fn refresh_changed_host(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.reopen_running_again(ix, cx);
+        self.continue_after_stop(ix, cx);
+        self.close_vanished_session(ix, cx);
+        self.open_requested_session(false, cx);
+    }
+
+    fn open_started_session(
+        &mut self,
+        ix: usize,
+        session_id: &str,
+        text: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        // The command waits for this session's attachment, not another one's.
+        let command = self.pending_command.take();
+        self.open_session(ix, session_id, cx);
+        self.pending_command = command;
+        if let Some(text) = text {
+            self.restore_to_composer(text);
+        }
+    }
+
+    fn open_unarchived_session(
+        &mut self,
+        ix: usize,
+        session_id: &str,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if open {
+            self.open_session(ix, session_id, cx);
+        }
+    }
+}

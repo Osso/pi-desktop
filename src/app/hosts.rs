@@ -17,7 +17,9 @@ use serde_json::{Value, json};
 
 use super::ChatView;
 use crate::host::{HostConnection, Incoming};
-use crate::server::{Event, Host, HostEvent, SessionSummary};
+use crate::server::{Event, Host, SessionSummary};
+
+mod events;
 use crate::theme::tokens;
 
 pub(super) const ATTACH_STATUS_PREFIX: &str = "attach-status:";
@@ -200,70 +202,6 @@ impl ChatView {
             }
             Event::Failed(text) => self.notice(text, true, cx),
             Event::Host(ix, event) => self.on_host_event(ix, event, cx),
-        }
-    }
-
-    fn on_host_event(&mut self, ix: usize, event: HostEvent, cx: &mut Context<Self>) {
-        let selected_here = self.selected.as_ref().is_some_and(|s| s.host == ix);
-        match event {
-            HostEvent::Rpc(event) => {
-                if selected_here {
-                    self.apply_rpc(event, cx);
-                }
-            }
-            HostEvent::LeftRpc(response) => self.left_send_answered(&response),
-            HostEvent::Online => {
-                // Reopen the session that was open when the machine or the
-                // hub went away.
-                if let Some(selected) = self.selected.clone().filter(|_| selected_here) {
-                    self.attach(&selected, cx);
-                }
-            }
-            HostEvent::Offline { attached } => {
-                self.host_went_offline(ix, selected_here && attached.is_some(), cx)
-            }
-            HostEvent::Changed => {
-                self.reopen_running_again(ix, cx);
-                self.continue_after_stop(ix, cx);
-                self.close_vanished_session(ix, cx);
-                self.open_requested_session(false, cx);
-            }
-            HostEvent::Attached {
-                session_id,
-                read_only,
-                dialogs,
-                history,
-                agents,
-            } => {
-                if self.is_open(ix, &session_id) {
-                    // Dialogs sent before this attachment, e.g. while another
-                    // session was open or the link was down.
-                    self.main.restore_dialogs(&dialogs);
-                    self.session_attached(read_only, &history, agents, cx);
-                }
-            }
-            HostEvent::AttachmentEnded { session_id } => self.attachment_ended(ix, &session_id, cx),
-            HostEvent::Started { session_id, text } => {
-                // The command waits for this session's attachment, not another one's.
-                let command = self.pending_command.take();
-                self.open_session(ix, &session_id, cx);
-                self.pending_command = command;
-                if let Some(text) = text {
-                    self.restore_to_composer(text);
-                }
-            }
-            HostEvent::Answered { .. } => {}
-            HostEvent::DeviceRequestFailed(text) => self.notice_access_request_error(text, cx),
-            HostEvent::Listed { path, dirs } => self.directory_listed(ix, &path, dirs, cx),
-            HostEvent::MovePlanned(plan) => self.confirm_move(ix, *plan, cx),
-            HostEvent::Moved(moved) => self.session_moved(ix, *moved, cx),
-            HostEvent::Unarchived { session_id, open } => {
-                if open {
-                    self.open_session(ix, &session_id, cx);
-                }
-            }
-            HostEvent::StartFailed(text) => self.start_failed(ix, text, cx),
-            HostEvent::Failed(text) => self.notice(text, true, cx),
         }
     }
 
