@@ -426,8 +426,7 @@ mod tests {
             .any(|e| matches!(e, Event::Host(_, event) if wanted(event)))
     }
 
-    /// The hub agent-server and spokes aso and travel-laptop. Both spokes
-    /// have a running session with the same id, "live".
+    /// One session as the hub lists it.
     fn fixture_session(id: &str, owner: &str, attachment: &str, runtime: Option<&str>) -> Value {
         json!({"sessionId": id, "name": id, "cwd": "/work/app", "status": "running", "owner": owner,
             "attachment": attachment, "runtimeInstanceId": runtime, "lastActiveAt": "2026-11-26T10:00:00.000Z"})
@@ -445,6 +444,8 @@ mod tests {
         json!({"live": [{"role": "user", "content": [{"type": "text", "text": text}]}]})
     }
 
+    /// The hub agent-server and spokes aso and travel-laptop. Both spokes
+    /// have a running session with the same id, "live".
     fn state() -> serde_json::Value {
         json!({
             "hub": "agent-server",

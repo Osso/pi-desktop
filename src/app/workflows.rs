@@ -131,8 +131,7 @@ impl ChatView {
     }
 }
 
-/// A `goal` / `mission` footer status: `goal: <objective>` or
-/// `goal paused: <reason>` (the goal extension's `goalFooterStatus`).
+/// A small ghost icon button of a workflow card.
 fn workflow_button(id: String, icon: Lucide, tip: String) -> Button {
     Button::new(SharedString::from(id))
         .icon(Icon::new(icon))
@@ -246,6 +245,8 @@ fn workflow_toggle_button(
         )
 }
 
+/// A `goal` / `mission` footer status: `goal: <objective>` or
+/// `goal paused: <reason>` (the goal extension's `goalFooterStatus`).
 #[derive(Debug, PartialEq)]
 struct WorkflowStatus<'a> {
     paused: bool,

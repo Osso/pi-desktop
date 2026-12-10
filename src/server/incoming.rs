@@ -320,7 +320,7 @@ impl Host {
             read_only,
             next_sequence: data["firstSequence"].as_u64().unwrap_or(0),
         });
-        let mut events = Self::attached_events(session_id, read_only, data);
+        let mut events = Self::take_attached_events(session_id, read_only, data);
         for message in early {
             events.extend(self.on_session_event(message));
         }
@@ -328,7 +328,11 @@ impl Host {
         events
     }
 
-    fn attached_events(session_id: String, read_only: bool, data: &mut Value) -> Vec<HostEvent> {
+    fn take_attached_events(
+        session_id: String,
+        read_only: bool,
+        data: &mut Value,
+    ) -> Vec<HostEvent> {
         vec![
             HostEvent::Changed,
             HostEvent::Attached {

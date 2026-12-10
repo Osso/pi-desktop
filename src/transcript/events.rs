@@ -89,7 +89,7 @@ impl Transcript {
         match str_field(message, "role") {
             "user" => self.on_user_message(message, end),
             _ if !end => Vec::new(),
-            "toolResult" => self.on_history_tool_result(message),
+            "toolResult" => self.record_tool_result_message(message),
             "bashExecution" => {
                 let (id, splices) = self.start_shell(str_field(message, "command"));
                 self.finish_shell(&id, Ok(message));
@@ -117,7 +117,7 @@ impl Transcript {
         }
     }
 
-    fn on_history_tool_result(&mut self, message: &Value) -> Vec<Splice> {
+    fn record_tool_result_message(&mut self, message: &Value) -> Vec<Splice> {
         let status = result_status(message["isError"] == true);
         let id = str_field(message, "toolCallId");
         let timing = (
