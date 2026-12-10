@@ -78,16 +78,26 @@ mod tests {
     use crate::host::{Incoming, decode_line};
     use crate::tree::tree_items;
 
+    const TREE_REPLY_PREFIX: &str = r#"{"type":"response","success":true,"command":"get_tree","id":"tree-user-only","data":{"leafId":"3529","branchSummarySkipPrompt":true,"tree":["#;
+    const TREE_NODE_SUFFIX: &str = "]}";
+    const TREE_REPLY_SUFFIX: &str = "]}}";
+
     fn deep_tree_reply() -> String {
-        let mut reply = String::from(
-            r#"{"type":"response","success":true,"command":"get_tree","id":"tree-user-only","data":{"leafId":"3529","branchSummarySkipPrompt":true,"tree":["#,
-        );
+        let mut reply = String::from(TREE_REPLY_PREFIX);
         for id in 0..3530 {
-            reply.push_str(&format!(r#"{{"entry":{{"type":"message","id":"{id}","message":{{"role":"user","content":"prompt {id}"}}}},"children":["#));
+            reply.push_str(&tree_node_prefix(id));
         }
-        reply.push_str(&"]}".repeat(3530));
-        reply.push_str("]}}");
+        reply.push_str(&TREE_NODE_SUFFIX.repeat(3530));
+        reply.push_str(TREE_REPLY_SUFFIX);
         reply
+    }
+
+    const TREE_ENTRY_PREFIX: &str = r#"{"entry":{"type":"message","id":""#;
+    const TREE_MESSAGE_PREFIX: &str = r#"","message":{"role":"user","content":"prompt "#;
+    const TREE_CHILDREN_PREFIX: &str = r#""}},"children":["#;
+
+    fn tree_node_prefix(id: usize) -> String {
+        format!("{TREE_ENTRY_PREFIX}{id}{TREE_MESSAGE_PREFIX}{id}{TREE_CHILDREN_PREFIX}")
     }
 
     #[test]
