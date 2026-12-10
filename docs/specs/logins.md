@@ -4,11 +4,15 @@ The Logins page manages subscription sign-ins on every machine behind the config
 
 ## What it must do
 
-- [ ] The sidebar has a Logins entry under Access requests; `/login` and `/logout` open that page without issuing a session command.
-- [ ] On opening the page, list logins on every online machine. Show each subscription name, login state and expiry. Mark expired subscriptions as Expired and list failures as Logins unavailable on this machine, without a transcript notice.
-- [ ] Log in opens the authorization link in the browser and displays it as a selectable, clickable link. For code flow, accept a pasted authorization code or redirect URL. Submit with the returned login ID. Keep the input and show the failure inline when rejected.
-- [ ] For device flow, show the user code and verification link instead of an input. Done refreshes the inventory; Cancel cancels the login attempt.
-- [ ] Log out requires confirmation before sending the logout request. Refresh inventory after completed actions. Never show subscription tokens.
+- [x] The sidebar has a Logins entry; `/login` and `/logout` open that page without issuing a session command.
+- [ ] The entry is directly under Access requests.
+- [x] On opening the page, list logins on every online machine. Mark expired subscriptions as Expired and list failures as Logins unavailable on this machine, without a transcript notice. Show the login state and expiry.
+- [ ] Show each subscription name. Open the authorization link in the browser and display it as a selectable, clickable link.
+- [x] For code flow, accept a pasted authorization code or redirect URL. Submit with the returned login ID. Keep the input and show the failure inline when rejected.
+- [x] For device flow, show Done instead of an input. Done refreshes the inventory; Cancel cancels the login attempt.
+- [ ] Show the user code and verification link in device flow.
+- [x] Log out requires confirmation before sending the logout request. Refresh inventory after completed actions.
+- [ ] Never show subscription tokens.
 
 ## How it works
 
