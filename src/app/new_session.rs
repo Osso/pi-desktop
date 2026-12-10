@@ -390,13 +390,7 @@ impl ChatView {
         let starting = page.start.is_waiting();
         let can_create = machine.is_some_and(Host::is_online) && !starting;
         // `~/…` cannot start where the home directory is unknown: say so as it is typed.
-        let note = match (machine, expand_home(typed.trim(), home.as_deref())) {
-            (Some(host), None) => Some(unknown_home(&host.host_id)),
-            _ => page.error.clone().or_else(|| {
-                let account = machine.map_or(0, |host| host.account);
-                self.hosts.require_hub(account).err()
-            }),
-        };
+        let note = self.new_session_note(page, machine, &typed, home.as_deref());
         let theme = cx.theme();
         let (accent, muted) = (theme.accent, tokens::muted_text(cx));
         let label = |text: &'static str| {
@@ -409,27 +403,14 @@ impl ChatView {
         let highlight = page.highlighted_index(&found);
         let host = page.host;
         let rows = found.iter().enumerate().map(|(ix, path)| {
-            let shown = contract_home(path, home.as_deref());
-            let clicked = shown.clone();
-            div()
-                .id(SharedString::from(format!(
-                    "new-session-dir-{host:?}-{path}"
-                )))
-                .debug_selector(|| format!("new-session-dir-{path}"))
-                .px_3()
-                .py_1()
-                .rounded_md()
-                .text_sm()
-                .truncate()
-                .cursor_pointer()
-                .map(|el| match highlight == Some(ix) {
-                    true => el.bg(accent),
-                    false => el.hover(|el| el.bg(accent.opacity(0.5))),
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.pick_directory(host, clicked.clone(), window, cx);
-                }))
-                .child(shown)
+            Self::render_directory_row(
+                host,
+                path,
+                home.as_deref(),
+                highlight == Some(ix),
+                accent,
+                cx,
+            )
         });
         let status = match machine.filter(|_| starting) {
             Some(host) => h_flex()
@@ -538,6 +519,52 @@ impl ChatView {
                 .child(super::rows::column(form).flex_1().min_h_0())
                 .into_any_element(),
         )
+    }
+    fn new_session_note(
+        &self,
+        page: &NewSessionPage,
+        machine: Option<&Host>,
+        typed: &str,
+        home: Option<&str>,
+    ) -> Option<String> {
+        match (machine, expand_home(typed.trim(), home)) {
+            (Some(host), None) => Some(unknown_home(&host.host_id)),
+            _ => page.error.clone().or_else(|| {
+                let account = machine.map_or(0, |host| host.account);
+                self.hosts.require_hub(account).err()
+            }),
+        }
+    }
+
+    fn render_directory_row(
+        host: Option<usize>,
+        path: &str,
+        home: Option<&str>,
+        selected: bool,
+        accent: Hsla,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let shown = contract_home(path, home);
+        let clicked = shown.clone();
+        div()
+            .id(SharedString::from(format!(
+                "new-session-dir-{host:?}-{path}"
+            )))
+            .debug_selector(|| format!("new-session-dir-{path}"))
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .text_sm()
+            .truncate()
+            .cursor_pointer()
+            .map(|el| match selected {
+                true => el.bg(accent),
+                false => el.hover(|el| el.bg(accent.opacity(0.5))),
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.pick_directory(host, clicked.clone(), window, cx);
+            }))
+            .child(shown)
     }
 }
 
