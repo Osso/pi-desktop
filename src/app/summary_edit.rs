@@ -218,10 +218,14 @@ impl ChatView {
             }
         } else {
             edit.phase = Phase::Restoring;
-            self.notice("Compaction summary updated".into(), false, cx);
-            self.send(json!({"type":"get_messages", "id":format!("{REFRESH_PREFIX}{}", self.summary_edit_sequence)}), cx);
+            self.refresh_updated_summary(cx);
         }
         cx.notify();
+    }
+
+    fn refresh_updated_summary(&mut self, cx: &mut Context<Self>) {
+        self.notice("Compaction summary updated".into(), false, cx);
+        self.send(json!({"type":"get_messages", "id":format!("{REFRESH_PREFIX}{}", self.summary_edit_sequence)}), cx);
     }
 }
 
