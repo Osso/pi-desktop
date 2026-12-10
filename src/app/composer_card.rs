@@ -11,6 +11,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
     Enter, IndentInline, MoveDown, MovePageDown, MovePageUp, MoveUp, Paste, Textarea,
 };
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -18,6 +19,7 @@ use gpui_kit::*;
 use serde_json::json;
 
 use super::ChatView;
+use super::hosts::Selected;
 use super::picker::ExternalEditor;
 use super::rpx;
 use crate::agents::LiveActivity;
@@ -63,6 +65,44 @@ pub(super) fn level_title(level: &str) -> String {
                 .unwrap_or_default()
         }
     }
+}
+
+fn effort_item(
+    view: &WeakEntity<ChatView>,
+    owner: &Option<Selected>,
+    child: &Option<String>,
+    level: &str,
+    current: Option<&String>,
+) -> PopupMenuItem {
+    let (view, owner, child, pick) = (view.clone(), owner.clone(), child.clone(), level.to_owned());
+    PopupMenuItem::new(level_title(level))
+        .checked(current.is_some_and(|current| current == level))
+        .on_click(move |_, _, cx| {
+            if let Err(err) = view.update(cx, |this, cx| {
+                this.apply_composer_effort(owner.as_ref(), child.as_deref(), &pick, cx);
+            }) {
+                log::warn!("set thinking level: {err}");
+            }
+        })
+}
+
+fn fast_mode_item(
+    view: &WeakEntity<ChatView>,
+    owner: &Selected,
+    mode: &'static str,
+    label: &'static str,
+    current: &str,
+) -> PopupMenuItem {
+    let (view, owner) = (view.clone(), owner.clone());
+    PopupMenuItem::new(label)
+        .checked(mode == current)
+        .on_click(move |_, _, cx| {
+            if let Err(err) = view.update(cx, |this, cx| {
+                this.apply_composer_fast_mode(&owner, mode, cx)
+            }) {
+                log::warn!("set fast mode: {err}");
+            }
+        })
 }
 
 impl ChatView {

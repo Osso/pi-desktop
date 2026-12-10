@@ -1,7 +1,7 @@
 //! Thinking effort and fast-mode selectors.
 use super::*;
 use crate::app::hosts::Selected;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu as _;
 
 impl ChatView {
     pub(super) fn render_effort_selector(&self, cx: &Context<Self>) -> Option<AnyElement> {
@@ -115,7 +115,7 @@ impl ChatView {
         self.send(json!({"type":"prompt", "message":format!("/fast {mode}"), "streamingBehavior":"steer"}), cx);
     }
 
-    fn apply_composer_effort(
+    pub(super) fn apply_composer_effort(
         &mut self,
         owner: Option<&Selected>,
         child: Option<&str>,
@@ -130,42 +130,4 @@ impl ChatView {
             None => self.set_thinking_level(level, cx),
         }
     }
-}
-
-fn effort_item(
-    view: &WeakEntity<ChatView>,
-    owner: &Option<Selected>,
-    child: &Option<String>,
-    level: &str,
-    current: Option<&String>,
-) -> PopupMenuItem {
-    let (view, owner, child, pick) = (view.clone(), owner.clone(), child.clone(), level.to_owned());
-    PopupMenuItem::new(level_title(level))
-        .checked(current.is_some_and(|current| current == level))
-        .on_click(move |_, _, cx| {
-            if let Err(err) = view.update(cx, |this, cx| {
-                this.apply_composer_effort(owner.as_ref(), child.as_deref(), &pick, cx);
-            }) {
-                log::warn!("set thinking level: {err}");
-            }
-        })
-}
-
-fn fast_mode_item(
-    view: &WeakEntity<ChatView>,
-    owner: &Selected,
-    mode: &'static str,
-    label: &'static str,
-    current: &str,
-) -> PopupMenuItem {
-    let (view, owner) = (view.clone(), owner.clone());
-    PopupMenuItem::new(label)
-        .checked(mode == current)
-        .on_click(move |_, _, cx| {
-            if let Err(err) = view.update(cx, |this, cx| {
-                this.apply_composer_fast_mode(&owner, mode, cx)
-            }) {
-                log::warn!("set fast mode: {err}");
-            }
-        })
 }

@@ -34,33 +34,4 @@ impl ChatView {
         self.show_rename_alert(host, session_id, &input, window, cx);
         input.update(cx, |input, cx| input.focus(window, cx));
     }
-
-    fn show_rename_alert(
-        &self,
-        host: usize,
-        session_id: String,
-        input: &Entity<InputState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let view = cx.entity().downgrade();
-        let field = input.clone();
-        window.open_alert_dialog(cx, move |dialog, _, _| {
-            let (view, field, session_id) = (view.clone(), field.clone(), session_id.clone());
-            dialog
-                .title("Rename session")
-                .description(Input::new(&field))
-                .show_cancel(true)
-                .ok_text(RowAction::Rename.label())
-                .on_ok(move |_, _, cx| {
-                    let name = field.read(cx).value().to_string();
-                    if let Err(err) = view.update(cx, |this, cx| {
-                        this.rename_session(host, &session_id, &name, cx)
-                    }) {
-                        log::warn!("rename: {err}");
-                    }
-                    true
-                })
-        });
-    }
 }
