@@ -120,15 +120,21 @@ pub fn zoom(steps: i32, cx: &mut App) {
     cx.refresh_windows();
 }
 
+const HIGHLIGHT_VIOLET: u32 = 0x8b5cf6;
+const HIGHLIGHT_EMERALD: u32 = 0x10b981;
+const HIGHLIGHT_AMBER: u32 = 0xd97706;
+const HIGHLIGHT_ROSE: u32 = 0xe11d48;
+const HIGHLIGHT_SLATE: u32 = 0x64748b;
+
 /// Highlight colors: the Answer button, picked options, and the sidebar's
 /// open Inbox / Search sessions. "Theme" keeps the theme's own primary.
 pub const HIGHLIGHTS: [(&str, Option<u32>); 6] = [
     ("Theme", None),
-    ("Violet", Some(0x8b5cf6)),
-    ("Emerald", Some(0x10b981)),
-    ("Amber", Some(0xd97706)),
-    ("Rose", Some(0xe11d48)),
-    ("Slate", Some(0x64748b)),
+    ("Violet", Some(HIGHLIGHT_VIOLET)),
+    ("Emerald", Some(HIGHLIGHT_EMERALD)),
+    ("Amber", Some(HIGHLIGHT_AMBER)),
+    ("Rose", Some(HIGHLIGHT_ROSE)),
+    ("Slate", Some(HIGHLIGHT_SLATE)),
 ];
 
 /// The chosen highlight's name (a [`HIGHLIGHTS`] entry).
@@ -271,6 +277,18 @@ pub mod tokens {
     use gpui_kit::component::{ActiveTheme as _, ThemeMode};
     use gpui_kit::{App, Hsla, rgba};
 
+    const WORKING_DARK: u32 = 0x74d4ffcc;
+    const WORKING_LIGHT: u32 = 0x0069a8ff;
+    const COMPLETED_DARK: u32 = 0x5ee9b5e6;
+    const COMPLETED_LIGHT: u32 = 0x007a55ff;
+    const AWAITING_INPUT_DARK: u32 = 0xa3b3ffe6;
+    const AWAITING_INPUT_LIGHT: u32 = 0x432dd7ff;
+    const PENDING_APPROVAL_DARK: u32 = 0xffd230e6;
+    const PENDING_APPROVAL_LIGHT: u32 = 0xbb4d00ff;
+    const ERROR_DARK: u32 = 0xffa1ad80;
+    const ERROR_LIGHT: u32 = 0xc70036ff;
+    const STOP: u32 = 0xff2056e6;
+
     /// `dark` on a dark theme, else `light` (RGBA hex).
     fn by_mode(cx: &App, dark: u32, light: u32) -> Hsla {
         match cx.theme().mode {
@@ -297,27 +315,27 @@ pub mod tokens {
 
     /// Thread status "Working" (`sky-300/80`; light `sky-700`).
     pub fn working(cx: &App) -> Hsla {
-        by_mode(cx, 0x74d4ffcc, 0x0069a8ff)
+        by_mode(cx, WORKING_DARK, WORKING_LIGHT)
     }
     /// Thread status "Completed" (`emerald-300/90`; light `emerald-700`).
     pub fn completed(cx: &App) -> Hsla {
-        by_mode(cx, 0x5ee9b5e6, 0x007a55ff)
+        by_mode(cx, COMPLETED_DARK, COMPLETED_LIGHT)
     }
     /// Thread status "Awaiting Input" (`indigo-300/90`; light `indigo-700`).
     pub fn awaiting_input(cx: &App) -> Hsla {
-        by_mode(cx, 0xa3b3ffe6, 0x432dd7ff)
+        by_mode(cx, AWAITING_INPUT_DARK, AWAITING_INPUT_LIGHT)
     }
     /// Thread status "Pending Approval" (`amber-300/90`; light `amber-700`).
     pub fn pending_approval(cx: &App) -> Hsla {
-        by_mode(cx, 0xffd230e6, 0xbb4d00ff)
+        by_mode(cx, PENDING_APPROVAL_DARK, PENDING_APPROVAL_LIGHT)
     }
     /// Failed work entries (`rose-300/50`; light `rose-700`) and failed agents.
     pub fn error(cx: &App) -> Hsla {
-        by_mode(cx, 0xffa1ad80, 0xc70036ff)
+        by_mode(cx, ERROR_DARK, ERROR_LIGHT)
     }
     /// The composer's stop button (`rose-500/90`).
     pub fn stop() -> Hsla {
-        rgba(0xff2056e6).into()
+        rgba(STOP).into()
     }
 }
 
@@ -369,7 +387,10 @@ mod tests {
             cx.set_global(super::Highlight("Emerald"));
             super::switch_theme(DARK, cx).unwrap();
             assert_eq!(cx.theme().mode, gpui_kit::component::ThemeMode::Dark);
-            assert_eq!(cx.theme().primary, gpui_kit::rgb(0x10b981).into());
+            assert_eq!(
+                cx.theme().primary,
+                gpui_kit::rgb(super::HIGHLIGHT_EMERALD).into()
+            );
         });
     }
 
