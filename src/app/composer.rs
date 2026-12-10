@@ -689,11 +689,8 @@ fn merge_attachments(mut first: Vec<PathBuf>, second: Vec<PathBuf>) -> Vec<PathB
     if first.is_empty() {
         return second;
     }
-    for file in second {
-        if !first.contains(&file) {
-            first.push(file);
-        }
-    }
+    let mut seen: std::collections::HashSet<_> = first.iter().cloned().collect();
+    first.extend(second.into_iter().filter(|file| seen.insert(file.clone())));
     first
 }
 

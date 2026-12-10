@@ -286,6 +286,8 @@ impl ChatView {
         if owner == self.selected.as_ref() && self.composer_pending() {
             return;
         }
+        let mut seen: std::collections::HashSet<_> =
+            self.attachment_paths_for(owner).iter().cloned().collect();
         for path in paths {
             if path.is_dir() {
                 self.notice(
@@ -293,14 +295,35 @@ impl ChatView {
                     true,
                     cx,
                 );
-            } else {
-                self.attach_file_for(owner, path.clone(), cx);
+            } else if seen.insert(path.clone()) {
+                self.append_attachment_for(owner, path.clone(), cx);
             }
+        }
+    }
+
+    fn attachment_paths_for(&self, owner: Option<&Selected>) -> &[PathBuf] {
+        match owner {
+            Some(owner) if Some(owner) != self.draft_owner.as_ref() => self
+                .drafts
+                .get(owner)
+                .map_or(&[], |draft| draft.files.as_slice()),
+            _ => &self.attachments,
         }
     }
 
     /// Add one attachment; for a session on another machine, start its copy.
     pub(super) fn attach_file_for(
+        &mut self,
+        owner: Option<&Selected>,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.attachment_paths_for(owner).contains(&path) {
+            self.append_attachment_for(owner, path, cx);
+        }
+    }
+
+    fn append_attachment_for(
         &mut self,
         owner: Option<&Selected>,
         path: PathBuf,
@@ -313,9 +336,6 @@ impl ChatView {
             }
             _ => (&mut self.attachments, &mut self.uploads),
         };
-        if files.contains(&path) {
-            return;
-        }
         files.push(path.clone());
         cx.notify();
         let Some(owner) = owner else { return };
