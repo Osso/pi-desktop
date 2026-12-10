@@ -9,17 +9,26 @@ struct BranchHub {
     sent: Vec<serde_json::Value>,
 }
 
+fn branch_machine() -> serde_json::Value {
+    let import = json!({"sessionId":"remote-import","cwd":"/remote/project","messages":[{"role":"user","content":"Imported prompt"}]});
+    let sessions = json!([{"sessionId":"source","cwd":"/work/app","status":"running","owner":"server","attachment":"rpc","runtimeInstanceId":"rt-source"}]);
+    let messages = json!([{"role":"user","content":"First prompt"},{"role":"assistant","content":[{"type":"text","text":"First reply"}]},{"role":"user","content":"Edit this prompt"}]);
+    json!({"imports":{"/remote file.jsonl":import}, "sessions":sessions, "messages":{"source":messages}})
+}
+
 impl BranchHub {
     fn start() -> Self {
         let state = tempfile::NamedTempFile::new().unwrap();
-        serde_json::to_writer(state.as_file(), &json!({
-            "hub":"agent-server", "machines": {
-                "agent-server": {"imports":{"/local.jsonl":{"sessionId":"local-import","cwd":"/local/project"}}},
-                "aso": {"imports":{"/remote file.jsonl":{"sessionId":"remote-import","cwd":"/remote/project","messages":[{"role":"user","content":"Imported prompt"}]}},
-                    "sessions":[{"sessionId":"source","cwd":"/work/app","status":"running","owner":"server","attachment":"rpc","runtimeInstanceId":"rt-source"}],
-                    "messages":{"source":[{"role":"user","content":"First prompt"},{"role":"assistant","content":[{"type":"text","text":"First reply"}]},{"role":"user","content":"Edit this prompt"}]}}
-            }
-        })).unwrap();
+        let local =
+            json!({"imports":{"/local.jsonl":{"sessionId":"local-import","cwd":"/local/project"}}});
+        let remote = branch_machine();
+        serde_json::to_writer(
+            state.as_file(),
+            &json!({
+                "hub":"agent-server", "machines": {"agent-server": local, "aso": remote}
+            }),
+        )
+        .unwrap();
         let argv = vec![
             "env".into(),
             format!("FAKE_PI_STATE={}", state.path().display()),
@@ -63,14 +72,9 @@ impl BranchHub {
                 self.sent
             );
             match self.incoming.try_recv() {
-                Ok(crate::host::Incoming::Event(message)) => chat.update(cx, |chat, cx| {
-                    for event in chat.hosts.receive(0, message) {
-                        // The test owns the transport, not ChatView's reconnect loop.
-                        if !matches!(event, crate::server::Event::HubOnline) {
-                            chat.on_hub_event(0, event, cx);
-                        }
-                    }
-                }),
+                Ok(crate::host::Incoming::Event(message)) => {
+                    chat.update(cx, |chat, cx| dispatch_hub_message(chat, message, cx))
+                }
                 Err(futures::channel::mpsc::TryRecvError::Empty) => {
                     std::thread::sleep(std::time::Duration::from_millis(5))
                 }
@@ -78,6 +82,42 @@ impl BranchHub {
             }
         }
     }
+}
+
+fn dispatch_hub_message(
+    chat: &mut super::ChatView,
+    message: serde_json::Value,
+    cx: &mut gpui_kit::Context<super::ChatView>,
+) {
+    for event in chat.hosts.receive(0, message) {
+        // The test owns the transport, not ChatView's reconnect loop.
+        if !matches!(event, crate::server::Event::HubOnline) {
+            chat.on_hub_event(0, event, cx);
+        }
+    }
+}
+
+fn branch_loaded(chat: &super::ChatView) -> bool {
+    chat.hosts
+        .list
+        .iter()
+        .any(|host| host.session("source").is_some())
+}
+
+fn new_branch_loaded(chat: &super::ChatView) -> bool {
+    !chat.loading
+        && chat
+            .selected
+            .as_ref()
+            .is_some_and(|s| s.session_id != "source")
+}
+
+fn imported_session_loaded(chat: &super::ChatView, session_id: &str) -> bool {
+    !chat.loading
+        && chat
+            .selected
+            .as_ref()
+            .is_some_and(|s| s.session_id == session_id)
 }
 
 #[gpui_kit::test]
@@ -90,12 +130,7 @@ fn fork_and_clone_open_new_sessions_through_fake_hub(cx: &mut TestAppContext) {
         chat.hosts = crate::server::Hosts::new("agent-server", "aso");
         chat.hosts.connected(0);
     });
-    hub.until(&chat, cx, |chat| {
-        chat.hosts
-            .list
-            .iter()
-            .any(|host| host.session("source").is_some())
-    });
+    hub.until(&chat, cx, branch_loaded);
     let aso = chat.update(cx, |chat, cx| {
         let aso = chat
             .hosts
@@ -115,13 +150,7 @@ fn fork_and_clone_open_new_sessions_through_fake_hub(cx: &mut TestAppContext) {
     );
     draw(cx, window);
     cx.simulate_keystrokes(window, "down enter");
-    hub.until(&chat, cx, |chat| {
-        !chat.loading
-            && chat
-                .selected
-                .as_ref()
-                .is_some_and(|s| s.session_id != "source")
-    });
+    hub.until(&chat, cx, new_branch_loaded);
     draw(cx, window);
     let fork_id = chat.update(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "Edit this prompt");
@@ -132,13 +161,7 @@ fn fork_and_clone_open_new_sessions_through_fake_hub(cx: &mut TestAppContext) {
     });
     hub.until(&chat, cx, |chat| !chat.loading);
     chat.update(cx, |chat, cx| assert!(chat.run_builtin("/clone", cx)));
-    hub.until(&chat, cx, |chat| {
-        !chat.loading
-            && chat
-                .selected
-                .as_ref()
-                .is_some_and(|s| s.session_id != "source")
-    });
+    hub.until(&chat, cx, new_branch_loaded);
     draw(cx, window);
     chat.update(cx, |chat, cx| {
         let selected = chat.selected.as_ref().unwrap();
@@ -174,21 +197,12 @@ fn import_opens_worker_on_local_or_selected_machine_through_fake_hub(cx: &mut Te
         chat.hosts = crate::server::Hosts::new("agent-server", "agent-server");
         chat.hosts.connected(0);
     });
-    hub.until(&chat, cx, |chat| {
-        chat.hosts
-            .list
-            .iter()
-            .any(|h| h.session("source").is_some())
-    });
+    hub.until(&chat, cx, branch_loaded);
     chat.update(cx, |chat, cx| {
         assert!(chat.run_builtin("/import /local.jsonl", cx))
     });
     hub.until(&chat, cx, |chat| {
-        !chat.loading
-            && chat
-                .selected
-                .as_ref()
-                .is_some_and(|s| s.session_id == "local-import")
+        imported_session_loaded(chat, "local-import")
     });
     chat.update(cx, |chat, cx| {
         let selected = chat.selected.as_ref().unwrap();
@@ -207,11 +221,7 @@ fn import_opens_worker_on_local_or_selected_machine_through_fake_hub(cx: &mut Te
         assert!(chat.run_builtin("/import /remote file.jsonl", cx))
     });
     hub.until(&chat, cx, |chat| {
-        !chat.loading
-            && chat
-                .selected
-                .as_ref()
-                .is_some_and(|s| s.session_id == "remote-import")
+        imported_session_loaded(chat, "remote-import")
     });
     chat.update(cx, |chat, cx| {
         let selected = chat.selected.as_ref().unwrap();
