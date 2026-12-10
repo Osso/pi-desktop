@@ -78,13 +78,9 @@ fn a_dismissed_questions_form_cannot_answer_cancel_or_abort_before_repaint(
 fn check_withdrawn_question_key(cx: &mut TestAppContext, key: &str) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            chat.main.apply(&json!({"type":"agent_start"}));
-            for id in ["first", "second"] {
-                chat.main.apply(&json!({"type":"extension_ui_request", "method":"questions", "id":id, "questions":[{"question":id}]}));
-            }
-            cx.notify();
-        });
+        start_two_questions(chat);
+        cx.notify();
+    });
     draw(cx, window);
     cx.simulate_input(window, "old answer");
     draw(cx, window);
@@ -109,6 +105,14 @@ fn check_withdrawn_question_key(cx: &mut TestAppContext, key: &str) {
         frames[0]["command"],
         json!({"type":"extension_ui_response", "id":"second", "answers":{"second":"new answer"}})
     );
+}
+
+fn start_two_questions(chat: &mut ChatView) {
+    chat.links.clear();
+    chat.main.apply(&json!({"type":"agent_start"}));
+    for id in ["first", "second"] {
+        chat.main.apply(&json!({"type":"extension_ui_request", "method":"questions", "id":id, "questions":[{"question":id}]}));
+    }
 }
 
 /// The report: with an `ask_questions` form above the composer, typing

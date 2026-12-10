@@ -238,6 +238,22 @@ fn switch_to_browser(
     cx.run_until_parked();
     draw(cx, window);
     cx.simulate_keystrokes("x");
+    complete_browser_attachment(cx, chat, session, dialogs);
+    draw(cx, window);
+    cx.run_until_parked();
+    chat.read_with(cx, |chat, cx| {
+        assert!(!chat.loading);
+        assert!(!chat.composer_pending());
+        assert_eq!(chat.input.read(cx).value(), "");
+    });
+}
+
+fn complete_browser_attachment(
+    cx: &mut gpui_kit::VisualTestContext,
+    chat: &Entity<ChatView>,
+    session: Value,
+    dialogs: Value,
+) {
     let attach = chat.update(cx, |chat, cx| {
         assert!(chat.loading);
         assert_eq!(chat.selected.as_ref().unwrap().session_id, "s2");
@@ -260,13 +276,6 @@ fn switch_to_browser(
             chat.on_hub_event(0, event, cx);
         }
         cx.notify();
-    });
-    draw(cx, window);
-    cx.run_until_parked();
-    chat.read_with(cx, |chat, cx| {
-        assert!(!chat.loading);
-        assert!(!chat.composer_pending());
-        assert_eq!(chat.input.read(cx).value(), "");
     });
 }
 
