@@ -248,6 +248,28 @@ impl Render for ChatView {
         let diff_panel = self.diff.open.then(|| self.render_diff_panel(cx));
         let body_view = self.body_view();
         let bottom = self.render_bottom(questions, show_composer, window, cx);
+        let show_bottom = !body_view || questions_visible || inbox_session;
+        let column = self.render_transcript_column(
+            sessions_search,
+            transcript,
+            bottom,
+            show_bottom,
+            body_view,
+            cx,
+        );
+        self.render_chat_root(sidebar, column, diff_panel, window, cx)
+    }
+}
+
+impl ChatView {
+    fn render_chat_root(
+        &mut self,
+        sidebar: Option<AnyElement>,
+        column: Div,
+        diff_panel: Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let root = v_flex()
             .relative()
             .size_full()
@@ -265,41 +287,52 @@ impl Render for ChatView {
                     .min_h_0()
                     .w_full()
                     .children(sidebar)
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .when(sessions_search.is_some(), |column| {
-                                Self::bind_sessions_actions(column, cx)
-                            })
-                            .child(self.render_header(sessions_search, cx))
-                            .when(!body_view, |el| el.children(self.render_agent_details(cx)))
-                            .child(transcript)
-                            // The inbox and the sessions list take the whole body;
-                            // only an inbox question's form shows under them.
-                            .when(!body_view || questions_visible || inbox_session, |el| {
-                                el.child(
-                                    div().px_5().pt_2().pb_2().child(rows::column_of(
-                                        composer_card::COMPOSER_WIDTH,
-                                        bottom,
-                                    )),
-                                )
-                            })
-                            // Goal and mission under the prompt box, then the
-                            // footer: both belong to the main body, not the sidebar.
-                            .when(!body_view, |el| {
-                                el.children(self.render_goal_and_mission(cx).map(|goal| {
-                                    div()
-                                        .px_5()
-                                        .pb_2()
-                                        .child(rows::column_of(composer_card::COMPOSER_WIDTH, goal))
-                                }))
-                                .children(self.render_footer(cx))
-                            }),
-                    )
+                    .child(column)
                     .children(diff_panel),
             )
             .children(self.render_image_viewer(window, cx))
+    }
+
+    fn render_transcript_column(
+        &self,
+        sessions_search: Option<AnyElement>,
+        transcript: AnyElement,
+        bottom: Div,
+        show_bottom: bool,
+        body_view: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .when(sessions_search.is_some(), |column| {
+                Self::bind_sessions_actions(column, cx)
+            })
+            .child(self.render_header(sessions_search, cx))
+            .when(!body_view, |el| el.children(self.render_agent_details(cx)))
+            .child(transcript)
+            // The inbox and the sessions list take the whole body;
+            // only an inbox question's form shows under them.
+            .when(show_bottom, |el| {
+                el.child(
+                    div()
+                        .px_5()
+                        .pt_2()
+                        .pb_2()
+                        .child(rows::column_of(composer_card::COMPOSER_WIDTH, bottom)),
+                )
+            })
+            // Goal and mission under the prompt box, then the
+            // footer: both belong to the main body, not the sidebar.
+            .when(!body_view, |el| {
+                el.children(self.render_goal_and_mission(cx).map(|goal| {
+                    div()
+                        .px_5()
+                        .pb_2()
+                        .child(rows::column_of(composer_card::COMPOSER_WIDTH, goal))
+                }))
+                .children(self.render_footer(cx))
+            })
     }
 }
