@@ -21,6 +21,67 @@ use serde_json::json;
 /// Height of the transcript, sidebar and diff panel headers (T3 Code's 52 px), so their borders line up.
 pub(super) const HEADER_HEIGHT: f32 = 52.;
 
+fn header_title_line(title: String, detail: Option<String>, cx: &App) -> Div {
+    h_flex()
+        .min_w_0()
+        .gap_3()
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .child(title),
+        )
+        .when_some(detail, |el, detail| {
+            el.child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(tokens::muted_text(cx))
+                    .child(detail),
+            )
+        })
+}
+
+fn render_pull_request_link(pr: crate::footer::PullRequest, cx: &App) -> Stateful<Div> {
+    let color = pull_request_color(&pr.state, cx);
+    let checks = [
+        ("✓", pr.passed, tokens::completed(cx)),
+        ("○", pr.running, tokens::working(cx)),
+        ("✗", pr.failed, tokens::error(cx)),
+    ];
+    let url = pr.url.clone();
+    h_flex()
+        .id("pull-request")
+        .flex_none()
+        .gap_2()
+        .text_xs()
+        .cursor_pointer()
+        .tooltip(move |window, cx| Tooltip::new(format!("Open {}", pr.url)).build(window, cx))
+        .on_click(move |_, _, cx| cx.open_url(&url))
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(color)
+                .child(format!("#{}", pr.number)),
+        )
+        .children(
+            checks
+                .into_iter()
+                .filter(|(_, n, _)| *n > 0)
+                .map(|(glyph, n, color)| div().text_color(color).child(format!("{glyph} {n}"))),
+        )
+}
+
+fn pull_request_color(state: &str, cx: &App) -> Hsla {
+    match state {
+        "open" => tokens::completed(cx),
+        "merged" => cx.theme().primary,
+        _ => tokens::error(cx),
+    }
+}
+
 impl ChatView {
     /// The open session's label from its machine's list.
     fn session_title(&self) -> String {
@@ -36,28 +97,8 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme();
-        let agent = self.shown_agent();
-        // The inbox, the sessions list and the New session page replace the
-        // session: their own title only. The sessions list has its search
-        // row instead (the sidebar's highlighted Search sessions names it).
-        let body_view = if self.inbox_shown() {
-            Some("Inbox")
-        } else if self.sessions_view().is_some() {
-            Some("")
-        } else if self.new_session_shown() {
-            Some("New session")
-        } else {
-            None
-        };
-        let agent = agent.filter(|_| body_view.is_none());
-        let title = match (body_view, agent) {
-            (Some(view), _) => view.to_owned(),
-            (None, Some(agent)) => agent.name.clone(),
-            (None, None) => self.session_title(),
-        };
-        let detail = agent.map(|a| format!("{} agent · {}", a.agent_type, a.lifecycle));
-        let cwd = self.session_cwd();
-        let machine = self.selected_host().map(|h| h.host_id.clone());
+        let body_view = self.header_body_title();
+        let agent = self.shown_agent().filter(|_| body_view.is_none());
         let diff_open = self.diff.open;
         let hub_error = self.render_hub_error(cx);
         h_flex()
@@ -78,58 +119,10 @@ impl ChatView {
             )
             .children(search)
             .when(self.sessions_view().is_none(), |el| {
-                el.child(
-                    // The title, and under it where the session runs: its
-                    // machine and its full working directory.
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(
-                            h_flex()
-                                .min_w_0()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_sm()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(title),
-                                )
-                                .when_some(detail, |el, detail| {
-                                    el.child(
-                                        div()
-                                            .flex_none()
-                                            .text_xs()
-                                            .text_color(tokens::muted_text(cx))
-                                            .child(detail),
-                                    )
-                                }),
-                        )
-                        .when_some(
-                            machine.filter(|_| agent.is_none() && body_view.is_none()),
-                            |el, machine| {
-                                el.child(place_line(machine, cwd, self.branch.clone(), cx))
-                            },
-                        ),
-                )
+                el.child(self.render_header_title(body_view, agent, cx))
             })
             .when(body_view.is_none(), |header| {
-                header.when_some(self.footer.sandbox_status(), |header, status| {
-                    let status = status.to_owned();
-                    header.child(
-                        div()
-                            .id("sandbox-status")
-                            .debug_selector(|| "sandbox-status".into())
-                            .px_1()
-                            .text_color(tokens::muted_text(cx))
-                            .child(Icon::new(Lucide::Shield).size(rpx(15.)))
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(status.clone()).build(window, cx)
-                            }),
-                    )
-                })
+                header.children(self.render_sandbox_status(cx))
             })
             .children(hub_error)
             .when_some(self.local_server_error.clone(), |header, reason| {
@@ -170,6 +163,56 @@ impl ChatView {
             )
     }
 
+    fn header_body_title(&self) -> Option<&'static str> {
+        if self.inbox_shown() {
+            Some("Inbox")
+        } else if self.sessions_view().is_some() {
+            Some("")
+        } else if self.new_session_shown() {
+            Some("New session")
+        } else {
+            None
+        }
+    }
+
+    fn render_header_title(
+        &self,
+        body_view: Option<&str>,
+        agent: Option<&crate::agents::Agent>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let title = match (body_view, agent) {
+            (Some(view), _) => view.to_owned(),
+            (None, Some(agent)) => agent.name.clone(),
+            (None, None) => self.session_title(),
+        };
+        let detail = agent.map(|a| format!("{} agent · {}", a.agent_type, a.lifecycle));
+        let cwd = self.session_cwd();
+        let machine = self.selected_host().map(|h| h.host_id.clone());
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .child(header_title_line(title, detail, cx))
+            .when_some(
+                machine.filter(|_| agent.is_none() && body_view.is_none()),
+                |el, machine| el.child(place_line(machine, cwd, self.branch.clone(), cx)),
+            )
+    }
+
+    fn render_sandbox_status(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let status = self.footer.sandbox_status()?.to_owned();
+        Some(
+            div()
+                .id("sandbox-status")
+                .debug_selector(|| "sandbox-status".into())
+                .px_1()
+                .text_color(tokens::muted_text(cx))
+                .child(Icon::new(Lucide::Shield).size(rpx(15.)))
+                .tooltip(move |window, cx| Tooltip::new(status.clone()).build(window, cx)),
+        )
+    }
+
     /// The branch's pull request (`#4087 ✓ 4 ○ 1`, opens on GitHub) and,
     /// while it is open and the session idle, Ship PR, which runs `/ship`.
     fn render_pull_request(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -177,43 +220,22 @@ impl ChatView {
             return None;
         }
         let pr = self.footer.pull_request()?;
-        let theme = cx.theme();
-        let color = match pr.state.as_str() {
-            "open" => tokens::completed(cx),
-            "merged" => theme.primary,
-            _ => tokens::error(cx),
-        };
-        let checks = [
-            ("✓", pr.passed, tokens::completed(cx)),
-            ("○", pr.running, tokens::working(cx)),
-            ("✗", pr.failed, tokens::error(cx)),
-        ];
         let url = pr.url.clone();
-        let link = h_flex()
-            .id("pull-request")
-            .flex_none()
-            .gap_2()
-            .text_xs()
-            .cursor_pointer()
-            .tooltip(move |window, cx| Tooltip::new(format!("Open {}", pr.url)).build(window, cx))
-            .on_click({
-                let url = url.clone();
-                move |_, _, cx| cx.open_url(&url)
-            })
-            .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(color)
-                    .child(format!("#{}", pr.number)),
-            )
-            .children(
-                checks
-                    .into_iter()
-                    .filter(|(_, n, _)| *n > 0)
-                    .map(|(glyph, n, color)| div().text_color(color).child(format!("{glyph} {n}"))),
-            );
-        let ship = self.can_ship(&url).then(|| {
-            let shown = (self.selected.clone(), url.clone());
+        let link = render_pull_request_link(pr, cx);
+        let ship = self.render_ship_button(&url, cx);
+        Some(
+            h_flex()
+                .flex_none()
+                .gap_2()
+                .child(link)
+                .children(ship.map(|ship| div().debug_selector(|| "ship-pr".into()).child(ship)))
+                .into_any_element(),
+        )
+    }
+
+    fn render_ship_button(&self, url: &str, cx: &Context<Self>) -> Option<Button> {
+        self.can_ship(url).then(|| {
+            let shown = (self.selected.clone(), url.to_owned());
             Button::new("ship-pr")
                 .label("Ship PR")
                 .outline()
@@ -226,15 +248,7 @@ impl ChatView {
                         this.send(json!({"type": "prompt", "message": "/ship"}), cx)
                     }
                 }))
-        });
-        Some(
-            h_flex()
-                .flex_none()
-                .gap_2()
-                .child(link)
-                .children(ship.map(|ship| div().debug_selector(|| "ship-pr".into()).child(ship)))
-                .into_any_element(),
-        )
+        })
     }
 
     /// Ship PR applies to the main session's open pull request `url` while idle.
