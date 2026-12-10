@@ -393,9 +393,6 @@ impl ChatView {
     ) -> AnyElement {
         let theme = cx.theme();
         let collapsed = self.diff.collapsed.contains(&file.path);
-        let (dir, name) = split_path(&worklog::relative_path(&file.path, cwd));
-        let path = file.path.clone();
-        let edits = file.changes.len();
         v_flex()
             .mt_2()
             .rounded_lg()
@@ -403,91 +400,119 @@ impl ChatView {
             .border_1()
             .border_color(theme.border)
             .bg(theme.group_box.opacity(0.92))
-            .child(
-                h_flex()
-                    .id(SharedString::from(format!("diff-file:{path}")))
-                    .debug_selector({
-                        let path = path.clone();
-                        move || format!("diff-file:{path}")
-                    })
-                    .h(rpx(34.))
-                    .px_2()
-                    .gap_2()
-                    .cursor_pointer()
-                    .hover(|el| el.bg(theme.accent))
-                    .when(!collapsed, |el| el.border_b_1().border_color(theme.border))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.diff.collapsed.remove(&path) {
-                            this.diff.collapsed.insert(path.clone());
-                        }
-                        cx.notify();
-                    }))
-                    .child(
-                        Icon::new(if collapsed {
-                            Lucide::ChevronRight
-                        } else {
-                            Lucide::ChevronDown
-                        })
-                        .size(rpx(16.))
-                        .text_color(tokens::muted_text(cx)),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .font_family(theme.mono_font_family.clone())
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_color(tokens::muted_text(cx))
-                                    .child(dir),
-                            )
-                            .child(div().flex_none().text_color(theme.foreground).child(name)),
-                    )
-                    .when(edits > 1, |el| {
-                        el.child(
-                            div()
-                                .text_size(rems(0.75))
-                                .text_color(tokens::muted_text(cx))
-                                .child(format!("{edits} edits")),
-                        )
-                    })
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.success_foreground)
-                            .child(format!("+{}", file.added)),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.danger_foreground)
-                            .child(format!("−{}", file.removed)),
-                    ),
-            )
+            .child(self.render_diff_file_header(file, cwd, collapsed, cx))
             .when(!collapsed, |el| {
-                el.children(file.changes.iter().enumerate().map(|(ix, (_, lines))| {
-                    v_flex()
-                        .when(ix > 0, |el| {
-                            el.child(
-                                div()
-                                    .px_2()
-                                    .py_0p5()
-                                    .border_t_1()
-                                    .border_color(theme.border)
-                                    .bg(theme.foreground.opacity(0.03))
-                                    .text_size(rems(0.75))
-                                    .text_color(tokens::muted_text(cx))
-                                    .child(format!("Edit {}", ix + 1)),
-                            )
-                        })
-                        .child(render_lines(lines, self.diff.split, None, cx))
-                }))
+                el.children(
+                    file.changes
+                        .iter()
+                        .enumerate()
+                        .map(|(ix, (_, lines))| self.render_diff_edit(ix, lines, cx)),
+                )
             })
             .into_any_element()
     }
+
+    fn render_diff_file_header(
+        &self,
+        file: &EditedFile,
+        cwd: &std::path::Path,
+        collapsed: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = cx.theme();
+        let path = file.path.clone();
+        let edits = file.changes.len();
+        h_flex()
+            .id(SharedString::from(format!("diff-file:{path}")))
+            .debug_selector({
+                let path = path.clone();
+                move || format!("diff-file:{path}")
+            })
+            .h(rpx(34.))
+            .px_2()
+            .gap_2()
+            .cursor_pointer()
+            .hover(|el| el.bg(theme.accent))
+            .when(!collapsed, |el| el.border_b_1().border_color(theme.border))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.diff.collapsed.remove(&path) {
+                    this.diff.collapsed.insert(path.clone());
+                }
+                cx.notify();
+            }))
+            .child(diff_collapse_icon(collapsed, cx))
+            .child(diff_file_path(file, cwd, cx))
+            .when(edits > 1, |el| el.child(diff_edit_count(edits, cx)))
+            .children(diff_file_stats(file, cx))
+    }
+
+    fn render_diff_edit(&self, ix: usize, lines: &[DiffLine], cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        v_flex()
+            .when(ix > 0, |el| {
+                el.child(
+                    div()
+                        .px_2()
+                        .py_0p5()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .bg(theme.foreground.opacity(0.03))
+                        .text_size(rems(0.75))
+                        .text_color(tokens::muted_text(cx))
+                        .child(format!("Edit {}", ix + 1)),
+                )
+            })
+            .child(render_lines(lines, self.diff.split, None, cx))
+    }
+}
+
+fn diff_collapse_icon(collapsed: bool, cx: &App) -> Icon {
+    Icon::new(if collapsed {
+        Lucide::ChevronRight
+    } else {
+        Lucide::ChevronDown
+    })
+    .size(rpx(16.))
+    .text_color(tokens::muted_text(cx))
+}
+
+fn diff_file_path(file: &EditedFile, cwd: &std::path::Path, cx: &App) -> Div {
+    let theme = cx.theme();
+    let (dir, name) = split_path(&worklog::relative_path(&file.path, cwd));
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .text_xs()
+        .font_family(theme.mono_font_family.clone())
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(tokens::muted_text(cx))
+                .child(dir),
+        )
+        .child(div().flex_none().text_color(theme.foreground).child(name))
+}
+
+fn diff_file_stats(file: &EditedFile, cx: &App) -> [Div; 2] {
+    let theme = cx.theme();
+    [
+        div()
+            .text_xs()
+            .text_color(theme.success_foreground)
+            .child(format!("+{}", file.added)),
+        div()
+            .text_xs()
+            .text_color(theme.danger_foreground)
+            .child(format!("−{}", file.removed)),
+    ]
+}
+
+fn diff_edit_count(edits: usize, cx: &App) -> Div {
+    div()
+        .text_size(rems(0.75))
+        .text_color(tokens::muted_text(cx))
+        .child(format!("{edits} edits"))
 }
 
 /// The diff panel's state on [`ChatView`].
