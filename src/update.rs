@@ -242,24 +242,30 @@ pub(crate) mod tests {
         ]);
         listener.set_nonblocking(true).unwrap();
         let (stop, shutdown) = mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            loop {
-                match listener.accept() {
-                    Ok((stream, _)) => serve_request(stream, &files),
-                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                        if shutdown.recv_timeout(Duration::from_millis(5)).is_ok() {
-                            break;
-                        }
-                    }
-                    Err(err) => panic!("accept release fixture connection: {err}"),
-                }
-            }
-        });
+        let worker = std::thread::spawn(move || serve_release(listener, files, shutdown));
         ReleaseFixture {
             url: format!("{base}/latest"),
             addr,
             stop,
             worker: Some(worker),
+        }
+    }
+
+    fn serve_release(
+        listener: TcpListener,
+        files: HashMap<String, Vec<u8>>,
+        shutdown: mpsc::Receiver<()>,
+    ) {
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => serve_request(stream, &files),
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    if shutdown.recv_timeout(Duration::from_millis(5)).is_ok() {
+                        break;
+                    }
+                }
+                Err(err) => panic!("accept release fixture connection: {err}"),
+            }
         }
     }
 
