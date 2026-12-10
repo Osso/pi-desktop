@@ -244,11 +244,13 @@ fn clicking_a_local_pdf_preserves_the_filename_in_the_opened_url(cx: &mut TestAp
 
 fn assert_pdf_click_opens_path(cx: &mut TestAppContext, path: &str, expected: &std::path::Path) {
     let (window, chat) = open_chat(cx);
+    let content = json!({"type":"text", "text":format!("`{path}`")});
+    let message = json!({"role":"assistant", "content":[content]});
     chat.update(cx, |chat, cx| {
-            chat.hosts.list[0].local = true;
-            chat.apply_rpc(json!({"type":"message_end", "message":{"role":"assistant", "content":[{"type":"text","text":format!("`{path}`")}]}}), cx);
-            cx.notify();
-        });
+        chat.hosts.list[0].local = true;
+        chat.apply_rpc(json!({"type":"message_end", "message":message}), cx);
+        cx.notify();
+    });
     draw(cx, window);
     let mut visual = VisualTestContext::from_window(window, cx);
     click_first_text(&mut visual, "message-text-0");

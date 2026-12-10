@@ -54,15 +54,7 @@ impl ChatView {
             .selected_host()
             .context("Open the session to view its PDF.")?;
         if host.local {
-            let file = match home_relative_path(path) {
-                Some(relative) => std::env::home_dir()
-                    .context("Could not find the home directory")?
-                    .join(relative),
-                None => PathBuf::from(path),
-            };
-            let url = Url::from_file_path(file)
-                .ok()
-                .context("Could not resolve the PDF path")?;
+            let url = local_pdf_url(path)?;
             cx.open_url(url.as_str());
             return Ok(());
         }
@@ -85,6 +77,18 @@ impl ChatView {
         .detach();
         Ok(())
     }
+}
+
+fn local_pdf_url(path: &str) -> Result<Url> {
+    let file = match home_relative_path(path) {
+        Some(relative) => std::env::home_dir()
+            .context("Could not find the home directory")?
+            .join(relative),
+        None => PathBuf::from(path),
+    };
+    Url::from_file_path(file)
+        .ok()
+        .context("Could not resolve the PDF path")
 }
 
 fn pdf_host(host: &crate::server::Host, account: &crate::server::Account) -> Result<String> {
