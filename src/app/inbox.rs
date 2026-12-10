@@ -252,22 +252,25 @@ mod tests {
         assert!(visual.debug_bounds("question-text-0").is_some());
     }
 
+    fn build_machine_question(host: &str, created: u64) -> serde_json::Value {
+        serde_json::json!({
+            "type":"question_updated", "hostId":host, "revision":10,
+            "question":{"questionId":"s1:q", "sessionId":"s1", "state":"pending",
+                        "review":"none", "createdAt":created, "questions":[{"question":host}]}
+        })
+    }
+
     #[gpui_kit::test]
     fn dismissing_a_question_on_one_machine_keeps_the_other_machines_form_open(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         use crate::app::tests::{draw, open_chat};
         use gpui_kit::AppContext as _;
-        use serde_json::json;
 
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
             for (host, created) in [("laptop", 100), ("agent-server", 200)] {
-                chat.hosts.receive(0, json!({
-                    "type":"question_updated", "hostId":host, "revision":10,
-                    "question":{"questionId":"s1:q", "sessionId":"s1", "state":"pending",
-                                "review":"none", "createdAt":created, "questions":[{"question":host}]}
-                }));
+                chat.hosts.receive(0, build_machine_question(host, created));
             }
             chat.open_next_question(cx);
         });
@@ -343,23 +346,29 @@ mod tests {
         });
     }
 
+    fn build_walk_question(
+        host: &str,
+        created: u64,
+        revision: u64,
+        state: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "type":"question_updated", "hostId":host, "revision":revision,
+            "question":{"questionId":"q", "sessionId":"s1", "createdAt":created,
+                "state":state, "questions":[{"question":"Build target?"}]}
+        })
+    }
+
     #[gpui_kit::test]
     fn ctrl_i_walks_the_inbox_and_wraps(cx: &mut gpui_kit::TestAppContext) {
-        use serde_json::json;
         let (_, chat) = crate::app::tests::open_chat(cx);
         chat.update(cx, |chat, cx| {
             chat.open_next_question(cx);
             assert!(chat.inbox_open().is_none());
-            let update = |host, created: u64, revision, state| {
-                json!({
-                    "type":"question_updated", "hostId":host, "revision":revision,
-                    "question":{"questionId":"q", "sessionId":"s1", "createdAt":created,
-                        "state":state, "questions":[{"question":"Build target?"}]}
-                })
-            };
             chat.hosts
-                .receive(0, update("agent-server", 200, 10, "pending"));
-            chat.hosts.receive(0, update("laptop", 100, 10, "pending"));
+                .receive(0, build_walk_question("agent-server", 200, 10, "pending"));
+            chat.hosts
+                .receive(0, build_walk_question("laptop", 100, 10, "pending"));
             for expected in ["laptop", "agent-server", "laptop"] {
                 chat.open_next_question(cx);
                 let (host, id) = chat.inbox_open().unwrap();
@@ -368,7 +377,8 @@ mod tests {
                     (expected, "q")
                 );
             }
-            chat.hosts.receive(0, update("laptop", 100, 11, "answered"));
+            chat.hosts
+                .receive(0, build_walk_question("laptop", 100, 11, "answered"));
             chat.open_next_question(cx);
             let (host, id) = chat.inbox_open().unwrap();
             assert_eq!(
@@ -402,6 +412,10 @@ mod tests {
         cx.notify();
     }
 
+    fn build_assistant_reply(text: &str) -> serde_json::Value {
+        serde_json::json!({"type":"message_end", "message":{"role":"assistant", "content":[{"type":"text", "text":text}]}})
+    }
+
     #[gpui_kit::test]
     fn an_idle_session_takes_a_prompt_in_the_inbox_and_returns_to_the_list(
         cx: &mut gpui_kit::TestAppContext,
@@ -416,11 +430,7 @@ mod tests {
                 json!({}),
             )];
             for text in ["First reply", "Build passed"] {
-                chat.apply_rpc(
-                    json!({"type": "message_end", "message": {"role": "assistant",
-                        "content": [{"type": "text", "text": text}]}}),
-                    cx,
-                );
+                chat.apply_rpc(build_assistant_reply(text), cx);
             }
             open_inbox(chat, cx);
         });
@@ -628,6 +638,12 @@ mod tests {
         });
     }
 
+    fn build_idle_session_attach_reply(id: &serde_json::Value) -> serde_json::Value {
+        let message = serde_json::json!({"role":"assistant", "content":[{"type":"text", "text":"Deployed."}]});
+        let snapshot = serde_json::json!({"get_messages":{"messages":[message]}});
+        crate::app::tests::build_attach_reply(id, "r-s2", snapshot)
+    }
+
     #[gpui_kit::test]
     fn an_idle_session_opened_from_the_inbox_attaches_and_takes_the_prompt(
         cx: &mut gpui_kit::TestAppContext,
@@ -656,10 +672,7 @@ mod tests {
             "still loading"
         );
         chat.update(&mut visual, |chat, cx| {
-            let reply = json!({"type": "response", "id": attach["id"], "command": "attach_session",
-                "success": true, "data": {"mode": "control", "runtimeInstanceId": "r-s2",
-                "firstSequence": 0, "snapshot": {"get_messages": {"messages": [
-                    {"role": "assistant", "content": [{"type": "text", "text": "Deployed."}]}]}}}});
+            let reply = build_idle_session_attach_reply(&attach["id"]);
             for event in chat.hosts.receive(0, reply) {
                 chat.on_hub_event(0, event, cx);
             }
