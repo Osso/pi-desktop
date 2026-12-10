@@ -261,6 +261,10 @@ fn opening_the_inbox_during_a_suggestion_click_preserves_the_command_prefix(
     });
 }
 
+fn build_replacement_commands_reply() -> Value {
+    json!({"type":"response", "command":"get_commands", "success":true, "data":{"commands":[{"name":"report-daily"},{"name":"report-weekly"}]}})
+}
+
 #[gpui_kit::test]
 fn refreshing_commands_during_a_click_cannot_insert_the_replacement(cx: &mut TestAppContext) {
     for repaint in [false, true] {
@@ -281,8 +285,10 @@ fn refreshing_commands_during_a_click_cannot_insert_the_replacement(cx: &mut Tes
             .center();
         visual.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
         chat.update(&mut visual, |chat, cx| {
-            chat.apply_rpc(json!({"type":"response", "command":"get_commands", "success":true, "data":{"commands":[{"name":"report-daily"},{"name":"report-weekly"}]}}),cx);
-            if repaint { cx.notify(); }
+            chat.apply_rpc(build_replacement_commands_reply(), cx);
+            if repaint {
+                cx.notify();
+            }
         });
         if repaint {
             draw(&mut visual, window);
