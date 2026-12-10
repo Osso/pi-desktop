@@ -136,14 +136,7 @@ impl ChatView {
         options: Vec<Choice>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let theme = cx.theme();
-        let (selected_bg, foreground, muted, hover, border) = (
-            theme.secondary_active,
-            theme.foreground,
-            tokens::muted_text(cx),
-            theme.accent,
-            theme.border,
-        );
+        let border = cx.theme().border;
         h_flex()
             .id(id)
             .p(rpx(2.))
@@ -151,34 +144,40 @@ impl ChatView {
             .rounded_lg()
             .border_1()
             .border_color(border)
-            .children(options.into_iter().enumerate().map(|(index, option)| {
-                let Choice {
-                    label,
-                    selected,
-                    command,
-                } = option;
-                div()
-                    .id(SharedString::from(format!("{id}-{index}")))
-                    .debug_selector(|| format!("{id}-{index}"))
-                    .h(rpx(22.))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .rounded_md()
-                    .text_xs()
-                    .cursor_pointer()
-                    .map(|item| {
-                        if selected {
-                            item.bg(selected_bg).text_color(foreground)
-                        } else {
-                            item.text_color(muted).hover(|item| item.bg(hover))
-                        }
-                    })
-                    .child(label)
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.change_setting(command.clone(), cx)),
-                    )
-            }))
+            .children(
+                options.into_iter().enumerate().map(|(index, option)| {
+                    Self::render_choice(format!("{id}-{index}"), option, cx)
+                }),
+            )
+    }
+
+    fn render_choice(id: String, option: Choice, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = cx.theme();
+        let selected_bg = theme.secondary_active;
+        let foreground = theme.foreground;
+        let muted = tokens::muted_text(cx);
+        let hover = theme.accent;
+        div()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(|| id)
+            .h(rpx(22.))
+            .px_2()
+            .flex()
+            .items_center()
+            .rounded_md()
+            .text_xs()
+            .cursor_pointer()
+            .map(|item| {
+                if option.selected {
+                    item.bg(selected_bg).text_color(foreground)
+                } else {
+                    item.text_color(muted).hover(|item| item.bg(hover))
+                }
+            })
+            .child(option.label)
+            .on_click(
+                cx.listener(move |this, _, _, cx| this.change_setting(option.command.clone(), cx)),
+            )
     }
 }
 
