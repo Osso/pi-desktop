@@ -27,21 +27,18 @@ impl ChatView {
             }
             _ => {}
         }
-        if self.image_viewer.receive_rpc(&event)
-            || self.on_workflow_event(&event, cx)
-            || self.on_footer_event(&event, cx)
-            || self.on_agent_event(&mut event, cx)
-            || self.on_picker_event(&event, cx)
-            || self.on_builtin_response(&event, cx)
-            || self.on_composer_event(&event, cx)
-        {
+        if self.dispatch_rpc(&mut event, cx) {
             return;
         }
         if event["type"] == "response" && event["command"] == "get_entries" {
             self.apply_status_entries(&event, cx);
             return;
         }
-        let splices = self.main.apply(&event);
+        self.apply_transcript_event(&event, cx);
+    }
+
+    fn apply_transcript_event(&mut self, event: &Value, cx: &mut Context<Self>) {
+        let splices = self.main.apply(event);
         if !splices.is_empty()
             && event["message"]["role"] == "user"
             && event["message"]["inputSource"] != "extension"
@@ -53,12 +50,22 @@ impl ChatView {
         }
         if event["command"] == "get_messages" {
             self.show_loaded_history(splices, cx);
-            if event["success"] == true && super::summary_edit::is_summary_refresh(&event) {
+            if event["success"] == true && super::summary_edit::is_summary_refresh(event) {
                 self.notice("Compaction summary updated".into(), false, cx);
             }
         } else if self.child.is_none() {
             self.sync_rows(splices, cx);
         }
+    }
+
+    fn dispatch_rpc(&mut self, event: &mut Value, cx: &mut Context<Self>) -> bool {
+        self.image_viewer.receive_rpc(event)
+            || self.on_workflow_event(event, cx)
+            || self.on_footer_event(event, cx)
+            || self.on_agent_event(event, cx)
+            || self.on_picker_event(event, cx)
+            || self.on_builtin_response(event, cx)
+            || self.on_composer_event(event, cx)
     }
 
     fn apply_turn_snapshot(&mut self, streaming: bool, cx: &mut Context<Self>) {
