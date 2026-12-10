@@ -4,7 +4,8 @@ use super::{hosts, picker, questions_panel, sessions_view};
 use crate::server::Hosts;
 use futures::FutureExt as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Entity, Render, TestAppContext, Window, WindowOptions,
+    AnyWindowHandle, App, AppContext as _, Entity, Render, TestAppContext, VisualTestContext,
+    Window, WindowOptions,
 };
 use serde_json::{Value, json};
 
@@ -105,6 +106,24 @@ pub(super) fn open_chat(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Cha
 pub(super) fn draw(cx: &mut TestAppContext, window: AnyWindowHandle) {
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
         .unwrap();
+}
+
+pub(super) fn apply_frame(chat: &Entity<ChatView>, cx: &mut TestAppContext, frame: Value) {
+    chat.update(cx, |chat, cx| {
+        for event in chat.hosts.receive(0, frame) {
+            chat.on_hub_event(0, event, cx);
+        }
+        cx.notify();
+    });
+}
+
+pub(super) fn click(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static str) {
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let bounds = visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing {selector}"));
+    visual.simulate_click(bounds.center(), Default::default());
 }
 
 /// Press at `at` on the drawn frame, apply `change`, then release in the

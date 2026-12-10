@@ -1,8 +1,5 @@
-use super::ChatView;
-use crate::app::tests::{draw, open_chat};
-use gpui_kit::{
-    AnyWindowHandle, Entity, MouseButton, TestAppContext, VisualTestContext, point, px,
-};
+use crate::app::tests::{apply_frame, click, draw, open_chat};
+use gpui_kit::{AnyWindowHandle, MouseButton, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
 
 macro_rules! fingerprint {
@@ -16,24 +13,6 @@ const DENY: &str = concat!("deny-1-", fingerprint!());
 
 fn device_event(requests: Vec<Value>) -> Value {
     json!({"type":"device_requests_updated", "hostId":"aso", "requests":requests})
-}
-
-fn apply_frame(chat: &Entity<ChatView>, cx: &mut TestAppContext, frame: Value) {
-    chat.update(cx, |chat, cx| {
-        for event in chat.hosts.receive(0, frame) {
-            chat.on_hub_event(0, event, cx);
-        }
-        cx.notify();
-    });
-}
-
-fn click(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static str) {
-    draw(cx, window);
-    let mut visual = VisualTestContext::from_window(window, cx);
-    let bounds = visual
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("missing {selector}"));
-    visual.simulate_click(bounds.center(), Default::default());
 }
 
 fn copy_fingerprint(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {

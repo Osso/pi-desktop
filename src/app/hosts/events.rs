@@ -5,18 +5,9 @@ impl ChatView {
     pub(super) fn on_host_event(&mut self, ix: usize, event: HostEvent, cx: &mut Context<Self>) {
         let selected_here = self.session.selected.as_ref().is_some_and(|s| s.host == ix);
         match event {
-            HostEvent::Rpc(event) => {
-                self.apply_selected_rpc(selected_here, event, cx);
-            }
+            HostEvent::Rpc(event) => self.apply_selected_rpc(selected_here, event, cx),
             HostEvent::LeftRpc(response) => self.left_send_answered(&response),
-            HostEvent::Online => {
-                // Reopen the session that was open when the machine or the
-                // hub went away.
-                self.reattach_selected_host(ix, cx);
-                if self.logins_shown() {
-                    self.refresh_logins(ix, cx);
-                }
-            }
+            HostEvent::Online => self.host_online(ix, cx),
             HostEvent::Offline { attached } => {
                 self.clear_login_panels(ix);
                 self.host_went_offline(ix, selected_here && attached.is_some(), cx)
@@ -36,6 +27,13 @@ impl ChatView {
                     self.session_attached(read_only, &history, agents, cx);
                 }
             }
+            other => self.on_host_event_other(ix, other, cx),
+        }
+    }
+
+    /// The events that need no snapshot or selection state.
+    fn on_host_event_other(&mut self, ix: usize, event: HostEvent, cx: &mut Context<Self>) {
+        match event {
             HostEvent::AttachmentEnded { session_id } => self.attachment_ended(ix, &session_id, cx),
             HostEvent::Started { session_id, text } => {
                 self.open_started_session(ix, &session_id, text, cx);
@@ -51,6 +49,20 @@ impl ChatView {
             }
             HostEvent::StartFailed(text) => self.start_failed(ix, text, cx),
             HostEvent::Failed(text) => self.notice(text, true, cx),
+            HostEvent::Rpc(_)
+            | HostEvent::LeftRpc(_)
+            | HostEvent::Online
+            | HostEvent::Offline { .. }
+            | HostEvent::Changed
+            | HostEvent::Attached { .. } => unreachable!(),
+        }
+    }
+
+    fn host_online(&mut self, ix: usize, cx: &mut Context<Self>) {
+        // Reopen the session that was open when the machine or the hub went away.
+        self.reattach_selected_host(ix, cx);
+        if self.logins_shown() {
+            self.refresh_logins(ix, cx);
         }
     }
 

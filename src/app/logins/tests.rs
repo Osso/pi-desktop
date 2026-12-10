@@ -1,16 +1,11 @@
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
+
 use super::ChatView;
-use crate::app::tests::{draw, open_chat};
+use crate::app::tests::{apply_frame, click, draw, open_chat};
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
-
-fn apply_frame(chat: &Entity<ChatView>, cx: &mut TestAppContext, frame: Value) {
-    chat.update(cx, |chat, cx| {
-        for event in chat.hosts.receive(0, frame) {
-            chat.on_hub_event(0, event, cx);
-        }
-        cx.notify();
-    });
-}
 
 fn sent(chat: &Entity<ChatView>, cx: &mut TestAppContext) -> Vec<Value> {
     chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
@@ -44,15 +39,6 @@ fn fail(
     );
 }
 
-fn click(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static str) {
-    draw(cx, window);
-    let mut visual = VisualTestContext::from_window(window, cx);
-    let bounds = visual
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("missing {selector}"));
-    visual.simulate_click(bounds.center(), Default::default());
-}
-
 fn visible(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static str) -> bool {
     draw(cx, window);
     VisualTestContext::from_window(window, cx)
@@ -75,6 +61,60 @@ fn open_page(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<ChatView>) {
     let list = only_request(&chat, cx, "list_logins");
     reply(&chat, cx, &list, inventory());
     (window, chat)
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn authorize_url(port: u16) -> String {
+    let redirect = format!("http%3A%2F%2Flocalhost%3A{port}%2Fcallback");
+    format!("https://example.com/authorize?redirect_uri={redirect}&state=xyz")
+}
+
+fn start_callback_login(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    chat: &Entity<ChatView>,
+    port: u16,
+) {
+    click(cx, window, "login-start-0-claude");
+    let start = only_request(chat, cx, "start_login");
+    reply(
+        chat,
+        cx,
+        &start,
+        json!({"loginId":"attempt-42","url":authorize_url(port),"instructions":"Authorize in your browser"}),
+    );
+}
+
+fn http_get(port: u16, target: &str) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        stream,
+        "GET {target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response
+}
+
+fn connection_refused(port: u16) -> bool {
+    for _ in 0..40 {
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Err(_) => return true,
+            Ok(_) => std::thread::sleep(Duration::from_millis(25)),
+        }
+    }
+    false
 }
 
 #[gpui_kit::test]
@@ -129,6 +169,86 @@ fn logins_status_and_unavailable_are_per_machine(cx: &mut TestAppContext) {
     assert!(visible(cx, window, "login-status-0-expired-Expired"));
     assert!(visible(cx, window, "logins-unavailable-1"));
     chat.read_with(cx, |chat, _| assert!(chat.session.main.rows().is_empty()));
+}
+
+#[gpui_kit::test]
+fn login_callback_captures_browser_redirect(cx: &mut TestAppContext) {
+    let port = free_port();
+    let (window, chat) = open_page(cx);
+    start_callback_login(cx, window, &chat, port);
+    assert!(visible(cx, window, "login-waiting-0-claude"));
+    assert!(!visible(cx, window, "login-code-0-claude"));
+    let response = http_get(port, "/callback?code=abc&state=xyz");
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(response.contains("Login complete"), "{response}");
+    drain_login_callbacks(cx, &chat);
+    let finish = only_request(&chat, cx, "finish_login");
+    assert_eq!(finish["loginId"], "attempt-42");
+    assert_eq!(
+        finish["code"],
+        format!("http://localhost:{port}/callback?code=abc&state=xyz")
+    );
+}
+
+fn drain_login_callbacks(cx: &mut TestAppContext, chat: &Entity<ChatView>) {
+    for _ in 0..20 {
+        cx.background_executor
+            .advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+        let done = chat.read_with(cx, |chat, _| {
+            chat.login_panels
+                .values()
+                .all(|panel| panel.callback.is_none())
+        });
+        if done {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("callback was not drained");
+}
+
+#[gpui_kit::test]
+fn login_callback_rejects_request_without_code(cx: &mut TestAppContext) {
+    let port = free_port();
+    let (window, chat) = open_page(cx);
+    start_callback_login(cx, window, &chat, port);
+    let response = http_get(port, "/callback");
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    cx.run_until_parked();
+    assert!(sent(&chat, cx).is_empty());
+    assert!(visible(cx, window, "login-waiting-0-claude"));
+}
+
+#[gpui_kit::test]
+fn login_falls_back_to_paste_when_port_is_bound(cx: &mut TestAppContext) {
+    let held = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = held.local_addr().unwrap().port();
+    let (window, chat) = open_page(cx);
+    start_callback_login(cx, window, &chat, port);
+    assert!(visible(cx, window, "login-code-0-claude"));
+    chat.read_with(cx, |chat, _| {
+        let panel = &chat.login_panels[&(0, "claude".to_owned())];
+        let error = panel.error.as_deref().unwrap();
+        assert!(
+            error.starts_with(&format!("Could not listen on localhost:{port}: ")),
+            "{error}"
+        );
+        assert!(error.contains("paste the code instead"), "{error}");
+    });
+    drop(held);
+}
+
+#[gpui_kit::test]
+fn login_cancel_closes_callback_listener(cx: &mut TestAppContext) {
+    let port = free_port();
+    let (window, chat) = open_page(cx);
+    start_callback_login(cx, window, &chat, port);
+    assert!(visible(cx, window, "login-waiting-0-claude"));
+    click(cx, window, "login-cancel-0-claude");
+    let cancel = only_request(&chat, cx, "cancel_login");
+    assert_eq!(cancel["loginId"], "attempt-42");
+    assert!(connection_refused(port));
 }
 
 #[gpui_kit::test]

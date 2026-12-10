@@ -1,6 +1,7 @@
 //! Manage subscription authorizations without opening a session on the machine.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -10,6 +11,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::login_callback::LoginCallback;
 use super::{ChatView, View};
 use crate::server::{Login, LoginAction, LoginFlow, LoginList};
 use crate::theme::tokens;
@@ -23,7 +25,11 @@ pub(super) struct LoginPanel {
     busy: bool,
     confirm_logout: bool,
     error: Option<String>,
+    callback: Option<LoginCallback>,
 }
+
+const CALLBACK_TIMEOUT: Duration = Duration::from_secs(600);
+const CALLBACK_POLL: Duration = Duration::from_millis(50);
 
 impl ChatView {
     pub(super) fn logins_shown(&self) -> bool {
@@ -32,10 +38,23 @@ impl ChatView {
 
     pub(super) fn toggle_logins(&mut self, cx: &mut Context<Self>) {
         if self.logins_shown() {
+            self.stop_login_callbacks();
             self.view = View::Transcript;
             cx.notify();
         } else {
             self.open_logins(cx);
+        }
+    }
+
+    fn stop_login_callbacks(&mut self) {
+        for panel in self.login_panels.values_mut() {
+            panel.callback = None;
+        }
+    }
+
+    pub(super) fn stop_login_callbacks_off_page(&mut self) {
+        if !self.logins_shown() {
+            self.stop_login_callbacks();
         }
     }
 
@@ -75,15 +94,141 @@ impl ChatView {
         panel.busy = false;
         match result {
             Ok(Some(flow)) => {
-                cx.open_url(&flow.url);
-                panel.flow = Some(flow);
+                let url = flow.url.clone();
+                if let Some(panel) = self.login_panels.get_mut(&key) {
+                    panel.flow = Some(flow);
+                }
+                self.begin_login_callback(host, &key, cx);
+                cx.open_url(&url);
             }
             Ok(None) => {
                 self.login_panels.remove(&key);
                 self.refresh_logins(host, cx);
             }
-            Err(error) => panel.error = Some(error),
+            Err(error) => {
+                panel.callback = None;
+                panel.error = Some(error);
+            }
         }
+        cx.notify();
+    }
+
+    /// Listen on the redirect port before the browser is opened, so the
+    /// redirect cannot arrive before the listener exists.
+    fn begin_login_callback(&mut self, host: usize, key: &(usize, String), cx: &mut Context<Self>) {
+        let target = self
+            .login_panels
+            .get(key)
+            .and_then(|panel| panel.flow.as_ref())
+            .and_then(|flow| flow.callback_target());
+        if let Some(panel) = self.login_panels.get_mut(key) {
+            panel.callback = None;
+            panel.error = None;
+        }
+        let Some(target) = target else {
+            return;
+        };
+        match LoginCallback::listen(&target) {
+            Ok(callback) => {
+                if let Some(panel) = self.login_panels.get_mut(key) {
+                    panel.callback = Some(callback);
+                }
+                self.watch_login_callback(host, key.1.clone(), cx);
+            }
+            Err(error) => {
+                if let Some(panel) = self.login_panels.get_mut(key) {
+                    panel.error = Some(format!("{error}; paste the code instead"));
+                }
+            }
+        }
+    }
+
+    fn watch_login_callback(&mut self, host: usize, id: String, cx: &mut Context<Self>) {
+        let Some(callback) = self
+            .login_panels
+            .get(&(host, id.clone()))
+            .and_then(|panel| panel.callback.as_ref())
+        else {
+            return;
+        };
+        let result = callback.result.clone();
+        let stop = callback.stop.clone();
+        let timeout_id = id.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CALLBACK_TIMEOUT).await;
+            let _ = this.update(cx, |this, cx| {
+                this.callback_timed_out(host, &timeout_id, &result, &stop, cx)
+            });
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CALLBACK_POLL).await;
+                if this
+                    .update(cx, |this, cx| this.poll_login_callback(host, &id, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn poll_login_callback(&mut self, host: usize, id: &str, cx: &mut Context<Self>) -> bool {
+        let login_id = self
+            .login_panels
+            .get(&(host, id.into()))
+            .and_then(|panel| panel.flow.as_ref())
+            .map(|flow| flow.login_id.clone());
+        let Some(url) = self.take_login_callback(host, id) else {
+            return self.login_panels.contains_key(&(host, id.into()));
+        };
+        let Some(login_id) = login_id else {
+            return false;
+        };
+        self.send_login_action(
+            host,
+            id,
+            LoginAction::Finish {
+                login_id: &login_id,
+                code: &url,
+            },
+            cx,
+        );
+        false
+    }
+
+    fn take_login_callback(&mut self, host: usize, id: &str) -> Option<String> {
+        let panel = self.login_panels.get_mut(&(host, id.into()))?;
+        let callback = panel.callback.as_ref()?;
+        let url = callback.result.lock().ok()?.clone()?;
+        panel.callback = None;
+        Some(url)
+    }
+
+    fn callback_timed_out(
+        &mut self,
+        host: usize,
+        id: &str,
+        result: &std::sync::Arc<std::sync::Mutex<Option<String>>>,
+        stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+        cx: &mut Context<Self>,
+    ) {
+        if result.lock().is_ok_and(|url| url.is_some()) {
+            return;
+        }
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        let Some(panel) = self.login_panels.get_mut(&(host, id.into())) else {
+            return;
+        };
+        if panel.callback.is_none() {
+            return;
+        }
+        panel.callback = None;
+        panel.error = Some("Timed out waiting for the browser redirect".into());
         cx.notify();
     }
 
@@ -92,6 +237,9 @@ impl ChatView {
             return;
         }
         for panel in self.login_panels.values_mut() {
+            if panel.callback.is_some() {
+                continue;
+            }
             if panel.input.is_none()
                 && panel
                     .flow
@@ -150,12 +298,15 @@ impl ChatView {
     }
 
     fn cancel_login(&mut self, host: usize, id: &str, cx: &mut Context<Self>) {
-        let Some(login_id) = self
-            .login_panels
-            .get(&(host, id.into()))
-            .and_then(|panel| panel.flow.as_ref())
-            .map(|flow| flow.login_id.clone())
-        else {
+        let login_id = match self.stop_login_callback(host, id) {
+            Some(login_id) => Some(login_id),
+            None => self
+                .login_panels
+                .get(&(host, id.into()))
+                .and_then(|panel| panel.flow.as_ref())
+                .map(|flow| flow.login_id.clone()),
+        };
+        let Some(login_id) = login_id else {
             return;
         };
         self.send_login_action(
@@ -166,6 +317,13 @@ impl ChatView {
             },
             cx,
         );
+    }
+
+    fn stop_login_callback(&mut self, host: usize, id: &str) -> Option<String> {
+        let panel = self.login_panels.get_mut(&(host, id.into()))?;
+        let login_id = panel.flow.as_ref().map(|flow| flow.login_id.clone());
+        panel.callback = None;
+        login_id
     }
 
     fn done_login(&mut self, host: usize, id: &str, cx: &mut Context<Self>) {
@@ -264,29 +422,119 @@ impl ChatView {
             )
             .child(muted(status, cx).debug_selector(move || status_selector.clone()))
             .when(flow.is_none() && !confirming, |row| {
-                row.child(
-                    h_flex()
-                        .gap_2()
-                        .when(!login.logged_in || expired, |actions| {
-                            actions.child(start_button(host, login, busy, cx))
-                        })
-                        .when(login.logged_in, |actions| {
-                            actions.child(logout_button(host, login, busy, cx))
-                        }),
-                )
+                row.child(self.render_login_actions(host, login, expired, busy, cx))
             })
             .when(confirming, |row| {
                 row.child(logout_confirmation(host, login, cx))
             })
             .children(panel.and_then(|panel| self.render_login_flow(host, login, panel, cx)))
-            .children(panel.and_then(|panel| panel.error.as_ref()).map(|error| {
-                let selector = format!("login-error-{host}-{}-{error}", login.id);
+            .children(panel.and_then(|panel| self.render_login_error(host, login, panel, cx)))
+            .into_any_element()
+    }
+
+    fn render_login_error(
+        &self,
+        host: usize,
+        login: &Login,
+        panel: &LoginPanel,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let error = panel.error.as_ref()?;
+        let selector = format!("login-error-{host}-{}-{error}", login.id);
+        Some(
+            div()
+                .text_sm()
+                .text_color(tokens::error(cx))
+                .child(error.clone())
+                .debug_selector(move || selector.clone())
+                .into_any_element(),
+        )
+    }
+
+    fn render_login_actions(
+        &self,
+        host: usize,
+        login: &Login,
+        expired: bool,
+        busy: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        h_flex()
+            .gap_2()
+            .when(!login.logged_in || expired, |actions| {
+                actions.child(start_button(host, login, busy, cx))
+            })
+            .when(login.logged_in, |actions| {
+                actions.child(logout_button(host, login, busy, cx))
+            })
+            .into_any_element()
+    }
+
+    fn render_login_detail(
+        &self,
+        host: usize,
+        login: &Login,
+        panel: &LoginPanel,
+        flow: &LoginFlow,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if let Some(code) = &flow.user_code {
+            return Some(
+                v_flex()
+                    .gap_2()
+                    .child(selectable_text("login-user-code", code))
+                    .child(flow_button(
+                        "done",
+                        "Done",
+                        host,
+                        login,
+                        panel.busy,
+                        Self::done_login,
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
+        }
+        if panel.callback.is_some() {
+            return Some(
+                muted("Waiting for the browser…", cx)
+                    .debug_selector(move || format!("login-waiting-{host}-{}", login.id))
+                    .into_any_element(),
+            );
+        }
+        let input = panel.input.as_ref()?;
+        Some(self.render_code_input(host, login, panel, input, cx))
+    }
+
+    fn render_code_input(
+        &self,
+        host: usize,
+        login: &Login,
+        panel: &LoginPanel,
+        input: &Entity<InputState>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selector = format!("login-code-{host}-{}", login.id);
+        v_flex()
+            .gap_2()
+            .child(muted(
+                "Paste the authorization code or the final redirect URL",
+                cx,
+            ))
+            .child(
                 div()
-                    .text_sm()
-                    .text_color(tokens::error(cx))
-                    .child(error.clone())
                     .debug_selector(move || selector.clone())
-            }))
+                    .child(Input::new(input).disabled(panel.busy)),
+            )
+            .child(flow_button(
+                "submit",
+                "Submit",
+                host,
+                login,
+                panel.busy,
+                Self::submit_login,
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -298,43 +546,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let flow = panel.flow.as_ref()?;
-        let detail = if let Some(code) = &flow.user_code {
-            v_flex()
-                .gap_2()
-                .child(selectable_text("login-user-code", code))
-                .child(flow_button(
-                    "done",
-                    "Done",
-                    host,
-                    login,
-                    panel.busy,
-                    Self::done_login,
-                    cx,
-                ))
-        } else {
-            let input = panel.input.as_ref()?;
-            let selector = format!("login-code-{host}-{}", login.id);
-            v_flex()
-                .gap_2()
-                .child(muted(
-                    "Paste the authorization code or the final redirect URL",
-                    cx,
-                ))
-                .child(
-                    div()
-                        .debug_selector(move || selector.clone())
-                        .child(Input::new(input).disabled(panel.busy)),
-                )
-                .child(flow_button(
-                    "submit",
-                    "Submit",
-                    host,
-                    login,
-                    panel.busy,
-                    Self::submit_login,
-                    cx,
-                ))
-        };
+        let detail = self.render_login_detail(host, login, panel, flow, cx)?;
         Some(
             v_flex()
                 .gap_2()

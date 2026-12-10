@@ -38,6 +38,12 @@ pub struct LoginFlow {
 }
 
 impl LoginFlow {
+    /// The `redirect_uri` a browser would return to, when it is a loopback
+    /// HTTP URL with an explicit port that pi-desktop can listen on.
+    pub(crate) fn callback_target(&self) -> Option<crate::app::login_callback::CallbackTarget> {
+        crate::app::login_callback::callback_target(&self.url)
+    }
+
     fn parse(data: &Value) -> Option<Self> {
         let user_code = data["userCode"].as_str().map(str::to_owned);
         let url = if user_code.is_some() {

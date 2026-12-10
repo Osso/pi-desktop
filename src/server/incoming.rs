@@ -163,39 +163,32 @@ impl Host {
         let code = error["code"].as_str().unwrap_or_default();
         let text = error_text(error);
         let machine = self.host_id.clone();
+        let failure = Failure {
+            code,
+            text: &text,
+            machine: &machine,
+        };
         match pending {
             Pending::Attach {
                 session_id,
                 observe,
                 attempt,
-            } => self.on_attach_failure(session_id, observe, attempt, code, &text),
+            } => self.on_attach_failure(session_id, observe, attempt, failure.code, failure.text),
             Pending::Rpc {
                 session_id,
                 command,
                 attempt,
                 ..
-            } => self.on_rpc_failure(session_id, command, attempt, code, text),
-            Pending::Answer { question_id } => self.on_answer_failure(question_id, code, &text),
-            Pending::ListDeviceRequests => list_device_requests_failure(&machine, code, &text),
-            Pending::ListLogins => {
-                self.logins = LoginList::Unavailable;
-                Vec::new()
+            } => self.on_rpc_failure(session_id, command, attempt, failure.code, text.to_owned()),
+            Pending::Answer { question_id } => {
+                self.on_answer_failure(question_id, failure.code, failure.text)
             }
-            Pending::LoginAction { id, .. } => vec![HostEvent::LoginAction {
-                id,
-                result: Err(text),
-            }],
             Pending::DecideDeviceRequest { decision, .. } => {
                 let verb = decision.verb();
                 vec![HostEvent::DeviceRequestFailed(format!(
                     "Could not {verb} the request on {machine}: {text}"
                 ))]
             }
-            Pending::Start { open, .. } => start_failure(&machine, open, &text),
-            Pending::Stop => vec![HostEvent::Failed(format!(
-                "Could not stop the session on {machine}: {text}"
-            ))],
-            // Already gone is what a delete wanted.
             Pending::Remove {
                 session_id,
                 verb: "delete",
@@ -203,22 +196,57 @@ impl Host {
                 self.sessions.retain(|s| s.session_id != session_id);
                 vec![HostEvent::Changed]
             }
-            Pending::Remove { verb, .. } => vec![HostEvent::Failed(format!(
-                "Could not {verb} the session on {machine}: {text}"
-            ))],
-            Pending::Rename { .. } => vec![HostEvent::Failed(format!(
-                "Could not rename the session on {machine}: {text}"
-            ))],
-            Pending::ListArchived => vec![HostEvent::Failed(format!(
-                "Could not list the archived sessions of {machine}: {text}"
-            ))],
-            Pending::Unarchive { .. } => vec![HostEvent::Failed(format!(
-                "Could not restore the session on {machine}: {text}"
-            ))],
-            Pending::Move { to, .. } => vec![HostEvent::Failed(format!(
-                "Could not move the session from {machine} to {to}: {text}"
-            ))],
-            Pending::ListDirectory { path } => list_directory_failure(&machine, path, code, &text),
+            Pending::ListLogins => {
+                self.logins = LoginList::Unavailable;
+                Vec::new()
+            }
+            pending => self.on_other_failure(pending, failure),
+        }
+    }
+
+    fn on_other_failure(&mut self, pending: Pending, failure: Failure<'_>) -> Vec<HostEvent> {
+        if let Some(events) = self.on_simple_failure(&pending, failure) {
+            return events;
+        }
+        self.on_verb_failure(pending, failure)
+    }
+
+    fn on_simple_failure(
+        &mut self,
+        pending: &Pending,
+        failure: Failure<'_>,
+    ) -> Option<Vec<HostEvent>> {
+        let Failure {
+            code,
+            text,
+            machine,
+        } = failure;
+        match pending {
+            Pending::ListDeviceRequests => Some(list_device_requests_failure(machine, code, text)),
+            Pending::LoginAction { id, .. } => Some(vec![HostEvent::LoginAction {
+                id: id.clone(),
+                result: Err(text.to_owned()),
+            }]),
+            Pending::Start { open, .. } => Some(start_failure(machine, *open, text)),
+            Pending::ListDirectory { .. } => None,
+            _ => None,
+        }
+    }
+
+    fn on_verb_failure(&mut self, pending: Pending, failure: Failure<'_>) -> Vec<HostEvent> {
+        let Failure {
+            code,
+            text,
+            machine,
+        } = failure;
+        match pending {
+            Pending::ListDirectory { path } => list_directory_failure(machine, path, code, text),
+            Pending::Stop
+            | Pending::Remove { .. }
+            | Pending::Rename { .. }
+            | Pending::ListArchived
+            | Pending::Unarchive { .. }
+            | Pending::Move { .. } => verb_failure(&pending, machine, text),
             // Not attached (any more): what the detach was for.
             Pending::Detach if matches!(code, "not_attached" | "stale_runtime") => Vec::new(),
             Pending::ListSessions
@@ -226,6 +254,7 @@ impl Host {
             | Pending::Detach
             | Pending::Hello
             | Pending::ListMachines => vec![HostEvent::Failed(format!("{machine}: {text}"))],
+            _ => unreachable!(),
         }
     }
 
@@ -518,6 +547,36 @@ impl Host {
             self.questions.insert(question.id().to_owned(), question);
         }
     }
+}
+
+/// A failed hub reply's code, message and machine, for [`Host::on_failure`].
+#[derive(Clone, Copy)]
+struct Failure<'a> {
+    code: &'a str,
+    text: &'a str,
+    machine: &'a str,
+}
+
+/// The verb phrase of a failed session command, for `on_verb_failure`.
+fn verb_failure(pending: &Pending, machine: &str, text: &str) -> Vec<HostEvent> {
+    let message = match pending {
+        Pending::Stop => format!("Could not stop the session on {machine}: {text}"),
+        Pending::Remove { verb, .. } => {
+            format!("Could not {verb} the session on {machine}: {text}")
+        }
+        Pending::Rename { .. } => format!("Could not rename the session on {machine}: {text}"),
+        Pending::ListArchived => {
+            format!("Could not list the archived sessions of {machine}: {text}")
+        }
+        Pending::Unarchive { .. } => {
+            format!("Could not restore the session on {machine}: {text}")
+        }
+        Pending::Move { to, .. } => {
+            format!("Could not move the session from {machine} to {to}: {text}")
+        }
+        _ => unreachable!(),
+    };
+    vec![HostEvent::Failed(message)]
 }
 
 /// A failed `start_session`: a resume of the previous session only logs.

@@ -83,6 +83,7 @@ impl ChatView {
             self.sync_dialog(window, cx);
         }
         self.sync_login_inputs(window, cx);
+        self.stop_login_callbacks_off_page();
         self.sync_picker(window, cx);
         self.sync_new_session_machines(window, cx);
         self.sync_summary_edit(window, cx);

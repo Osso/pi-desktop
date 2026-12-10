@@ -15,6 +15,7 @@ mod hosts;
 mod image_view;
 mod inbox;
 mod keys;
+pub(super) mod login_callback;
 mod logins;
 mod message_rollback;
 mod move_session;
@@ -428,48 +429,70 @@ impl ChatView {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.submit_summary_edit(cx) {
-            return;
-        }
-        if self.composer_pending() || !self.composer_recipient_available() {
+        if self.submit_summary_edit(cx)
+            || self.composer_pending()
+            || !self.composer_recipient_available()
+        {
             return;
         }
         let typed = self.input.read(cx).value().trim().to_owned();
-        if matches!(typed.as_str(), "/login" | "/logout") && self.composer.files.is_empty() {
-            self.clear_submitted_draft(window, cx);
-            self.run_builtin(&typed, cx);
-            return;
-        }
-        if (typed.is_empty() && self.composer.files.is_empty()) || self.complete_command(window, cx)
-        {
-            return;
-        }
-        if self.queue_on_enter() {
-            self.submit_follow_up(window, cx);
+        if self.submit_handled_early(&typed, window, cx) {
             return;
         }
         self.clear_submitted_draft(window, cx);
+        if !self.run_submitted_command(&typed, cx) {
+            self.submit_prompt(&typed, cx);
+        }
+    }
+
+    fn submit_handled_early(
+        &mut self,
+        typed: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if matches!(typed, "/login" | "/logout") && self.composer.files.is_empty() {
+            self.clear_submitted_draft(window, cx);
+            self.run_builtin(typed, cx);
+            return true;
+        }
+        if (typed.is_empty() && self.composer.files.is_empty()) || self.complete_command(window, cx)
+        {
+            return true;
+        }
+        if self.queue_on_enter() {
+            self.submit_follow_up(window, cx);
+            return true;
+        }
+        false
+    }
+
+    fn run_submitted_command(&mut self, typed: &str, cx: &mut Context<Self>) -> bool {
         // From an idle session's inbox panel, a command's output shows in
         // the transcript; a prompt goes back to the inbox list.
         let from_inbox = self.inbox_session().is_some();
-        if self.composer.files.is_empty() && self.run_builtin(&typed, cx) {
+        if self.composer.files.is_empty() && self.run_builtin(typed, cx) {
             self.leave_inbox_panel(from_inbox, View::Transcript);
-            return;
+            return true;
         }
-        if self.session.child.is_none()
-            && self.composer.files.is_empty()
-            && let Some(command) = typed.strip_prefix('!')
-        {
-            self.run_shell(command, cx);
-            self.leave_inbox_panel(from_inbox, View::Transcript);
-            return;
+        if self.session.child.is_some() || !self.composer.files.is_empty() {
+            return false;
         }
-        self.leave_inbox_panel(from_inbox, View::Inbox { open: None });
+        let Some(command) = typed.strip_prefix('!') else {
+            return false;
+        };
+        self.run_shell(command, cx);
+        self.leave_inbox_panel(from_inbox, View::Transcript);
+        true
+    }
+
+    fn submit_prompt(&mut self, typed: &str, cx: &mut Context<Self>) {
+        self.leave_inbox_panel(self.inbox_session().is_some(), View::Inbox { open: None });
         let files = std::mem::take(&mut self.composer.files);
         self.submit_message(
             attach::WaitingSend {
                 agent: self.session.child.as_ref().map(|c| c.id.clone()),
-                typed,
+                typed: typed.to_owned(),
                 files,
                 follow_up: false,
             },

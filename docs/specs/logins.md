@@ -9,6 +9,7 @@ The Logins page manages subscription sign-ins on every machine behind the config
 - [x] On opening the page, list logins on every online machine. Mark expired subscriptions as Expired and list failures as Logins unavailable on this machine, without a transcript notice. Show the login state and expiry.
 - [ ] Show each subscription name. Open the authorization link in the browser and display it as a selectable, clickable link.
 - [x] For code flow, accept a pasted authorization code or redirect URL. Submit with the returned login ID. Keep the input and show the failure inline when rejected.
+- [x] When the authorization URL's `redirect_uri` is an `http` loopback URL (`localhost` or `127.0.0.1`) with an explicit port, pi-desktop listens on that port before opening the browser. A request to that path with `code` and `state` gets the "Login complete" page and is submitted as `finish_login` with the full callback URL. While listening the row shows "Waiting for the browser…" with the clickable, selectable authorization link and Cancel. Other requests get 400 and listening continues. If binding fails, the row shows "Could not listen on localhost:<port>: …; paste the code instead" and keeps the paste field as the documented fallback. Listening stops when the login finishes, fails, is cancelled, times out (10 minutes), or the Logins page is left.
 - [x] For device flow, show Done instead of an input. Done refreshes the inventory; Cancel cancels the login attempt.
 - [ ] Show the user code and verification link in device flow.
 - [x] Log out requires confirmation before sending the logout request. Refresh inventory after completed actions.
@@ -21,13 +22,14 @@ The Logins page manages subscription sign-ins on every machine behind the config
 ## Implementation inventory
 
 - `src/app/logins.rs`: page, login input, confirmation and action state.
+- `src/app/login_callback.rs`: the local loopback listener and `redirect_uri` extraction for code-flow logins.
 - `src/app/builtins.rs`: local slash commands.
 - `src/server/logins.rs`: typed subscription inventory and machine requests.
 - `src/server/accounts.rs`, `incoming.rs`: hub-routing and replies.
 
 ## Tests asserting this spec
 
-- `src/app/logins/tests.rs`: composer, machine inventory, authorization, rejection, confirmation and device flow.
+- `src/app/logins/tests.rs`: composer, machine inventory, authorization, rejection, confirmation, device flow and the local callback listener (valid redirect, request without code, port already bound, cancel closes the listener).
 
 ## Known gaps (current cycle)
 
