@@ -3,14 +3,14 @@
 //! thinking level, the Enter mode (steer or queue while a turn runs), and
 //! the round send/stop button. Above it, the "Thinking... 12s" indicator.
 
-use std::path::Path;
+mod attachments;
+mod selectors;
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
     Enter, IndentInline, MoveDown, MovePageDown, MovePageUp, MoveUp, Paste, Textarea,
 };
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -18,7 +18,6 @@ use gpui_kit::*;
 use serde_json::json;
 
 use super::ChatView;
-use super::attach::{self, UploadState};
 use super::picker::ExternalEditor;
 use super::rpx;
 use crate::agents::LiveActivity;
@@ -64,36 +63,6 @@ pub(super) fn level_title(level: &str) -> String {
                 .unwrap_or_default()
         }
     }
-}
-
-fn attachment_preview(path: &Path) -> AnyElement {
-    if attach::image_mime_type(path).is_some() {
-        return img(path.to_owned())
-            .size_full()
-            .object_fit(ObjectFit::Cover)
-            .into_any_element();
-    }
-    let name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    v_flex()
-        .size_full()
-        .p_1()
-        .pt(rpx(22.))
-        .items_center()
-        .gap_1()
-        .child(Icon::new(Lucide::File).size(rpx(16.)))
-        .child(
-            div()
-                .w_full()
-                .text_size(rems(0.625))
-                .text_center()
-                .truncate()
-                .child(name),
-        )
-        .into_any_element()
 }
 
 impl ChatView {
@@ -253,7 +222,7 @@ impl ChatView {
     }
 
     fn editable_prompt(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
+        let prompt = div()
             // Ctrl+V reaches the composer as the input's Paste action; a clipboard image becomes an attachment.
             .on_action(cx.listener(|this, _: &ExternalEditor, window, cx| {
                 this.open_external_editor(window, cx);
@@ -269,7 +238,20 @@ impl ChatView {
                 if this.summary_edit.is_none() && this.paste_image(cx) {
                     cx.stop_propagation();
                 }
-            }))
+            }));
+        Self::bind_prompt_navigation(prompt, cx)
+            .child(
+                Textarea::new(&self.input).appearance(false).disabled(
+                    self.summary_edit
+                        .as_ref()
+                        .is_some_and(|edit| !edit.is_editable()),
+                ),
+            )
+            .into_any_element()
+    }
+
+    fn bind_prompt_navigation(prompt: Div, cx: &Context<Self>) -> Div {
+        prompt
             // PageUp/PageDown scroll the transcript; Up/Down in an empty
             // composer recall earlier prompts; Tab completes a slash command
             // and keeps focus in the composer.
@@ -295,184 +277,93 @@ impl ChatView {
                 this.complete_command(window, cx);
                 cx.stop_propagation();
             }))
-            .child(
-                Textarea::new(&self.input).appearance(false).disabled(
-                    self.summary_edit
-                        .as_ref()
-                        .is_some_and(|edit| !edit.is_editable()),
-                ),
-            )
-            .into_any_element()
-    }
-
-    /// Attachments as 64 px chips with a remove button: images as
-    /// thumbnails, other files by name; dimmed with a spinner while copying
-    /// to another machine.
-    fn render_attachments(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.attachments.is_empty() {
-            return None;
-        }
-        let theme = cx.theme();
-        let chips = self.attachments.iter().enumerate().map(|(ix, path)| {
-            let state = self.upload_state(path);
-            let copying = matches!(state, Some(UploadState::Copying(_)));
-            let owner = self.draft_owner.clone();
-            let file = std::sync::Arc::<std::path::Path>::from(path.as_path());
-            div()
-                .id(file.clone())
-                .relative()
-                .size(rpx(64.))
-                .overflow_hidden()
-                .rounded_lg()
-                .border_1()
-                .border_color(match state {
-                    Some(UploadState::Failed(_)) => theme.danger,
-                    _ => theme.border.opacity(0.8),
-                })
-                .bg(theme.background)
-                .tooltip({
-                    let tip = match state {
-                        Some(UploadState::Failed(error)) => {
-                            format!("{}\n{error}", path.display())
-                        }
-                        Some(UploadState::Copying(_)) => {
-                            format!("{}\nCopying...", path.display())
-                        }
-                        _ => path.display().to_string(),
-                    };
-                    move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                    }
-                })
-                // Dimmed with a spinner over it while copying.
-                .child(
-                    div()
-                        .size_full()
-                        .when(copying, |el| el.opacity(0.5))
-                        .child(attachment_preview(path)),
-                )
-                .when(copying, |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(Spinner::new().color(theme.foreground)),
-                    )
-                })
-                .child(
-                    div()
-                        .id("remove-attachment")
-                        .debug_selector(|| format!("remove-attachment-{ix}"))
-                        .absolute()
-                        .top_1()
-                        .right_1()
-                        .size(rpx(20.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_md()
-                        .bg(theme.background.opacity(0.8))
-                        .hover(|el| el.bg(theme.background.opacity(0.9)))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.body_view()
-                                && this.draft_owner == owner
-                                && this.selected == owner
-                            {
-                                this.remove_attachment(&file, cx);
-                            }
-                        }))
-                        .child(Icon::new(Lucide::X).size(rpx(12.))),
-                )
-        });
-        Some(
-            h_flex()
-                .id(SharedString::from(format!(
-                    "attachments:{:?}",
-                    self.draft_owner
-                )))
-                .mb_3()
-                .flex_wrap()
-                .gap_2()
-                .children(chips)
-                .into_any_element(),
-        )
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let running = self.main.is_running();
+        let primary = self.render_toolbar_primary(cx);
+        h_flex()
+            .px_3()
+            .pb_2()
+            .gap_2()
+            .justify_between()
+            .child(self.render_toolbar_controls(cx))
+            .child(self.render_toolbar_context(primary, cx))
+    }
+
+    fn render_toolbar_primary(&self, cx: &Context<Self>) -> AnyElement {
         let has_content =
             !self.input.read(cx).value().trim().is_empty() || !self.attachments.is_empty();
+        if self.child.is_none() && self.main.is_running() && !has_content {
+            self.render_stop(cx)
+        } else {
+            self.render_send(has_content && self.composer_recipient_available(), cx)
+        }
+    }
+
+    fn render_toolbar_controls(&self, cx: &mut Context<Self>) -> Div {
         let muted = tokens::muted_text(cx).opacity(0.85);
-        let model_button = Button::new("composer-model")
+        let model = self.render_toolbar_model(muted, cx);
+        let thinking = self.render_effort_selector(cx);
+        let attach = self.render_toolbar_attach(muted, cx);
+        let mode = self.render_enter_mode(muted, cx);
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .overflow_hidden()
+            .child(attach)
+            .child(model)
+            .when_some(thinking, |el, thinking| {
+                el.child(Self::separator(cx)).child(thinking)
+            })
+            .when_some(self.render_fast_selector(cx), |el, fast| {
+                el.child(Self::separator(cx)).child(fast)
+            })
+            .when(self.child.is_none(), |el| {
+                el.child(Self::separator(cx)).child(
+                    div()
+                        .debug_selector(|| "composer-enter-mode".into())
+                        .child(mode),
+                )
+            })
+    }
+
+    fn render_toolbar_model(&self, muted: Hsla, cx: &Context<Self>) -> Button {
+        Button::new("composer-model")
             .ghost()
             .small()
             .label(self.toolbar_model_label())
             .dropdown_caret(true)
             .text_color(muted)
             .tooltip("Pick a model (Ctrl+M)")
-            .on_click(cx.listener(|this, _, _, cx| this.request_composer_model_picker("", cx)));
-        let thinking = self.render_effort_selector(cx);
-        let attach = Button::new("composer-attach")
+            .on_click(cx.listener(|this, _, _, cx| this.request_composer_model_picker("", cx)))
+    }
+
+    fn render_toolbar_attach(&self, muted: Hsla, cx: &Context<Self>) -> Button {
+        Button::new("composer-attach")
             .ghost()
             .small()
             .icon(Icon::new(Lucide::Paperclip))
             .text_color(muted)
             .disabled(self.composer_pending())
             .tooltip("Attach files (or drop them on the window)")
-            .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)));
-        let mode = self.render_enter_mode(muted, cx);
-        let main_view = self.child.is_none();
-        let primary = if main_view && running && !has_content {
-            self.render_stop(cx)
-        } else {
-            self.render_send(has_content && self.composer_recipient_available(), cx)
-        };
+            .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)))
+    }
+
+    fn render_toolbar_context(&self, primary: AnyElement, cx: &Context<Self>) -> Div {
         h_flex()
-            .px_3()
-            .pb_2()
+            .flex_none()
             .gap_2()
-            .justify_between()
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .overflow_hidden()
-                    .child(attach)
-                    .child(model_button)
-                    .when_some(thinking, |el, thinking| {
-                        el.child(Self::separator(cx)).child(thinking)
-                    })
-                    .when_some(self.render_fast_selector(cx), |el, fast| {
-                        el.child(Self::separator(cx)).child(fast)
-                    })
-                    .when(main_view, |el| {
-                        el.child(Self::separator(cx)).child(
-                            div()
-                                .debug_selector(|| "composer-enter-mode".into())
-                                .child(mode),
-                        )
-                    }),
-            )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_2()
-                    .when_some(self.context_label(), |el, label| {
-                        el.child(
-                            div()
-                                .debug_selector(|| "composer-context".into())
-                                .text_size(rems(0.75))
-                                .text_color(tokens::muted_text(cx).opacity(0.8))
-                                .child(label),
-                        )
-                    })
-                    .child(primary),
-            )
+            .when_some(self.context_label(), |el, label| {
+                el.child(
+                    div()
+                        .debug_selector(|| "composer-context".into())
+                        .text_size(rems(0.75))
+                        .text_color(tokens::muted_text(cx).opacity(0.8))
+                        .child(label),
+                )
+            })
+            .child(primary)
     }
 
     /// What Enter does while a turn runs: steer it or queue a follow-up.
@@ -503,156 +394,6 @@ impl ChatView {
                     cx.notify();
                 }
             }))
-    }
-
-    fn render_effort_selector(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let child = self.child.as_ref().map(|c| c.id.clone());
-        let (current, levels, tip) = if child.is_some() {
-            let agent = self.shown_agent()?;
-            if !agent.can_set_effort() {
-                return None;
-            }
-            (
-                agent.thinking_level.clone(),
-                crate::footer::THINKING_LEVELS
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect(),
-                "Set sub-agent effort",
-            )
-        } else {
-            let levels = self.footer.thinking_levels();
-            if levels.len() <= 1 {
-                return None;
-            }
-            (
-                Some(self.footer.thinking().unwrap_or("off").to_owned()),
-                levels.to_vec(),
-                "Thinking level (Shift+Tab)",
-            )
-        };
-        let label = current
-            .as_deref()
-            .map(level_title)
-            .unwrap_or_else(|| "Effort".into());
-        let owner = self.selected.clone();
-        let view = cx.entity().downgrade();
-        let button = Button::new("composer-thinking")
-            .ghost()
-            .small()
-            .icon(Icon::new(Lucide::Brain))
-            .label(label.clone())
-            .dropdown_caret(true)
-            .text_color(tokens::muted_text(cx).opacity(0.85))
-            .tooltip(tip)
-            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-                levels.iter().fold(menu, |menu, level| {
-                    let (view, owner, child, pick) =
-                        (view.clone(), owner.clone(), child.clone(), level.clone());
-                    menu.item(
-                        PopupMenuItem::new(level_title(level))
-                            .checked(Some(level) == current.as_ref())
-                            .on_click(move |_, _, cx| {
-                                if let Err(err) = view.update(cx, |this, cx| {
-                                    this.apply_composer_effort(
-                                        owner.as_ref(),
-                                        child.as_deref(),
-                                        &pick,
-                                        cx,
-                                    );
-                                }) {
-                                    log::warn!("set thinking level: {err}");
-                                }
-                            }),
-                    )
-                })
-            });
-        Some(
-            div()
-                .debug_selector(move || format!("composer-effort-{label}"))
-                .child(button)
-                .into_any_element(),
-        )
-    }
-
-    fn composer_fast_mode(&self) -> Option<&'static str> {
-        if self.child.is_some() || !self.commands.contains("fast") {
-            return None;
-        }
-        self.footer.fast_mode()
-    }
-
-    fn render_fast_selector(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let current = self.composer_fast_mode()?;
-        let owner = self.selected.clone()?;
-        let attached = self.selected_host()?.attachment()?;
-        let view = cx.entity().downgrade();
-        let button = Button::new("composer-fast-mode")
-            .ghost()
-            .small()
-            .label(format!("Fast: {current}"))
-            .dropdown_caret(true)
-            .disabled(attached.read_only)
-            .text_color(tokens::muted_text(cx).opacity(0.85))
-            .tooltip("Fast mode for this session")
-            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-                [("off", "Off"), ("on", "On"), ("ultra", "Ultra")]
-                    .into_iter()
-                    .fold(menu, |menu, (mode, label)| {
-                        let view = view.clone();
-                        let owner = owner.clone();
-                        menu.item(PopupMenuItem::new(label).checked(mode == current).on_click(
-                            move |_, _, cx| {
-                                if let Err(err) = view.update(cx, |this, cx| {
-                                    this.apply_composer_fast_mode(&owner, mode, cx)
-                                }) {
-                                    log::warn!("set fast mode: {err}");
-                                }
-                            },
-                        ))
-                    })
-            });
-        Some(
-            div()
-                .debug_selector(move || format!("composer-fast-{current}"))
-                .child(button)
-                .into_any_element(),
-        )
-    }
-
-    fn apply_composer_fast_mode(
-        &mut self,
-        owner: &super::hosts::Selected,
-        mode: &str,
-        cx: &mut Context<Self>,
-    ) {
-        if self.selected.as_ref() != Some(owner) || self.composer_fast_mode().is_none() {
-            return;
-        }
-        if self
-            .selected_host()
-            .and_then(|host| host.attachment())
-            .is_none_or(|a| a.read_only)
-        {
-            return;
-        }
-        self.send(json!({"type":"prompt", "message":format!("/fast {mode}"), "streamingBehavior":"steer"}), cx);
-    }
-
-    fn apply_composer_effort(
-        &mut self,
-        owner: Option<&super::hosts::Selected>,
-        child: Option<&str>,
-        level: &str,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.composer_targets(owner, child) {
-            return;
-        }
-        match child {
-            Some(id) => self.set_child_effort(id, level, cx),
-            None => self.set_thinking_level(level, cx),
-        }
     }
 
     fn composer_targets(
