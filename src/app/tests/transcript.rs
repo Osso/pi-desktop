@@ -36,6 +36,14 @@ fn timer_refreshes_only_rows_with_changing_times() {
     );
 }
 
+fn build_step_message(index: usize) -> Value {
+    let content = json!([
+        {"type":"text", "text":format!("step {index}")},
+        {"type":"toolCall", "id":format!("bash-{index}"), "name":"bash", "arguments":{"command":"true"}}
+    ]);
+    json!({"type":"message_end", "message":{"role":"assistant", "content":content}})
+}
+
 /// A work-entry click drawn before the shown transcript shrank (here
 /// another agent's, empty) names rows that are gone: it changes nothing.
 #[gpui_kit::test]
@@ -43,13 +51,7 @@ fn a_row_click_drawn_for_rows_that_are_gone_is_ignored(cx: &mut TestAppContext) 
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         for i in 0..4 {
-            chat.apply_rpc(
-                json!({"type": "message_end", "message": {"role": "assistant", "content": [
-                        {"type": "text", "text": format!("step {i}")},
-                        {"type": "toolCall", "id": format!("bash-{i}"), "name": "bash",
-                            "arguments": {"command": "true"}}]}}),
-                cx,
-            );
+            chat.apply_rpc(build_step_message(i), cx);
         }
         cx.notify();
     });
@@ -69,6 +71,12 @@ fn a_row_click_drawn_for_rows_that_are_gone_is_ignored(cx: &mut TestAppContext) 
     });
 }
 
+fn build_read_call(remote_path: &std::path::Path) -> Value {
+    let call =
+        json!({"type":"toolCall", "id":"read-1", "name":"read", "arguments":{"path":remote_path}});
+    json!({"type":"message_end", "message":{"role":"assistant", "content":[call]}})
+}
+
 #[gpui_kit::test]
 fn a_read_result_image_is_visible_only_while_the_tool_is_expanded(cx: &mut TestAppContext) {
     const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=";
@@ -76,24 +84,19 @@ fn a_read_result_image_is_visible_only_while_the_tool_is_expanded(cx: &mut TestA
     let remote_path = directory.path().join("remote.png");
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
-            assert!(!chat.hosts.list[0].local);
-            assert!(!remote_path.exists());
-            chat.apply_rpc(
-                json!({"type": "message_end", "message": {"role": "assistant", "content": [
-                    {"type": "toolCall", "id": "read-1", "name": "read", "arguments": {"path": remote_path}}
-                ]}}),
-                cx,
-            );
-            chat.apply_rpc(
-                json!({"type": "tool_execution_end", "toolCallId": "read-1", "toolName": "read",
-                    "isError": false, "result": {"content": [
-                        {"type": "text", "text": "Read image file [image/png]"},
-                        {"type": "image", "mimeType": "image/png", "data": PNG}
-                    ]}}),
-                cx,
-            );
-            cx.notify();
-        });
+        assert!(!chat.hosts.list[0].local);
+        assert!(!remote_path.exists());
+        chat.apply_rpc(build_read_call(&remote_path), cx);
+        chat.apply_rpc(
+            json!({"type": "tool_execution_end", "toolCallId": "read-1", "toolName": "read",
+            "isError": false, "result": {"content": [
+                {"type": "text", "text": "Read image file [image/png]"},
+                {"type": "image", "mimeType": "image/png", "data": PNG}
+            ]}}),
+            cx,
+        );
+        cx.notify();
+    });
     draw(cx, window);
     let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
     assert!(visual.debug_bounds("read-result-image-0").is_none());
@@ -135,12 +138,14 @@ fn late_status_keeps_the_clicked_mailbox_message_expanded(cx: &mut TestAppContex
     draw(&mut cx, window);
     assert!(cx.debug_bounds("incoming-collapse-1").is_some());
     chat.update(&mut cx, |chat, cx| {
-            chat.apply_rpc(json!({"type":"response", "command":"get_entries", "success":true,
-                "id": format!("{}{}", super::hosts::ATTACH_STATUS_PREFIX, chat.session.attach_status_request),
-                "data":{"entries":[{"type":"custom", "customType":"supervisor-status", "id":"s", "timestamp":2000,
-                    "data":{"message":"Checking"}}]}}), cx);
-            cx.notify();
-        });
+        let entry = json!({"type":"custom", "customType":"supervisor-status", "id":"s", "timestamp":2000,
+            "data":{"message":"Checking"}});
+        let reply = json!({"type":"response", "command":"get_entries", "success":true,
+            "id": format!("{}{}", super::hosts::ATTACH_STATUS_PREFIX, chat.session.attach_status_request),
+            "data":{"entries":[entry]}});
+        chat.apply_rpc(reply, cx);
+        cx.notify();
+    });
     draw(&mut cx, window);
     assert!(
         cx.debug_bounds("incoming-collapse-2").is_some(),
