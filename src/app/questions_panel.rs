@@ -152,31 +152,7 @@ impl ChatView {
                 return true;
             }
             "enter" if !shift => panel.cursor,
-            key => {
-                let Some(digit) = key.parse::<usize>().ok().filter(|d| (1..=9).contains(d)) else {
-                    return false;
-                };
-                // A free-text field or a started Other answer owns its digits,
-                // even when the next unanswered question has numbered options.
-                if panel.inputs.iter().enumerate().any(|(qi, input)| {
-                    let input = input.read(cx);
-                    input.focus_handle(cx).is_focused(window)
-                        && (panel.form.request.questions[qi].options.is_empty()
-                            || input.text().len() != 0)
-                }) {
-                    return false;
-                }
-                let counts = option_counts(&panel.form);
-                let answered: Vec<bool> = (0..counts.len())
-                    .map(|qi| panel.form.is_answered(qi))
-                    .collect();
-                let pick = numbered_option(&counts, &answered, panel.cursor, digit);
-                // A digit typed into a started Other answer is text.
-                if pick.is_some_and(|(qi, _)| !panel.inputs[qi].read(cx).value().is_empty()) {
-                    return false;
-                }
-                pick
-            }
+            key => panel.numbered_pick(key, window, cx),
         };
         let Some((qi, oi)) = pick else {
             return false;
@@ -318,118 +294,10 @@ impl ChatView {
     ) -> Option<AnyElement> {
         self.read_question_inputs(cx);
         let panel = self.questions.as_ref()?;
-        let theme = cx.theme();
         let form = &panel.form;
-        let origin = panel.inbox.map_or(image_view::LinkOrigin::Session, |host| {
-            image_view::LinkOrigin::Inbox {
-                host,
-                question_id: form.request.id.clone(),
-            }
-        });
-        let view = cx.weak_entity();
-        let count = form.request.questions.len();
-        let questions = form.request.questions.iter().enumerate().map(|(qi, q)| {
-            let options = q.options.iter().enumerate().map(|(oi, option)| {
-                let label = option.label.clone();
-                let highlighted = panel.cursor == Some((qi, oi));
-                let button = Button::new(("question-option", qi * 16 + oi))
-                    .label(match oi {
-                        0..9 => format!("{}  {}", oi + 1, option.label),
-                        _ => option.label.clone(),
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose(qi, &label, cx)));
-                // The outline variant draws `selected` like hover: a picked
-                // option is a filled button with a check instead.
-                let button = match form.is_selected(qi, &option.label) {
-                    true => button.primary().icon(IconName::Check),
-                    false => button.outline(),
-                };
-                // The keyboard's option (Up/Down) carries a focus ring.
-                div()
-                    .debug_selector(move || format!("question-choice-{qi}-{oi}"))
-                    .rounded_lg()
-                    .border_2()
-                    .border_color(match highlighted {
-                        true => theme.ring,
-                        false => gpui_kit::transparent_black(),
-                    })
-                    .child(button)
-            });
-            let descriptions = q
-                .options
-                .iter()
-                .filter_map(|o| o.description.as_ref().map(|d| format!("{}: {d}", o.label)));
-            // Each question is its own block with an accent edge and its number,
-            // so several questions in one request read apart.
-            let title = match (&q.header, count) {
-                (Some(header), 1) => header.clone(),
-                (Some(header), _) => format!("Question {} of {count} · {header}", qi + 1),
-                (None, 1) => String::new(),
-                (None, _) => format!("Question {} of {count}", qi + 1),
-            };
-            // One question needs no box inside the panel's own.
-            v_flex()
-                .gap_1()
-                .when(count > 1, |el| {
-                    el.p_3()
-                        .rounded_md()
-                        .border_l_4()
-                        .border_color(tokens::awaiting_input(cx))
-                        .bg(theme.foreground.opacity(0.04))
-                })
-                .when(!title.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tokens::awaiting_input(cx))
-                            .child(title),
-                    )
-                })
-                // Selectable, so the text can be copied.
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .debug_selector(move || format!("question-text-{qi}"))
-                        .child(selectable_text(
-                            format!("question-{}-{qi}", form.request.id),
-                            &q.question,
-                            &view,
-                            &origin,
-                        )),
-                )
-                .when(q.multi_select, |el| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .text_color(tokens::muted_text(cx))
-                            .child("Choose any"),
-                    )
-                })
-                .child(h_flex().flex_wrap().gap_2().children(options))
-                .children(descriptions.enumerate().map(|(di, d)| {
-                    div()
-                        .text_xs()
-                        .text_color(tokens::muted_text(cx))
-                        .child(selectable_text(
-                            format!("question-{}-{qi}-{di}", form.request.id),
-                            &d,
-                            &view,
-                            &origin,
-                        ))
-                }))
-                .child(Textarea::new(&panel.inputs[qi]))
-        });
-        let complete = form.is_complete();
         let source = panel
             .inbox
             .map(|host| self.inbox_source(host, &form.request.id));
-        let dismiss = if panel.inbox.is_some() {
-            "Close"
-        } else {
-            "Cancel"
-        };
         Some(
             header::panel(cx)
                 .id(&panel.focus)
@@ -443,42 +311,28 @@ impl ChatView {
                             .child(source),
                     )
                 })
-                .child(
-                    div()
-                        .id("questions-scroll")
-                        .max_h(max_height)
-                        .overflow_y_scroll()
-                        .child(v_flex().gap_3().children(questions)),
-                )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .justify_end()
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_xs()
-                                .text_color(tokens::muted_text(cx))
-                                .child("1-9 or ↑↓ Enter pick  ·  Ctrl+Enter answer  ·  Esc close"),
-                        )
-                        .child(Button::new("questions-cancel").label(dismiss).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.finish_questions(false, window, cx)
-                            }),
-                        ))
-                        .child(
-                            Button::new("questions-submit")
-                                .label("Answer (Ctrl+Enter)")
-                                .primary()
-                                .disabled(!complete)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.finish_questions(true, window, cx)
-                                })),
-                        ),
-                )
+                .child(panel.render_scroll(max_height, cx))
+                .child(panel.render_actions(cx))
                 .into_any_element(),
         )
     }
+}
+
+fn question_title(qi: usize, count: usize, header: Option<&str>) -> String {
+    match (header, count) {
+        (Some(header), 1) => header.to_owned(),
+        (Some(header), _) => format!("Question {} of {count} · {header}", qi + 1),
+        (None, 1) => String::new(),
+        (None, _) => format!("Question {} of {count}", qi + 1),
+    }
+}
+
+fn render_question_title(title: String, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(tokens::awaiting_input(cx))
+        .child(title)
 }
 
 /// The open `ask_questions` request with one text input per question.
@@ -495,6 +349,203 @@ pub(super) struct QuestionsPanel {
 }
 
 impl QuestionsPanel {
+    fn render_scroll(&self, max_height: Pixels, cx: &Context<ChatView>) -> Stateful<Div> {
+        let origin = self.inbox.map_or(image_view::LinkOrigin::Session, |host| {
+            image_view::LinkOrigin::Inbox {
+                host,
+                question_id: self.form.request.id.clone(),
+            }
+        });
+        let view = cx.weak_entity();
+        let questions = self
+            .form
+            .request
+            .questions
+            .iter()
+            .enumerate()
+            .map(|(qi, q)| self.render_question(qi, q, &view, &origin, cx));
+        div()
+            .id("questions-scroll")
+            .max_h(max_height)
+            .overflow_y_scroll()
+            .child(v_flex().gap_3().children(questions))
+    }
+
+    fn render_actions(&self, cx: &Context<ChatView>) -> Div {
+        let dismiss = if self.inbox.is_some() {
+            "Close"
+        } else {
+            "Cancel"
+        };
+        h_flex()
+            .gap_2()
+            .justify_end()
+            .child(
+                div()
+                    .flex_1()
+                    .text_xs()
+                    .text_color(tokens::muted_text(cx))
+                    .child("1-9 or ↑↓ Enter pick  ·  Ctrl+Enter answer  ·  Esc close"),
+            )
+            .child(Button::new("questions-cancel").label(dismiss).on_click(
+                cx.listener(|this, _, window, cx| this.finish_questions(false, window, cx)),
+            ))
+            .child(
+                Button::new("questions-submit")
+                    .label("Answer (Ctrl+Enter)")
+                    .primary()
+                    .disabled(!self.form.is_complete())
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.finish_questions(true, window, cx)),
+                    ),
+            )
+    }
+
+    fn render_question(
+        &self,
+        qi: usize,
+        question: &crate::questions::Question,
+        view: &WeakEntity<ChatView>,
+        origin: &image_view::LinkOrigin,
+        cx: &Context<ChatView>,
+    ) -> Div {
+        let count = self.form.request.questions.len();
+        let title = question_title(qi, count, question.header.as_deref());
+        let options = question
+            .options
+            .iter()
+            .enumerate()
+            .map(|(oi, option)| self.render_option(qi, oi, option, cx));
+        // One question needs no box inside the panel's own.
+        v_flex()
+            .gap_1()
+            .when(count > 1, |el| {
+                el.p_3()
+                    .rounded_md()
+                    .border_l_4()
+                    .border_color(tokens::awaiting_input(cx))
+                    .bg(cx.theme().foreground.opacity(0.04))
+            })
+            .when(!title.is_empty(), |el| {
+                el.child(render_question_title(title, cx))
+            })
+            .child(self.render_question_text(qi, question, view, origin))
+            .when(question.multi_select, |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(tokens::muted_text(cx))
+                        .child("Choose any"),
+                )
+            })
+            .child(h_flex().flex_wrap().gap_2().children(options))
+            .children(self.render_descriptions(qi, question, view, origin, cx))
+            .child(Textarea::new(&self.inputs[qi]))
+    }
+
+    fn render_question_text(
+        &self,
+        qi: usize,
+        question: &crate::questions::Question,
+        view: &WeakEntity<ChatView>,
+        origin: &image_view::LinkOrigin,
+    ) -> Div {
+        // Selectable, so the text can be copied.
+        div()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .debug_selector(move || format!("question-text-{qi}"))
+            .child(selectable_text(
+                format!("question-{}-{qi}", self.form.request.id),
+                &question.question,
+                view,
+                origin,
+            ))
+    }
+
+    fn render_descriptions(
+        &self,
+        qi: usize,
+        question: &crate::questions::Question,
+        view: &WeakEntity<ChatView>,
+        origin: &image_view::LinkOrigin,
+        cx: &App,
+    ) -> Vec<Div> {
+        question
+            .options
+            .iter()
+            .filter_map(|o| o.description.as_ref().map(|d| format!("{}: {d}", o.label)))
+            .enumerate()
+            .map(|(di, d)| {
+                div()
+                    .text_xs()
+                    .text_color(tokens::muted_text(cx))
+                    .child(selectable_text(
+                        format!("question-{}-{qi}-{di}", self.form.request.id),
+                        &d,
+                        view,
+                        origin,
+                    ))
+            })
+            .collect()
+    }
+
+    fn render_option(
+        &self,
+        qi: usize,
+        oi: usize,
+        option: &crate::questions::Choice,
+        cx: &Context<ChatView>,
+    ) -> Div {
+        let label = option.label.clone();
+        let highlighted = self.cursor == Some((qi, oi));
+        let button = Button::new(("question-option", qi * 16 + oi))
+            .label(match oi {
+                0..9 => format!("{}  {}", oi + 1, option.label),
+                _ => option.label.clone(),
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.choose(qi, &label, cx)));
+        // The outline variant draws `selected` like hover: a picked
+        // option is a filled button with a check instead.
+        let button = match self.form.is_selected(qi, &option.label) {
+            true => button.primary().icon(IconName::Check),
+            false => button.outline(),
+        };
+        // The keyboard's option (Up/Down) carries a focus ring.
+        div()
+            .debug_selector(move || format!("question-choice-{qi}-{oi}"))
+            .rounded_lg()
+            .border_2()
+            .border_color(match highlighted {
+                true => cx.theme().ring,
+                false => gpui_kit::transparent_black(),
+            })
+            .child(button)
+    }
+
+    fn numbered_pick(&self, key: &str, window: &Window, cx: &App) -> Option<(usize, usize)> {
+        let digit = key.parse::<usize>().ok().filter(|d| (1..=9).contains(d))?;
+        // A free-text field or a started Other answer owns its digits,
+        // even when the next unanswered question has numbered options.
+        if self.inputs.iter().enumerate().any(|(qi, input)| {
+            let input = input.read(cx);
+            input.focus_handle(cx).is_focused(window)
+                && (self.form.request.questions[qi].options.is_empty() || input.text().len() != 0)
+        }) {
+            return None;
+        }
+        let counts = option_counts(&self.form);
+        let answered: Vec<bool> = (0..counts.len())
+            .map(|qi| self.form.is_answered(qi))
+            .collect();
+        let pick = numbered_option(&counts, &answered, self.cursor, digit);
+        // A digit typed into a started Other answer is text.
+        if pick.is_some_and(|(qi, _)| !self.inputs[qi].read(cx).value().is_empty()) {
+            return None;
+        }
+        pick
+    }
+
     fn new(
         inbox: Option<usize>,
         request: crate::questions::QuestionsRequest,
@@ -502,24 +553,7 @@ impl QuestionsPanel {
         window: &mut Window,
         cx: &mut Context<ChatView>,
     ) -> Self {
-        let inputs: Vec<_> = request
-            .questions
-            .iter()
-            .map(|q| {
-                let placeholder = if q.options.is_empty() {
-                    "Answer"
-                } else {
-                    "Other"
-                };
-                // Shift+Enter adds a line; Enter stays the form's key.
-                cx.new(|cx| {
-                    TextareaState::new(window, cx)
-                        .auto_grow(1, 8)
-                        .submit_on_enter(true)
-                        .placeholder(placeholder)
-                })
-            })
-            .collect();
+        let inputs = Self::create_inputs(&request, window, cx);
         let subscriptions = inputs
             .iter()
             .map(|input| {
@@ -545,6 +579,31 @@ impl QuestionsPanel {
             cursor: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn create_inputs(
+        request: &crate::questions::QuestionsRequest,
+        window: &mut Window,
+        cx: &mut Context<ChatView>,
+    ) -> Vec<Entity<TextareaState>> {
+        request
+            .questions
+            .iter()
+            .map(|q| {
+                let placeholder = if q.options.is_empty() {
+                    "Answer"
+                } else {
+                    "Other"
+                };
+                // Shift+Enter adds a line; Enter stays the form's key.
+                cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .auto_grow(1, 8)
+                        .submit_on_enter(true)
+                        .placeholder(placeholder)
+                })
+            })
+            .collect()
     }
 
     /// Only a switch between a live dialog and a listed question can transfer a draft.
