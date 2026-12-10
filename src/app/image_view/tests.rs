@@ -270,9 +270,11 @@ fn clicking_remote_pdf_over_ssh_opens_the_remote_fixture(cx: &mut TestAppContext
     );
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
-            chat.apply_rpc(json!({"type":"message_end", "message":{"role":"assistant", "content":[{"type":"text","text":format!("`{path}`")}]}}), cx);
-            cx.notify();
-        });
+        let message =
+            json!({"role":"assistant", "content":[{"type":"text","text":format!("`{path}`")}]});
+        chat.apply_rpc(json!({"type":"message_end", "message":message}), cx);
+        cx.notify();
+    });
     draw(cx, window);
     let mut visual = VisualTestContext::from_window(window, cx);
     click_first_text(&mut visual, "message-text-0");
