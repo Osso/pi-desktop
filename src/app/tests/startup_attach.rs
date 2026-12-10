@@ -406,17 +406,16 @@ fn attach_requests_agents_only_when_the_snapshot_list_is_unavailable(cx: &mut Te
                 .into_iter()
                 .find(|frame| frame["type"] == "attach_session")
                 .unwrap();
-            let reply = ok(
-                &attach["id"],
-                "attach_session",
-                json!({"mode": "control",
-                "runtimeInstanceId": "r1", "firstSequence": 0, "snapshot": {
-                    "get_messages": {"messages": []}, "get_agents": agents
-                }}),
-            );
+            let snapshot = json!({
+                "get_messages": {"messages": []},
+                "get_agents": agents
+            });
+            let reply = build_attach_reply(&attach["id"], "r1", snapshot);
+
             for event in chat.hosts.receive(0, reply) {
                 chat.on_hub_event(0, event, cx);
             }
+
             assert_eq!(chat.agents.is_loaded(), loaded);
             assert!(chat.agents.list().is_empty());
             let frames = chat.hosts.take_outbox(0);
