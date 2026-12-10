@@ -173,16 +173,15 @@ impl Host {
                 attempt,
                 ..
             } => self.on_rpc_failure(session_id, command, attempt, code, text),
-            Pending::Answer { .. }
-            | Pending::ListDeviceRequests
-            | Pending::DecideDeviceRequest { .. } => self.on_request_failure(pending, code, &text),
-            Pending::Start { open: false, .. } => {
-                log::warn!("Could not resume the previous session on {machine}: {text}");
-                Vec::new()
+            Pending::Answer { question_id } => self.on_answer_failure(question_id, code, &text),
+            Pending::ListDeviceRequests => list_device_requests_failure(&machine, code, &text),
+            Pending::DecideDeviceRequest { decision, .. } => {
+                let verb = decision.verb();
+                vec![HostEvent::DeviceRequestFailed(format!(
+                    "Could not {verb} the request on {machine}: {text}"
+                ))]
             }
-            Pending::Start { .. } => vec![HostEvent::StartFailed(format!(
-                "Could not start a session on {machine}: {text}"
-            ))],
+            Pending::Start { open, .. } => start_failure(&machine, open, &text),
             Pending::Stop => vec![HostEvent::Failed(format!(
                 "Could not stop the session on {machine}: {text}"
             ))],
@@ -209,7 +208,7 @@ impl Host {
             Pending::Move { to, .. } => vec![HostEvent::Failed(format!(
                 "Could not move the session from {machine} to {to}: {text}"
             ))],
-            Pending::ListDirectory { .. } => self.on_request_failure(pending, code, &text),
+            Pending::ListDirectory { path } => list_directory_failure(&machine, path, code, &text),
             // Not attached (any more): what the detach was for.
             Pending::Detach if matches!(code, "not_attached" | "stale_runtime") => Vec::new(),
             Pending::ListSessions
@@ -220,41 +219,16 @@ impl Host {
         }
     }
 
-    fn on_request_failure(&mut self, pending: Pending, code: &str, text: &str) -> Vec<HostEvent> {
+    fn on_answer_failure(&mut self, question_id: String, code: &str, text: &str) -> Vec<HostEvent> {
         let machine = &self.host_id;
-        match pending {
-            Pending::Answer { question_id } => {
-                self.answering.remove(&question_id);
-                if matches!(code, "already_resolved" | "not_found") {
-                    self.questions.remove(&question_id);
-                }
-                vec![
-                    HostEvent::Changed,
-                    HostEvent::Failed(format!("The answer was not taken by {machine}: {text}")),
-                ]
-            }
-            Pending::ListDeviceRequests if code == "unknown_command" => Vec::new(),
-            Pending::ListDeviceRequests => vec![HostEvent::DeviceRequestFailed(format!(
-                "Could not list access requests on {machine}: {text}"
-            ))],
-            Pending::DecideDeviceRequest { decision, .. } => {
-                let verb = decision.verb();
-                vec![HostEvent::DeviceRequestFailed(format!(
-                    "Could not {verb} the request on {machine}: {text}"
-                ))]
-            }
-            Pending::ListDirectory { path } => {
-                // Typing passes through paths that do not exist yet.
-                if !matches!(code, "not_found" | "not_a_directory") {
-                    log::warn!("{machine}: list_directory {path}: {text}");
-                }
-                vec![HostEvent::Listed {
-                    path,
-                    dirs: Vec::new(),
-                }]
-            }
-            _ => unreachable!("not a request failure"),
+        self.answering.remove(&question_id);
+        if matches!(code, "already_resolved" | "not_found") {
+            self.questions.remove(&question_id);
         }
+        vec![
+            HostEvent::Changed,
+            HostEvent::Failed(format!("The answer was not taken by {machine}: {text}")),
+        ]
     }
 
     fn on_attach_failure(
@@ -530,6 +504,39 @@ impl Host {
             self.questions.insert(question.id().to_owned(), question);
         }
     }
+}
+
+/// A failed `start_session`: a resume of the previous session only logs.
+fn start_failure(machine: &str, open: bool, text: &str) -> Vec<HostEvent> {
+    if !open {
+        log::warn!("Could not resume the previous session on {machine}: {text}");
+        return Vec::new();
+    }
+    vec![HostEvent::StartFailed(format!(
+        "Could not start a session on {machine}: {text}"
+    ))]
+}
+
+/// A failed access-request list; servers without the command have none.
+fn list_device_requests_failure(machine: &str, code: &str, text: &str) -> Vec<HostEvent> {
+    if code == "unknown_command" {
+        return Vec::new();
+    }
+    vec![HostEvent::DeviceRequestFailed(format!(
+        "Could not list access requests on {machine}: {text}"
+    ))]
+}
+
+/// A failed directory listing reads as an empty directory.
+fn list_directory_failure(machine: &str, path: String, code: &str, text: &str) -> Vec<HostEvent> {
+    // Typing passes through paths that do not exist yet.
+    if !matches!(code, "not_found" | "not_a_directory") {
+        log::warn!("{machine}: list_directory {path}: {text}");
+    }
+    vec![HostEvent::Listed {
+        path,
+        dirs: Vec::new(),
+    }]
 }
 
 /// Apply an event's revision: false when it is not newer than the snapshot.
