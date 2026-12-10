@@ -27,15 +27,19 @@ fn esc_cancels_a_dialog_shown_during_a_turn_instead_of_aborting_it(cx: &mut Test
     });
 }
 
+fn build_question_request(id: &str, questions: Value) -> Value {
+    json!({"type":"extension_ui_request", "method":"questions", "id":id, "questions":questions})
+}
+
 #[gpui_kit::test]
 fn releasing_a_click_on_a_replacement_question_does_not_select_its_option(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         for id in ["first", "second"] {
-            chat.session.main.apply(
-                &json!({"type":"extension_ui_request", "method":"questions", "id":id,
-                    "questions":[{"question":id,"options":[{"label":"Yes"}]}]}),
-            );
+            let questions = json!([{"question":id,"options":[{"label":"Yes"}]}]);
+            chat.session
+                .main
+                .apply(&build_question_request(id, questions));
         }
         cx.notify();
     });
@@ -186,8 +190,8 @@ fn typing_digits_in_an_answer_does_not_pick_another_questions_option(cx: &mut Te
     let (window, chat) = open_chat(cx);
     for (method, options) in [("free", json!([])), ("other", json!([{"label":"Default"}]))] {
         chat.update(cx, |chat, cx| {
-                chat.session.main.apply(&json!({"type":"extension_ui_request", "id":method, "method":"questions",
-                    "questions":[{"question":"Version?", "options":options}, {"question":"Target?", "options":[{"label":"A"}, {"label":"B"}]}]}));
+                let questions = json!([{"question":"Version?", "options":options}, {"question":"Target?", "options":[{"label":"A"}, {"label":"B"}]}]);
+                chat.session.main.apply(&build_question_request(method, questions));
                 cx.notify();
             });
         draw(cx, window);
@@ -279,14 +283,18 @@ fn a_question_text_can_be_selected_and_copied(cx: &mut TestAppContext) {
     );
 }
 
+fn build_listed_question_update(revision: u64, question: Value) -> Value {
+    json!({"type":"question_updated", "revision":revision, "question":question})
+}
+
 #[gpui_kit::test]
 fn closing_one_listed_question_shows_the_next_without_answering_either(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
             chat.links.clear();
             for (revision, id) in [(10, "first"), (11, "second")] {
-                chat.hosts.receive(0, json!({"type":"question_updated", "revision":revision, "question":{
-                    "questionId":id, "sessionId":"s1", "createdAt":revision, "review":"none", "state":"pending", "questions":[{"question":id}]}}));
+                let question = json!({"questionId":id, "sessionId":"s1", "createdAt":revision, "review":"none", "state":"pending", "questions":[{"question":id}]});
+                chat.hosts.receive(0, build_listed_question_update(revision, question));
             }
             cx.notify();
         });
@@ -322,8 +330,8 @@ fn cycling_between_listed_questions_does_not_copy_an_answer_to_another_session(
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
             for (revision, session) in [(10, "build"), (11, "release")] {
-                chat.hosts.receive(0, json!({"type":"question_updated", "revision":revision, "question":{
-                    "questionId":format!("{session}:q"), "sessionId":session, "toolCallId":"call-1", "createdAt":revision, "state":"pending", "review":"none", "questions":[{"question":"Notes?"}]}}));
+                let question = json!({"questionId":format!("{session}:q"), "sessionId":session, "toolCallId":"call-1", "createdAt":revision, "state":"pending", "review":"none", "questions":[{"question":"Notes?"}]});
+                chat.hosts.receive(0, build_listed_question_update(revision, question));
             }
             chat.open_next_question(cx);
         });
