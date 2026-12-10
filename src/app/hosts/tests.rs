@@ -55,30 +55,55 @@ fn opening_a_listed_child_keeps_parent_history_and_live_updates(cx: &mut gpui_ki
         });
 }
 
+use crate::app::tests::build_child_history_reply;
+
+fn assert_reattached_parent_only(chat: &mut super::ChatView) {
+    use crate::transcript::Row;
+    assert!(chat.session.child.is_none());
+    assert!(
+        chat.session
+            .main
+            .rows()
+            .iter()
+            .any(|r| matches!(r, Row::User(text, _) if text.as_ref()=="new parent history"))
+    );
+    assert!(
+        !chat
+            .hosts
+            .take_outbox(0)
+            .iter()
+            .any(|f| f["command"]["type"] == "get_agent_messages")
+    );
+}
+
 #[gpui_kit::test]
 fn reattach_refreshes_the_selected_child_only_while_listed(cx: &mut gpui_kit::TestAppContext) {
     use crate::transcript::Row;
     use serde_json::json;
     let (_, chat) = crate::app::tests::open_chat(cx);
     chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            chat.select_agent(Some("cedar".into()), cx);
-            let first = chat.hosts.take_outbox(0);
-            let parent = json!({"messages":[{"role":"user", "content":"new parent history"}]});
-            chat.session_attached(false, &parent, json!({"agents":[{"id":"cedar"}]}), cx);
-            let sent = chat.hosts.take_outbox(0);
-            let mut reads = sent.iter().map(|f| &f["command"]).filter(|cmd| cmd["type"] == "get_agent_messages");
-            let read = reads.next().expect("refresh selected child");
-            assert!(reads.next().is_none());
-            assert_eq!(read["agentId"], "cedar");
-            assert_ne!(read["id"], first.last().unwrap()["command"]["id"]);
-            chat.apply_rpc(json!({"type":"response","command":"get_agent_messages","id":read["id"],"success":true,"data":{"messages":[{"role":"assistant","content":[{"type":"text","text":"new child history"}]}]}}), cx);
-            assert_eq!(chat.shown().rows(), [Row::Text("new child history".into())]);
-            chat.session_attached(false, &parent, json!({"agents":[]}), cx);
-            assert!(chat.session.child.is_none());
-            assert!(chat.session.main.rows().iter().any(|r| matches!(r, Row::User(text, _) if text.as_ref()=="new parent history")));
-            assert!(!chat.hosts.take_outbox(0).iter().any(|f| f["command"]["type"]=="get_agent_messages"));
-        });
+        chat.links.clear();
+        chat.select_agent(Some("cedar".into()), cx);
+        let first = chat.hosts.take_outbox(0);
+        let parent = json!({"messages":[{"role":"user", "content":"new parent history"}]});
+        chat.session_attached(false, &parent, json!({"agents":[{"id":"cedar"}]}), cx);
+        let sent = chat.hosts.take_outbox(0);
+        let mut reads = sent
+            .iter()
+            .map(|f| &f["command"])
+            .filter(|cmd| cmd["type"] == "get_agent_messages");
+        let read = reads.next().expect("refresh selected child");
+        assert!(reads.next().is_none());
+        assert_eq!(read["agentId"], "cedar");
+        assert_ne!(read["id"], first.last().unwrap()["command"]["id"]);
+        chat.apply_rpc(
+            build_child_history_reply(&read["id"], "new child history"),
+            cx,
+        );
+        assert_eq!(chat.shown().rows(), [Row::Text("new child history".into())]);
+        chat.session_attached(false, &parent, json!({"agents":[]}), cx);
+        assert_reattached_parent_only(chat);
+    });
 }
 
 #[gpui_kit::test]
@@ -106,9 +131,7 @@ fn reselecting_child_during_recovery_still_loads_its_history(cx: &mut gpui_kit::
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0]["agentId"], "cedar");
         chat.apply_rpc(
-            json!({"type":"response", "command":"get_agent_messages",
-                "id":reads[0]["id"], "success":true, "data":{"messages":[{"role":"assistant",
-                "content":[{"type":"text","text":"Recovered cedar page"}]}]}}),
+            build_child_history_reply(&reads[0]["id"], "Recovered cedar page"),
             cx,
         );
         assert_eq!(

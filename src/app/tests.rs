@@ -12,6 +12,11 @@ fn ok(id: &Value, command: &str, data: Value) -> Value {
     json!({"type": "response", "id": id, "command": command, "success": true, "data": data})
 }
 
+pub(super) fn build_child_history_reply(id: &Value, text: &str) -> Value {
+    let message = json!({"role":"assistant","content":[{"type":"text","text":text}]});
+    json!({"type":"response","command":"get_agent_messages","id":id,"success":true,"data":{"messages":[message]}})
+}
+
 pub(super) fn build_attach_reply(id: &Value, runtime: &str, snapshot: Value) -> Value {
     ok(
         id,

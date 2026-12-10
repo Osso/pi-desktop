@@ -154,11 +154,6 @@ fn leaving_a_session_cancels_its_agent_refresh_timer(cx: &mut gpui_kit::TestAppC
     });
 }
 
-fn build_child_history_reply(id: Value, text: &str) -> Value {
-    let message = json!({"role":"assistant","content":[{"type":"text","text":text}]});
-    json!({"type":"response","command":"get_agent_messages","id":id,"success":true,"data":{"messages":[message]}})
-}
-
 #[gpui_kit::test]
 fn reopening_a_child_ignores_the_transcript_from_its_previous_visit(
     cx: &mut gpui_kit::TestAppContext,
@@ -180,7 +175,7 @@ fn reopening_a_child_ignores_the_transcript_from_its_previous_visit(
         chat.select_main(cx);
         let second = open_child(chat, cx);
         for (id, text) in [(second, "current"), (first, "outdated")] {
-            chat.apply_rpc(build_child_history_reply(id, text), cx);
+            chat.apply_rpc(crate::app::tests::build_child_history_reply(&id, text), cx);
         }
         assert_eq!(
             chat.shown().rows(),
