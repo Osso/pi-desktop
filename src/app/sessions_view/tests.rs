@@ -273,6 +273,19 @@ fn check_archived_restore(cx: &mut gpui_kit::TestAppContext, action: RestoreActi
     chat.read_with(&visual, |chat, cx| {
         assert_eq!(chat.selected_entry(cx).unwrap().session_id, "first")
     });
+    select_archived_restore(cx, window, &mut visual, open);
+    chat.update(&mut visual, |chat, cx| {
+        reply_to_archived_restore(chat, cx, action, second);
+        assert_archived_restore_result(chat, open);
+    });
+}
+
+fn select_archived_restore(
+    cx: &mut gpui_kit::TestAppContext,
+    window: gpui_kit::AnyWindowHandle,
+    visual: &mut gpui_kit::VisualTestContext,
+    open: bool,
+) {
     if open {
         cx.simulate_keystrokes(window, "down enter");
     } else {
@@ -281,37 +294,56 @@ fn check_archived_restore(cx: &mut gpui_kit::TestAppContext, action: RestoreActi
             .expect("second session's Restore button");
         visual.simulate_click(button.center(), Default::default());
     }
-    chat.update(&mut visual, |chat, cx| {
-        let frames = chat.hosts.take_outbox(0);
-        assert_eq!(frames.len(), 1);
-        let frame = &frames[0];
-        assert_eq!(frame["type"], "unarchive_session");
-        assert_eq!(frame["sessionId"], "second");
-        let data = if action == RestoreAction::EnterWithEarlyUpdate {
-            let update = json!({"type":"session_updated", "hostId":frame["hostId"], "revision":30, "session":second});
-            for event in chat.hosts.receive(0, update) { chat.on_hub_event(0, event, cx); }
-            assert!(chat.hosts.list[0].session("second").is_some());
-            assert!(chat.hosts.take_outbox(0).is_empty(), "inventory alone must not resume");
-            json!({})
-        } else {
-            json!({"session":second})
-        };
-        let reply = json!({"type":"response", "command":"unarchive_session", "id":frame["id"], "success":true, "data":data});
-        for event in chat.hosts.receive(0, reply) { chat.on_hub_event(0, event, cx); }
-        assert!(chat.hosts.list[0].session("second").is_some());
-        let sent = chat.hosts.take_outbox(0);
-        if open {
-            assert!(chat.sessions_view().is_none());
-            let starts: Vec<_> = sent.iter().filter(|frame| frame["type"] == "start_session").collect();
-            assert_eq!(starts.len(), 1);
-            assert_eq!(starts[0]["resumeSessionId"], "second");
-            assert_eq!(starts[0]["cwd"], "/b");
-        } else {
-            assert!(chat.archived_shown());
-            assert_eq!(chat.selected.as_ref().unwrap().session_id, "s1");
-            assert!(sent.is_empty());
+}
+
+fn reply_to_archived_restore(
+    chat: &mut super::ChatView,
+    cx: &mut gpui_kit::Context<super::ChatView>,
+    action: RestoreAction,
+    second: serde_json::Value,
+) {
+    let frames = chat.hosts.take_outbox(0);
+    assert_eq!(frames.len(), 1);
+    let frame = &frames[0];
+    assert_eq!(frame["type"], "unarchive_session");
+    assert_eq!(frame["sessionId"], "second");
+    let data = if action == RestoreAction::EnterWithEarlyUpdate {
+        let update = json!({"type":"session_updated", "hostId":frame["hostId"], "revision":30, "session":second});
+        for event in chat.hosts.receive(0, update) {
+            chat.on_hub_event(0, event, cx);
         }
-    });
+        assert!(chat.hosts.list[0].session("second").is_some());
+        assert!(
+            chat.hosts.take_outbox(0).is_empty(),
+            "inventory alone must not resume"
+        );
+        json!({})
+    } else {
+        json!({"session":second})
+    };
+    let reply = json!({"type":"response", "command":"unarchive_session", "id":frame["id"], "success":true, "data":data});
+    for event in chat.hosts.receive(0, reply) {
+        chat.on_hub_event(0, event, cx);
+    }
+    assert!(chat.hosts.list[0].session("second").is_some());
+}
+
+fn assert_archived_restore_result(chat: &mut super::ChatView, open: bool) {
+    let sent = chat.hosts.take_outbox(0);
+    if open {
+        assert!(chat.sessions_view().is_none());
+        let starts: Vec<_> = sent
+            .iter()
+            .filter(|frame| frame["type"] == "start_session")
+            .collect();
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts[0]["resumeSessionId"], "second");
+        assert_eq!(starts[0]["cwd"], "/b");
+    } else {
+        assert!(chat.archived_shown());
+        assert_eq!(chat.selected.as_ref().unwrap().session_id, "s1");
+        assert!(sent.is_empty());
+    }
 }
 
 #[gpui_kit::test]

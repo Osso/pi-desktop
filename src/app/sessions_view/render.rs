@@ -128,6 +128,21 @@ impl ChatView {
         selected: Option<&(usize, String)>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let is_selected = selected == Some(&entry.key());
+        let title = Self::render_entry_title(view, entry, is_selected);
+        let note = Self::render_entry_note(view, entry, is_selected, cx);
+        Self::entry_row_shell(entry, is_selected, cx)
+            .child(Self::render_entry_dot(entry, cx))
+            .child(div().flex_1().min_w_0().child(title))
+            .children(note)
+            .child(Self::render_entry_detail(entry, is_selected, cx))
+            .map(|el| match view.archived {
+                true => el.child(self.restore_button(ix, entry, cx)),
+                false => el.when(is_selected, |el| el.child(self.entry_actions(entry, cx))),
+            })
+    }
+
+    fn entry_row_shell(entry: &Entry, is_selected: bool, cx: &Context<Self>) -> Stateful<Div> {
         let theme = cx.theme();
         let (accent, primary, primary_hover, primary_foreground) = (
             theme.accent,
@@ -135,36 +150,7 @@ impl ChatView {
             theme.primary_hover,
             theme.primary_foreground,
         );
-        let muted = tokens::muted_text(cx);
         let clicked_key = entry.key();
-        let is_selected = selected == Some(&clicked_key);
-        let renaming = view
-            .rename
-            .as_ref()
-            .filter(|editor| is_selected && editor.key == clicked_key)
-            .map(|editor| editor.input.clone());
-        let armed = view
-            .armed
-            .as_ref()
-            .filter(|(key, _)| is_selected && *key == clicked_key)
-            .map(|(_, removal)| *removal);
-        let title = match renaming {
-            Some(input) => Input::new(&input).small().into_any_element(),
-            None => div()
-                .truncate()
-                .child(entry.label.clone())
-                .into_any_element(),
-        };
-        let note = armed.map(|removal| match removal {
-            Removal::Delete => "Ctrl+D again deletes this session",
-            Removal::Archive => "Ctrl+A again archives this session",
-        });
-        let detail_color = match (is_selected, entry.turn_busy) {
-            (true, Some(false)) => primary_foreground.opacity(0.65),
-            (true, _) => primary_foreground.opacity(0.8),
-            (false, Some(false)) => muted.opacity(0.8),
-            (false, _) => muted,
-        };
         h_flex()
             .id((SharedString::from(entry.session_id.clone()), entry.host))
             .debug_selector(|| format!("session-entry-{}", entry.session_id))
@@ -186,37 +172,74 @@ impl ChatView {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.click_session_entry(&clicked_key, window, cx)
             }))
-            .child(
-                div()
-                    .flex_none()
-                    .size(rpx(8.))
-                    .rounded_full()
-                    .when(entry.running, |el| el.bg(tokens::completed(cx))),
-            )
-            .child(div().flex_1().min_w_0().child(title))
-            .children(note.map(|note| {
-                div()
-                    .flex_none()
-                    .text_xs()
-                    .text_color(tokens::error(cx))
-                    .child(note)
-            }))
-            .child(
-                div()
-                    .id("session-detail")
-                    .flex_none()
-                    .text_xs()
-                    .text_color(detail_color)
-                    .child(entry.detail.clone())
-                    .when_some(entry.turn_busy, |el, busy| {
-                        el.tooltip(move |window, cx| {
-                            Tooltip::new(turn_tooltip(busy)).build(window, cx)
-                        })
-                    }),
-            )
-            .map(|el| match view.archived {
-                true => el.child(self.restore_button(ix, entry, cx)),
-                false => el.when(is_selected, |el| el.child(self.entry_actions(entry, cx))),
+    }
+
+    fn render_entry_dot(entry: &Entry, cx: &App) -> Div {
+        div()
+            .flex_none()
+            .size(rpx(8.))
+            .rounded_full()
+            .when(entry.running, |el| el.bg(tokens::completed(cx)))
+    }
+
+    fn render_entry_title(view: &SessionsView, entry: &Entry, is_selected: bool) -> AnyElement {
+        let clicked_key = entry.key();
+        let renaming = view
+            .rename
+            .as_ref()
+            .filter(|editor| is_selected && editor.key == clicked_key)
+            .map(|editor| editor.input.clone());
+        match renaming {
+            Some(input) => Input::new(&input).small().into_any_element(),
+            None => div()
+                .truncate()
+                .child(entry.label.clone())
+                .into_any_element(),
+        }
+    }
+
+    fn render_entry_note(
+        view: &SessionsView,
+        entry: &Entry,
+        is_selected: bool,
+        cx: &App,
+    ) -> Option<Div> {
+        let clicked_key = entry.key();
+        let armed = view
+            .armed
+            .as_ref()
+            .filter(|(key, _)| is_selected && *key == clicked_key)
+            .map(|(_, removal)| *removal);
+        let note = armed.map(|removal| match removal {
+            Removal::Delete => "Ctrl+D again deletes this session",
+            Removal::Archive => "Ctrl+A again archives this session",
+        });
+        note.map(|note| {
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(tokens::error(cx))
+                .child(note)
+        })
+    }
+
+    fn render_entry_detail(entry: &Entry, is_selected: bool, cx: &App) -> Stateful<Div> {
+        let primary_foreground = cx.theme().primary_foreground;
+        let muted = tokens::muted_text(cx);
+        let detail_color = match (is_selected, entry.turn_busy) {
+            (true, Some(false)) => primary_foreground.opacity(0.65),
+            (true, _) => primary_foreground.opacity(0.8),
+            (false, Some(false)) => muted.opacity(0.8),
+            (false, _) => muted,
+        };
+        div()
+            .id("session-detail")
+            .flex_none()
+            .text_xs()
+            .text_color(detail_color)
+            .child(entry.detail.clone())
+            .when_some(entry.turn_busy, |el, busy| {
+                el.tooltip(move |window, cx| Tooltip::new(turn_tooltip(busy)).build(window, cx))
             })
     }
 
@@ -442,16 +465,19 @@ fn machine_header(
                 .size(rpx(14.))
                 .text_color(tokens::muted_text(cx)),
         )
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.foreground)
-                .child(entry.machine.clone()),
-        )
+        .child(machine_header_label(entry, cx))
         .into_any_element()
+}
+
+fn machine_header_label(entry: &Entry, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .min_w_0()
+        .truncate()
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.foreground)
+        .child(entry.machine.clone())
 }
 
 /// The second level, under the machine: a fold chevron, the project image,
@@ -491,15 +517,15 @@ fn project_header(
                 .text_color(theme.foreground)
                 .child(name.to_owned()),
         )
-        .when(name != entry.cwd, |el| {
-            el.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(tokens::muted_text(cx))
-                    .child(entry.cwd.clone()),
-            )
-        })
+        .children((name != entry.cwd).then(|| project_header_path(entry, cx)))
         .into_any_element()
+}
+
+fn project_header_path(entry: &Entry, cx: &App) -> Div {
+    div()
+        .min_w_0()
+        .truncate()
+        .text_xs()
+        .text_color(tokens::muted_text(cx))
+        .child(entry.cwd.clone())
 }
