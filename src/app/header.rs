@@ -99,6 +99,7 @@ impl ChatView {
         let theme = cx.theme();
         let body_view = self.header_body_title();
         let agent = self.shown_agent().filter(|_| body_view.is_none());
+        let title = self.render_header_title(body_view, agent, cx);
         let diff_open = self.diff.open;
         let hub_error = self.render_hub_error(cx);
         h_flex()
@@ -118,9 +119,7 @@ impl ChatView {
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx))),
             )
             .children(search)
-            .when(self.sessions_view().is_none(), |el| {
-                el.child(self.render_header_title(body_view, agent, cx))
-            })
+            .when(self.sessions_view().is_none(), |el| el.child(title))
             .when(body_view.is_none(), |header| {
                 header.children(self.render_sandbox_status(cx))
             })
@@ -163,6 +162,9 @@ impl ChatView {
             )
     }
 
+    /// The inbox, the sessions list and the New session page replace the
+    /// session: their own title only. The sessions list has its search
+    /// row instead (the sidebar's highlighted Search sessions names it).
     fn header_body_title(&self) -> Option<&'static str> {
         if self.inbox_shown() {
             Some("Inbox")
@@ -175,6 +177,8 @@ impl ChatView {
         }
     }
 
+    /// The title, and under it where the session runs: its machine and its
+    /// full working directory.
     fn render_header_title(
         &self,
         body_view: Option<&str>,

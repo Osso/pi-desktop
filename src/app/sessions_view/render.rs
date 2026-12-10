@@ -128,10 +128,11 @@ impl ChatView {
         selected: Option<&(usize, String)>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let is_selected = selected == Some(&entry.key());
-        let title = Self::render_entry_title(view, entry, is_selected);
-        let note = Self::render_entry_note(view, entry, is_selected, cx);
-        Self::entry_row_shell(entry, is_selected, cx)
+        let clicked_key = entry.key();
+        let is_selected = selected == Some(&clicked_key);
+        let title = Self::render_entry_title(view, entry, &clicked_key, is_selected);
+        let note = Self::render_entry_note(view, &clicked_key, is_selected, cx);
+        Self::entry_row_shell(entry, clicked_key, is_selected, cx)
             .child(Self::render_entry_dot(entry, cx))
             .child(div().flex_1().min_w_0().child(title))
             .children(note)
@@ -142,7 +143,12 @@ impl ChatView {
             })
     }
 
-    fn entry_row_shell(entry: &Entry, is_selected: bool, cx: &Context<Self>) -> Stateful<Div> {
+    fn entry_row_shell(
+        entry: &Entry,
+        clicked_key: (usize, String),
+        is_selected: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let theme = cx.theme();
         let (accent, primary, primary_hover, primary_foreground) = (
             theme.accent,
@@ -150,7 +156,6 @@ impl ChatView {
             theme.primary_hover,
             theme.primary_foreground,
         );
-        let clicked_key = entry.key();
         h_flex()
             .id((SharedString::from(entry.session_id.clone()), entry.host))
             .debug_selector(|| format!("session-entry-{}", entry.session_id))
@@ -182,12 +187,16 @@ impl ChatView {
             .when(entry.running, |el| el.bg(tokens::completed(cx)))
     }
 
-    fn render_entry_title(view: &SessionsView, entry: &Entry, is_selected: bool) -> AnyElement {
-        let clicked_key = entry.key();
+    fn render_entry_title(
+        view: &SessionsView,
+        entry: &Entry,
+        clicked_key: &(usize, String),
+        is_selected: bool,
+    ) -> AnyElement {
         let renaming = view
             .rename
             .as_ref()
-            .filter(|editor| is_selected && editor.key == clicked_key)
+            .filter(|editor| is_selected && editor.key == *clicked_key)
             .map(|editor| editor.input.clone());
         match renaming {
             Some(input) => Input::new(&input).small().into_any_element(),
@@ -200,15 +209,14 @@ impl ChatView {
 
     fn render_entry_note(
         view: &SessionsView,
-        entry: &Entry,
+        clicked_key: &(usize, String),
         is_selected: bool,
         cx: &App,
     ) -> Option<Div> {
-        let clicked_key = entry.key();
         let armed = view
             .armed
             .as_ref()
-            .filter(|(key, _)| is_selected && *key == clicked_key)
+            .filter(|(key, _)| is_selected && key == clicked_key)
             .map(|(_, removal)| *removal);
         let note = armed.map(|removal| match removal {
             Removal::Delete => "Ctrl+D again deletes this session",

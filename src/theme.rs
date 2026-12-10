@@ -377,6 +377,9 @@ mod tests {
         });
     }
 
+    /// Tailwind `emerald-500`, written out so the palette is checked against it.
+    const EMERALD_500: u32 = 0x10b981;
+
     #[gpui_kit::test]
     fn changing_to_the_shared_dark_theme_keeps_the_desktop_highlight(
         cx: &mut gpui_kit::TestAppContext,
@@ -387,10 +390,7 @@ mod tests {
             cx.set_global(super::Highlight("Emerald"));
             super::switch_theme(DARK, cx).unwrap();
             assert_eq!(cx.theme().mode, gpui_kit::component::ThemeMode::Dark);
-            assert_eq!(
-                cx.theme().primary,
-                gpui_kit::rgb(super::HIGHLIGHT_EMERALD).into()
-            );
+            assert_eq!(cx.theme().primary, gpui_kit::rgb(EMERALD_500).into());
         });
     }
 
