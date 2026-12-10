@@ -1,5 +1,6 @@
-use super::*;
+use super::ChatView;
 use crate::app::tests::{draw, open_chat};
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 fn apply_frame(chat: &Entity<ChatView>, cx: &mut TestAppContext, frame: Value) {
