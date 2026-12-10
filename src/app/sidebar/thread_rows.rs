@@ -321,10 +321,27 @@ fn thread_row(
     trailing: String,
     cx: &App,
 ) -> Stateful<Div> {
-    let theme = cx.theme();
-    let lead = match look.lead {
+    let lead = render_thread_lead(&look.lead, cx);
+    let detail = render_thread_detail(&look, trailing, cx);
+    h_flex()
+        .id(id)
+        .h(rpx(28.))
+        .w_full()
+        .px_2()
+        .gap_1p5()
+        .rounded_md()
+        .text_xs()
+        .map(|el| style_thread_row(el, &look, cx))
+        .children(look.project)
+        .children(lead)
+        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(detail)
+}
+
+fn render_thread_lead(lead: &Lead, cx: &App) -> Option<AnyElement> {
+    match lead {
         Lead::None => None,
-        Lead::Status(status) => Some(status_label(status)),
+        Lead::Status(status) => Some(status_label(*status)),
         Lead::Live => Some(
             div()
                 .flex_none()
@@ -339,48 +356,42 @@ fn thread_row(
                 .flex_none()
                 .into_any_element(),
         ),
-    };
-    h_flex()
-        .id(id)
-        .h(rpx(28.))
-        .w_full()
-        .px_2()
-        .gap_1p5()
-        .rounded_md()
-        .text_xs()
-        .map(|el| {
-            if look.muted {
-                el.text_color(tokens::muted_text(cx).opacity(0.7))
-            } else if look.selected {
-                // The highlight color, as the open Inbox and Search sessions.
-                el.bg(theme.primary)
-                    .text_color(theme.primary_foreground)
-                    .font_weight(FontWeight::MEDIUM)
-                    .hover(|el| el.bg(theme.primary_hover))
-            } else {
-                el.text_color(tokens::muted_text(cx))
-                    .hover(|el| el.bg(theme.accent).text_color(theme.foreground))
-            }
+    }
+}
+
+fn style_thread_row(el: Stateful<Div>, look: &RowLook, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+
+    if look.muted {
+        el.text_color(tokens::muted_text(cx).opacity(0.7))
+    } else if look.selected {
+        // The highlight color, as the open Inbox and Search sessions.
+        el.bg(theme.primary)
+            .text_color(theme.primary_foreground)
+            .font_weight(FontWeight::MEDIUM)
+            .hover(|el| el.bg(theme.primary_hover))
+    } else {
+        el.text_color(tokens::muted_text(cx))
+            .hover(|el| el.bg(theme.accent).text_color(theme.foreground))
+    }
+}
+
+fn render_thread_detail(look: &RowLook, trailing: String, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+    div()
+        .id("thread-detail")
+        .flex_none()
+        .text_size(rems(0.75))
+        .text_color(match (look.selected, look.active, look.turn_busy) {
+            (true, _, Some(false)) => theme.primary_foreground.opacity(0.65),
+            (true, _, _) => theme.primary_foreground.opacity(0.8),
+            (false, true, None | Some(true)) => theme.foreground.opacity(0.72),
+            _ => tokens::muted_text(cx).opacity(0.6),
         })
-        .children(look.project)
-        .children(lead)
-        .child(div().flex_1().min_w_0().truncate().child(label))
-        .child(
-            div()
-                .id("thread-detail")
-                .flex_none()
-                .text_size(rems(0.75))
-                .text_color(match (look.selected, look.active, look.turn_busy) {
-                    (true, _, Some(false)) => theme.primary_foreground.opacity(0.65),
-                    (true, _, _) => theme.primary_foreground.opacity(0.8),
-                    (false, true, None | Some(true)) => theme.foreground.opacity(0.72),
-                    _ => tokens::muted_text(cx).opacity(0.6),
-                })
-                .child(trailing)
-                .when_some(look.turn_busy, |el, busy| {
-                    el.tooltip(move |window, cx| Tooltip::new(turn_tooltip(busy)).build(window, cx))
-                }),
-        )
+        .child(trailing)
+        .when_some(look.turn_busy, |el, busy| {
+            el.tooltip(move |window, cx| Tooltip::new(turn_tooltip(busy)).build(window, cx))
+        })
 }
 
 /// A session's project image, 20 px; a folder icon for a project without
