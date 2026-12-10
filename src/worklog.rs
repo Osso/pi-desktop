@@ -373,19 +373,10 @@ pub fn edited_files(rows: &[Row]) -> Vec<EditedFile> {
         if tool.status != ToolStatus::Done {
             continue;
         }
-        let (lines, (added, removed)) = match tool.name.as_str() {
-            "edit" => {
-                let lines = edit_lines(tool);
-                let counts = diff::stats(&lines);
-                (lines, counts)
-            }
-            "write" => {
-                let lines = diff::added_lines(str_field(&tool.args, "content"));
-                let count = lines.len();
-                (lines, (count, 0))
-            }
-            _ => continue,
+        let Some(lines) = changed_lines(tool) else {
+            continue;
         };
+        let (added, removed) = diff::stats(&lines);
         let path = str_field(&tool.args, "path");
         let file_ix = *by_path.entry(path).or_insert_with(|| {
             let index = files.len();
@@ -403,6 +394,14 @@ pub fn edited_files(rows: &[Row]) -> Vec<EditedFile> {
         file.changes.push((ix, lines));
     }
     files
+}
+
+fn changed_lines(tool: &ToolRow) -> Option<Vec<DiffLine>> {
+    match tool.name.as_str() {
+        "edit" => Some(edit_lines(tool)),
+        "write" => Some(diff::added_lines(str_field(&tool.args, "content"))),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
