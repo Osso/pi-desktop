@@ -69,27 +69,8 @@ impl ChatView {
     ) -> AnyElement {
         let status = WorkflowStatus::parse(command, raw_status);
         let shown = (self.selected.clone(), raw_status.to_owned());
-        let toggle_shown = shown.clone();
         let theme = cx.theme();
         let expanded = self.expanded_workflows.contains(command);
-        let title = command.to_uppercase();
-        let text = match status.paused {
-            true => format!("Paused: {}", status.text),
-            false => status.text.to_owned(),
-        };
-        // A paused status shows the pause reason, not the objective.
-        let edit_text = match status.paused {
-            true => format!("/{command} set "),
-            false => format!("/{command} set {}", status.text),
-        };
-        let toggle = if status.paused { "resume" } else { "pause" };
-        let button = |id: String, icon: Lucide, tip: String| {
-            Button::new(SharedString::from(id))
-                .icon(Icon::new(icon))
-                .ghost()
-                .xsmall()
-                .tooltip(tip)
-        };
         h_flex()
             .id(SharedString::from(format!("workflow-{command}")))
             .items_start()
@@ -103,92 +84,11 @@ impl ChatView {
             .cursor_pointer()
             // A click anywhere on the card expands or collapses it.
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_workflow(command, cx)))
-            .child(
-                button(
-                    format!("workflow-expand-{command}"),
-                    if expanded {
-                        Lucide::ChevronDown
-                    } else {
-                        Lucide::ChevronRight
-                    },
-                    if expanded {
-                        "Collapse".into()
-                    } else {
-                        "Expand".into()
-                    },
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.toggle_workflow(command, cx);
-                })),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .pt(rems(0.125))
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tokens::muted_text(cx))
-                    .child(title),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .when(!expanded, |el| el.truncate())
-                    .child(text),
-            )
-            .child(
-                div()
-                    .debug_selector(move || format!("workflow-edit-{command}"))
-                    .child(
-                        button(
-                            format!("workflow-edit-{command}"),
-                            Lucide::Pencil,
-                            format!("Edit the {command} (/{command} set)"),
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                if !this.workflow_card_current(command, &shown) {
-                                    return;
-                                }
-                                let text = edit_text.clone();
-                                this.input.update(cx, |input, cx| {
-                                    super::composer::set_value_at_end(input, text, window, cx);
-                                    input.focus(window, cx);
-                                });
-                            },
-                        )),
-                    ),
-            )
-            .child(
-                div()
-                    .debug_selector(move || format!("workflow-toggle-{command}"))
-                    .child(
-                        button(
-                            format!("workflow-{toggle}-{command}"),
-                            if status.paused {
-                                Lucide::Play
-                            } else {
-                                Lucide::Pause
-                            },
-                            format!("/{command} {toggle}"),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            if !this.workflow_card_current(command, &toggle_shown) {
-                                return;
-                            }
-                            let message = format!("/{command} {toggle}");
-                            this.send(
-                                serde_json::json!({"type": "prompt", "message": message}),
-                                cx,
-                            );
-                        })),
-                    ),
-            )
+            .child(workflow_expand_button(command, expanded, cx))
+            .child(workflow_title(command, cx))
+            .child(workflow_text(&status, expanded))
+            .child(workflow_edit_button(command, &status, shown.clone(), cx))
+            .child(workflow_toggle_button(command, &status, shown, cx))
             .into_any_element()
     }
 
@@ -233,6 +133,119 @@ impl ChatView {
 
 /// A `goal` / `mission` footer status: `goal: <objective>` or
 /// `goal paused: <reason>` (the goal extension's `goalFooterStatus`).
+fn workflow_button(id: String, icon: Lucide, tip: String) -> Button {
+    Button::new(SharedString::from(id))
+        .icon(Icon::new(icon))
+        .ghost()
+        .xsmall()
+        .tooltip(tip)
+}
+
+fn workflow_expand_button(command: &'static str, expanded: bool, cx: &Context<ChatView>) -> Button {
+    let (icon, tip) = if expanded {
+        (Lucide::ChevronDown, "Collapse")
+    } else {
+        (Lucide::ChevronRight, "Expand")
+    };
+    workflow_button(format!("workflow-expand-{command}"), icon, tip.into()).on_click(cx.listener(
+        move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.toggle_workflow(command, cx);
+        },
+    ))
+}
+
+fn workflow_title(command: &str, cx: &App) -> Div {
+    div()
+        .flex_none()
+        .pt(rems(0.125))
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(tokens::muted_text(cx))
+        .child(command.to_uppercase())
+}
+
+fn workflow_text(status: &WorkflowStatus<'_>, expanded: bool) -> Div {
+    let text = if status.paused {
+        format!("Paused: {}", status.text)
+    } else {
+        status.text.to_owned()
+    };
+    div()
+        .flex_1()
+        .min_w_0()
+        .text_sm()
+        .when(!expanded, |el| el.truncate())
+        .child(text)
+}
+
+fn workflow_edit_button(
+    command: &'static str,
+    status: &WorkflowStatus<'_>,
+    shown: (Option<super::hosts::Selected>, String),
+    cx: &Context<ChatView>,
+) -> Div {
+    // A paused status shows the pause reason, not the objective.
+    let edit_text = if status.paused {
+        format!("/{command} set ")
+    } else {
+        format!("/{command} set {}", status.text)
+    };
+    div()
+        .debug_selector(move || format!("workflow-edit-{command}"))
+        .child(
+            workflow_button(
+                format!("workflow-edit-{command}"),
+                Lucide::Pencil,
+                format!("Edit the {command} (/{command} set)"),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                if !this.workflow_card_current(command, &shown) {
+                    return;
+                }
+                let text = edit_text.clone();
+                this.input.update(cx, |input, cx| {
+                    super::composer::set_value_at_end(input, text, window, cx);
+                    input.focus(window, cx);
+                });
+            })),
+        )
+}
+
+fn workflow_toggle_button(
+    command: &'static str,
+    status: &WorkflowStatus<'_>,
+    shown: (Option<super::hosts::Selected>, String),
+    cx: &Context<ChatView>,
+) -> Div {
+    let (toggle, icon) = if status.paused {
+        ("resume", Lucide::Play)
+    } else {
+        ("pause", Lucide::Pause)
+    };
+    div()
+        .debug_selector(move || format!("workflow-toggle-{command}"))
+        .child(
+            workflow_button(
+                format!("workflow-{toggle}-{command}"),
+                icon,
+                format!("/{command} {toggle}"),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                if !this.workflow_card_current(command, &shown) {
+                    return;
+                }
+                let message = format!("/{command} {toggle}");
+                this.send(
+                    serde_json::json!({"type": "prompt", "message": message}),
+                    cx,
+                );
+            })),
+        )
+}
+
 #[derive(Debug, PartialEq)]
 struct WorkflowStatus<'a> {
     paused: bool,
@@ -398,25 +411,36 @@ mod tests {
             }
         });
         chat.update(cx, |chat, cx| {
-            let prompts: Vec<_> = chat
-                .hosts
-                .take_outbox(0)
-                .into_iter()
-                .filter(|f| f["command"]["type"] == "prompt")
-                .map(|f| f["command"]["message"].clone())
-                .collect();
-            let expected = if !changed && action == "toggle" {
-                vec![json!(format!("/{command} pause"))]
-            } else {
-                vec![]
-            };
-            assert_eq!(prompts, expected, "{command} {action}, changed={changed}");
-            let draft = if !changed && action == "edit" {
-                format!("/{command} set first objective")
-            } else {
-                "keep my draft".to_owned()
-            };
-            assert_eq!(chat.input.read(cx).value().as_str(), draft);
+            assert_workflow_click(chat, command, action, changed, cx)
         });
+    }
+
+    fn assert_workflow_click(
+        chat: &mut super::ChatView,
+        command: &str,
+        action: &str,
+        changed: bool,
+        cx: &mut gpui_kit::Context<super::ChatView>,
+    ) {
+        use serde_json::json;
+        let prompts: Vec<_> = chat
+            .hosts
+            .take_outbox(0)
+            .into_iter()
+            .filter(|f| f["command"]["type"] == "prompt")
+            .map(|f| f["command"]["message"].clone())
+            .collect();
+        let expected = if !changed && action == "toggle" {
+            vec![json!(format!("/{command} pause"))]
+        } else {
+            vec![]
+        };
+        assert_eq!(prompts, expected, "{command} {action}, changed={changed}");
+        let draft = if !changed && action == "edit" {
+            format!("/{command} set first objective")
+        } else {
+            "keep my draft".to_owned()
+        };
+        assert_eq!(chat.input.read(cx).value().as_str(), draft);
     }
 }
