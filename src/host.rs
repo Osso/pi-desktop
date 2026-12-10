@@ -428,37 +428,44 @@ mod tests {
 
     /// The hub agent-server and spokes aso and travel-laptop. Both spokes
     /// have a running session with the same id, "live".
+    fn fixture_session(id: &str, owner: &str, attachment: &str, runtime: Option<&str>) -> Value {
+        json!({"sessionId": id, "name": id, "cwd": "/work/app", "status": "running", "owner": owner,
+            "attachment": attachment, "runtimeInstanceId": runtime, "lastActiveAt": "2026-11-26T10:00:00.000Z"})
+    }
+
+    fn fixture_question(id: &str, review: &str) -> Value {
+        let options = json!([{"label": "Yes"}, {"label": "No"}]);
+        json!({"questionId": id, "sessionId": "live", "originSessionId": "live", "agentId": null,
+            "toolCallId": "t", "blocking": true, "createdAt": "2026-11-26T10:00:00.000Z", "state": "pending",
+            "review": review, "answerable": true,
+            "questions": [{"question": "Ship it?", "options": options}]})
+    }
+
+    fn fixture_messages(text: &str) -> Value {
+        json!({"live": [{"role": "user", "content": [{"type": "text", "text": text}]}]})
+    }
+
     fn state() -> serde_json::Value {
-        let session = |id: &str, owner: &str, attachment: &str, runtime: Option<&str>| {
-            json!({"sessionId": id, "name": id, "cwd": "/work/app", "status": "running", "owner": owner,
-                "attachment": attachment, "runtimeInstanceId": runtime, "lastActiveAt": "2026-11-26T10:00:00.000Z"})
-        };
-        let question = |id: &str, review: &str| {
-            json!({"questionId": id, "sessionId": "live", "originSessionId": "live", "agentId": null,
-                "toolCallId": "t", "blocking": true, "createdAt": "2026-11-26T10:00:00.000Z", "state": "pending",
-                "review": review, "answerable": true,
-                "questions": [{"question": "Ship it?", "options": [{"label": "Yes"}, {"label": "No"}]}]})
-        };
         json!({
             "hub": "agent-server",
             "machines": {
                 "agent-server": {
-                    "sessions": [session("hub-session", "server", "rpc", Some("rt-h"))],
-                    "questions": [question("q-user", "none")],
+                    "sessions": [fixture_session("hub-session", "server", "rpc", Some("rt-h"))],
+                    "questions": [fixture_question("q-user", "none")],
                 },
                 "aso": {
                     "sessions": [
-                        session("live", "server", "rpc", Some("rt-1")),
-                        session("ended", "server", "none", None),
-                        session("tui", "external", "terminal", None),
+                        fixture_session("live", "server", "rpc", Some("rt-1")),
+                        fixture_session("ended", "server", "none", None),
+                        fixture_session("tui", "external", "terminal", None),
                     ],
-                    "questions": [question("q-user", "none"), question("q-parent", "parent")],
-                    "messages": {"live": [{"role": "user", "content": [{"type": "text", "text": "earlier on aso"}]}]},
+                    "questions": [fixture_question("q-user", "none"), fixture_question("q-parent", "parent")],
+                    "messages": fixture_messages("earlier on aso"),
                 },
                 "travel-laptop": {
-                    "sessions": [session("live", "server", "rpc", Some("rt-2"))],
+                    "sessions": [fixture_session("live", "server", "rpc", Some("rt-2"))],
                     "questions": [],
-                    "messages": {"live": [{"role": "user", "content": [{"type": "text", "text": "earlier on the laptop"}]}]},
+                    "messages": fixture_messages("earlier on the laptop"),
                 },
             },
         })
@@ -518,36 +525,7 @@ mod tests {
                 .ends_with("(identity_change)")
         );
 
-        fake.hosts
-            .session_rpc(
-                aso,
-                json!({"type": "prompt", "message": "hello", "streamingBehavior": "steer"}),
-            )
-            .unwrap();
-        let events = fake.until(|_, events| has_rpc(events, "agent_settled"));
-        let rpc = rpc_events(&events);
-        let kinds: Vec<_> = rpc
-            .iter()
-            .map(|(host, e)| (*host, e["type"].as_str().unwrap()))
-            .collect();
-        assert_eq!(
-            kinds,
-            [
-                "response",
-                "agent_start",
-                "message_start",
-                "message_end",
-                "message_start",
-                "message_end",
-                "agent_end",
-                "agent_settled"
-            ]
-            .map(|kind| (aso, kind))
-        );
-        assert_eq!(
-            rpc[5].1["message"]["content"][0]["text"],
-            "Echo from aso: hello"
-        );
+        assert_prompt_round_trip(&mut fake, aso);
 
         let mut answers = serde_json::Map::new();
         answers.insert("Ship it?".into(), json!("Yes"));
@@ -605,6 +583,39 @@ mod tests {
         );
         assert!(refused, "{events:?}");
         assert!(fake.hosts.list[aso].attachment().is_none());
+    }
+
+    fn assert_prompt_round_trip(fake: &mut Fake, aso: usize) {
+        fake.hosts
+            .session_rpc(
+                aso,
+                json!({"type": "prompt", "message": "hello", "streamingBehavior": "steer"}),
+            )
+            .unwrap();
+        let events = fake.until(|_, events| has_rpc(events, "agent_settled"));
+        let rpc = rpc_events(&events);
+        let kinds: Vec<_> = rpc
+            .iter()
+            .map(|(host, e)| (*host, e["type"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "response",
+                "agent_start",
+                "message_start",
+                "message_end",
+                "message_start",
+                "message_end",
+                "agent_end",
+                "agent_settled"
+            ]
+            .map(|kind| (aso, kind))
+        );
+        assert_eq!(
+            rpc[5].1["message"]["content"][0]["text"],
+            "Echo from aso: hello"
+        );
     }
 
     #[test]
