@@ -116,22 +116,49 @@ fn trust_decision(args: &str) -> Option<bool> {
     }
 }
 
+/// RPC built-ins that do not take arguments.
+const SIMPLE_RPC: &[(&str, &str)] = &[
+    ("unname", "clear_session_name"),
+    ("copy", "get_last_assistant_text"),
+    ("tools", "get_tools"),
+    ("extensions", "get_extensions"),
+    ("changelog", "get_changelog"),
+    ("share", "share_session"),
+    ("continue", "continue"),
+    ("reload", "reload"),
+];
+
 /// The action for a recognized TUI built-in.
 fn builtin_action(name: &str, args: &str) -> Option<Builtin> {
+    if let Some((_, command)) = SIMPLE_RPC.iter().find(|(alias, _)| *alias == name) {
+        return send(json!({"type": command}));
+    }
+    match name {
+        "session-id" => Some(Builtin::CopySessionId),
+        "hotkeys" => Some(Builtin::Notice(hotkeys_text(), false)),
+        "agents" => Some(Builtin::Notice(
+            "Agents are listed in the sidebar: click one or press Alt+1–9 to show it, Alt+0 for the main session".into(),
+            false,
+        )),
+        "session" => Some(Builtin::Session),
+        "quit" => Some(Builtin::Quit),
+        "login" | "logout" => Some(Builtin::Notice(
+            format!(
+                "/{name} runs an interactive sign-in; use `pi` in a terminal, then restart pi-desktop. Nothing was sent"
+            ),
+            true,
+        )),
+        _ => builtin_with_args(name, args),
+    }
+}
+
+fn builtin_with_args(name: &str, args: &str) -> Option<Builtin> {
     match (name, args) {
         ("compact", "") => send(json!({"type": "compact"})),
         ("compact", _) => send(json!({"type": "compact", "customInstructions": args})),
         ("name", "") => usage("/name <session name>"),
         ("name", _) => send(json!({"type": "set_session_name", "name": args})),
-        ("unname", _) => send(json!({"type": "clear_session_name"})),
-        ("copy", _) => send(json!({"type": "get_last_assistant_text"})),
-        ("session-id", _) => Some(Builtin::CopySessionId),
-        ("export", _) if args.ends_with(".jsonl") => Some(Builtin::Notice(
-            "pi-desktop exports HTML only (RPC export_html)".into(),
-            true,
-        )),
-        ("export", "") => send(json!({"type": "export_html"})),
-        ("export", _) => send(json!({"type": "export_html", "outputPath": args})),
+        ("export", _) => export_action(args),
         ("scoped-models", "") => send(json!({"type": "get_scoped_models"})),
         ("scoped-models", _) => {
             let models: Vec<&str> = args
@@ -140,10 +167,6 @@ fn builtin_action(name: &str, args: &str) -> Option<Builtin> {
                 .collect();
             send(json!({"type": "set_scoped_models", "models": models}))
         }
-        ("tools", _) => send(json!({"type": "get_tools"})),
-        ("extensions", _) => send(json!({"type": "get_extensions"})),
-        ("changelog", _) => send(json!({"type": "get_changelog"})),
-        ("share", _) => send(json!({"type": "share_session"})),
         ("import", "") => usage("/import <path>"),
         ("import", _) => Some(Builtin::Import(args.to_owned())),
         ("cd", "") => usage("/cd <directory>"),
@@ -153,23 +176,21 @@ fn builtin_action(name: &str, args: &str) -> Option<Builtin> {
             Some(trusted) => send(json!({"type": "set_project_trust", "trusted": trusted})),
             None => usage("/trust [yes|no]"),
         },
-        ("continue", _) => send(json!({"type": "continue"})),
-        ("reload", _) => send(json!({"type": "reload"})),
-        ("hotkeys", _) => Some(Builtin::Notice(hotkeys_text(), false)),
-        ("agents", _) => Some(Builtin::Notice(
-            "Agents are listed in the sidebar: click one or press Alt+1–9 to show it, Alt+0 for the main session".into(),
-            false,
-        )),
-        ("session", _) => Some(Builtin::Session),
-        ("quit", _) => Some(Builtin::Quit),
-        ("login" | "logout", _) => Some(Builtin::Notice(
-            format!(
-                "/{name} runs an interactive sign-in; use `pi` in a terminal, then restart pi-desktop. Nothing was sent"
-            ),
-            true,
-        )),
         _ => None,
     }
+}
+
+fn export_action(args: &str) -> Option<Builtin> {
+    if args.ends_with(".jsonl") {
+        return Some(Builtin::Notice(
+            "pi-desktop exports HTML only (RPC export_html)".into(),
+            true,
+        ));
+    }
+    if args.is_empty() {
+        return send(json!({"type": "export_html"}));
+    }
+    send(json!({"type": "export_html", "outputPath": args}))
 }
 
 fn hotkeys_text() -> String {
