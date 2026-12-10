@@ -25,6 +25,10 @@ fn up_and_down_move_the_caret_in_a_multiline_draft_with_prompt_history(cx: &mut 
     });
 }
 
+fn build_prompt_history_entry(prompt: &str) -> Value {
+    json!({"type":"message_start", "message":{"role":"user", "content":[{"type":"text", "text":prompt}]}})
+}
+
 #[gpui_kit::test]
 fn sending_a_recalled_prompt_ends_history_browsing(cx: &mut TestAppContext) {
     for (submit, behavior) in [("enter", "steer"), ("alt-enter", "followUp")] {
@@ -32,11 +36,7 @@ fn sending_a_recalled_prompt_ends_history_browsing(cx: &mut TestAppContext) {
         cx.update(super::picker::bind_keys);
         chat.update(cx, |chat, cx| {
             chat.links.clear();
-            chat.apply_rpc(
-                json!({"type":"message_start","message":{"role":"user",
-                "content":[{"type":"text","text":"repeat"}]}}),
-                cx,
-            );
+            chat.apply_rpc(build_prompt_history_entry("repeat"), cx);
         });
         draw(cx, window);
         cx.simulate_keystrokes(window, "up");
@@ -95,11 +95,7 @@ fn a_recalled_prompt_in_another_session_cannot_clear_a_matching_draft(cx: &mut T
     });
     let add_prompt = |cx: &mut TestAppContext| {
         chat.update(cx, |chat, cx| {
-            chat.apply_rpc(
-                json!({"type":"message_start", "message":{
-            "role":"user", "content":[{"type":"text", "text":prompt}]}}),
-                cx,
-            )
+            chat.apply_rpc(build_prompt_history_entry(prompt), cx)
         });
         draw(cx, window);
     };
