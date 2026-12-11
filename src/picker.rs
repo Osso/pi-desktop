@@ -196,7 +196,7 @@ pub fn turn_label(turn: SessionTurn, local_busy: Option<bool>, now: i64) -> (Str
         return ("working".into(), true);
     }
     // A busy summary's `since` is the turn start, not the time it became idle.
-    let since = (!turn.busy).then_some(turn.since);
+    let since = (!turn.busy).then_some(turn.since_ms.div_euclid(1000));
     let text = match age(since, now).as_str() {
         "" | "now" => "idle".into(),
         elapsed => format!("idle {elapsed}"),
@@ -338,11 +338,11 @@ mod tests {
     fn session_turn_label_uses_idle_since_and_respects_the_attached_state() {
         let idle = SessionTurn {
             busy: false,
-            since: 600,
+            since_ms: 600_000,
         };
         let busy = SessionTurn {
             busy: true,
-            since: 600,
+            since_ms: 600_000,
         };
         assert_eq!(turn_label(busy, None, 900), ("working".into(), true));
         assert_eq!(turn_label(idle, None, 900), ("idle 5m".into(), false));

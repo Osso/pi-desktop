@@ -645,19 +645,34 @@ fn a_dismissed_idle_session_returns_after_its_next_turn(cx: &mut gpui_kit::TestA
     chat.update(&mut visual, |chat, _| {
         let sent: Vec<_> = chat.hosts.take_outbox(0);
         assert!(
-            sent.iter().all(|f| f["type"] != "stop_session" && f["type"] != "attach_session"),
+            sent.iter()
+                .all(|f| f["type"] != "stop_session" && f["type"] != "attach_session"),
             "{sent:?}"
         );
-        let listed_ids: Vec<_> = chat.idle_sessions().into_iter().map(|s| s.session_id).collect();
+        let listed_ids: Vec<_> = chat
+            .idle_sessions()
+            .into_iter()
+            .map(|s| s.session_id)
+            .collect();
         assert_eq!(listed_ids, ["s1"]);
         assert_eq!(chat.inbox_badge_count(), 1);
     });
     draw(&mut visual, window);
-    assert!(visual.debug_bounds("inbox-session-0-s2").is_none(), "the row is gone");
+    assert!(
+        visual.debug_bounds("inbox-session-0-s2").is_none(),
+        "the row is gone"
+    );
     chat.update(&mut visual, |chat, _| {
-        chat.hosts.list[0].sessions[1] = listed("s2", Some((true, "2026-11-28T10:06:00Z")), json!({}));
+        // A whole turn within the second of the dismissed one.
+        chat.hosts.list[0].sessions[1] =
+            listed("s2", Some((true, "2026-11-28T10:05:00.400Z")), json!({}));
         assert_eq!(chat.inbox_badge_count(), 1);
-        chat.hosts.list[0].sessions[1] = listed("s2", Some((false, "2026-11-28T10:09:00Z")), json!({}));
-        assert_eq!(chat.inbox_badge_count(), 2, "idle again after its next turn");
+        chat.hosts.list[0].sessions[1] =
+            listed("s2", Some((false, "2026-11-28T10:05:00.800Z")), json!({}));
+        assert_eq!(
+            chat.inbox_badge_count(),
+            2,
+            "idle again after its next turn"
+        );
     });
 }

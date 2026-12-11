@@ -16,14 +16,14 @@ fn session_activity_before_the_epoch_has_the_same_date_in_both_wire_formats() {
 fn session_turn_parses_busy_and_since_only_when_both_are_valid() {
     let mut summary = json!({"sessionId": "s1", "status": "running", "owner": "server"});
     assert_eq!(SessionSummary::from_value(&summary).unwrap().turn, None);
-    for (busy, iso, since) in [
-        (false, "1970-01-01T00:05:00.000Z", 300),
-        (true, "1970-01-01T00:05:01.000Z", 301),
+    for (busy, iso, since_ms) in [
+        (false, "1970-01-01T00:05:00.000Z", 300_000),
+        (true, "1970-01-01T00:05:01.250Z", 301_250),
     ] {
         summary["turn"] = json!({"busy": busy, "since": iso});
         assert_eq!(
             SessionSummary::from_value(&summary).unwrap().turn,
-            Some(SessionTurn { busy, since })
+            Some(SessionTurn { busy, since_ms })
         );
     }
     for turn in [

@@ -111,8 +111,8 @@ impl Hosts {
             .filter(|item| !self.dismissed.hides(item))
             .collect();
         items.sort_by(|a, b| {
-            (a.turn.since, &a.host_id, &a.session_id).cmp(&(
-                b.turn.since,
+            (a.turn.since_ms, &a.host_id, &a.session_id).cmp(&(
+                b.turn.since_ms,
                 &b.host_id,
                 &b.session_id,
             ))

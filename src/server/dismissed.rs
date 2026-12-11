@@ -1,7 +1,8 @@
 //! Idle sessions dismissed from the inbox. A dismissal names the idle turn
-//! it hid (`turn.since`): once the session works and goes idle again, it is
-//! listed again. Saved per computer in `$XDG_CONFIG_HOME/pi-desktop/inbox-dismissed`
-//! as a JSON object from `"<host id> <session id>"` to that turn's `since`.
+//! it hid (`turn.since`, in milliseconds): once the session works and goes
+//! idle again, even within the same second, it is listed again. Saved per
+//! computer in `$XDG_CONFIG_HOME/pi-desktop/inbox-dismissed` as a JSON
+//! object from `"<host id> <session id>"` to that turn's `since` in Unix ms.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -43,7 +44,7 @@ impl DismissedSessions {
     }
 
     pub fn hides(&self, item: &IdleSession) -> bool {
-        self.turns.get(&key(&item.host_id, &item.session_id)) == Some(&item.turn.since)
+        self.turns.get(&key(&item.host_id, &item.session_id)) == Some(&item.turn.since_ms)
     }
 
     /// Hide `item` until its next turn, and forget dismissals of sessions
@@ -59,7 +60,7 @@ impl DismissedSessions {
                 .is_some_and(|(host_id, session_id)| known(host_id, session_id))
         });
         self.turns
-            .insert(key(&item.host_id, &item.session_id), item.turn.since);
+            .insert(key(&item.host_id, &item.session_id), item.turn.since_ms);
         self.save()
     }
 
@@ -82,13 +83,16 @@ mod tests {
     use super::*;
     use crate::server::SessionTurn;
 
-    fn idle(session_id: &str, since: i64) -> IdleSession {
+    fn idle(session_id: &str, since_ms: i64) -> IdleSession {
         IdleSession {
             host: 0,
             host_id: "aso".into(),
             session_id: session_id.into(),
             label: session_id.into(),
-            turn: SessionTurn { busy: false, since },
+            turn: SessionTurn {
+                busy: false,
+                since_ms,
+            },
         }
     }
 

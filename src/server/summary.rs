@@ -15,18 +15,19 @@ pub enum Owner {
     External,
 }
 
-/// The worker's turn state and when it began, in Unix seconds.
+/// The worker's turn state and when it began, in Unix milliseconds: a
+/// turn that ends within the second still changes `since_ms`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionTurn {
     pub busy: bool,
-    pub since: i64,
+    pub since_ms: i64,
 }
 
 impl SessionTurn {
     fn from_value(value: &Value) -> Option<Self> {
         Some(Self {
             busy: value["busy"].as_bool()?,
-            since: unix_seconds_of(&value["since"])?,
+            since_ms: unix_millis_of(&value["since"])?,
         })
     }
 }
