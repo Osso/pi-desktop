@@ -15,6 +15,7 @@ An idle session is a server worker whose summary reports `turn.busy: false` on a
 - [x] The open session stops being listed as soon as its own turn starts, before the hub's summary says so.
 - [x] Each idle row has Stop: it ends that session's worker (as the sidebar Stop does) without opening the session.
 - [x] An opened idle session whose worker is gone closes its panel.
+- [x] Each idle row has Dismiss (user-approved 2026-12-11): the session leaves the list, the badge and Ctrl+I without stopping or opening it, and comes back once it works and goes idle again (a new `turn.since`). An open panel of that session returns to the list. Dismissals are saved per computer in `~/.config/pi-desktop/inbox-dismissed`; dismissing forgets saved dismissals of sessions no machine lists any more. A save error shows a notice and the dismissal lasts for this run.
 
 ## How it works
 
@@ -23,13 +24,15 @@ An idle session is a server worker whose summary reports `turn.busy: false` on a
 ## Implementation inventory
 
 - `src/server/inbox.rs`: `Hosts::idle_sessions` filters and orders the listed sessions.
-- `src/app/inbox.rs`: rows, Stop, the session panel, Ctrl+I and the badge count.
+- `src/app/inbox.rs`: rows, Stop, Dismiss, the session panel, Ctrl+I and the badge count.
+- `src/server/dismissed.rs`: the saved dismissals.
 - `src/app.rs`: `InboxOpen`, `composer_visible`, and the return to the list after a prompt.
 
 ## Tests asserting this spec
 
 - `src/server/tests.rs`: idle sessions of an offline machine are left out.
-- `src/app/inbox.rs`: prompt from the panel with the last reply shown (the already open session, and one that attaches first), a shell command from the panel, badge and Ctrl+I order with excluded sessions, Stop on one row, and a held click on a session that started working.
+- `src/app/inbox.rs`: prompt from the panel with the last reply shown (the already open session, and one that attaches first), a shell command from the panel, badge and Ctrl+I order with excluded sessions, Stop on one row, Dismiss until the next turn, and a held click on a session that started working.
+- `src/server/dismissed.rs`: dismissals survive a reload, end with the next turn, forget gone sessions; an unreadable file is an error.
 
 ## Known gaps (current cycle)
 

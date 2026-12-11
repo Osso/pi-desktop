@@ -9,12 +9,13 @@
 
 mod list;
 
-use gpui_kit::component::v_flex;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{ChatView, InboxOpen, View, rows, sidebar};
-use crate::server::InboxState;
+use crate::server::{DismissedSessions, InboxState};
 use crate::theme::tokens;
 use crate::transcript::Row;
 
@@ -118,7 +119,36 @@ impl ChatView {
         };
         format!("From {} · {}{note}", item.host_id, item.session)
     }
-}
 
-#[cfg(test)]
-mod tests;
+    /// The dismissals saved on this computer; an unreadable file is logged
+    /// and dismissals then last for this run only.
+    pub(super) fn load_dismissed_sessions(&mut self) {
+        let Some(path) = DismissedSessions::default_path() else {
+            return;
+        };
+        match DismissedSessions::load(path) {
+            Ok(dismissed) => self.hosts.dismissed = dismissed,
+            Err(err) => log::error!("inbox dismissals: {err:#}"),
+        }
+    }
+
+    /// Hide an idle session from the inbox until its next turn; its open
+    /// panel returns to the list.
+    fn dismiss_idle_session(
+        &mut self,
+        item: &crate::server::IdleSession,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(err) = self.hosts.dismiss_idle_session(item) {
+            let message = format!("Could not save the inbox dismissal: {err:#}");
+            log::warn!("{message}");
+            window.push_notification(Notification::error(message), cx);
+        }
+        if matches!(self.inbox_entry(), Some(InboxOpen::Session(host, id)) if *host == item.host && *id == item.session_id)
+        {
+            self.view = View::Inbox { open: None };
+        }
+        cx.notify();
+    }
+}

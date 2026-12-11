@@ -58,6 +58,8 @@ pub struct Hosts {
     /// Account 0 is the user's own; others are added with [`Hosts::add_account`].
     pub accounts: Vec<Account>,
     pub list: Vec<Host>,
+    /// Idle sessions dismissed from the inbox until their next turn.
+    pub dismissed: super::DismissedSessions,
     next_id: u64,
 }
 
@@ -75,6 +77,7 @@ impl Hosts {
         Self {
             accounts: vec![Account::new(hub, hostname)],
             list: Vec::new(),
+            dismissed: Default::default(),
             next_id: 0,
         }
     }

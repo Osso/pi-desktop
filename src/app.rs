@@ -179,6 +179,7 @@ impl ChatView {
                     crate::server::Status::Offline(format!("hub file: {err:#}"))
             }
         }
+        view.load_dismissed_sessions();
         view
     }
 

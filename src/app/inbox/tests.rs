@@ -620,3 +620,44 @@ fn an_idle_session_opened_from_the_inbox_attaches_and_takes_the_prompt(
         assert!(matches!(chat.view, super::View::Inbox { open: None }));
     });
 }
+
+/// 2026-12-11 (user-approved): a dismissed idle session leaves the inbox and
+/// its badge until it works and goes idle again; it is not stopped or opened.
+#[gpui_kit::test]
+fn a_dismissed_idle_session_returns_after_its_next_turn(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    use serde_json::json;
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.hosts.list[0].sessions = vec![
+            listed("s1", Some((false, "2026-11-28T10:00:00Z")), json!({})),
+            listed("s2", Some((false, "2026-11-28T10:05:00Z")), json!({})),
+        ];
+        open_inbox(chat, cx);
+    });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    let dismiss = visual
+        .debug_bounds("inbox-dismiss-0-s2")
+        .expect("dismiss button")
+        .center();
+    visual.simulate_click(dismiss, Default::default());
+    chat.update(&mut visual, |chat, _| {
+        let sent: Vec<_> = chat.hosts.take_outbox(0);
+        assert!(
+            sent.iter().all(|f| f["type"] != "stop_session" && f["type"] != "attach_session"),
+            "{sent:?}"
+        );
+        let listed_ids: Vec<_> = chat.idle_sessions().into_iter().map(|s| s.session_id).collect();
+        assert_eq!(listed_ids, ["s1"]);
+        assert_eq!(chat.inbox_badge_count(), 1);
+    });
+    draw(&mut visual, window);
+    assert!(visual.debug_bounds("inbox-session-0-s2").is_none(), "the row is gone");
+    chat.update(&mut visual, |chat, _| {
+        chat.hosts.list[0].sessions[1] = listed("s2", Some((true, "2026-11-28T10:06:00Z")), json!({}));
+        assert_eq!(chat.inbox_badge_count(), 1);
+        chat.hosts.list[0].sessions[1] = listed("s2", Some((false, "2026-11-28T10:09:00Z")), json!({}));
+        assert_eq!(chat.inbox_badge_count(), 2, "idle again after its next turn");
+    });
+}

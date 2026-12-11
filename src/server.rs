@@ -687,12 +687,14 @@ fn at(ix: usize, events: Vec<HostEvent>) -> Vec<Event> {
 
 mod accounts;
 mod device_requests;
+mod dismissed;
 mod inbox;
 mod incoming;
 mod logins;
 mod summary;
 pub use accounts::{Account, Hosts, shown_order};
 pub use device_requests::{DeviceDecision, DeviceRequest};
+pub use dismissed::DismissedSessions;
 pub use inbox::{IdleSession, InboxState};
 pub use logins::{Login, LoginAction, LoginFlow, LoginList};
 #[cfg(test)]

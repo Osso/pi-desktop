@@ -295,7 +295,7 @@ impl ChatView {
                     .text_color(tokens::awaiting_input(cx)),
             )
             .child(Self::render_idle_label(item, &idle, cx))
-            .child(Self::render_idle_stop(host, item.session_id.clone(), cx))
+            .child(Self::render_idle_actions(item, cx))
             .into_any_element()
     }
     fn idle_row_is_open(&self, item: &IdleSession) -> bool {
@@ -328,6 +328,30 @@ impl ChatView {
                     .text_color(tokens::muted_text(cx).opacity(0.85))
                     .child(format!("{} · {idle}", item.host_id)),
             )
+    }
+
+    fn render_idle_actions(item: &IdleSession, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .flex_none()
+            .child(Self::render_idle_dismiss(item.clone(), cx))
+            .child(Self::render_idle_stop(
+                item.host,
+                item.session_id.clone(),
+                cx,
+            ))
+    }
+
+    fn render_idle_dismiss(item: IdleSession, cx: &mut Context<Self>) -> impl IntoElement {
+        let (host, session_id) = (item.host, item.session_id.clone());
+        super::sidebar::icon_button(("inbox-dismiss-session", host), Lucide::X, cx)
+            .debug_selector(move || format!("inbox-dismiss-{host}-{session_id}"))
+            .tooltip(|window, cx| {
+                Tooltip::new("Dismiss (listed again after its next turn)").build(window, cx)
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.dismiss_idle_session(&item, window, cx);
+            }))
     }
 
     fn render_idle_stop(host: usize, stop_id: String, cx: &mut Context<Self>) -> impl IntoElement {

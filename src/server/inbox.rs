@@ -86,7 +86,7 @@ impl Hosts {
     }
 
     /// Idle server workers on every online machine, idle longest first. The
-    /// Supervisor and terminal sessions are left out.
+    /// Supervisor, terminal sessions and dismissed ones are left out.
     pub fn idle_sessions(&self) -> Vec<IdleSession> {
         let mut items: Vec<IdleSession> = self
             .list
@@ -108,6 +108,7 @@ impl Hosts {
                         })
                     })
             })
+            .filter(|item| !self.dismissed.hides(item))
             .collect();
         items.sort_by(|a, b| {
             (a.turn.since, &a.host_id, &a.session_id).cmp(&(
@@ -117,6 +118,17 @@ impl Hosts {
             ))
         });
         items
+    }
+
+    /// Hide idle session `item` until its next turn, forgetting the saved
+    /// dismissals of sessions no machine lists any more.
+    pub fn dismiss_idle_session(&mut self, item: &IdleSession) -> anyhow::Result<()> {
+        let list = &self.list;
+        let known = |host_id: &str, session_id: &str| {
+            list.iter()
+                .any(|host| host.host_id == host_id && host.session(session_id).is_some())
+        };
+        self.dismissed.dismiss(item, known)
     }
 
     /// One visible inbox row, keyed by the machine that stores the question.
