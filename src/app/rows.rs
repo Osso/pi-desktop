@@ -259,6 +259,24 @@ pub(super) fn column_of(width: f32, content: impl IntoElement) -> Div {
         .child(div().w_full().max_w(rpx(width)).min_w_0().child(content))
 }
 
+/// `content` in the transcript column at the full height of its parent, so
+/// a part of it with `flex_1` takes the space left and the rest stays put.
+pub(super) fn full_height_column(content: impl IntoElement) -> Div {
+    h_flex()
+        .size_full()
+        .min_h_0()
+        .items_stretch()
+        .justify_center()
+        .child(
+            v_flex()
+                .w_full()
+                .max_w(rpx(COLUMN_WIDTH))
+                .min_w_0()
+                .min_h_0()
+                .child(content),
+        )
+}
+
 /// `content` centered in the transcript column.
 pub(super) fn column(content: impl IntoElement) -> Div {
     column_of(COLUMN_WIDTH, content)

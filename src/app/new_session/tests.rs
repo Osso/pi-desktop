@@ -696,3 +696,42 @@ fn a_new_session_starts_on_this_computer_in_its_claude_directory(cx: &mut TestAp
     })
     .unwrap();
 }
+
+/// 2026-12-11 (user report): the form kept its place while the number of
+/// suggestions changed; the fields and buttons moved with the list.
+#[gpui_kit::test]
+fn the_form_keeps_its_place_whatever_the_number_of_suggestions(cx: &mut TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.hosts.list[0].sessions = (0..12)
+                .map(|ix| {
+                    let cwd = format!("/work/p{ix:02}");
+                    crate::server::SessionSummary::from_value(&json!({"sessionId":cwd, "cwd":cwd}))
+                        .unwrap()
+                })
+                .collect();
+            chat.open_new_session_page(Some(0), window, cx);
+        })
+    })
+    .unwrap();
+    let mut places = Vec::new();
+    for typed in ["w o r k", "/ p 0 7"] {
+        cx.simulate_keystrokes(window, typed);
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        let shown = (0..12)
+            .filter(|ix| {
+                let id: &'static str = format!("new-session-dir-/work/p{ix:02}").leak();
+                visual.debug_bounds(id).is_some()
+            })
+            .count();
+        let cancel = visual.debug_bounds("new-session-cancel").unwrap();
+        places.push((shown > 1, cancel.origin));
+    }
+    assert!(places[0].0, "many suggestions first");
+    assert!(!places[1].0, "one suggestion after filtering");
+    assert_eq!(places[0].1, places[1].1, "the buttons did not move");
+}

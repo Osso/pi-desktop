@@ -516,7 +516,9 @@ impl ChatView {
                 .on_action(cx.listener(|this, _: &CompletePath, window, cx| {
                     this.submit_directory(DirectoryAction::Tab, window, cx)
                 }))
-                .child(super::rows::column(form).flex_1().min_h_0())
+                // Full height: the fields stay at the top and the buttons at the
+                // bottom whatever the number of suggestions.
+                .child(super::rows::full_height_column(form))
                 .into_any_element(),
         )
     }
