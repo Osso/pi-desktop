@@ -4,22 +4,9 @@
 //! input actions without it. Session summaries carry the state
 //! (`computerUse`); only the change goes through the local server.
 
-use anyhow::Result;
-use gpui_kit::BackgroundExecutor;
 use serde_json::{Value, json};
 
-use crate::remote_grants::request;
-
-pub(crate) async fn set(
-    session_id: &str,
-    enabled: bool,
-    executor: &BackgroundExecutor,
-) -> Result<()> {
-    request(set_frame(session_id, enabled), executor).await?;
-    Ok(())
-}
-
-fn set_frame(session_id: &str, enabled: bool) -> Value {
+pub(crate) fn set_frame(session_id: &str, enabled: bool) -> Value {
     json!({"id": "4", "type": "set_computer_use", "sessionId": session_id, "enabled": enabled})
 }
 
@@ -33,7 +20,7 @@ mod tests {
         "/tests/fixtures/fake_pi_grants.py"
     );
 
-    fn send(frame: Value) -> Result<Value> {
+    fn send(frame: Value) -> anyhow::Result<Value> {
         futures::executor::block_on(exchange(FAKE_PI, frame))
     }
 

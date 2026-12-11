@@ -1,0 +1,343 @@
+//! User request 2026-12-11: a main session row lists its three
+//! capabilities with their state, not one grant entry.
+
+use std::fs;
+use std::path::Path;
+
+use serde_json::json;
+
+use super::{
+    Capabilities, CapabilityAction, CapabilityItem, Change, Lookups, RemoteExecutionTarget,
+    RowTarget,
+};
+use crate::app::hosts::Selected;
+use crate::server::{Host, Hosts, SessionSummary};
+use crate::session_grants::{Revoke, SessionGrant, SessionGrants, Source};
+
+fn session(id: &str, computer_use: bool) -> SessionSummary {
+    let mut summary = SessionSummary::from_value(&json!({"sessionId": id, "cwd": "/p",
+            "name": format!("{id} name"), "status": "running", "owner": "server",
+            "runtimeInstanceId": "rt-1"}))
+    .unwrap();
+    summary.computer_use = computer_use;
+    summary
+}
+
+/// aso (this computer), agent-server, and a second account's agent-server;
+/// each lists s1 (computer use off) and s2 (on).
+fn machines() -> Hosts {
+    let mut hosts = Hosts::new("agent-server", "aso");
+    let mut foreign = Host::new("agent-server".into(), false);
+    foreign.account = hosts.add_account("allison@agent-server");
+    hosts.list = vec![
+        Host::new("aso".into(), true),
+        Host::new("agent-server".into(), false),
+        foreign,
+    ];
+    for host in &mut hosts.list {
+        host.sessions = vec![session("s1", false), session("s2", true)];
+    }
+    hosts
+}
+
+fn row(host: usize, session_id: &str) -> RowTarget {
+    RowTarget::Session {
+        host,
+        session_id: session_id.into(),
+    }
+}
+
+fn settings(dir: &Path, refuse_remote_execution: bool) {
+    let text = json!({"server": {"allowRemoteExecution": !refuse_remote_execution}});
+    fs::write(dir.join("settings.json"), text.to_string()).unwrap();
+}
+
+/// Label, checked, clickable (or the number of submenu entries).
+fn shown(items: &[CapabilityItem]) -> Vec<(&str, bool, bool)> {
+    let clickable = |item: &CapabilityItem| item.action.is_some() || !item.submenu.is_empty();
+    items
+        .iter()
+        .map(|item| (item.label.as_str(), item.checked, clickable(item)))
+        .collect()
+}
+
+fn items(hosts: &Hosts, target: RowTarget, dir: &Path, lookups: &Lookups) -> Vec<CapabilityItem> {
+    Capabilities::read_for_row(hosts, &target, Some(dir))
+        .unwrap()
+        .items(lookups)
+}
+
+fn grant(title: &str, revoke: Revoke) -> SessionGrant {
+    SessionGrant {
+        title: title.into(),
+        revoke,
+    }
+}
+
+fn found(grants: Vec<SessionGrant>) -> Lookups {
+    let sources = vec![Source::Broker, Source::Network];
+    Lookups {
+        grants: Some(Ok(SessionGrants { grants, sources })),
+        ..Lookups::default()
+    }
+}
+
+#[test]
+fn a_remote_main_session_lists_tools_and_the_capabilities_kept_on_its_machine() {
+    let dir = tempfile::tempdir().unwrap();
+    settings(dir.path(), true);
+    let hosts = machines();
+    let checking = items(&hosts, row(1, "s2"), dir.path(), &Lookups::default());
+    assert_eq!(
+        shown(&checking),
+        [
+            ("Tools and sub-agents on aso (checking…)", false, false),
+            ("Computer use (set on agent-server)", true, false),
+            ("Session grants (only for sessions on aso)", false, false),
+        ]
+    );
+    let granted = Lookups {
+        remote: Some(Ok(Change::Revoke)),
+        ..Lookups::default()
+    };
+    let listed = items(&hosts, row(1, "s1"), dir.path(), &granted);
+    assert_eq!(
+        shown(&listed),
+        [
+            ("Tools and sub-agents on aso", true, true),
+            ("Computer use (set on agent-server)", false, false),
+            ("Session grants (only for sessions on aso)", false, false),
+        ]
+    );
+    let target = RemoteExecutionTarget {
+        agent_dir: dir.path().to_owned(),
+        local_host_id: "aso".into(),
+        remote_host_id: "agent-server".into(),
+        session_id: "s1".into(),
+    };
+    let revoke = CapabilityAction::RemoteExecution(target.clone(), Change::Revoke);
+    assert_eq!(listed[0].action, Some(revoke));
+    let not_granted = Lookups {
+        remote: Some(Ok(Change::Grant)),
+        ..Lookups::default()
+    };
+    let item = &items(&hosts, row(1, "s1"), dir.path(), &not_granted)[0];
+    assert_eq!(
+        (item.checked, item.action.clone()),
+        (
+            false,
+            Some(CapabilityAction::RemoteExecution(target, Change::Grant))
+        )
+    );
+}
+
+#[test]
+fn the_tools_item_is_disabled_with_its_reason_or_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let hosts = machines();
+    let tools = |host, lookups: &Lookups| items(&hosts, row(host, "s1"), dir.path(), lookups);
+    let first = |items: Vec<CapabilityItem>| (items[0].label.clone(), items[0].action.is_some());
+    let allowed = (
+        "Tools and sub-agents on aso (allowed for all sessions)".into(),
+        false,
+    );
+    // No settings file: Pi allows remote execution by default.
+    assert_eq!(first(tools(1, &Lookups::default())), allowed);
+    settings(dir.path(), false);
+    assert_eq!(first(tools(1, &Lookups::default())), allowed);
+    settings(dir.path(), true);
+    let failed = Lookups {
+        remote: Some(Err("The local Pi server did not respond in time".into())),
+        ..Lookups::default()
+    };
+    let expected = "Tools and sub-agents on aso (The local Pi server did not respond in time)";
+    assert_eq!(first(tools(1, &failed)), (expected.into(), false));
+    let here = (
+        "Tools and sub-agents on aso (session runs here)".into(),
+        false,
+    );
+    assert_eq!(first(tools(0, &Lookups::default())), here);
+    // A second account's machine has no tools item; its first item is computer use.
+    assert_eq!(tools(2, &Lookups::default()).len(), 2);
+    let agent = RowTarget::Agent {
+        owner: Selected {
+            host: 1,
+            session_id: "s1".into(),
+        },
+        id: "agent_1".into(),
+    };
+    assert!(Capabilities::read_for_row(&hosts, &agent, Some(dir.path())).is_none());
+}
+
+#[test]
+fn computer_use_on_this_computer_toggles_the_summarys_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let hosts = machines();
+    let computer_use = |id| items(&hosts, row(0, id), dir.path(), &Lookups::default())[1].clone();
+    let off = computer_use("s1");
+    assert_eq!((off.label.as_str(), off.checked), ("Computer use", false));
+    let enable = CapabilityAction::ComputerUse {
+        session_id: "s1".into(),
+        session_label: "s1 name".into(),
+        enable: true,
+    };
+    assert_eq!(off.action, Some(enable));
+    let on = computer_use("s2");
+    assert_eq!((on.label.as_str(), on.checked), ("Computer use", true));
+    let disable = CapabilityAction::ComputerUse {
+        session_id: "s2".into(),
+        session_label: "s2 name".into(),
+        enable: false,
+    };
+    assert_eq!(on.action, Some(disable));
+}
+
+#[test]
+fn session_grants_list_each_grant_with_its_revoke_and_revoke_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let hosts = machines();
+    let grants_item =
+        |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[2].clone();
+    let scope = grant(
+        "Secrets Broker: mysql-gc:prod (Production)",
+        Revoke::Scope("mysql-gc:prod".into()),
+    );
+    let rule = grant("Network: example.org port 443 tcp", Revoke::Rule(3));
+    let menu = grants_item(&found(vec![scope.clone(), rule]));
+    assert_eq!(
+        shown(std::slice::from_ref(&menu)),
+        [("Session grants", false, true)]
+    );
+    assert_eq!(
+        shown(&menu.submenu),
+        [
+            ("Secrets Broker: mysql-gc:prod (Production)", false, true),
+            ("Network: example.org port 443 tcp", false, true),
+            ("Revoke all", false, true),
+        ]
+    );
+    let revoke = |revokes, done: &str| CapabilityAction::Revoke {
+        session_id: "s1".into(),
+        revokes,
+        done: done.into(),
+    };
+    let revoke_scope = revoke(
+        vec![Revoke::Scope("mysql-gc:prod".into())],
+        "Revoked Secrets Broker: mysql-gc:prod (Production)",
+    );
+    assert_eq!(menu.submenu[0].action, Some(revoke_scope));
+    let revoke_rule = revoke(
+        vec![Revoke::Rule(3)],
+        "Revoked Network: example.org port 443 tcp",
+    );
+    assert_eq!(menu.submenu[1].action, Some(revoke_rule));
+    let all = revoke(
+        vec![Revoke::All(Source::Broker), Revoke::All(Source::Network)],
+        "Revoked the session grants of s1 name",
+    );
+    assert_eq!(menu.submenu[2].action, Some(all));
+    let single = grants_item(&found(vec![scope]));
+    assert_eq!(
+        shown(&single.submenu),
+        [("Secrets Broker: mysql-gc:prod (Production)", false, true)]
+    );
+}
+
+#[test]
+fn session_grants_without_grants_are_disabled_with_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let hosts = machines();
+    let label = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[2].clone();
+    let disabled = |text: &str| (text.to_owned(), false, Vec::new());
+    let state = |item: CapabilityItem| (item.label, item.action.is_some(), item.submenu);
+    assert_eq!(
+        state(label(&Lookups::default())),
+        disabled("Session grants (checking…)")
+    );
+    assert_eq!(
+        state(label(&found(vec![]))),
+        disabled("Session grants (none)")
+    );
+    let absent = Lookups {
+        grants: Some(Ok(SessionGrants::default())),
+        ..Lookups::default()
+    };
+    assert_eq!(
+        state(label(&absent)),
+        disabled("Session grants (not available)")
+    );
+    let refused = Lookups {
+        grants: Some(Err("Session metadata not found (not_found)".into())),
+        ..Lookups::default()
+    };
+    assert_eq!(
+        state(label(&refused)),
+        disabled("Session grants (Session metadata not found (not_found))")
+    );
+}
+
+/// A click sends these local Pi server commands: the frames the fake local
+/// server in `remote_grants`, `computer_use` and `session_grants` answers.
+#[test]
+fn each_capability_click_sends_its_local_server_command() {
+    let dir = tempfile::tempdir().unwrap();
+    settings(dir.path(), true);
+    let hosts = machines();
+    let remote = Lookups {
+        remote: Some(Ok(Change::Grant)),
+        ..Lookups::default()
+    };
+    let clicks = |host, id, lookups: &Lookups| {
+        let items = items(&hosts, row(host, id), dir.path(), lookups);
+        let submenu = items.iter().flat_map(|item| item.submenu.clone());
+        let all: Vec<_> = items.iter().cloned().chain(submenu).collect();
+        all.into_iter()
+            .filter_map(|item| Some((item.label, item.action?.frames())))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        clicks(1, "s1", &remote),
+        [(
+            "Tools and sub-agents on aso".to_owned(),
+            vec![
+                json!({"id":"1", "type":"grant_remote_execution", "hostId":"agent-server", "sessionId":"s1"})
+            ]
+        )]
+    );
+    let scope = grant(
+        "Secrets Broker: mysql-gc:prod",
+        Revoke::Scope("mysql-gc:prod".into()),
+    );
+    let rule = grant("Network: example.org port 443 tcp", Revoke::Rule(3));
+    let revoke = |source: &str, selector: Option<(&str, serde_json::Value)>| {
+        let mut frame = json!({"id":"6", "type":"session_grants", "sessionId":"s2",
+            "action":"revoke", "source":source});
+        if let Some((key, value)) = selector {
+            frame[key] = value;
+        }
+        frame
+    };
+    assert_eq!(
+        clicks(0, "s2", &found(vec![scope, rule])),
+        [
+            (
+                "Computer use".to_owned(),
+                vec![
+                    json!({"id":"4", "type":"set_computer_use", "sessionId":"s2", "enabled":false})
+                ]
+            ),
+            (
+                "Secrets Broker: mysql-gc:prod".to_owned(),
+                vec![revoke("broker", Some(("scope", json!("mysql-gc:prod"))))]
+            ),
+            (
+                "Network: example.org port 443 tcp".to_owned(),
+                vec![revoke("network", Some(("ruleId", json!(3))))]
+            ),
+            (
+                "Revoke all".to_owned(),
+                vec![revoke("broker", None), revoke("network", None)]
+            ),
+        ]
+    );
+}

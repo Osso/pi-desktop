@@ -5,7 +5,7 @@ Agents may change focus and send input on the user's display only when the user 
 ## What it must do
 
 - [x] Computer use is off for every session until the user allows it.
-- [x] The row menu of a main session on this computer shows "Allow computer use", or "Disable computer use" when it is on. Sub-agent rows and sessions on other machines have no entry.
+- [x] The row menu of a main session shows "Computer use" in its [capabilities](session-capabilities.md), checked when it is on; on this computer a click switches it. For a session on another machine it is disabled, "Computer use (set on <machine>)" (changed 2026-12-11, user request to list all capabilities). Sub-agent rows have no entry.
 - [x] The label follows the session summary's `computerUse` (absent when off). Set and clear only through the local `pi server --stdio` (`set_computer_use {sessionId, enabled}`), never through the hub; the server refuses it from the hub link (`not_allowed`).
 - [x] Show a notice on success ("Computer use allowed for <session>") or with the server's error.
 - [ ] Pi gives the tool processes of an allowed session and its sub-agents `PI_COMPUTER_USE=1` (Pi Rust).
@@ -19,9 +19,9 @@ Agents may change focus and send input on the user's display only when the user 
 ## Implementation inventory
 
 - `src/computer_use.rs`: the local stdio commands.
-- `src/app/row_menu/local_switch.rs`: the menu entry, its label and notices (shared with remote execution grants).
+- `src/app/row_menu/capabilities.rs`: the menu entry, its state and notices (shared with the other capabilities).
 
 ## Tests asserting this spec
 
 - `src/computer_use.rs` inline test: set and clear through a fake local Pi server (`tests/fixtures/fake_pi_grants.py`), including a `not_managed` error.
-- `src/app/row_menu/tests.rs`: `computer_use_is_offered_on_this_computers_main_sessions_only`.
+- `src/app/row_menu/capabilities/tests.rs`: `computer_use_on_this_computer_toggles_the_summarys_state`, `a_remote_main_session_lists_tools_and_the_capabilities_kept_on_its_machine` (disabled on another machine).

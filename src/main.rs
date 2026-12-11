@@ -18,6 +18,7 @@ mod project_icons;
 mod questions;
 mod remote_grants;
 mod server;
+mod session_grants;
 mod terminal_attach;
 mod theme;
 mod transcript;

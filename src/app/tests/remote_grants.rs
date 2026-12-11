@@ -36,10 +36,9 @@ async fn live_session_menu_grants_and_revokes_remote_execution(cx: &mut TestAppC
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(800.)));
 
     let row = format!("session:1:{session_id}");
-    for (label, next_action) in [
-        ("Allow tools and sub-agents on aso", Change::Revoke),
-        ("Revoke tools and sub-agents on aso", Change::Grant),
-    ] {
+    // The item toggles: the first click grants, the second revokes.
+    let label = "Tools and sub-agents on aso";
+    for next_action in [Change::Revoke, Change::Grant] {
         click_live_grant_item(&mut cx, window, &row, label).await;
         assert_eq!(read_grant().await, next_action, "after clicking {label:?}");
         println!(

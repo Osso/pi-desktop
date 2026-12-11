@@ -54,22 +54,12 @@ pub(crate) enum Change {
 }
 
 impl Change {
-    fn frame(self, host_id: &str, session_id: &str) -> Value {
+    pub(crate) fn frame(self, host_id: &str, session_id: &str) -> Value {
         let (id, command) = match self {
             Self::Grant => ("1", "grant_remote_execution"),
             Self::Revoke => ("3", "revoke_remote_execution"),
         };
         json!({"id": id, "type": command, "hostId": host_id, "sessionId": session_id})
-    }
-
-    pub(crate) async fn send(
-        self,
-        host_id: &str,
-        session_id: &str,
-        executor: &BackgroundExecutor,
-    ) -> Result<()> {
-        request(self.frame(host_id, session_id), executor).await?;
-        Ok(())
     }
 }
 

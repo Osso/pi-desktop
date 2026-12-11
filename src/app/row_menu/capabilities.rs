@@ -1,0 +1,417 @@
+//! A main session row's capabilities, after a line (user request
+//! 2026-12-11): tools and sub-agents on this computer for a session of
+//! another machine, computer use, and the session's grants. This computer's
+//! Pi server keeps all three, so they are read and changed through the
+//! local `pi server --stdio` only. The menu shows "checking…" for what it
+//! asks the server, then rebuilds with the answers.
+
+use std::path::{Path, PathBuf};
+
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::*;
+
+use super::RowTarget;
+use crate::remote_grants::{self, Change};
+use crate::server::{Host, Hosts, SessionSummary};
+use crate::session_grants::{self, Revoke, SessionGrants};
+use serde_json::Value;
+
+const CHECKING: &str = "checking…";
+
+/// An answer of the local Pi server; None while the menu waits for it.
+type Lookup<T> = Option<Result<T, String>>;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Lookups {
+    pub(super) remote: Lookup<Change>,
+    pub(super) grants: Lookup<SessionGrants>,
+}
+
+/// A remote main session that this computer can let run tools here.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct RemoteExecutionTarget {
+    agent_dir: PathBuf,
+    local_host_id: String,
+    remote_host_id: String,
+    session_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum RemoteExecution {
+    Eligible(RemoteExecutionTarget),
+    /// Shown disabled with the reason.
+    Ineligible(String),
+}
+
+/// What a capability item does when clicked.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum CapabilityAction {
+    RemoteExecution(RemoteExecutionTarget, Change),
+    ComputerUse {
+        session_id: String,
+        session_label: String,
+        enable: bool,
+    },
+    Revoke {
+        session_id: String,
+        revokes: Vec<Revoke>,
+        done: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct CapabilityItem {
+    pub(super) label: String,
+    pub(super) checked: bool,
+    /// None: shown disabled.
+    pub(super) action: Option<CapabilityAction>,
+    /// Not empty: a submenu of these.
+    pub(super) submenu: Vec<CapabilityItem>,
+}
+
+impl CapabilityItem {
+    fn disabled(label: String) -> Self {
+        Self {
+            label,
+            checked: false,
+            action: None,
+            submenu: Vec::new(),
+        }
+    }
+
+    fn toggle(label: String, checked: bool, action: CapabilityAction) -> Self {
+        Self {
+            label,
+            checked,
+            action: Some(action),
+            submenu: Vec::new(),
+        }
+    }
+}
+
+/// The row's capabilities as far as the machine list and local settings
+/// tell; the rest comes from [`Capabilities::look_up`].
+#[derive(Clone, Debug)]
+pub(super) struct Capabilities {
+    local_host: String,
+    session_id: String,
+    session_label: String,
+    /// None: no entry (a second account's machine, or no local machine).
+    remote_execution: Option<RemoteExecution>,
+    computer_use: bool,
+    /// The session's machine when it is not this computer.
+    elsewhere: Option<String>,
+}
+
+impl Capabilities {
+    /// None for a sub-agent row or an unknown machine.
+    pub(super) fn read_for_row(
+        hosts: &Hosts,
+        target: &RowTarget,
+        agent_dir: Option<&Path>,
+    ) -> Option<Self> {
+        let RowTarget::Session { host, session_id } = target else {
+            return None;
+        };
+        let machine = hosts.list.get(*host)?;
+        let local = hosts.list.iter().find(|host| host.local);
+        let session = machine.session(session_id);
+        Some(Self {
+            local_host: local.map_or_else(|| "this computer".into(), |l| l.host_id.clone()),
+            session_id: session_id.clone(),
+            session_label: session.map_or_else(|| session_id.clone(), SessionSummary::label),
+            remote_execution: read_remote_execution(machine, local, session_id, agent_dir),
+            computer_use: session.is_some_and(|session| session.computer_use),
+            elsewhere: (!machine.local).then(|| machine.label.clone()),
+        })
+    }
+
+    /// Whether the menu asks the local server anything.
+    pub(super) fn needs_lookup(&self) -> bool {
+        self.eligible_target().is_some() || self.elsewhere.is_none()
+    }
+
+    fn eligible_target(&self) -> Option<&RemoteExecutionTarget> {
+        match &self.remote_execution {
+            Some(RemoteExecution::Eligible(target)) => Some(target),
+            _ => None,
+        }
+    }
+
+    pub(super) async fn look_up(self, executor: BackgroundExecutor) -> Lookups {
+        let remote = async {
+            let target = self.eligible_target()?;
+            let list = remote_grants::fetch_list(&executor).await;
+            Some(list.map(|grants| grants.change_for(&target.remote_host_id, &target.session_id)))
+        };
+        let grants = async {
+            match self.elsewhere {
+                Some(_) => None,
+                None => Some(session_grants::list(&self.session_id, &executor).await),
+            }
+        };
+        let (remote, grants) = futures::join!(remote, grants);
+        Lookups {
+            remote: remote.map(|result| result.map_err(|err| failed("list remote grants", &err))),
+            grants: grants.map(|result| result.map_err(|err| failed("list session grants", &err))),
+        }
+    }
+
+    pub(super) fn items(&self, lookups: &Lookups) -> Vec<CapabilityItem> {
+        let remote = self.remote_execution_item(&lookups.remote);
+        let rest = [self.computer_use_item(), self.grants_item(&lookups.grants)];
+        remote.into_iter().chain(rest).collect()
+    }
+
+    fn remote_execution_item(&self, lookup: &Lookup<Change>) -> Option<CapabilityItem> {
+        let title = format!("Tools and sub-agents on {}", self.local_host);
+        let item = match (self.remote_execution.as_ref()?, lookup) {
+            (RemoteExecution::Ineligible(reason), _) => {
+                CapabilityItem::disabled(format!("{title} ({reason})"))
+            }
+            (RemoteExecution::Eligible(target), Some(Ok(change))) => {
+                let action = CapabilityAction::RemoteExecution(target.clone(), *change);
+                CapabilityItem::toggle(title, *change == Change::Revoke, action)
+            }
+            (_, Some(Err(error))) => CapabilityItem::disabled(format!("{title} ({error})")),
+            (_, None) => CapabilityItem::disabled(format!("{title} ({CHECKING})")),
+        };
+        Some(item)
+    }
+
+    fn computer_use_item(&self) -> CapabilityItem {
+        let Some(machine) = &self.elsewhere else {
+            let action = CapabilityAction::ComputerUse {
+                session_id: self.session_id.clone(),
+                session_label: self.session_label.clone(),
+                enable: !self.computer_use,
+            };
+            return CapabilityItem::toggle("Computer use".into(), self.computer_use, action);
+        };
+        CapabilityItem {
+            checked: self.computer_use,
+            ..CapabilityItem::disabled(format!("Computer use (set on {machine})"))
+        }
+    }
+
+    fn grants_item(&self, lookup: &Lookup<SessionGrants>) -> CapabilityItem {
+        let note = match (&self.elsewhere, lookup) {
+            (Some(_), _) => format!("only for sessions on {}", self.local_host),
+            (None, None) => CHECKING.into(),
+            (None, Some(Err(error))) => error.clone(),
+            (None, Some(Ok(grants))) if grants.sources.is_empty() => "not available".into(),
+            (None, Some(Ok(grants))) if grants.grants.is_empty() => "none".into(),
+            (None, Some(Ok(grants))) => {
+                return CapabilityItem {
+                    submenu: self.grant_items(grants),
+                    ..CapabilityItem::disabled("Session grants".into())
+                };
+            }
+        };
+        CapabilityItem::disabled(format!("Session grants ({note})"))
+    }
+
+    /// One item per grant, and Revoke all when there is more than one.
+    fn grant_items(&self, grants: &SessionGrants) -> Vec<CapabilityItem> {
+        let revoke = |revokes, done| CapabilityAction::Revoke {
+            session_id: self.session_id.clone(),
+            revokes,
+            done,
+        };
+        let mut items: Vec<_> = grants
+            .grants
+            .iter()
+            .map(|grant| {
+                let action = revoke(
+                    vec![grant.revoke.clone()],
+                    format!("Revoked {}", grant.title),
+                );
+                CapabilityItem::toggle(grant.title.clone(), false, action)
+            })
+            .collect();
+        if grants.grants.len() > 1 {
+            let done = format!("Revoked the session grants of {}", self.session_label);
+            let action = revoke(revoke_all(grants), done);
+            items.push(CapabilityItem::toggle("Revoke all".into(), false, action));
+        }
+        items
+    }
+
+    /// The capability items after a line, appended to `menu`.
+    pub(super) fn append(
+        &self,
+        menu: PopupMenu,
+        lookups: &Lookups,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        self.items(lookups)
+            .into_iter()
+            .fold(menu.separator(), |menu, item| {
+                if item.submenu.is_empty() {
+                    return menu.item(menu_item(item));
+                }
+                let entries = item.submenu;
+                menu.submenu(item.label, window, cx, move |menu, _, _| {
+                    entries
+                        .iter()
+                        .fold(menu, |menu, entry| menu.item(menu_item(entry.clone())))
+                })
+            })
+    }
+}
+
+/// Every source with a grant, revoked whole.
+fn revoke_all(grants: &SessionGrants) -> Vec<Revoke> {
+    let mut sources = Vec::new();
+    for grant in &grants.grants {
+        let source = grant.revoke.source();
+        if !sources.contains(&source) {
+            sources.push(source);
+        }
+    }
+    sources.into_iter().map(Revoke::All).collect()
+}
+
+/// The tools item of a row on `machine`: none for a second account's
+/// machine, disabled for this computer's own sessions or when local
+/// settings do not refuse remote execution.
+fn read_remote_execution(
+    machine: &Host,
+    local: Option<&Host>,
+    session_id: &str,
+    agent_dir: Option<&Path>,
+) -> Option<RemoteExecution> {
+    let local = local?;
+    if machine.account != 0 {
+        return None;
+    }
+    if machine.local {
+        return Some(RemoteExecution::Ineligible("session runs here".into()));
+    }
+    let item = match agent_dir.map(remote_grants::read_exceptions_enabled) {
+        Some(Ok(true)) => RemoteExecution::Eligible(RemoteExecutionTarget {
+            agent_dir: agent_dir?.to_owned(),
+            local_host_id: local.host_id.clone(),
+            remote_host_id: machine.host_id.clone(),
+            session_id: session_id.to_owned(),
+        }),
+        Some(Ok(false)) => RemoteExecution::Ineligible("allowed for all sessions".into()),
+        Some(Err(err)) => {
+            RemoteExecution::Ineligible(failed("read remote execution settings", &err))
+        }
+        None => RemoteExecution::Ineligible("no Pi settings folder".into()),
+    };
+    Some(item)
+}
+
+fn menu_item(item: CapabilityItem) -> PopupMenuItem {
+    let entry = PopupMenuItem::new(item.label).checked(item.checked);
+    match item.action {
+        Some(action) => entry.on_click(move |_, window, cx| action.run(window, cx)),
+        None => entry.disabled(true),
+    }
+}
+
+impl CapabilityAction {
+    fn run(&self, window: &mut Window, cx: &mut App) {
+        let executor = cx.background_executor().clone();
+        let task = cx.background_executor().spawn(self.clone().send(executor));
+        let (success, operation) = self.notice();
+        notify_when_done(task, success, operation, window, cx);
+    }
+
+    /// The success notice, and what failed for the error notice.
+    fn notice(&self) -> (String, &'static str) {
+        match self {
+            Self::RemoteExecution(target, change) => {
+                (target.success(*change), "update remote execution")
+            }
+            Self::ComputerUse {
+                session_label,
+                enable,
+                ..
+            } => {
+                let state = if *enable { "allowed" } else { "disabled" };
+                let success = format!("Computer use {state} for {session_label}");
+                (success, "update computer use")
+            }
+            Self::Revoke { done, .. } => (done.clone(), "revoke session grants"),
+        }
+    }
+
+    /// The local Pi server commands a click sends, in order.
+    pub(super) fn frames(&self) -> Vec<Value> {
+        match self {
+            Self::RemoteExecution(target, change) => {
+                vec![change.frame(&target.remote_host_id, &target.session_id)]
+            }
+            Self::ComputerUse {
+                session_id, enable, ..
+            } => vec![crate::computer_use::set_frame(session_id, *enable)],
+            Self::Revoke {
+                session_id,
+                revokes,
+                ..
+            } => revokes
+                .iter()
+                .map(|revoke| revoke.frame(session_id))
+                .collect(),
+        }
+    }
+
+    async fn send(self, executor: BackgroundExecutor) -> anyhow::Result<()> {
+        if let Self::RemoteExecution(target, _) = &self
+            && !remote_grants::read_exceptions_enabled(&target.agent_dir)?
+        {
+            anyhow::bail!("Local settings no longer refuse remote execution");
+        }
+        for frame in self.frames() {
+            let reply = remote_grants::request(frame.clone(), &executor).await?;
+            session_grants::check_revoke_reply(&frame, &reply)?;
+        }
+        Ok(())
+    }
+}
+
+impl RemoteExecutionTarget {
+    fn success(&self, change: Change) -> String {
+        let state = match change {
+            Change::Grant => "allowed",
+            Change::Revoke => "revoked",
+        };
+        format!("Remote execution {state} on {}", self.local_host_id)
+    }
+}
+
+fn notify_when_done(
+    task: Task<anyhow::Result<()>>,
+    success: String,
+    operation: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window
+        .spawn(cx, async move |cx| {
+            let notice = match task.await {
+                Ok(()) => Notification::success(success),
+                Err(err) => Notification::error(format!(
+                    "Could not {operation}: {}",
+                    failed(operation, &err)
+                )),
+            };
+            let _ = cx.update(|window, cx| window.push_notification(notice, cx));
+        })
+        .detach();
+}
+
+/// The error's text for a label or notice, logged.
+fn failed(operation: &str, err: &anyhow::Error) -> String {
+    log::warn!("Could not {operation}: {err:#}");
+    format!("{err:#}")
+}
+
+#[cfg(test)]
+mod tests;

@@ -12,11 +12,10 @@
 //! archive or delete it. Archive and Delete ask first. Move to… lists the
 //! other online machines; picking one asks pi for the plan (`move_session`
 //! dry run), asks to confirm it with the target and the folder action, then
-//! moves the session and opens it on the target. An eligible remote main
-//! session can be granted remote execution on this computer's Pi server; a
-//! main session on this computer can be allowed computer use.
+//! moves the session and opens it on the target. A main session row lists
+//! its capabilities after a line (`capabilities`).
 
-mod local_switch;
+mod capabilities;
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -25,7 +24,6 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ChatView;
@@ -36,9 +34,7 @@ use super::move_session::move_targets;
 use crate::agents::Agent;
 use crate::remote_grants;
 use crate::server::{Host, SessionSummary};
-use local_switch::{ComputerUseTarget, RemoteExecutionTarget};
-#[cfg(test)]
-use {crate::remote_grants::Change, crate::server::Hosts};
+use capabilities::{Capabilities, Lookups};
 
 /// How long a Restart, Archive or Delete waits for the worker to stop.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -280,46 +276,48 @@ impl RowMenuItems {
         })
     }
 
-    fn read_remote_target(&self, cx: &App) -> anyhow::Result<Option<RemoteExecutionTarget>> {
-        let (Some(view), Some(dir)) = (self.view.upgrade(), remote_grants::agent_dir()) else {
-            return Ok(None);
+    /// The row's items, then its capabilities, checking what the local
+    /// server keeps.
+    fn open(
+        self: &Rc<Self>,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let menu = self.build(menu, window, cx);
+        let Some(capabilities) = self.read_capabilities(cx) else {
+            return menu;
         };
-        RemoteExecutionTarget::read_for_row(&view.read(cx).hosts, &self.target, &dir)
+        if capabilities.needs_lookup() {
+            self.clone()
+                .look_up_capabilities(capabilities.clone(), window, cx);
+        }
+        capabilities.append(menu, &Lookups::default(), window, cx)
     }
 
-    fn read_computer_use(&self, cx: &App) -> Option<ComputerUseTarget> {
+    fn read_capabilities(&self, cx: &App) -> Option<Capabilities> {
         let view = self.view.upgrade()?;
-        ComputerUseTarget::read_for_row(&view.read(cx).hosts, &self.target)
+        let agent_dir = remote_grants::agent_dir();
+        Capabilities::read_for_row(&view.read(cx).hosts, &self.target, agent_dir.as_deref())
     }
 
-    fn fetch_remote_item(
+    /// Ask the local Pi server, then rebuild the menu with its answers.
+    fn look_up_capabilities(
         self: Rc<Self>,
-        target: RemoteExecutionTarget,
+        capabilities: Capabilities,
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
     ) {
         let executor = cx.background_executor().clone();
         let task = cx
             .background_executor()
-            .spawn(async move { remote_grants::fetch_list(&executor).await });
+            .spawn(capabilities.clone().look_up(executor));
         cx.spawn_in(window, async move |menu, cx| {
-            let result = task.await;
+            let lookups = task.await;
             let _ = menu.update_in(cx, |menu, window, cx| {
-                let item = match result {
-                    Ok(grants) => {
-                        let change = grants.change_for(&target.remote_host_id, &target.session_id);
-                        Some(target.menu_item(change))
-                    }
-                    Err(err) => {
-                        let notice =
-                            local_switch::local_error("list remote execution grants", &err);
-                        window.push_notification(notice, cx);
-                        None
-                    }
-                };
                 menu.rebuild(window, cx, |menu, window, cx| {
-                    self.build(menu, window, cx)
-                        .when_some(item, |menu, item| menu.separator().item(item))
+                    let menu = self.build(menu, window, cx);
+                    capabilities.append(menu, &lookups, window, cx)
                 });
             });
         })
@@ -347,26 +345,7 @@ impl ChatView {
             moves: Rc::new(self.move_items(&target)),
             target,
         });
-        move |menu, window, cx| {
-            let menu = items.build(menu, window, cx);
-            if let Some(target) = items.read_computer_use(cx) {
-                return menu.separator().item(target.menu_item());
-            }
-            match items.read_remote_target(cx) {
-                Ok(Some(target)) => {
-                    items.clone().fetch_remote_item(target, window, cx);
-                    menu.separator().item(
-                        PopupMenuItem::new("Checking remote execution grants…").disabled(true),
-                    )
-                }
-                Ok(None) => menu,
-                Err(err) => {
-                    let notice = local_switch::local_error("read remote execution settings", &err);
-                    window.push_notification(notice, cx);
-                    menu
-                }
-            }
-        }
+        move |menu, window, cx| items.open(menu, window, cx)
     }
 
     fn thinking_items(&self, target: &RowTarget) -> Vec<SubItem> {

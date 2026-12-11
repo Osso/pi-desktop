@@ -1,0 +1,32 @@
+# Session capabilities
+
+The row menu of a main session lists the session's capabilities with their state. User request 2026-12-11: "there's still just the one choice in the right click menu instead of listing the capabilities, we have 3 so far".
+
+## What it must do
+
+- [x] After a line, a main session row shows three items in this order: tools and sub-agents on this computer, computer use, session grants. Sub-agent rows have none. A second account's machine has no tools item.
+- [x] **Tools and sub-agents on `<this host>`** ([remote execution grants](remote-execution-grants.md)): checked when the local server lists a grant for the session; a click grants or revokes it. Disabled with the reason when the session runs on this computer (`(session runs here)`), when local settings do not refuse remote execution (`(allowed for all sessions)`, also when `settings.json` is absent), or when the grant list fails (the error text).
+- [x] **Computer use** ([computer use](computer-use.md)): checked from the summary's `computerUse`. On this computer a click sends `set_computer_use` with the opposite state through the local `pi server --stdio`. For a session on another machine it is disabled, `Computer use (set on <machine>)`, still checked when on: the Pi server refuses the command from the hub link.
+- [x] **Session grants** (pi-rust `docs/specs/session-grants.md`): for a session on this computer, a submenu with one item per Secrets Broker scope (`Secrets Broker: <scope> (<label>)`) and appfw network rule (`Network: <destination> port <port> <protocol>`). A click revokes it without a question; the notice gives the result. `Revoke all` follows when there is more than one grant and revokes every source that has one. Disabled as `Session grants (none)` when empty, `(not available)` when neither daemon answers, with the error text when the listing fails or is refused, and `(only for sessions on <this host>)` for a session on another machine.
+- [x] The menu opens with `(checking…)` on the items it asks the local server about, then rebuilds with the answers. A session on another machine with nothing to ask (local settings allow remote execution) opens complete.
+- [x] Every list and change goes through the local `pi server --stdio`, never the hub connection.
+
+## How it works
+
+- `session_grants` (`{"type":"session_grants","sessionId","action":"list|revoke","source":"broker|network"}`, revoke with `scope` or `ruleId`, none for all of a source) is not refused through the hub link, but the server resolves the session's root from its own control DB and talks to its own daemons. Live probe 2026-12-11: agent-server's server answers `unavailable` for both sources (no broker, no appfw there); aso lists real broker grants; an unknown session gets `not_found`. Asking agent-server about its sessions would therefore show nothing, and aso does not know their metadata, so the menu lists grants only for this computer's sessions.
+
+## Implementation inventory
+
+- `src/app/row_menu/capabilities.rs`: the items, their state and clicks.
+- `src/session_grants.rs`: local stdio list and revoke.
+- `src/remote_grants.rs`, `src/computer_use.rs`: the other two capabilities' local stdio commands.
+
+## Tests asserting this spec
+
+- `src/app/row_menu/capabilities/tests.rs`: `a_remote_main_session_lists_tools_and_the_capabilities_kept_on_its_machine`, `the_tools_item_is_disabled_with_its_reason_or_absent`, `computer_use_on_this_computer_toggles_the_summarys_state`, `session_grants_list_each_grant_with_its_revoke_and_revoke_all`, `session_grants_without_grants_are_disabled_with_the_reason`, `each_capability_click_sends_its_local_server_command` (the exact `grant_remote_execution`, `set_computer_use` and `session_grants` revoke frames of each click).
+- `src/session_grants.rs` (fake local Pi server `tests/fixtures/fake_pi_grants.py`): `session_grants_list_both_sources_through_local_stdio`, `session_grant_revokes_send_the_selected_scope_or_rule` (an `unavailable` revoke is an error), `a_malformed_grant_list_is_an_error_not_an_empty_list`.
+
+## Known gaps
+
+- [ ] Grants of a session on another machine (e.g. an agent-server tree whose `host=aso` tools hold aso broker grants) are not listed: neither server can resolve that root for the desktop today.
+- [ ] Not clicked on the user's display: tests assert each click's frames and run those frames against the fake local server. The ignored live test `live_session_menu_grants_and_revokes_remote_execution` clicks the tools item in a headless window; it was not run in this cycle.
