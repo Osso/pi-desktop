@@ -93,9 +93,7 @@ pub struct ChatView {
     update_offer: update::UpdateOfferState,
     local_server_error: Option<String>,
     access_request_error: Option<String>,
-    login_panels: logins::LoginPanels,
-    /// The login row a failed turn pointed at, until the Logins page is left.
-    login_focus: Option<(usize, String)>,
+    logins: logins::Logins,
     /// The sidebar's project images (see [`crate::project_icons`]).
     project_icons: crate::project_icons::ProjectIcons,
     /// The machines and projects whose fold the user flipped in the
@@ -271,8 +269,7 @@ impl ChatView {
             update_offer: Default::default(),
             local_server_error: None,
             access_request_error: None,
-            login_panels: Default::default(),
-            login_focus: None,
+            logins: Default::default(),
             project_icons: crate::project_icons::ProjectIcons::load(),
             toggled_groups: Default::default(),
             links: vec![hosts::Link::default()],

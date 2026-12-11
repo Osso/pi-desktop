@@ -18,6 +18,14 @@ use crate::theme::tokens;
 
 pub(super) type LoginPanels = HashMap<(usize, String), LoginPanel>;
 
+/// The Logins page state: each row's open flow, and the row a failed turn pointed at
+/// until the page is left.
+#[derive(Default)]
+pub(super) struct Logins {
+    pub(super) panels: LoginPanels,
+    pub(super) focus: Option<(usize, String)>,
+}
+
 #[derive(Default)]
 pub(super) struct LoginPanel {
     flow: Option<LoginFlow>,
@@ -39,7 +47,7 @@ impl ChatView {
     pub(super) fn toggle_logins(&mut self, cx: &mut Context<Self>) {
         if self.logins_shown() {
             self.stop_login_callbacks();
-            self.login_focus = None;
+            self.logins.focus = None;
             self.view = View::Transcript;
             cx.notify();
         } else {
@@ -48,7 +56,7 @@ impl ChatView {
     }
 
     fn stop_login_callbacks(&mut self) {
-        for panel in self.login_panels.values_mut() {
+        for panel in self.logins.panels.values_mut() {
             panel.callback = None;
         }
     }
@@ -60,7 +68,7 @@ impl ChatView {
     }
 
     pub(super) fn open_logins(&mut self, cx: &mut Context<Self>) {
-        self.login_focus = None;
+        self.logins.focus = None;
         self.open_logins_page(cx);
     }
 
@@ -71,7 +79,7 @@ impl ChatView {
         provider: String,
         cx: &mut Context<Self>,
     ) {
-        self.login_focus = Some((host, provider));
+        self.logins.focus = Some((host, provider));
         self.open_logins_page(cx);
     }
 
@@ -94,7 +102,7 @@ impl ChatView {
     }
 
     pub(super) fn clear_login_panels(&mut self, host: usize) {
-        self.login_panels.retain(|(ix, _), _| *ix != host);
+        self.logins.panels.retain(|(ix, _), _| *ix != host);
     }
 
     pub(super) fn login_action_result(
@@ -105,21 +113,21 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         let key = (host, id);
-        let Some(panel) = self.login_panels.get_mut(&key) else {
+        let Some(panel) = self.logins.panels.get_mut(&key) else {
             return;
         };
         panel.busy = false;
         match result {
             Ok(Some(flow)) => {
                 let url = flow.url.clone();
-                if let Some(panel) = self.login_panels.get_mut(&key) {
+                if let Some(panel) = self.logins.panels.get_mut(&key) {
                     panel.flow = Some(flow);
                 }
                 self.begin_login_callback(host, &key, cx);
                 cx.open_url(&url);
             }
             Ok(None) => {
-                self.login_panels.remove(&key);
+                self.logins.panels.remove(&key);
                 self.refresh_logins(host, cx);
             }
             Err(error) => {
@@ -134,11 +142,12 @@ impl ChatView {
     /// redirect cannot arrive before the listener exists.
     fn begin_login_callback(&mut self, host: usize, key: &(usize, String), cx: &mut Context<Self>) {
         let target = self
-            .login_panels
+            .logins
+            .panels
             .get(key)
             .and_then(|panel| panel.flow.as_ref())
             .and_then(|flow| flow.callback_target());
-        if let Some(panel) = self.login_panels.get_mut(key) {
+        if let Some(panel) = self.logins.panels.get_mut(key) {
             panel.callback = None;
             panel.error = None;
         }
@@ -147,13 +156,13 @@ impl ChatView {
         };
         match LoginCallback::listen(&target) {
             Ok(callback) => {
-                if let Some(panel) = self.login_panels.get_mut(key) {
+                if let Some(panel) = self.logins.panels.get_mut(key) {
                     panel.callback = Some(callback);
                 }
                 self.watch_login_callback(host, key.1.clone(), cx);
             }
             Err(error) => {
-                if let Some(panel) = self.login_panels.get_mut(key) {
+                if let Some(panel) = self.logins.panels.get_mut(key) {
                     panel.error = Some(format!("{error}; paste the code instead"));
                 }
             }
@@ -162,7 +171,8 @@ impl ChatView {
 
     fn watch_login_callback(&mut self, host: usize, id: String, cx: &mut Context<Self>) {
         let Some(callback) = self
-            .login_panels
+            .logins
+            .panels
             .get(&(host, id.clone()))
             .and_then(|panel| panel.callback.as_ref())
         else {
@@ -194,12 +204,13 @@ impl ChatView {
 
     fn poll_login_callback(&mut self, host: usize, id: &str, cx: &mut Context<Self>) -> bool {
         let login_id = self
-            .login_panels
+            .logins
+            .panels
             .get(&(host, id.into()))
             .and_then(|panel| panel.flow.as_ref())
             .map(|flow| flow.login_id.clone());
         let Some(url) = self.take_login_callback(host, id) else {
-            return self.login_panels.contains_key(&(host, id.into()));
+            return self.logins.panels.contains_key(&(host, id.into()));
         };
         let Some(login_id) = login_id else {
             return false;
@@ -217,7 +228,7 @@ impl ChatView {
     }
 
     fn take_login_callback(&mut self, host: usize, id: &str) -> Option<String> {
-        let panel = self.login_panels.get_mut(&(host, id.into()))?;
+        let panel = self.logins.panels.get_mut(&(host, id.into()))?;
         let callback = panel.callback.as_ref()?;
         let url = callback.result.lock().ok()?.clone()?;
         panel.callback = None;
@@ -238,7 +249,7 @@ impl ChatView {
         if stop.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
-        let Some(panel) = self.login_panels.get_mut(&(host, id.into())) else {
+        let Some(panel) = self.logins.panels.get_mut(&(host, id.into())) else {
             return;
         };
         if panel.callback.is_none() {
@@ -253,7 +264,7 @@ impl ChatView {
         if !self.logins_shown() {
             return;
         }
-        for panel in self.login_panels.values_mut() {
+        for panel in self.logins.panels.values_mut() {
             if panel.callback.is_some() {
                 continue;
             }
@@ -275,7 +286,7 @@ impl ChatView {
         action: LoginAction<'_>,
         cx: &mut Context<Self>,
     ) {
-        let panel = self.login_panels.entry((host, id.into())).or_default();
+        let panel = self.logins.panels.entry((host, id.into())).or_default();
         if panel.busy {
             return;
         }
@@ -292,7 +303,7 @@ impl ChatView {
     }
 
     fn submit_login(&mut self, host: usize, id: &str, cx: &mut Context<Self>) {
-        let Some(panel) = self.login_panels.get(&(host, id.into())) else {
+        let Some(panel) = self.logins.panels.get(&(host, id.into())) else {
             return;
         };
         let (Some(flow), Some(input)) = (&panel.flow, &panel.input) else {
@@ -318,7 +329,8 @@ impl ChatView {
         let login_id = match self.stop_login_callback(host, id) {
             Some(login_id) => Some(login_id),
             None => self
-                .login_panels
+                .logins
+                .panels
                 .get(&(host, id.into()))
                 .and_then(|panel| panel.flow.as_ref())
                 .map(|flow| flow.login_id.clone()),
@@ -337,14 +349,14 @@ impl ChatView {
     }
 
     fn stop_login_callback(&mut self, host: usize, id: &str) -> Option<String> {
-        let panel = self.login_panels.get_mut(&(host, id.into()))?;
+        let panel = self.logins.panels.get_mut(&(host, id.into()))?;
         let login_id = panel.flow.as_ref().map(|flow| flow.login_id.clone());
         panel.callback = None;
         login_id
     }
 
     fn done_login(&mut self, host: usize, id: &str, cx: &mut Context<Self>) {
-        self.login_panels.remove(&(host, id.into()));
+        self.logins.panels.remove(&(host, id.into()));
         self.refresh_logins(host, cx);
     }
 
@@ -355,7 +367,8 @@ impl ChatView {
         show: bool,
         cx: &mut Context<Self>,
     ) {
-        self.login_panels
+        self.logins
+            .panels
             .entry((host, id.into()))
             .or_default()
             .confirm_logout = show;
@@ -419,24 +432,14 @@ impl ChatView {
         now: i64,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let panel = self.login_panels.get(&(host, login.id.clone()));
+        let panel = self.logins.panels.get(&(host, login.id.clone()));
         let busy = panel.is_some_and(|panel| panel.busy);
         let status = login_status(login, now);
         let status_selector = format!("login-status-{host}-{}-{status}", login.id);
         let flow = panel.and_then(|panel| panel.flow.as_ref());
         let confirming = panel.is_some_and(|panel| panel.confirm_logout);
         let expired = login.expires.is_some_and(|expires| expires <= now);
-        let focused = self.login_focus == Some((host, login.id.clone()));
-        let selector = format!("login-{host}-{}", login.id);
-        let focus_selector = format!("login-row-{host}-{}", login.id);
-        v_flex()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || focus_selector.clone())
-            .gap_2()
-            .pt_2()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .when(focused, |row| row.bg(cx.theme().secondary))
+        self.login_row(host, login, cx)
             .child(
                 div()
                     .font_weight(FontWeight::MEDIUM)
@@ -452,6 +455,22 @@ impl ChatView {
             .children(panel.and_then(|panel| self.render_login_flow(host, login, panel, cx)))
             .children(panel.and_then(|panel| self.render_login_error(host, login, panel, cx)))
             .into_any_element()
+    }
+
+    /// A login's row, highlighted when a failed turn pointed at it.
+    fn login_row(&self, host: usize, login: &Login, cx: &Context<Self>) -> Stateful<Div> {
+        let focused = self.logins.focus == Some((host, login.id.clone()));
+        v_flex()
+            .id(SharedString::from(format!("login-{host}-{}", login.id)))
+            .gap_2()
+            .pt_2()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .when(focused, |row| {
+                let selector = format!("login-focused-{host}-{}", login.id);
+                row.bg(cx.theme().secondary)
+                    .debug_selector(move || selector)
+            })
     }
 
     fn render_login_error(

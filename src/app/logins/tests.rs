@@ -193,7 +193,7 @@ fn failed_prompt_with_login_required_opens_logins(cx: &mut TestAppContext) {
     chat.read_with(cx, |chat, _| {
         assert!(chat.logins_shown(), "failed prompt must open Logins");
         assert_eq!(
-            chat.login_focus,
+            chat.logins.focus,
             Some((0, "anthropic".to_owned())),
             "prompt failure must select its provider on the session host"
         );
@@ -210,7 +210,8 @@ fn failed_prompt_with_login_required_opens_logins(cx: &mut TestAppContext) {
         .expect("Logins opens with list_logins");
     assert_eq!(list["hostId"], "agent-server");
     reply(&chat, cx, &list, inventory);
-    assert!(visible(cx, window, "login-row-0-anthropic"));
+    assert!(visible(cx, window, "login-focused-0-anthropic"));
+    assert!(!visible(cx, window, "login-focused-0-claude"));
     assert!(visible(
         cx,
         window,
@@ -237,7 +238,7 @@ fn live_message_end_with_login_required_opens_logins(cx: &mut TestAppContext) {
     });
     chat.read_with(cx, |chat, _| {
         assert!(chat.logins_shown());
-        assert_eq!(chat.login_focus, Some((0, "openai-codex".to_owned())));
+        assert_eq!(chat.logins.focus, Some((0, "openai-codex".to_owned())));
         assert!(chat.session.main.rows().iter().any(|row| matches!(
             row, Row::Notice { text, error: true } if text == "Login required"
         )));
@@ -259,7 +260,7 @@ fn failed_turn_frames_without_login_required_do_not_open_logins(cx: &mut TestApp
         });
         chat.read_with(cx, |chat, _| {
             assert!(!chat.logins_shown());
-            assert_eq!(chat.login_focus, None);
+            assert_eq!(chat.logins.focus, None);
         });
     }
 }
@@ -290,7 +291,7 @@ fn background_session_login_failure_does_not_open_logins(cx: &mut TestAppContext
     });
     chat.read_with(cx, |chat, _| {
         assert!(!chat.logins_shown(), "background session must not redirect");
-        assert_eq!(chat.login_focus, None);
+        assert_eq!(chat.logins.focus, None);
     });
     assert!(!visible(cx, window, "logins"));
 }
@@ -309,7 +310,7 @@ fn history_replay_with_login_required_does_not_open_logins(cx: &mut TestAppConte
     });
     chat.read_with(cx, |chat, _| {
         assert!(!chat.logins_shown(), "history replay must not redirect");
-        assert_eq!(chat.login_focus, None);
+        assert_eq!(chat.logins.focus, None);
         assert!(chat.session.main.rows().iter().any(|row| matches!(
             row, Row::Notice { text, error: true } if text == "Login required"
         )));
@@ -335,7 +336,7 @@ fn child_view_login_failure_does_not_open_logins(cx: &mut TestAppContext) {
     });
     chat.read_with(cx, |chat, _| {
         assert!(!chat.logins_shown(), "a child view must not redirect");
-        assert_eq!(chat.login_focus, None);
+        assert_eq!(chat.logins.focus, None);
     });
 }
 
@@ -364,7 +365,8 @@ fn drain_login_callbacks(cx: &mut TestAppContext, chat: &Entity<ChatView>) {
             .advance_clock(Duration::from_millis(100));
         cx.run_until_parked();
         let done = chat.read_with(cx, |chat, _| {
-            chat.login_panels
+            chat.logins
+                .panels
                 .values()
                 .all(|panel| panel.callback.is_none())
         });
@@ -396,7 +398,7 @@ fn login_falls_back_to_paste_when_port_is_bound(cx: &mut TestAppContext) {
     start_callback_login(cx, window, &chat, port);
     assert!(visible(cx, window, "login-code-0-claude"));
     chat.read_with(cx, |chat, _| {
-        let panel = &chat.login_panels[&(0, "claude".to_owned())];
+        let panel = &chat.logins.panels[&(0, "claude".to_owned())];
         let error = panel.error.as_deref().unwrap();
         assert!(
             error.starts_with(&format!("Could not listen on localhost:{port}: ")),
@@ -436,7 +438,9 @@ fn login_code_round_trip_preserves_input_on_rejection_and_refreshes_on_success(
     );
     assert!(visible(cx, window, "login-code-0-claude"));
     let key = (0, "claude".into());
-    let input = chat.read_with(cx, |chat, _| chat.login_panels[&key].input.clone().unwrap());
+    let input = chat.read_with(cx, |chat, _| {
+        chat.logins.panels[&key].input.clone().unwrap()
+    });
     cx.update_window(window, |_, window, cx| {
         input.update(cx, |input, cx| {
             input.set_value("https://example.com/redirect?code=a42", window, cx)
