@@ -218,7 +218,7 @@ impl ChatView {
                     }
                     running
                 });
-                if alive.is_err() || !alive.unwrap_or(false) {
+                if !alive.unwrap_or(false) {
                     break;
                 }
             }
@@ -290,9 +290,6 @@ impl ChatView {
             return;
         }
         self.agent_sync.background_poll = None;
-        if id.as_deref() == self.session.child.as_ref().map(|c| c.id.as_str()) {
-            return;
-        }
         self.cancel_message_rollback();
         self.collapse_thinking();
         if let Some(selected) = &self.session.selected
