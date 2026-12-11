@@ -128,6 +128,29 @@ impl ChatView {
             || self.type_into_composer(keystroke, window, cx)
     }
 
+    /// A key pressed while the keyboard is on a reply's text view that is no
+    /// longer drawn (it scrolled out of the list) reaches no view, so PageUp and typing did nothing until a click in
+    /// the composer. Give the keyboard back to the window root and handle
+    /// the key as a window key. True when handled.
+    pub(super) fn on_stray_focus_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let on_reply = self
+            .row_display
+            .markdown
+            .iter()
+            .flatten()
+            .any(|reply| reply.read(cx).focus_handle().is_focused(window));
+        if !on_reply || self.root_focus.contains_focused(window, cx) {
+            return false;
+        }
+        self.root_focus.focus(window, cx);
+        self.on_window_key(keystroke, window, cx)
+    }
+
     /// Esc after the window-level views: cancel the dialog, close the picker,
     /// abort the branch summary or the turn, else the idle action.
     pub(super) fn on_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

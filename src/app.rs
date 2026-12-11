@@ -213,13 +213,15 @@ impl ChatView {
         Self::register_pasted_image_cleanup(cx);
         let mut view = Self::from_input_and_scroller(open, input, scroller, subscription, cx);
         // The prompt box's own Up/Down/Tab bindings run before key listeners:
-        // the suggestion keys are taken ahead of them here.
+        // the suggestion keys are taken ahead of them here, and so are keys
+        // that would reach no view (see `on_stray_focus_key`).
         let this = cx.entity().downgrade();
         view._subscriptions
             .push(cx.intercept_keystrokes(move |event, window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     if !this.image_viewer.is_open()
-                        && this.on_suggestion_key(&event.keystroke, window, cx)
+                        && (this.on_stray_focus_key(&event.keystroke, window, cx)
+                            || this.on_suggestion_key(&event.keystroke, window, cx))
                     {
                         cx.stop_propagation();
                     }

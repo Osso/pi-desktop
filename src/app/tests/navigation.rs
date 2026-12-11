@@ -493,3 +493,53 @@ fn window_keys_work_after_the_focused_element_is_released(cx: &mut TestAppContex
         assert_eq!(chat.input.read(cx).value(), "hi");
     });
 }
+
+/// 2026-12-11: after a click in a reply (its text view took the keyboard) and
+/// a wheel scroll that took that reply out of the drawn rows, PageUp did
+/// nothing until a click in the composer. The keyboard stayed on a text view
+/// that was no longer drawn, so keys never reached the chat view.
+#[gpui_kit::test]
+fn page_up_scrolls_after_the_focused_reply_scrolled_out_of_view(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        for i in 0..60 {
+            let text = format!("reply {i}\n\nsecond line\n\nthird line");
+            let content = json!([{"type":"text", "text":text}]);
+            chat.apply_rpc(
+                json!({"type":"message_end", "message":{"role":"assistant", "content":content}}),
+                cx,
+            );
+        }
+        cx.notify();
+    });
+    draw(cx, window);
+    draw(cx, window);
+    let last = chat.read_with(cx, |chat, _| chat.shown().rows().len() - 1);
+    let reply = chat.read_with(cx, |chat, _| {
+        chat.row_display.markdown[last]
+            .clone()
+            .expect("the last reply is drawn")
+    });
+    cx.update_window(window, |_, window, cx| {
+        reply.read(cx).focus_handle().clone().focus(window, cx)
+    })
+    .unwrap();
+    chat.update(cx, |chat, cx| {
+        chat.scroller.update(cx, |scroller, cx| {
+            scroller.scroll_to_item(10, cx);
+        })
+    });
+    draw(cx, window);
+    draw(cx, window);
+    let top = |cx: &mut TestAppContext| {
+        chat.read_with(cx, |chat, cx| chat.scroller.read(cx).logical_scroll_top())
+    };
+    let before = top(cx);
+    cx.simulate_keystrokes(window, "pageup");
+    draw(cx, window);
+    let after = top(cx);
+    assert!(
+        (after.item_ix, after.offset_in_item) < (before.item_ix, before.offset_in_item),
+        "PageUp scrolled up: before {before:?}, after {after:?}"
+    );
+}
