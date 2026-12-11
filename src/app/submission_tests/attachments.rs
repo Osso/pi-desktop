@@ -196,7 +196,8 @@ fn attachment_delivery_keeps_the_recipient_selected_at_submit(cx: &mut TestAppCo
     }
 }
 
-#[cfg(unix)]
+/// Linux only: macOS file systems reject names that are not UTF-8.
+#[cfg(target_os = "linux")]
 #[gpui_kit::test]
 fn a_local_attachment_never_substitutes_a_different_filename(cx: &mut TestAppContext) {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};

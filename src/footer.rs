@@ -625,6 +625,8 @@ mod tests {
         assert_eq!(git_branch(&wt).as_deref(), Some("detached"));
     }
 
+    /// Linux only: macOS file systems reject names that are not UTF-8.
+    #[cfg(target_os = "linux")]
     #[test]
     fn git_branch_preserves_path_bytes_in_a_separate_git_directory() {
         use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};

@@ -66,7 +66,7 @@ fn a_session_action_click_cannot_target_a_replacement_search_row(
                 .is_empty()
         );
         if command == "rename_session" {
-            cx.simulate_keystrokes(window, "ctrl-a");
+            cx.simulate_keystrokes(window, "secondary-a");
             cx.simulate_input(window, "Revised name");
             cx.simulate_keystrokes(window, "enter");
         } else {

@@ -21,7 +21,8 @@ fn local_directory_listing_includes_only_folders_and_links_to_folders() {
     assert_eq!(names, ["folder", "linked folder"]);
 }
 
-#[cfg(unix)]
+/// Linux only: macOS file systems reject names that are not UTF-8.
+#[cfg(target_os = "linux")]
 #[test]
 fn local_directory_listing_never_substitutes_a_different_path_for_invalid_utf8() {
     use std::{ffi::OsStr, fs, os::unix::ffi::OsStrExt};
