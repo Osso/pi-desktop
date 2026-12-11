@@ -39,6 +39,7 @@ impl ChatView {
     pub(super) fn toggle_logins(&mut self, cx: &mut Context<Self>) {
         if self.logins_shown() {
             self.stop_login_callbacks();
+            self.login_focus = None;
             self.view = View::Transcript;
             cx.notify();
         } else {
@@ -59,6 +60,22 @@ impl ChatView {
     }
 
     pub(super) fn open_logins(&mut self, cx: &mut Context<Self>) {
+        self.login_focus = None;
+        self.open_logins_page(cx);
+    }
+
+    /// Open the Logins page with one provider on one machine selected.
+    pub(super) fn open_logins_for(
+        &mut self,
+        host: usize,
+        provider: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.login_focus = Some((host, provider));
+        self.open_logins_page(cx);
+    }
+
+    fn open_logins_page(&mut self, cx: &mut Context<Self>) {
         self.view = View::Logins;
         for host in 0..self.hosts.list.len() {
             if self.hosts.list[host].is_online() {
@@ -409,12 +426,17 @@ impl ChatView {
         let flow = panel.and_then(|panel| panel.flow.as_ref());
         let confirming = panel.is_some_and(|panel| panel.confirm_logout);
         let expired = login.expires.is_some_and(|expires| expires <= now);
+        let focused = self.login_focus == Some((host, login.id.clone()));
+        let selector = format!("login-{host}-{}", login.id);
+        let focus_selector = format!("login-row-{host}-{}", login.id);
         v_flex()
-            .id(SharedString::from(format!("login-{host}-{}", login.id)))
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || focus_selector.clone())
             .gap_2()
             .pt_2()
             .border_t_1()
             .border_color(cx.theme().border)
+            .when(focused, |row| row.bg(cx.theme().secondary))
             .child(
                 div()
                     .font_weight(FontWeight::MEDIUM)

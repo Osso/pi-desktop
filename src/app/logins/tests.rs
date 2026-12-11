@@ -2,6 +2,8 @@ use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
+use crate::transcript::Row;
+
 use super::ChatView;
 use crate::app::tests::{apply_frame, click, draw, open_chat};
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext};
@@ -169,6 +171,172 @@ fn logins_status_and_unavailable_are_per_machine(cx: &mut TestAppContext) {
     assert!(visible(cx, window, "login-status-0-expired-Expired"));
     assert!(visible(cx, window, "logins-unavailable-1"));
     chat.read_with(cx, |chat, _| assert!(chat.session.main.rows().is_empty()));
+}
+
+#[gpui_kit::test]
+fn failed_prompt_with_login_required_opens_logins(cx: &mut TestAppContext) {
+    let inventory = json!({"logins":[
+        {"id":"anthropic","name":"Anthropic subscription","loggedIn":false,"expires":null},
+        {"id":"claude","name":"Claude subscription","loggedIn":false,"expires":null}
+    ]});
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| chat.links.clear());
+    let sent = chat.update(cx, |chat, cx| {
+        chat.notice("Log in with anthropic to continue".into(), true, cx);
+        chat.apply_rpc(
+            json!({"type":"response", "command":"prompt", "success":false,
+                "error":"Login required", "loginRequired":{"provider":"anthropic"}}),
+            cx,
+        );
+        chat.hosts.take_outbox(0)
+    });
+    chat.read_with(cx, |chat, _| {
+        assert!(chat.logins_shown(), "failed prompt must open Logins");
+        assert_eq!(
+            chat.login_focus,
+            Some((0, "anthropic".to_owned())),
+            "prompt failure must select its provider on the session host"
+        );
+        assert!(
+            chat.session.main.rows().iter().any(|row| matches!(
+                row, Row::Notice { text, error: true } if text == "prompt failed: Login required"
+            )),
+            "the prompt error must stay in the transcript",
+        );
+    });
+    let list = sent
+        .into_iter()
+        .find(|frame| frame["type"] == "list_logins")
+        .expect("Logins opens with list_logins");
+    assert_eq!(list["hostId"], "agent-server");
+    reply(&chat, cx, &list, inventory);
+    assert!(visible(cx, window, "login-row-0-anthropic"));
+    assert!(visible(
+        cx,
+        window,
+        "login-status-0-anthropic-Not logged in"
+    ));
+    assert!(
+        visible(cx, window, "login-status-0-claude-Not logged in"),
+        "non-focused row renders without the highlight"
+    );
+}
+
+#[gpui_kit::test]
+fn live_message_end_with_login_required_opens_logins(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.apply_rpc(
+            json!({"type":"message_end",
+                "message":{"role":"assistant", "stopReason":"error",
+                    "errorMessage":"Login required", "content":[]},
+                "loginRequired":{"provider":"openai-codex"}}),
+            cx,
+        );
+    });
+    chat.read_with(cx, |chat, _| {
+        assert!(chat.logins_shown());
+        assert_eq!(chat.login_focus, Some((0, "openai-codex".to_owned())));
+        assert!(chat.session.main.rows().iter().any(|row| matches!(
+            row, Row::Notice { text, error: true } if text == "Login required"
+        )));
+    });
+    assert!(visible(cx, window, "logins"));
+}
+
+#[gpui_kit::test]
+fn failed_turn_frames_without_login_required_do_not_open_logins(cx: &mut TestAppContext) {
+    for frame in [
+        json!({"type":"message_end","message":{"role":"assistant",
+            "stopReason":"error","errorMessage":"Boom","content":[]}}),
+        json!({"type":"response","command":"prompt","success":false,"error":"Boom"}),
+    ] {
+        let (_, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.apply_rpc(frame, cx);
+        });
+        chat.read_with(cx, |chat, _| {
+            assert!(!chat.logins_shown());
+            assert_eq!(chat.login_focus, None);
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn background_session_login_failure_does_not_open_logins(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let aso = json!({"type":"machine_updated","machine":{"hostId":"aso","status":"online"}});
+        for event in chat.hosts.receive(0, aso) {
+            chat.on_hub_event(0, event, cx);
+        }
+        chat.hosts.take_outbox(0);
+        let frame = json!({"type":"session_event", "sessionId":"s2",
+            "runtimeInstanceId":"r2", "sequence":1,
+            "event":{"type":"message_end",
+                "message":{"role":"assistant", "stopReason":"error",
+                    "errorMessage":"Login required", "content":[]},
+                "loginRequired":{"provider":"anthropic"}}});
+        let mut tagged = frame;
+        tagged["hostId"] = json!("aso");
+        let routed: Vec<_> = chat.hosts.receive(0, tagged).into_iter().collect();
+        assert!(
+            routed.is_empty(),
+            "background frame must not route to the open session: {routed:?}"
+        );
+    });
+    chat.read_with(cx, |chat, _| {
+        assert!(!chat.logins_shown(), "background session must not redirect");
+        assert_eq!(chat.login_focus, None);
+    });
+    assert!(!visible(cx, window, "logins"));
+}
+
+#[gpui_kit::test]
+fn history_replay_with_login_required_does_not_open_logins(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let history = json!({"messages":[
+        {"role":"assistant", "timestamp":1000, "stopReason":"error",
+            "errorMessage":"Login required", "content":[],
+            "loginRequired":{"provider":"anthropic"}}
+    ]});
+    chat.update(cx, |chat, cx| {
+        let splices = chat.session.main.load_attach_history(&history);
+        chat.sync_rows(splices, cx);
+    });
+    chat.read_with(cx, |chat, _| {
+        assert!(!chat.logins_shown(), "history replay must not redirect");
+        assert_eq!(chat.login_focus, None);
+        assert!(chat.session.main.rows().iter().any(|row| matches!(
+            row, Row::Notice { text, error: true } if text == "Login required"
+        )));
+    });
+    assert!(!visible(cx, window, "logins"));
+}
+
+#[gpui_kit::test]
+fn child_view_login_failure_does_not_open_logins(cx: &mut TestAppContext) {
+    let (_, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.agents
+            .load(&[json!({"id":"helper", "lifecycle":"running", "agentType":"implement"})]);
+        chat.select_agent(Some("helper".into()), cx);
+        chat.apply_rpc(
+            json!({"type":"message_end",
+                "message":{"role":"assistant", "stopReason":"error",
+                    "errorMessage":"Login required", "content":[]},
+                "loginRequired":{"provider":"anthropic"}}),
+            cx,
+        );
+    });
+    chat.read_with(cx, |chat, _| {
+        assert!(!chat.logins_shown(), "a child view must not redirect");
+        assert_eq!(chat.login_focus, None);
+    });
 }
 
 #[gpui_kit::test]

@@ -6,6 +6,7 @@ The Logins page manages subscription sign-ins on every machine behind the config
 
 - [x] The sidebar has a Logins entry; `/login` and `/logout` open that page without issuing a session command.
 - [ ] The entry is directly under Access requests.
+- [x] When the open session's live turn fails with `loginRequired`, the Logins page opens on that session's machine with the provider row highlighted. A failed `prompt` response and a live assistant `message_end` (`stopReason: "error"`) both redirect. Background sessions, child views and history replay do not redirect. The error stays in the transcript.
 - [x] On opening the page, list logins on every online machine. Mark expired subscriptions as Expired and list failures as Logins unavailable on this machine, without a transcript notice. Show the login state and expiry.
 - [ ] Show each subscription name. Open the authorization link in the browser and display it as a selectable, clickable link.
 - [x] For code flow, accept a pasted authorization code or redirect URL. Submit with the returned login ID. Keep the input and show the failure inline when rejected.
@@ -22,6 +23,7 @@ The Logins page manages subscription sign-ins on every machine behind the config
 ## Implementation inventory
 
 - `src/app/logins.rs`: page, login input, confirmation and action state.
+- `src/app/rpc.rs`: the `loginRequired` redirect on a live failure of the open session.
 - `src/app/login_callback.rs`: the local loopback listener and `redirect_uri` extraction for code-flow logins.
 - `src/app/builtins.rs`: local slash commands.
 - `src/server/logins.rs`: typed subscription inventory and machine requests.
@@ -29,7 +31,7 @@ The Logins page manages subscription sign-ins on every machine behind the config
 
 ## Tests asserting this spec
 
-- `src/app/logins/tests.rs`: composer, machine inventory, authorization, rejection, confirmation, device flow and the local callback listener (valid redirect, request without code, port already bound, cancel closes the listener).
+- `src/app/logins/tests.rs`: composer, machine inventory, authorization, rejection, confirmation, device flow, the local callback listener (valid redirect, request without code, port already bound, cancel closes the listener), and the `loginRequired` redirect (failed prompt, live message_end, background session, child view, history replay, no-field frames).
 
 ## Known gaps (current cycle)
 

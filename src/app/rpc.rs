@@ -5,6 +5,7 @@ use super::*;
 impl ChatView {
     /// Apply an RPC event or response of the open session.
     pub(super) fn apply_rpc(&mut self, mut event: Value, cx: &mut Context<Self>) {
+        self.open_logins_on_login_failure(&event, cx);
         self.on_submission_response(&event);
         if self.on_summary_edit_response(&event, cx) {
             return;
@@ -265,4 +266,31 @@ impl ChatView {
             .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
         Ok(())
     }
+
+    /// A live failure of the open session that needs a login opens the
+    /// Logins page on its machine. The frame is still applied below, so the
+    /// error stays in the transcript and a rejected prompt returns to the
+    /// composer. History replay never reaches `apply_rpc`.
+    fn open_logins_on_login_failure(&mut self, event: &Value, cx: &mut Context<Self>) {
+        if self.session.child.is_some() {
+            return;
+        }
+        let (Some(selected), Some(provider)) = (
+            self.session.selected.as_ref(),
+            login_required_provider(event),
+        ) else {
+            return;
+        };
+        self.open_logins_for(selected.host, provider, cx);
+    }
+}
+
+fn login_required_provider(event: &Value) -> Option<String> {
+    let provider = event["loginRequired"]["provider"].as_str()?.to_owned();
+    let failed_prompt =
+        event["type"] == "response" && event["command"] == "prompt" && event["success"] != true;
+    let failed_reply = event["type"] == "message_end"
+        && event["message"]["role"] == "assistant"
+        && event["message"]["stopReason"] == "error";
+    (failed_prompt || failed_reply).then_some(provider)
 }
