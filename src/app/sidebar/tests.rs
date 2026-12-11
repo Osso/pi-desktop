@@ -1,4 +1,4 @@
-use super::thread_rows::{session_trailing, summary_agent_rows};
+use super::thread_rows::{detail_tooltip, session_trailing, summary_agent_rows};
 use super::{
     OpenBlock, SidebarState, needs_reveal, reveal_scroll_top, running_sessions, shortcut_numbers,
 };
@@ -63,27 +63,42 @@ fn sidebar_session_turn_detail_keeps_the_model_and_replaces_heartbeat_age() {
             "lastActiveAt": "1970-01-01T00:10:00Z"});
     let session = SessionSummary::from_value(&summary).unwrap();
     assert_eq!(
-        session_trailing(&session, None, None, 600).0,
+        session_trailing(&session, None, 600).0,
         "claude-opus-5-5 · now"
-    );
-    assert_eq!(
-        session_trailing(&session, Some(false), Some("42 t/s".into()), 600).0,
-        "claude-opus-5-5 · 42 t/s"
     );
 
     summary["turn"] = json!({"busy": false, "since": "1970-01-01T00:05:00Z"});
     let session = SessionSummary::from_value(&summary).unwrap();
     assert_eq!(
-        session_trailing(&session, None, None, 600).0,
+        session_trailing(&session, None, 600).0,
         "claude-opus-5-5 · idle 5m"
     );
     assert_eq!(
-        session_trailing(&session, Some(true), None, 600).0,
+        session_trailing(&session, Some(true), 600).0,
         "claude-opus-5-5 · working"
     );
     summary["model"] = serde_json::Value::Null;
     let session = SessionSummary::from_value(&summary).unwrap();
-    assert_eq!(session_trailing(&session, None, None, 600).0, "idle 5m");
+    assert_eq!(session_trailing(&session, None, 600).0, "idle 5m");
+}
+
+#[test]
+fn the_turn_tooltip_adds_the_measured_reply_speed() {
+    let mut footer = crate::footer::Footer::default();
+    assert_eq!(
+        detail_tooltip(false, footer.reply_speed().as_deref()),
+        "The session is idle and ready for another turn"
+    );
+    footer.record_reply(&json!({"type": "model_request_start"}), 1_000);
+    footer.record_reply(
+        &json!({"type": "message_end", "message": {"role": "assistant",
+            "stopReason": "stop", "usage": {"output": 170}}}),
+        3_000,
+    );
+    assert_eq!(
+        detail_tooltip(true, footer.reply_speed().as_deref()),
+        "The session is working on a turn\nLast reply: 85 tok/s"
+    );
 }
 
 #[test]

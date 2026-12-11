@@ -122,18 +122,15 @@ impl ChatView {
             (false, false) => Lead::None,
         };
         let local_busy = self.attached_turn().filter(|_| open).map(|(_, busy)| busy);
-        let (trailing, turn_busy) = session_trailing(
-            session,
-            local_busy,
-            open.then(|| self.session.footer.reply_speed()).flatten(),
-            unix_now(),
-        );
+        let (trailing, turn_busy) = session_trailing(session, local_busy, unix_now());
+
         let look = RowLook {
             selected: open && self.session.child.is_none() && !self.body_view(),
             active: open,
             lead,
             muted: false,
             turn_busy,
+            reply_speed: open.then(|| self.session.footer.reply_speed()).flatten(),
             project: Some(project_image(self.project_icons.for_cwd(&session.cwd), cx)),
         };
         let session_id = session.session_id.clone();
@@ -276,6 +273,8 @@ struct RowLook {
     /// Read-only (terminal sessions).
     muted: bool,
     turn_busy: Option<bool>,
+    /// The open session's last measured reply speed, e.g. `85 tok/s`.
+    reply_speed: Option<String>,
     /// A session's project image ([`project_image`]).
     project: Option<AnyElement>,
 }
@@ -296,7 +295,6 @@ fn after_model(model: Option<&str>, text: String) -> String {
 pub(super) fn session_trailing(
     session: &SessionSummary,
     local_busy: Option<bool>,
-    reply_speed: Option<String>,
     now: i64,
 ) -> (String, Option<bool>) {
     let (text, busy) = match session.turn {
@@ -304,11 +302,7 @@ pub(super) fn session_trailing(
             let (label, busy) = turn_label(turn, local_busy, now);
             (label, Some(busy))
         }
-        // Older summaries still show the open session's reply speed or the activity age.
-        None => (
-            reply_speed.unwrap_or_else(|| age(session.last_active_seconds(), now)),
-            None,
-        ),
+        None => (age(session.last_active_seconds(), now), None),
     };
     (after_model(session.model.as_deref(), text), busy)
 }
@@ -390,8 +384,17 @@ fn render_thread_detail(look: &RowLook, trailing: String, cx: &App) -> Stateful<
         })
         .child(trailing)
         .when_some(look.turn_busy, |el, busy| {
-            el.tooltip(move |window, cx| Tooltip::new(turn_tooltip(busy)).build(window, cx))
+            let tip = detail_tooltip(busy, look.reply_speed.as_deref());
+            el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         })
+}
+
+/// The turn state, then the open session's last reply speed when measured.
+pub(super) fn detail_tooltip(busy: bool, reply_speed: Option<&str>) -> String {
+    match reply_speed {
+        Some(speed) => format!("{}\nLast reply: {speed}", turn_tooltip(busy)),
+        None => turn_tooltip(busy).to_owned(),
+    }
 }
 
 /// A session's project image, 20 px; a folder icon for a project without
