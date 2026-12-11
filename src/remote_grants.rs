@@ -1,4 +1,5 @@
-//! Session grants on this computer's Pi server, never on the hub connection.
+//! Session grants on this computer's Pi server, never on the hub connection,
+//! and the local stdio exchange that `computer_use` shares.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -124,7 +125,7 @@ fn find_local_pi() -> String {
     "pi".to_owned()
 }
 
-async fn request(frame: Value, executor: &BackgroundExecutor) -> Result<Value> {
+pub(crate) async fn request(frame: Value, executor: &BackgroundExecutor) -> Result<Value> {
     let program = find_local_pi();
     let timeout = executor.timer(RESPONSE_TIMEOUT);
     match select(Box::pin(exchange(&program, frame)), timeout).await {
@@ -133,7 +134,7 @@ async fn request(frame: Value, executor: &BackgroundExecutor) -> Result<Value> {
     }
 }
 
-async fn exchange(program: &str, command: Value) -> Result<Value> {
+pub(crate) async fn exchange(program: &str, command: Value) -> Result<Value> {
     let argv = [program.to_owned(), "server".into(), "--stdio".into()];
     let (mut connection, mut incoming) = HostConnection::spawn("local Pi", &argv)?;
     send_frame(&mut connection, &mut incoming, hello_frame()).await?;

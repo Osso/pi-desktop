@@ -13,9 +13,11 @@
 //! other online machines; picking one asks pi for the plan (`move_session`
 //! dry run), asks to confirm it with the target and the folder action, then
 //! moves the session and opens it on the target. An eligible remote main
-//! session can be granted remote execution on this computer's Pi server.
+//! session can be granted remote execution on this computer's Pi server; a
+//! main session on this computer can be allowed computer use.
 
-use std::path::{Path, PathBuf};
+mod local_switch;
+
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -23,7 +25,6 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -33,8 +34,11 @@ use super::composer_card::level_title;
 use super::hosts::Selected;
 use super::move_session::move_targets;
 use crate::agents::Agent;
-use crate::remote_grants::{self, Change};
-use crate::server::{Host, Hosts, SessionSummary};
+use crate::remote_grants;
+use crate::server::{Host, SessionSummary};
+use local_switch::{ComputerUseTarget, RemoteExecutionTarget};
+#[cfg(test)]
+use {crate::remote_grants::Change, crate::server::Hosts};
 
 /// How long a Restart, Archive or Delete waits for the worker to stop.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -219,93 +223,6 @@ fn sub_items(menu: PopupMenu, view: &WeakEntity<ChatView>, items: &[SubItem]) ->
     })
 }
 
-/// The session and the local policy that lets its row offer a grant.
-#[derive(Clone)]
-struct RemoteExecutionTarget {
-    agent_dir: PathBuf,
-    local_host_id: String,
-    remote_host_id: String,
-    session_id: String,
-}
-
-impl RemoteExecutionTarget {
-    fn read_for_row(
-        hosts: &Hosts,
-        target: &RowTarget,
-        agent_dir: &Path,
-    ) -> anyhow::Result<Option<Self>> {
-        let RowTarget::Session { host, session_id } = target else {
-            return Ok(None);
-        };
-        let Some(remote) = hosts.list.get(*host) else {
-            return Ok(None);
-        };
-        if remote.local || remote.account != 0 {
-            return Ok(None);
-        }
-        let Some(local) = hosts.list.iter().find(|host| host.local) else {
-            return Ok(None);
-        };
-        if !remote_grants::read_exceptions_enabled(agent_dir)? {
-            return Ok(None);
-        }
-        Ok(Some(Self {
-            agent_dir: agent_dir.to_owned(),
-            local_host_id: local.host_id.clone(),
-            remote_host_id: remote.host_id.clone(),
-            session_id: session_id.clone(),
-        }))
-    }
-
-    fn label(&self, change: Change) -> String {
-        let verb = match change {
-            Change::Grant => "Allow",
-            Change::Revoke => "Revoke",
-        };
-        format!("{verb} tools and sub-agents on {}", self.local_host_id)
-    }
-
-    fn menu_item(self, change: Change) -> PopupMenuItem {
-        PopupMenuItem::new(self.label(change))
-            .on_click(move |_, window, cx| self.apply(change, window, cx))
-    }
-
-    fn apply(&self, change: Change, window: &mut Window, cx: &mut App) {
-        let target = self.clone();
-        let executor = cx.background_executor().clone();
-        let task = cx.background_executor().spawn(async move {
-            if !remote_grants::read_exceptions_enabled(&target.agent_dir)? {
-                anyhow::bail!("Local settings no longer refuse remote execution");
-            }
-            change
-                .send(&target.remote_host_id, &target.session_id, &executor)
-                .await
-        });
-        let host = self.local_host_id.clone();
-        window
-            .spawn(cx, async move |cx| {
-                let notice = match task.await {
-                    Ok(()) => {
-                        let state = match change {
-                            Change::Grant => "allowed",
-                            Change::Revoke => "revoked",
-                        };
-                        Notification::success(format!("Remote execution {state} on {host}"))
-                    }
-                    Err(err) => remote_execution_error("update remote execution", &err),
-                };
-                let _ = cx.update(|window, cx| window.push_notification(notice, cx));
-            })
-            .detach();
-    }
-}
-
-fn remote_execution_error(operation: &str, err: &anyhow::Error) -> Notification {
-    let message = format!("Could not {operation}: {err:#}");
-    log::warn!("{message}");
-    Notification::error(message)
-}
-
 struct RowMenuItems {
     view: WeakEntity<ChatView>,
     target: RowTarget,
@@ -370,6 +287,11 @@ impl RowMenuItems {
         RemoteExecutionTarget::read_for_row(&view.read(cx).hosts, &self.target, &dir)
     }
 
+    fn read_computer_use(&self, cx: &App) -> Option<ComputerUseTarget> {
+        let view = self.view.upgrade()?;
+        ComputerUseTarget::read_for_row(&view.read(cx).hosts, &self.target)
+    }
+
     fn fetch_remote_item(
         self: Rc<Self>,
         target: RemoteExecutionTarget,
@@ -389,7 +311,8 @@ impl RowMenuItems {
                         Some(target.menu_item(change))
                     }
                     Err(err) => {
-                        let notice = remote_execution_error("list remote execution grants", &err);
+                        let notice =
+                            local_switch::local_error("list remote execution grants", &err);
                         window.push_notification(notice, cx);
                         None
                     }
@@ -426,6 +349,9 @@ impl ChatView {
         });
         move |menu, window, cx| {
             let menu = items.build(menu, window, cx);
+            if let Some(target) = items.read_computer_use(cx) {
+                return menu.separator().item(target.menu_item());
+            }
             match items.read_remote_target(cx) {
                 Ok(Some(target)) => {
                     items.clone().fetch_remote_item(target, window, cx);
@@ -435,7 +361,7 @@ impl ChatView {
                 }
                 Ok(None) => menu,
                 Err(err) => {
-                    let notice = remote_execution_error("read remote execution settings", &err);
+                    let notice = local_switch::local_error("read remote execution settings", &err);
                     window.push_notification(notice, cx);
                     menu
                 }

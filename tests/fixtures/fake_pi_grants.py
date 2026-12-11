@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A local Pi stdio client with canned replies for remote execution grants."""
+"""A local Pi stdio client with canned replies for remote execution grants
+and computer use."""
 
 import json
 import sys
@@ -27,9 +28,12 @@ if command == "list_remote_grants":
         {"hostId": "agent-server", "sessionId": "s1", "createdAt": "2026-12-01T00:00:00Z"},
     ]})
 else:
-    ids = {"grant_remote_execution": "1", "revoke_remote_execution": "3"}
+    ids = {"grant_remote_execution": "1", "revoke_remote_execution": "3", "set_computer_use": "4"}
     assert frame["id"] == ids[command]
-    assert frame["hostId"] == "agent-server"
+    if command == "set_computer_use":
+        assert isinstance(frame["enabled"], bool)
+    else:
+        assert frame["hostId"] == "agent-server"
     if frame["sessionId"] == "s1":
         reply(frame, data={})
     else:

@@ -56,6 +56,8 @@ pub struct SessionSummary {
     pub agents: Vec<Agent>,
     /// The configured Supervisor session (Ctrl+0).
     pub supervisor: bool,
+    /// `computerUse`: the user allowed this session to drive the display.
+    pub computer_use: bool,
 }
 
 /// A start reply identifies the worker to attach to. Later updates for the
@@ -95,6 +97,7 @@ impl SessionSummary {
                 .map(|agents| agents.iter().filter_map(Agent::from_summary).collect())
                 .unwrap_or_default(),
             supervisor: value["supervisor"].as_bool() == Some(true),
+            computer_use: value["computerUse"].as_bool() == Some(true),
         })
     }
 

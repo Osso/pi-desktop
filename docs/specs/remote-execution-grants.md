@@ -16,7 +16,7 @@ This computer refuses remote tools and sub-agents (`server.allowRemoteExecution:
 ## Implementation inventory
 
 - `src/remote_grants.rs`: local stdio exchange and settings check.
-- `src/app/row_menu.rs`: menu entry, label and notices.
+- `src/app/row_menu/local_switch.rs`: menu entry, label and notices.
 
 ## Tests asserting this spec
 

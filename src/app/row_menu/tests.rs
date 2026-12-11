@@ -1,7 +1,7 @@
 use super::{
-    AfterStop, Agent, Change, Host, Hosts, Instant, RemoteExecutionTarget, RowAction, RowTarget,
-    SessionSummary, StopStep, StopThen, after_stop_step, agent_actions, session_actions,
-    take_finished_stops,
+    AfterStop, Agent, Change, ComputerUseTarget, Host, Hosts, Instant, RemoteExecutionTarget,
+    RowAction, RowTarget, SessionSummary, StopStep, StopThen, after_stop_step, agent_actions,
+    session_actions, take_finished_stops,
 };
 use serde_json::json;
 use std::fs;
@@ -106,6 +106,41 @@ fn the_remote_execution_item_requires_local_policy_and_an_own_remote_main_sessio
     );
     fs::write(&settings, r#"{"server":{"allowRemoteExecution":true}}"#).unwrap();
     assert!(item_for(session(1)).is_none());
+}
+
+/// 2026-12-11 (user-approved): computer use is off by default and switched
+/// from the row menu of a main session on this computer only; the label
+/// follows the machine's `computerUse`.
+#[test]
+fn computer_use_is_offered_on_this_computers_main_sessions_only() {
+    let mut hosts = Hosts::new("agent-server", "aso");
+    let mut local = Host::new("aso".into(), true);
+    let mut allowed = summary("running");
+    allowed.session_id = "s2".into();
+    allowed.computer_use = true;
+    local.sessions = vec![summary("running"), allowed];
+    let mut remote = Host::new("agent-server".into(), false);
+    remote.sessions = vec![summary("running")];
+    hosts.list = vec![local, remote];
+    let session = |host, id: &str| RowTarget::Session {
+        host,
+        session_id: id.into(),
+    };
+    let label_for = |target| {
+        ComputerUseTarget::read_for_row(&hosts, &target)
+            .map(|target| ComputerUseTarget::label(target.enabled))
+    };
+    assert_eq!(label_for(session(0, "s1")), Some("Allow computer use"));
+    assert_eq!(label_for(session(0, "s2")), Some("Disable computer use"));
+    assert_eq!(label_for(session(1, "s1")), None);
+    let agent_row = RowTarget::Agent {
+        owner: super::Selected {
+            host: 0,
+            session_id: "s1".into(),
+        },
+        id: "agent_1".into(),
+    };
+    assert_eq!(label_for(agent_row), None);
 }
 
 #[gpui_kit::test]
