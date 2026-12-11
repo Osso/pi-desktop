@@ -10,7 +10,7 @@ use super::ChatView;
 mod state;
 use crate::agents::{Agent, Agents, LiveActivity};
 use crate::theme::tokens;
-use crate::transcript::{Splice, Transcript};
+use crate::transcript::{BackgroundJob, Splice, Transcript};
 pub(super) use state::AgentSyncState;
 
 /// A child agent's transcript, shown instead of the main one.
@@ -154,6 +154,7 @@ impl ChatView {
         } else if let Some(messages) = event["data"]["messages"].as_array() {
             let splices = Self::load_child_messages(child, &self.agents, &event["data"], messages);
             self.sync_rows(splices, cx);
+            self.schedule_background_poll(cx);
         } else {
             self.notice(
                 "get_agent_messages returned no messages array".into(),
@@ -163,6 +164,9 @@ impl ChatView {
         }
         if reload {
             self.refresh_child(cx);
+        }
+        if event["success"] != true || event["data"]["messages"].as_array().is_none() {
+            self.agent_sync.background_poll = None;
         }
     }
 
@@ -183,8 +187,56 @@ impl ChatView {
             _ => None,
         });
         splices.extend(running);
+        if let Some(job) = agents
+            .get(&child.id)
+            .and_then(|agent| BackgroundJob::from_data(data, &agent.lifecycle))
+        {
+            splices.extend(child.transcript.set_background_job(job));
+        }
         child.background.read_targets(data, &child.transcript);
         splices
+    }
+
+    /// Poll a shown running background job every `AGENT_REFRESH`: its
+    /// snapshot revision may not change while its output grows, so the
+    /// agent-update reload alone never fires. The loop stops when the
+    /// agent is no longer a running background job (completed, failed,
+    /// aborted, view switched) or when no job is shown.
+    fn schedule_background_poll(&mut self, cx: &mut Context<Self>) {
+        if self.agent_sync.background_poll.is_some() || !self.shown_background_job_running() {
+            return;
+        }
+        self.agent_sync.background_poll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(AGENT_REFRESH).await;
+                let alive = this.update(cx, |this, cx| {
+                    let running = this.shown_background_job_running();
+                    if running {
+                        this.request_child_history(false, cx);
+                    } else {
+                        this.agent_sync.background_poll = None;
+                    }
+                    running
+                });
+                if alive.is_err() || !alive.unwrap_or(false) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn shown_background_job_running(&self) -> bool {
+        let Some(child) = self.session.child.as_ref() else {
+            return false;
+        };
+        if self.body_view() {
+            return false;
+        }
+        child.transcript.background_job_running()
+            && self
+                .agents
+                .get(&child.id)
+                .is_some_and(|agent| agent.is_active())
     }
 
     fn refresh_child(&mut self, cx: &mut Context<Self>) {
@@ -234,6 +286,10 @@ impl ChatView {
 
     /// Show agent `id`'s transcript, or the main one for `None`.
     pub(super) fn select_agent(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if id.as_deref() == self.session.child.as_ref().map(|c| c.id.as_str()) {
+            return;
+        }
+        self.agent_sync.background_poll = None;
         if id.as_deref() == self.session.child.as_ref().map(|c| c.id.as_str()) {
             return;
         }

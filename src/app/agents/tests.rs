@@ -2,11 +2,50 @@ use super::{
     Agents, apply_queued_updates, clear_session_agents, close_agent_command,
     set_agent_model_command, set_agent_thinking_command, steer_agent_command, tool_result_text,
 };
+use crate::transcript::{Row, ToolStatus};
 use serde_json::{Value, json};
 
 fn snapshot(id: &str, revision: u64) -> serde_json::Value {
     json!({"id": id, "displayName": "helper", "agentType": "implement",
         "lifecycle": "running", "revision": revision})
+}
+
+fn background_snapshot(id: &str, revision: u64, lifecycle: &str) -> serde_json::Value {
+    json!({"id": id, "displayName": "Pyrun evaluation", "agentType": "background",
+        "lifecycle": lifecycle, "revision": revision})
+}
+
+fn background_reply(id: &Value, background_job: Value) -> serde_json::Value {
+    json!({"type": "response", "command": "get_agent_messages", "id": id, "success": true,
+        "data": {"messages": [], "backgroundJob": background_job}})
+}
+
+fn pending_read_id(chat: &mut super::ChatView) -> Value {
+    chat.hosts
+        .take_outbox(0)
+        .into_iter()
+        .find(|f| f["command"]["type"] == "get_agent_messages")
+        .expect("history requested")["command"]["id"]
+        .clone()
+}
+
+fn background_tool(chat: &super::ChatView) -> crate::transcript::ToolRow {
+    chat.shown()
+        .rows()
+        .iter()
+        .find_map(|row| match row {
+            Row::Tool(tool) if tool.id == "background-job" => Some((**tool).clone()),
+            _ => None,
+        })
+        .expect("background job card")
+}
+
+fn read_count(chat: &mut super::ChatView) -> usize {
+    chat.hosts
+        .take_outbox(0)
+        .iter()
+        .filter(|f| f["command"]["type"] == "get_agent_messages")
+        .count()
 }
 
 #[test]
@@ -320,4 +359,158 @@ fn a_tool_result_reads_as_its_text() {
         tool_result_text(&failed),
         ("Agent not found: agent_9".to_owned(), true)
     );
+}
+
+#[gpui_kit::test]
+fn a_running_pyrun_background_job_shows_a_running_card_with_code_and_output(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.agents
+            .load(&[background_snapshot("job-1", 1, "running")]);
+        chat.select_agent(Some("job-1".into()), cx);
+        let id = pending_read_id(chat);
+        chat.apply_rpc(
+            background_reply(
+                &id,
+                json!({"toolName": "pyrun_eval", "command": "print(1)", "output": "step one\n"}),
+            ),
+            cx,
+        );
+        let tool = background_tool(chat);
+        assert_eq!(tool.name, "pyrun_eval");
+        assert_eq!(tool.args["code"], "print(1)");
+        assert_eq!(tool.output.as_str(), "step one\n");
+        assert_eq!(tool.status, ToolStatus::Running);
+        assert!(chat.shown().rows().iter().any(|row| matches!(
+            row,
+            Row::Tool(t) if t.args["code"] == "print(1)"
+        )));
+    });
+}
+
+#[gpui_kit::test]
+fn a_later_background_reply_replaces_the_card_output(cx: &mut gpui_kit::TestAppContext) {
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.agents
+            .load(&[background_snapshot("job-1", 1, "running")]);
+        chat.select_agent(Some("job-1".into()), cx);
+        let first = pending_read_id(chat);
+        chat.apply_rpc(
+            background_reply(
+                &first,
+                json!({"toolName": "pyrun_eval", "command": "print(1)", "output": "step one\n"}),
+            ),
+            cx,
+        );
+        assert_eq!(background_tool(chat).output.as_str(), "step one\n");
+        chat.refresh_child(cx);
+        let second = pending_read_id(chat);
+        chat.apply_rpc(
+            background_reply(
+                &second,
+                json!({"toolName": "pyrun_eval", "command": "print(1)", "output": "step one\nstep two\n"}),
+            ),
+            cx,
+        );
+        let tool = background_tool(chat);
+        assert_eq!(tool.output.as_str(), "step one\nstep two\n");
+        assert_eq!(tool.status, ToolStatus::Running);
+        assert_eq!(
+            chat.shown()
+                .rows()
+                .iter()
+                .filter(|row| matches!(row, Row::Tool(t) if t.id == "background-job"))
+                .count(),
+            1,
+            "one card, replaced in place"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_completed_bash_background_job_shows_a_finished_card(cx: &mut gpui_kit::TestAppContext) {
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.agents
+            .load(&[background_snapshot("job-2", 1, "completed")]);
+        chat.select_agent(Some("job-2".into()), cx);
+        let id = pending_read_id(chat);
+        chat.apply_rpc(
+            background_reply(
+                &id,
+                json!({"toolName": "bash", "command": "cargo test", "output": "ok 3 passed\n"}),
+            ),
+            cx,
+        );
+        let tool = background_tool(chat);
+        assert_eq!(tool.name, "bash");
+        assert_eq!(tool.args["command"], "cargo test");
+        assert_eq!(tool.output.as_str(), "ok 3 passed\n");
+        assert_eq!(tool.status, ToolStatus::Done);
+    });
+}
+
+#[gpui_kit::test]
+fn a_running_background_job_poll_sends_reads_until_it_completes(cx: &mut gpui_kit::TestAppContext) {
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    let tick_poll = |cx: &mut gpui_kit::TestAppContext| {
+        cx.run_until_parked();
+        cx.background_executor.advance_clock(super::AGENT_REFRESH);
+        cx.run_until_parked();
+    };
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.agents
+            .load(&[background_snapshot("job-1", 1, "running")]);
+        chat.select_agent(Some("job-1".into()), cx);
+        let id = pending_read_id(chat);
+        chat.apply_rpc(
+            background_reply(
+                &id,
+                json!({"toolName": "pyrun_eval", "command": "print(1)", "output": "step one\n"}),
+            ),
+            cx,
+        );
+        assert_eq!(background_tool(chat).status, ToolStatus::Running);
+    });
+    tick_poll(cx);
+    chat.update(cx, |chat, cx| {
+        // The poll re-requested the job on its own; answer that request.
+        let poll_id = pending_read_id(chat);
+        chat.apply_rpc(
+            background_reply(
+                &poll_id,
+                json!({"toolName": "pyrun_eval", "command": "print(1)", "output": "step one\nstep two\n"}),
+            ),
+            cx,
+        );
+        assert_eq!(
+            background_tool(chat).output.as_str(),
+            "step one\nstep two\n"
+        );
+        // The job completes: lifecycle flips, next reply is finished.
+        chat.agents
+            .load(&[background_snapshot("job-1", 2, "completed")]);
+        chat.refresh_child(cx);
+        let done_id = pending_read_id(chat);
+        chat.apply_rpc(
+            background_reply(
+                &done_id,
+                json!({"toolName": "pyrun_eval", "command": "print(1)", "output": "step one\nstep two\n"}),
+            ),
+            cx,
+        );
+        assert_eq!(background_tool(chat).status, ToolStatus::Done);
+    });
+    tick_poll(cx);
+    tick_poll(cx);
+    chat.update(cx, |chat, _| {
+        assert_eq!(read_count(chat), 0, "poll stopped after completion");
+    });
 }

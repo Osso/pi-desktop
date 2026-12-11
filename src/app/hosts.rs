@@ -641,6 +641,7 @@ impl ChatView {
         self.composer.suggestion = None;
         self.composer.history = None;
         self.agent_sync.agent_refresh = None;
+        self.agent_sync.background_poll = None;
         super::agents::clear_session_agents(&mut self.agents, &mut self.agent_sync.agent_updates);
         self.session.footer = Default::default();
         self.session.branch = None;

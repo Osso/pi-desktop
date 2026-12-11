@@ -48,6 +48,94 @@ pub enum Row {
     Custom(Box<CustomMessage>),
 }
 
+/// One detached background job (`bash` or `pyrun_eval`) shown as a tool card
+/// in the child view of a background agent, which has no transcript messages.
+/// `output` is the job output so far (decoded); `command` is the bash command
+/// or Pyrun code when the runtime reports one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BackgroundJob {
+    pub tool_name: String,
+    pub command: Option<String>,
+    pub output: String,
+    pub status: ToolStatus,
+}
+
+impl Default for BackgroundJob {
+    fn default() -> Self {
+        Self {
+            tool_name: String::new(),
+            command: None,
+            output: String::new(),
+            status: ToolStatus::Pending,
+        }
+    }
+}
+
+impl BackgroundJob {
+    /// The tool-card row for this job: bash shows `command`, pyrun_eval
+    /// shows `code`, and `output` is the card's output text.
+    pub fn tool_row(&self) -> ToolRow {
+        let mut tool = ToolRow {
+            id: "background-job".to_owned(),
+            name: self.tool_name.clone(),
+            summary: tool_summary(&self.tool_name, &self.args()),
+            output: self.output.clone().into(),
+            status: self.status,
+            args: self.args(),
+            ..Default::default()
+        };
+        if self.tool_name == "bash" {
+            tool.details = Some(Arc::new(
+                serde_json::json!({"exitCode": null, "truncated": false}),
+            ));
+        }
+        tool
+    }
+
+    fn args(&self) -> Value {
+        match self.tool_name.as_str() {
+            "bash" => match &self.command {
+                Some(command) => serde_json::json!({"command": command}),
+                None => serde_json::json!({}),
+            },
+            "pyrun_eval" => match &self.command {
+                Some(code) => serde_json::json!({"code": code}),
+                None => serde_json::json!({}),
+            },
+            _ => serde_json::json!({}),
+        }
+    }
+
+    /// Build the job from a `get_agent_messages` reply's `backgroundJob`.
+    /// `lifecycle` is the agent's: running/active jobs run, `failed` errors,
+    /// other terminal lifecycles (`completed`, `aborted`) finish done.
+    pub fn from_data(data: &Value, lifecycle: &str) -> Option<Self> {
+        let job = &data["backgroundJob"];
+        let tool_name = job["toolName"].as_str()?.to_owned();
+        if tool_name.is_empty() {
+            return None;
+        }
+        Some(Self {
+            tool_name,
+            command: job["command"].as_str().map(str::to_owned),
+            output: job["output"].as_str().unwrap_or_default().to_owned(),
+            status: status_for_lifecycle(lifecycle),
+        })
+    }
+}
+
+fn status_for_lifecycle(lifecycle: &str) -> ToolStatus {
+    match lifecycle {
+        "failed" => ToolStatus::Error,
+        "completed" | "aborted" => ToolStatus::Done,
+        _ => ToolStatus::Running,
+    }
+}
+
+fn is_background_job_row(row: &Row) -> bool {
+    matches!(row, Row::Tool(tool) if tool.id == "background-job")
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ToolRow {
     pub id: String,
@@ -175,6 +263,9 @@ pub struct Transcript {
     statuses: Vec<Status>,
     /// `get_messages`' `toolCallStarts`: when each history tool call started, Unix ms.
     tool_starts: HashMap<String, u64>,
+    /// The detached background job of a background agent, from the last
+    /// `get_agent_messages` reply; shown as one tool card after the messages.
+    background_job: Option<BackgroundJob>,
     /// Row positions kept only until the attach's status entries arrive.
     attach_positions: Option<AttachStatusPositions>,
 }
@@ -202,6 +293,36 @@ impl Transcript {
     /// True between `agent_start` and `agent_settled`.
     pub fn is_running(&self) -> bool {
         self.running
+    }
+
+    /// Whether the shown background job is still running.
+    pub fn background_job_running(&self) -> bool {
+        self.background_job
+            .as_ref()
+            .is_some_and(|job| job.status == ToolStatus::Running)
+    }
+
+    /// Append `job` as the last row, replacing any previous background-job
+    /// card in place when one is already the last row. Called right after
+    /// `load_messages`, whose splice replaces all rows first.
+    pub fn set_background_job(&mut self, job: BackgroundJob) -> Vec<Splice> {
+        self.background_job = Some(job.clone());
+        let row = Row::Tool(Arc::new(job.tool_row()));
+        if self.rows.last().is_some_and(is_background_job_row) {
+            let ix = self.rows.len() - 1;
+            self.rows[ix] = row;
+            return vec![Splice {
+                range: ix..ix + 1,
+                count: 1,
+            }];
+        }
+        let start = self.rows.len();
+        self.row_times.push(None);
+        self.rows.push(row);
+        vec![Splice {
+            range: start..start,
+            count: 1,
+        }]
     }
 
     /// From `get_state`'s `isStreaming` when attaching mid-turn, or false

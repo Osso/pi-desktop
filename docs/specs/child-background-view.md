@@ -1,0 +1,38 @@
+# View a detached background job in the child transcript
+
+Opening a detached background job agent (`agentType: "background"`) shows its job in one tool card. For detaching a live child tool, see [background a child tool](child-tool-background.md).
+
+Wire: the `get_agent_messages` success `data` may include `"backgroundJob": {"toolName": "bash"|"pyrun_eval", "command"?: string, "output": string}`. `output` is decoded job output, at most ~64 KiB, possibly starting with `[Showing last 65536 bytes]`. `command` is the bash command or the Pyrun code.
+
+## What it must do
+
+- [x] When `data.backgroundJob` is present, the child view shows one tool card built with the existing tool-card rendering: bash `command` / pyrun_eval `code` as the call arguments, `output` as the card output text (`src/transcript.rs` `BackgroundJob::tool_row`, `src/app/tools.rs`).
+- [x] The card shows running while the agent lifecycle is running/active, finished (`Done`) once terminal (`completed`/`aborted`), and error when `failed`.
+- [x] A later reply replaces the card in place with grown output; exactly one background-job card is shown.
+- [x] While the shown agent is a running background job, Desktop re-requests `get_agent_messages` every `AGENT_REFRESH` (3 s) so output grows, even when the snapshot revision does not change. Polling stops when the job is terminal, the view switches, or the session resets.
+- [x] Without `backgroundJob`, behavior is unchanged: no card is added and no poll starts.
+
+## How it works
+
+- [Background the open session's tool](session-tool-background.md)
+- [Background a child tool](child-tool-background.md)
+
+## Implementation inventory
+
+- `src/transcript.rs`: `BackgroundJob` (parse `backgroundJob` + lifecycle → status; tool-card row), `Transcript::set_background_job`, `background_job_running`.
+- `src/transcript/status.rs`: `load_messages` clears the previous job before reloading.
+- `src/app/agents.rs`: `load_child_messages` appends the card; `child_loaded` schedules the poll; poll loop and cancellation in `select_agent`.
+- `src/app/agents/state.rs`: `background_poll` task handle.
+- `src/app/hosts.rs`: `reset_session_view` cancels the poll.
+
+## Tests asserting this spec
+
+- `src/app/agents/tests.rs`: `a_running_pyrun_background_job_shows_a_running_card_with_code_and_output`, `a_later_background_reply_replaces_the_card_output`, `a_completed_bash_background_job_shows_a_finished_card`, `a_running_background_job_poll_sends_reads_until_it_completes`.
+
+## Known gaps (current cycle)
+
+- [ ] Live check against the runtime wire (parallel slice): open a detached `pyrun_eval`/`bash` job and confirm the card, growing output, and stop on completion.
+
+## Out of scope
+
+- Showing output for background agents whose reply has no `backgroundJob` (empty panel as before).
