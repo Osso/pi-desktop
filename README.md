@@ -47,7 +47,7 @@ The working directory is the project a new session starts in when you type with 
 ## Start a session
 
 1. Press **Ctrl+N** to open **New session** in place of the transcript. Desktop selects this computer if it is online, otherwise your hub if it is online. To start on a specific online machine, click the pen beside its name in the sidebar. Offline machines are not selectable.
-2. Select a directory. Type project words to filter known projects, or type an absolute path or `~/…` to see matching folders. Use **Up/Down** to highlight a suggestion.
+2. Select a directory. Type project words to filter known projects, or type an absolute path or `~/…` to see matching folders. Scroll through long lists or use **Up/Down** to keep the highlighted suggestion in view.
 3. Press **Enter** on a highlighted project to start there. When you type a path, **Tab** completes a folder with a trailing `/`. **Enter** also completes a highlighted folder; otherwise it starts in the typed directory. **Create** starts the session without another completion step. **Esc** or **Cancel** returns to the previous view.
 
 `~` is the selected machine's home directory. Desktop uses `HOME` for this computer and the home that Pi reports for a remote machine (Pi `6c66b8036` or later). If the remote home is unknown, use bare `~` to start there or an absolute path for a subdirectory. Desktop shows paths under a known home as `~/…`.

@@ -553,6 +553,7 @@ impl ChatView {
                 "new-session-dir-{host:?}-{path}"
             )))
             .debug_selector(|| format!("new-session-dir-{path}"))
+            .flex_none()
             .px_3()
             .py_1()
             .rounded_md()
