@@ -275,6 +275,8 @@ pub struct Transcript {
     /// Recorded source time for each displayed row; never the render or receipt time.
     row_times: Vec<Option<i64>>,
     results: HashMap<String, ToolResult>,
+    /// Latest completion in Unix milliseconds. Parallel calls can finish out of row order.
+    last_tool_finish_ms: Option<u64>,
     /// Start row and row count of the assistant message being streamed.
     open: Option<(usize, usize)>,
     open_recorded_at: Option<i64>,
@@ -422,6 +424,14 @@ impl Transcript {
     /// The client answered or cancelled dialog `id`.
     pub fn close_dialog(&mut self, id: &str) {
         self.dialogs.retain(|dialog| dialog.id != id);
+    }
+
+    /// History can include tools from previous turns, so never exceed the current turn age.
+    pub fn thinking_secs(&self, now_ms: u64, turn_secs: u64) -> u64 {
+        match self.last_tool_finish_ms {
+            Some(finish) => turn_secs.min(now_ms.saturating_sub(finish) / 1000),
+            None => turn_secs,
+        }
     }
 
     /// The name of the latest tool call still running, if any.

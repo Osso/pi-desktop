@@ -178,7 +178,7 @@ impl ChatView {
     }
 
     /// The shown transcript's working line and seconds: a child agent's from
-    /// its reported activity and start, the main session's from its turn.
+    /// its reported activity, the main session's from its turn or last tool finish.
     /// None while it is idle.
     pub(super) fn working_status(&self) -> Option<(String, u64)> {
         if self.session.child.is_some() {
@@ -190,15 +190,19 @@ impl ChatView {
             };
             return Some((working_label(tool), secs));
         }
-        let secs = self.session.run_started?.elapsed().as_secs();
-        let label = match &self.session.working_message {
-            Some(message) => message.clone(),
-            None => match self.session.main.running_tool() {
-                Some(tool) => format!("{} · Turn:", working_label(Some(tool))),
-                None => working_label(None),
-            },
-        };
-        Some((label, secs))
+        let turn_secs = self.session.run_started?.elapsed().as_secs();
+        if let Some(message) = &self.session.working_message {
+            return Some((message.clone(), turn_secs));
+        }
+        if let Some(tool) = self.session.main.running_tool() {
+            let label = format!("{} · Turn:", working_label(Some(tool)));
+            return Some((label, turn_secs));
+        }
+        let secs = self
+            .session
+            .main
+            .thinking_secs(super::sidebar::unix_now_ms(), turn_secs);
+        Some((working_label(None), secs))
     }
 
     fn render_submitting(&self, cx: &App) -> Option<AnyElement> {

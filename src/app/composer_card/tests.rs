@@ -177,6 +177,43 @@ fn switching_back_to_a_running_tool_keeps_the_whole_turn_time(cx: &mut gpui_kit:
 }
 
 #[gpui_kit::test]
+fn thinking_counts_from_the_latest_tool_finish_even_after_reattach(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::server::SessionTurn;
+    use serde_json::json;
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let now = crate::app::sidebar::unix_now_ms();
+        chat.hosts.list[0].sessions[0].turn = Some(SessionTurn { busy: true, since_ms: now as i64 - 826_000 });
+        let streaming = json!({"type":"response", "command":"get_state", "success":true, "data":{"isStreaming":true}});
+        chat.apply_rpc(streaming.clone(), cx);
+        assert_eq!(chat.working_status(), Some(("Thinking...".into(), 826)));
+        let calls = json!({"role":"assistant", "content":[
+            {"type":"toolCall", "id":"a", "name":"read", "arguments":{}},
+            {"type":"toolCall", "id":"b", "name":"read", "arguments":{}}]});
+        chat.apply_rpc(json!({"type":"message_end", "message":calls}), cx);
+        for (id, age) in [("b", 24_000), ("a", 8_000)] {
+            chat.apply_rpc(json!({"type":"tool_execution_end", "toolCallId":id, "finishedAt":now-age, "result":{"content":[]}}), cx);
+            assert_eq!(chat.working_status(), Some(("Thinking...".into(), age / 1000)));
+        }
+        chat.reset_session_view(cx);
+        let history = json!({"messages":[calls,
+            {"role":"toolResult", "toolCallId":"a", "timestamp":now-8_000, "content":[]},
+            {"role":"toolResult", "toolCallId":"b", "timestamp":now-24_000, "content":[]}]});
+        let splices = chat.session.main.load_attach_history(&history);
+        chat.show_loaded_history(splices, cx);
+        chat.apply_rpc(streaming, cx);
+        assert_eq!(chat.working_status(), Some(("Thinking...".into(), 8)));
+        chat.apply_rpc(json!({"type":"agent_settled"}), cx);
+        assert_eq!(chat.worked_status().as_deref(), Some("Worked for 13m 46s"));
+        chat.apply_rpc(json!({"type":"agent_start"}), cx);
+        assert_eq!(chat.working_status(), Some(("Thinking...".into(), 0)));
+    });
+}
+
+#[gpui_kit::test]
 fn the_working_line_keeps_the_turn_time_once_the_turn_settles(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
     use gpui_kit::VisualTestContext;

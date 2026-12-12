@@ -201,6 +201,7 @@ impl Transcript {
         self.rows.clear();
         self.row_times.clear();
         self.results.clear();
+        self.last_tool_finish_ms = None;
         self.open = None;
         self.open_recorded_at = None;
         self.thinking_times.clear();

@@ -43,6 +43,7 @@ impl Transcript {
     pub(super) fn apply_event(&mut self, event: &Value) -> Vec<Splice> {
         match str_field(event, "type") {
             "agent_start" => {
+                self.last_tool_finish_ms = None;
                 self.running = true;
                 Vec::new()
             }
@@ -327,6 +328,7 @@ impl Transcript {
         result: Option<&Value>,
         (started_at, finished_at): Timing,
     ) -> Vec<Splice> {
+        self.last_tool_finish_ms = self.last_tool_finish_ms.max(finished_at);
         let row = find_tool_row(&mut self.rows, id);
         let is_read = row
             .as_ref()
