@@ -214,10 +214,9 @@ fn switching_sessions_restores_only_their_own_text_and_attachments(cx: &mut Test
     submit_text(cx, window, &chat, "A prompt waiting for its files");
     draw(cx, window);
     assert!(pending_is_visible(cx, window));
-    assert!(
-        chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
-            .is_empty()
-    );
+    assert!(chat
+        .update(cx, |chat, _| chat.hosts.take_outbox(0))
+        .is_empty());
 
     switch_session_and_render(cx, window, &chat, "s2", "r2");
     assert!(!pending_is_visible(cx, window));
@@ -341,8 +340,136 @@ fn a_rejected_async_prompt_is_editable_again(cx: &mut TestAppContext) {
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "retry this prompty")
     });
+    assert!(chat
+        .update(cx, |chat, _| chat.hosts.take_outbox(0))
+        .is_empty());
+}
+
+#[gpui_kit::test]
+fn a_late_success_after_switching_away_and_back_clears_the_pending_prompt_once(
+    cx: &mut TestAppContext,
+) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].sessions.push(SessionSummary::from_value(&json!({
+            "sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"
+        })).unwrap());
+    });
+    submit_text(cx, window, &chat, "A prompt sent once");
+    draw(cx, window);
+    assert!(pending_is_visible(cx, window), "pending in A after sending");
+
+    let frame = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    let prompts: Vec<_> = frame
+        .iter()
+        .filter(|f| f["command"]["type"] == "prompt")
+        .collect();
+    assert_eq!(prompts.len(), 1, "prompt sent once: {frame:?}");
+    let frame = prompts[0].clone();
+
+    switch_session_and_render(cx, window, &chat, "s2", "r2");
+    assert!(!pending_is_visible(cx, window), "pending not visible in B");
+    chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), ""));
+
+    switch_session_and_render(cx, window, &chat, "s1", "r1");
+    assert!(pending_is_visible(cx, window), "pending visible again in A");
+    chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), ""));
+
+    let late = json!({"type":"response", "id":frame["id"], "command":"session_rpc",
+        "success":true, "data":{"response":{"type":"response",
+        "id":frame["command"]["id"], "command":"prompt", "success":true}}});
+    for answer in [late.clone(), late] {
+        chat.update(cx, |chat, cx| {
+            for event in chat.hosts.receive(0, answer) {
+                chat.on_hub_event(0, event, cx);
+            }
+            cx.notify();
+        });
+        draw(cx, window);
+        assert!(
+            !pending_is_visible(cx, window),
+            "late success clears pending"
+        );
+        chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), ""));
+    }
+    cx.simulate_keystrokes(window, "y");
+    chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), "y"));
     assert!(
         chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
-            .is_empty()
+            .is_empty(),
+        "late success must not resend the prompt"
+    );
+}
+
+#[gpui_kit::test]
+fn a_late_failure_after_switching_away_and_back_restores_the_prompt_once(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].sessions.push(SessionSummary::from_value(&json!({
+            "sessionId":"s2", "cwd":"/fixture", "status":"running", "owner":"server", "runtimeInstanceId":"r2"
+        })).unwrap());
+    });
+    submit_text(cx, window, &chat, "A prompt sent once");
+    draw(cx, window);
+    assert!(pending_is_visible(cx, window), "pending in A after sending");
+
+    let frame = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    let prompts: Vec<_> = frame
+        .iter()
+        .filter(|f| f["command"]["type"] == "prompt")
+        .collect();
+    assert_eq!(prompts.len(), 1, "prompt sent once: {frame:?}");
+    let frame = prompts[0].clone();
+
+    switch_session_and_render(cx, window, &chat, "s2", "r2");
+    assert!(!pending_is_visible(cx, window), "pending not visible in B");
+    chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), ""));
+
+    switch_session_and_render(cx, window, &chat, "s1", "r1");
+    assert!(pending_is_visible(cx, window), "pending visible again in A");
+
+    let late = json!({"type":"response", "id":frame["id"], "command":"session_rpc",
+        "success":false, "error":{"code":"rejected", "message":"session rejected the prompt"}});
+    chat.update(cx, |chat, cx| {
+        for event in chat.hosts.receive(0, late.clone()) {
+            chat.on_hub_event(0, event, cx);
+        }
+        cx.notify();
+    });
+    draw(cx, window);
+    assert!(
+        !pending_is_visible(cx, window),
+        "late failure clears pending"
+    );
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "A prompt sent once")
+    });
+
+    switch_session_and_render(cx, window, &chat, "s2", "r2");
+    assert!(!pending_is_visible(cx, window));
+    chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), ""));
+    switch_session_and_render(cx, window, &chat, "s1", "r1");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "A prompt sent once")
+    });
+
+    cx.simulate_keystrokes(window, "y");
+    chat.update(cx, |chat, cx| {
+        for event in chat.hosts.receive(0, late) {
+            chat.on_hub_event(0, event, cx);
+        }
+        cx.notify();
+    });
+    draw(cx, window);
+    assert!(!pending_is_visible(cx, window));
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "A prompt sent oncey")
+    });
+    assert!(
+        chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+            .is_empty(),
+        "late failure must not resend the prompt"
     );
 }
