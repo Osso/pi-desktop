@@ -4,6 +4,8 @@
 //! resolves the session's root from its own metadata, so only sessions of
 //! this computer can be asked.
 
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use anyhow::{Context as _, Result, bail};
 use gpui_kit::BackgroundExecutor;
 use serde_json::{Value, json};
@@ -88,8 +90,7 @@ pub(crate) struct SessionGrant {
     pub(crate) revoke: Revoke,
 }
 
-/// A session's grants; `sources` lists the services that answered (an
-/// absent daemon holds no grants).
+/// Only a service that answered can confirm that it has no grants.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SessionGrants {
     pub(crate) grants: Vec<SessionGrant>,
@@ -97,15 +98,39 @@ pub(crate) struct SessionGrants {
 }
 
 pub(crate) async fn list(session_id: &str, executor: &BackgroundExecutor) -> Result<SessionGrants> {
-    let (broker, network) = futures::join!(
-        request(list_frame(session_id, Source::Broker), executor),
-        request(list_frame(session_id, Source::Network), executor)
-    );
+    let read = |source| {
+        list_source(session_id, source, executor, |frame| {
+            request(frame, executor)
+        })
+    };
+    let (broker, network) = futures::join!(read(Source::Broker), read(Source::Network));
     let mut grants = SessionGrants::default();
     for (source, reply) in [(Source::Broker, broker?), (Source::Network, network?)] {
         grants.add(source, &reply)?;
     }
     Ok(grants)
+}
+
+/// A daemon can be temporarily unavailable when the menu reopens. Only retry reads.
+async fn list_source<F: Future<Output = Result<Value>>>(
+    session_id: &str,
+    source: Source,
+    executor: &BackgroundExecutor,
+    mut send: impl FnMut(Value) -> F,
+) -> Result<Value> {
+    let frame = list_frame(session_id, source);
+    let mut reply = send(frame.clone()).await?;
+    for delay_ms in [50, 100] {
+        if reply["status"] != "unavailable" {
+            break;
+        }
+        let jitter = SystemTime::now().duration_since(UNIX_EPOCH)?.subsec_nanos() % 25;
+        executor
+            .timer(Duration::from_millis(delay_ms + u64::from(jitter)))
+            .await;
+        reply = send(frame.clone()).await?;
+    }
+    Ok(reply)
 }
 
 fn list_frame(session_id: &str, source: Source) -> Value {
@@ -245,6 +270,37 @@ mod tests {
         assert_eq!(
             refused.to_string(),
             "Session metadata not found (not_found)"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn reopening_after_a_revoke_recovers_the_remaining_scopes(cx: &mut gpui_kit::TestAppContext) {
+        use futures::FutureExt as _;
+        let executor = cx.executor();
+        let mut replies = [
+            json!({"status":"unavailable"}),
+            json!({"status":"ok", "grants":[{"scope":"external"}, {"scope":"prod"}, {"scope":"replication"}]}),
+        ].into_iter();
+        let read = list_source("s1", Source::Broker, &executor, |frame| {
+            assert_eq!(frame["action"], "list");
+            assert_eq!(frame["source"], "broker");
+            std::future::ready(Ok(replies.next().unwrap()))
+        });
+        futures::pin_mut!(read);
+        assert!(read.as_mut().now_or_never().is_none());
+        cx.background_executor
+            .advance_clock(Duration::from_millis(100));
+        let reply = read.now_or_never().unwrap().unwrap();
+        let mut grants = SessionGrants::default();
+        grants.add(Source::Broker, &reply).unwrap();
+        let scopes: Vec<_> = grants
+            .grants
+            .into_iter()
+            .map(|grant| grant.revoke)
+            .collect();
+        assert_eq!(
+            scopes,
+            ["external", "prod", "replication"].map(|s| Revoke::Scope(s.into()))
         );
     }
 

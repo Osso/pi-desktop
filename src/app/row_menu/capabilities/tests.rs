@@ -339,6 +339,22 @@ fn session_grants_without_grants_are_disabled_with_the_reason() {
         state(label(&found(vec![]))),
         disabled("Session grants (none)")
     );
+    for (answered, expected) in [
+        (
+            Source::Network,
+            "Session grants (Secrets Broker unavailable)",
+        ),
+        (Source::Broker, "Session grants (appfw unavailable)"),
+    ] {
+        let partial = Lookups {
+            grants: Some(Ok(SessionGrants {
+                grants: vec![],
+                sources: vec![answered],
+            })),
+            ..Lookups::default()
+        };
+        assert_eq!(state(label(&partial)), disabled(expected));
+    }
     let absent = Lookups {
         grants: Some(Ok(SessionGrants::default())),
         ..Lookups::default()

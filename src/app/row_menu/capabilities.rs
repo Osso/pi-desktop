@@ -240,8 +240,14 @@ impl Capabilities {
             (Some(_), _) => format!("only for sessions on {}", self.local_host),
             (None, None) => CHECKING.into(),
             (None, Some(Err(error))) => error.clone(),
-            (None, Some(Ok(grants))) if grants.sources.is_empty() => "not available".into(),
-            (None, Some(Ok(grants))) if grants.grants.is_empty() => "none".into(),
+            (None, Some(Ok(grants))) if grants.grants.is_empty() => match grants.sources.as_slice()
+            {
+                [] => "not available",
+                [session_grants::Source::Network] => "Secrets Broker unavailable",
+                [session_grants::Source::Broker] => "appfw unavailable",
+                _ => "none",
+            }
+            .into(),
             (None, Some(Ok(grants))) => {
                 return CapabilityItem {
                     submenu: self.grant_items(grants),
