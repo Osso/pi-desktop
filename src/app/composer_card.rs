@@ -39,6 +39,16 @@ fn working_label(tool: Option<&str>) -> String {
     }
 }
 
+fn working_line(cx: &App) -> Div {
+    h_flex()
+        .debug_selector(|| "working-line".into())
+        .pl(rpx(6.))
+        .pb_1()
+        .gap_2()
+        .text_size(rems(0.8125))
+        .text_color(tokens::muted_text(cx).opacity(0.85))
+}
+
 fn working_timer(secs: u64) -> String {
     if secs < 60 {
         return format!("{secs}s");
@@ -132,11 +142,15 @@ impl ChatView {
             .bg(cx.theme().border)
     }
 
-    /// `Thinking... 12s` (as the TUI) with three dots, while a turn runs.
-    /// The lit dot moves once a second with the timer's tick: an endless
-    /// animation would redraw the whole window every frame.
+    /// `Thinking... 12s` (as the TUI) with three dots, while a turn runs;
+    /// then `Worked for 12s` until the next turn. The lit dot moves once a
+    /// second with the timer's tick: an endless animation would redraw the
+    /// whole window every frame.
     pub(super) fn render_working(&self, cx: &App) -> Option<AnyElement> {
-        let (label, secs) = self.working_status()?;
+        let Some((label, secs)) = self.working_status() else {
+            let worked = self.worked_status()?;
+            return Some(working_line(cx).child(worked).into_any_element());
+        };
         let lit = usize::try_from(secs % 3).unwrap_or(0);
         let dots = (0..3usize).map(|i| {
             let opacity = if i == lit { 1.0 } else { 0.3 };
@@ -146,18 +160,21 @@ impl ChatView {
                 .bg(tokens::muted_text(cx).opacity(opacity))
         });
         Some(
-            h_flex()
-                .debug_selector(|| "working-line".into())
-                .pl(rpx(6.))
-                .pb_1()
-                .gap_2()
-                .text_size(rems(0.8125))
-                .text_color(tokens::muted_text(cx).opacity(0.85))
+            working_line(cx)
                 .child(h_flex().gap(rpx(3.)).children(dots))
                 // The TUI's words: its working message, by default "Thinking...", then the time.
                 .child(format!("{label} {}", working_timer(secs)))
                 .into_any_element(),
         )
+    }
+
+    /// `Worked for 12s`: the main session's last turn, once it settled.
+    pub(super) fn worked_status(&self) -> Option<String> {
+        if self.session.child.is_some() || self.session.main.is_running() {
+            return None;
+        }
+        let secs = self.session.last_run_secs?;
+        Some(format!("Worked for {}", working_timer(secs)))
     }
 
     /// The shown transcript's working line and seconds: a child agent's from

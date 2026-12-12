@@ -11,8 +11,14 @@ impl ChatView {
             return;
         }
         match event["type"].as_str() {
-            Some("agent_start") => self.session.run_started = Some(std::time::Instant::now()),
-            Some("agent_settled") => self.session.run_started = None,
+            Some("agent_start") => {
+                self.session.run_started = Some(std::time::Instant::now());
+                self.session.last_run_secs = None;
+            }
+            Some("agent_settled") => {
+                let started = self.session.run_started.take();
+                self.session.last_run_secs = started.map(|start| start.elapsed().as_secs());
+            }
             Some("response") if event["command"] == "detach_running_tool" => {
                 self.report_manual_detach(&event, cx);
                 return;

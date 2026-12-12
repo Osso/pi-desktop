@@ -32,6 +32,9 @@ pub(in crate::app) struct OpenSessionState {
     pub(in crate::app) footer: crate::footer::Footer,
     /// When the running turn started (`agent_start`), for "Thinking... 12s".
     pub(in crate::app) run_started: Option<std::time::Instant>,
+    /// The working line's final seconds when the last turn settled, kept as
+    /// "Worked for 12s" until the next turn starts.
+    pub(in crate::app) last_run_secs: Option<u64>,
     /// pi's `working_status` message (e.g. a Supervisor wait), shown in
     /// place of "Working".
     pub(in crate::app) working_message: Option<String>,

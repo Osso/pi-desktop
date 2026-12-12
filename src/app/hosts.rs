@@ -649,6 +649,7 @@ impl ChatView {
         self.composer.queue = Default::default();
         self.workflow_display.workflows = Default::default();
         self.session.run_started = None;
+        self.session.last_run_secs = None;
         self.composer.left_sends.append(&mut self.composer.sending);
         self.session.working_message = None;
         self.session.worker_stopped = false;

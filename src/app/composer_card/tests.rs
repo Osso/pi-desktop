@@ -144,6 +144,37 @@ fn turn_state_events_drive_the_working_line(cx: &mut gpui_kit::TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_working_line_keeps_the_turn_time_once_the_turn_settles(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    use gpui_kit::VisualTestContext;
+    use serde_json::json;
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.apply_rpc(json!({"type":"agent_start"}), cx);
+        let started = std::time::Instant::now() - std::time::Duration::from_secs(83);
+        chat.session.run_started = Some(started);
+        assert_eq!(chat.working_status().unwrap().1, 83);
+        chat.apply_rpc(json!({"type":"agent_settled"}), cx);
+        assert_eq!(chat.working_status(), None);
+        assert_eq!(chat.worked_status().as_deref(), Some("Worked for 1m 23s"));
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert!(visual.debug_bounds("working-line").is_some());
+    chat.update(&mut visual, |chat, cx| {
+        chat.apply_rpc(json!({"type":"agent_start"}), cx);
+        assert_eq!(chat.worked_status(), None);
+        assert_eq!(chat.working_status().unwrap().0, "Thinking...");
+        chat.apply_rpc(json!({"type":"agent_settled"}), cx);
+        assert_eq!(chat.worked_status().as_deref(), Some("Worked for 0s"));
+        chat.reset_session_view(cx);
+        assert_eq!(chat.worked_status(), None);
+    });
+}
+
+#[gpui_kit::test]
 fn a_stop_click_only_aborts_the_visible_session_and_turn(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{click_before_repaint, draw, open_chat};
     use gpui_kit::VisualTestContext;

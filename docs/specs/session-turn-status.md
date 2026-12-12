@@ -8,6 +8,7 @@ The sidebar and Ctrl+L session list show whether a server worker is working or i
 - [x] Show `working` for a busy turn. Show `idle` for the first minute of inactivity, then the elapsed idle time (for example, `idle 5m`). Use the turn timestamp, not the heartbeat.
 - [x] Use the attached client's turn state for the open session. If the summary still reports the prior turn as busy, show `idle` without an age until the idle timestamp arrives.
 - [x] Use muted text for idle and retain the existing working color. Hovering over the detail explains the state.
+- [x] When the open session's turn settles, the working line above the composer keeps its final time as `Worked for 1m 23s` until the next turn starts or another session opens (user request 2026-12-11). Desktop measures it from `agent_start`; it is not shown again after the session is reopened, because saved sessions do not record when the final reply ended.
 
 ## How it works
 
@@ -22,6 +23,7 @@ The sidebar and Ctrl+L session list show whether a server worker is working or i
 
 ## Tests asserting this spec
 
+- `src/app/composer_card/tests.rs`: `the_working_line_keeps_the_turn_time_once_the_turn_settles`.
 - `src/server/tests.rs`, and `src/app/sidebar/tests.rs`, `src/app/sessions_view/tests.rs` and the tests in `src/picker.rs`.
 - Installed aso build `4be39b6`, private display: both views showed the idle and working tooltips. The Ctrl+L list rendered an unselected idle label dimmer than an unselected working label; the sidebar used its existing muted detail color for both unselected rows.
 
