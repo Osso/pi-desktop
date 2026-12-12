@@ -193,7 +193,10 @@ impl ChatView {
         let secs = self.session.run_started?.elapsed().as_secs();
         let label = match &self.session.working_message {
             Some(message) => message.clone(),
-            None => working_label(self.session.main.running_tool()),
+            None => match self.session.main.running_tool() {
+                Some(tool) => format!("{} · Turn:", working_label(Some(tool))),
+                None => working_label(None),
+            },
         };
         Some((label, secs))
     }

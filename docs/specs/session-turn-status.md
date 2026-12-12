@@ -9,7 +9,7 @@ The sidebar and Ctrl+L session list show whether a server worker is working or i
 - [x] Use the attached client's turn state for the open session. If the summary still reports the prior turn as busy, show `idle` without an age until the idle timestamp arrives.
 - [x] Use muted text for idle and retain the existing working color. Hovering over the detail explains the state.
 - [x] When the open session's turn settles, the working line above the composer keeps its final time as `Worked for 1m 23s` until the next turn starts or another session opens (user request 2026-12-11). Desktop measures it from `agent_start`; it is not shown again after the session is reopened, because saved sessions do not record when the final reply ended.
-- [x] When switching back to a busy session, use its `turn.since` to include time away in the working line and final total. A tool label does not change the timer to the tool's duration. A new turn starts fresh.
+- [x] When switching back to a busy session, use its `turn.since` to include time away in the working line and final total. While a main-session tool runs, label the elapsed time `Turn:` to distinguish the turn total from the tool row's duration. A child agent's timer still measures its current activity. A new turn starts fresh.
 - [x] Use live stream timing for each Thinking row. Show its elapsed time next to the chevron while the block streams. When it ends, keep the measured duration there, as for tool rows. Show no duration for untimed history. Do not change the turn total.
 
 ## How it works

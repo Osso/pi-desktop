@@ -167,7 +167,7 @@ fn switching_back_to_a_running_tool_keeps_the_whole_turn_time(cx: &mut gpui_kit:
         let splices = chat.session.main.load_attach_history(&history);
         chat.show_loaded_history(splices, cx);
         chat.apply_rpc(streaming, cx);
-        assert_eq!(chat.working_status(), Some(("Running pyrun_eval...".into(), 83)));
+        assert_eq!(chat.working_status(), Some(("Running pyrun_eval... · Turn:".into(), 83)));
         assert_eq!(other_secs, 5);
         chat.apply_rpc(json!({"type":"agent_settled"}), cx);
         assert_eq!(chat.worked_status().as_deref(), Some("Worked for 1m 23s"));
