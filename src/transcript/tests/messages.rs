@@ -24,6 +24,47 @@ fn recorded_times_follow_message_blocks_and_updated_status_text() {
 }
 
 #[test]
+fn streamed_thinking_stops_at_the_next_block_and_never_times_history() {
+    let mut t = Transcript::default();
+    let message = assistant(json!([
+        {"type":"thinking", "thinking":""},
+        {"type":"thinking", "thinking":"First"},
+        {"type":"thinking", "thinking":"Second"}
+    ]));
+    let update = |index, kind| {
+        json!({"type":"message_update", "message":message,
+        "assistantMessageEvent":{"type":kind,"contentIndex":index}})
+    };
+    t.apply_at(&update(1, "thinking_start"), 1000);
+    t.apply_at(&update(1, "thinking_delta"), 1200);
+    t.apply_at(&update(2, "thinking_start"), 3500);
+    let first = Row::Thinking("First".into(), ThinkingTime::Finished { elapsed_ms: 2500 });
+    assert_eq!(
+        t.rows(),
+        &[
+            first.clone(),
+            Row::Thinking("Second".into(), ThinkingTime::Running { started_ms: 3500 }),
+        ]
+    );
+    t.apply_at(&json!({"type":"message_end", "message":message}), 4300);
+    assert_eq!(
+        t.rows(),
+        &[
+            first,
+            Row::Thinking("Second".into(), ThinkingTime::Finished { elapsed_ms: 800 }),
+        ]
+    );
+    t.load_messages(&[message]);
+    assert_eq!(
+        t.rows(),
+        &[
+            Row::Thinking("First".into(), ThinkingTime::Unknown),
+            Row::Thinking("Second".into(), ThinkingTime::Unknown),
+        ]
+    );
+}
+
+#[test]
 fn narration_thinking_loads_as_assistant_text() {
     let mut t = Transcript::default();
     let narration = crate::narration::test_signature("narration");
@@ -35,7 +76,7 @@ fn narration_thinking_loads_as_assistant_text() {
     assert_eq!(
         t.rows(),
         &[
-            Row::Thinking("Check the tests.".into()),
+            Row::Thinking("Check the tests.".into(), Default::default()),
             Row::Text("Both bugs are fixed.".into())
         ]
     );

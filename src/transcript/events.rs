@@ -1,6 +1,45 @@
 use super::*;
 
 impl Transcript {
+    /// Measure live blocks at receipt. Replaying a message supplies no block timing.
+    pub fn apply_at(&mut self, event: &Value, now_ms: u64) -> Vec<Splice> {
+        if event["message"]["role"] != "assistant" {
+            return self.apply(event);
+        }
+        match str_field(event, "type") {
+            "message_start" => self.thinking_times.clear(),
+            "message_update" => self.time_thinking(&event["assistantMessageEvent"], now_ms),
+            "message_end" => {
+                for time in self.thinking_times.values_mut() {
+                    time.finish(now_ms);
+                }
+            }
+            _ => {}
+        }
+        self.apply(event)
+    }
+
+    fn time_thinking(&mut self, update: &Value, now_ms: u64) {
+        let Some(index) = update["contentIndex"]
+            .as_u64()
+            .and_then(|i| usize::try_from(i).ok())
+        else {
+            return;
+        };
+        // The hub can coalesce the end into the following block's update.
+        let kind = str_field(update, "type");
+        for (&block, time) in &mut self.thinking_times {
+            if block < index || (block == index && kind == "thinking_end") {
+                time.finish(now_ms);
+            }
+        }
+        if matches!(kind, "thinking_start" | "thinking_delta") {
+            self.thinking_times
+                .entry(index)
+                .or_insert(ThinkingTime::Running { started_ms: now_ms });
+        }
+    }
+
     pub(super) fn apply_event(&mut self, event: &Value) -> Vec<Splice> {
         match str_field(event, "type") {
             "agent_start" => {
@@ -194,6 +233,9 @@ impl Transcript {
     fn on_assistant(&mut self, message: &Value, end: bool) -> Vec<Splice> {
         let (start, old_len) = self.open.unwrap_or((self.rows.len(), 0));
         let new_rows = self.assistant_rows(message);
+        if end {
+            self.thinking_times.clear();
+        }
         let count = new_rows.len();
         let at = crate::server::unix_millis_of(&message["timestamp"]).or(self.open_recorded_at);
         self.open_recorded_at = if end { None } else { at };
@@ -215,7 +257,8 @@ impl Transcript {
         let mut rows: Vec<Row> = blocks
             .unwrap_or_default()
             .iter()
-            .filter_map(|block| self.block_row(block))
+            .enumerate()
+            .filter_map(|(index, block)| self.block_row(index, block))
             .collect();
         if let Some(error) = message["errorMessage"].as_str() {
             // A user abort is not a failure: the tool cards already show it.
@@ -227,14 +270,15 @@ impl Transcript {
         rows
     }
 
-    fn block_row(&self, block: &Value) -> Option<Row> {
+    fn block_row(&self, index: usize, block: &Value) -> Option<Row> {
         if let Some(text) = assistant_block_text(block) {
             return Some(Row::Text(text.into()));
         }
         match str_field(block, "type") {
             "thinking" => {
                 let thinking = str_field(block, "thinking").trim();
-                (!thinking.is_empty()).then(|| Row::Thinking(thinking.into()))
+                let time = self.thinking_times.get(&index).copied().unwrap_or_default();
+                (!thinking.is_empty()).then(|| Row::Thinking(thinking.into(), time))
             }
             "toolCall" => Some(Row::Tool(Arc::new(self.tool_row(block)))),
             _ => None,

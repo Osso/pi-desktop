@@ -326,7 +326,7 @@ pub(super) fn render_row(
         } => render_supervisor(message, *review_at, rcx.now_ms / 1000, cx),
         Row::Custom(card) => render_custom(ix, card, rcx, cx),
         // Work entries outside a group: a successful end_turn shows nothing.
-        Row::Tool(_) | Row::Thinking(_) => return div().into_any_element(),
+        Row::Tool(_) | Row::Thinking(..) => return div().into_any_element(),
     };
     let time = match row {
         Row::User(..) | Row::UserImage(..) => None, // User bubbles already show Sent on hover.

@@ -259,7 +259,7 @@ fn streaming_turn_with_tool_call_builds_rows_in_order() {
         t.rows(),
         &[
             Row::User("list files".into(), None),
-            Row::Thinking("Need ls".into()),
+            Row::Thinking("Need ls".into(), Default::default()),
             Row::Text("Let me look.".into()),
             Row::Tool(Arc::new(running_tool.clone())),
         ]

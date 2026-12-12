@@ -66,7 +66,7 @@ impl Slot {
 /// succeeded shows nothing (the composer shows the turn ended) and stays out.
 fn is_work_entry(row: &Row) -> bool {
     match row {
-        Row::Thinking(_) => true,
+        Row::Thinking(..) => true,
         Row::Tool(tool) => !is_hidden_tool(tool),
         _ => false,
     }
@@ -488,7 +488,7 @@ mod tests {
             tool_row("read"),
             tool_row("bash"),
             Row::Text("ok".into()),
-            Row::Thinking("hmm".into()),
+            Row::Thinking("hmm".into(), Default::default()),
             tool_row("edit"),
             tool_row("end_turn"),
         ];

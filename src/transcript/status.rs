@@ -203,6 +203,7 @@ impl Transcript {
         self.results.clear();
         self.open = None;
         self.open_recorded_at = None;
+        self.thinking_times.clear();
         self.user_open = false;
         self.background_job = None;
         let first_at = messages.iter().find_map(message_at);

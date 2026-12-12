@@ -45,7 +45,7 @@ impl ChatView {
     }
 
     fn apply_transcript_event(&mut self, event: &Value, cx: &mut Context<Self>) {
-        let splices = self.session.main.apply(event);
+        let splices = self.session.main.apply_at(event, sidebar::unix_now_ms());
         if !splices.is_empty()
             && event["message"]["role"] == "user"
             && event["message"]["inputSource"] != "extension"

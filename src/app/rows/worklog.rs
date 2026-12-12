@@ -198,13 +198,17 @@ struct EntryParts {
 
 fn entry_parts(ix: usize, row: &Row, rcx: &RowContext) -> Option<EntryParts> {
     match row {
-        Row::Thinking(text) => {
+        Row::Thinking(text, time) => {
             let first = text.lines().map(str::trim).find(|l| !l.is_empty());
             Some(EntryParts {
                 icon: Lucide::Bot,
                 heading: "Thinking".to_owned(),
                 preview: first.unwrap_or_default().to_owned(),
-                meta: Vec::new(),
+                meta: time
+                    .elapsed_ms(rcx.now_ms)
+                    .map(|ms| (worklog::format_elapsed(ms), Tone::Muted))
+                    .into_iter()
+                    .collect(),
                 key: format!("thinking:{ix}"),
                 error: false,
             })
@@ -312,7 +316,10 @@ fn render_entry_meta(
                 Tone::Removed => theme.danger_foreground,
                 Tone::Error => tokens::error(cx),
             };
-            div().text_color(color).child(text)
+            div()
+                .text_color(color)
+                .debug_selector(|| format!("work-meta-{ix}-{text}"))
+                .child(text)
         }))
         .children(child_background_button(row, rcx))
         .children(parent_background_button(row, rcx))
@@ -389,7 +396,7 @@ fn render_entry_icon(icon: Lucide, row: &Row, cx: &App) -> Div {
 /// An expanded entry's details, or a running command's output tail.
 fn entry_details(row: &Row, expanded: bool, rcx: &RowContext, cx: &App) -> Option<Div> {
     let details = match row {
-        Row::Thinking(text) if expanded => tools::render_thinking(text, cx),
+        Row::Thinking(text, _) if expanded => tools::render_thinking(text, cx),
         Row::Tool(tool)
             if expanded || (tool.status == ToolStatus::Running && tool.name == "bash") =>
         {

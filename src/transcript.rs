@@ -29,7 +29,7 @@ pub enum Row {
         Option<crate::tree::PromptKey>,
     ),
     Text(SharedString),
-    Thinking(SharedString),
+    Thinking(SharedString, ThinkingTime),
     /// Render snapshots share the card until a live update changes it.
     Tool(Arc<ToolRow>),
     Notice {
@@ -46,6 +46,35 @@ pub enum Row {
     /// A displayed custom message (Supervisor requests and instructions, loop
     /// prompts): a labelled card whose body expands on click.
     Custom(Box<CustomMessage>),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThinkingTime {
+    #[default]
+    Unknown,
+    Running {
+        started_ms: u64,
+    },
+    Finished {
+        elapsed_ms: u64,
+    },
+}
+
+impl ThinkingTime {
+    pub fn elapsed_ms(self, now_ms: u64) -> Option<u64> {
+        match self {
+            Self::Unknown => None,
+            Self::Running { started_ms } => now_ms.checked_sub(started_ms),
+            Self::Finished { elapsed_ms } => Some(elapsed_ms),
+        }
+    }
+
+    fn finish(&mut self, now_ms: u64) {
+        *self = match self.elapsed_ms(now_ms) {
+            Some(elapsed_ms) => Self::Finished { elapsed_ms },
+            None => Self::Unknown,
+        };
+    }
 }
 
 /// One detached background job (`bash` or `pyrun_eval`) shown as a tool card
@@ -249,6 +278,8 @@ pub struct Transcript {
     /// Start row and row count of the assistant message being streamed.
     open: Option<(usize, usize)>,
     open_recorded_at: Option<i64>,
+    /// RPC content indices, not row positions: some blocks have no visible row.
+    thinking_times: HashMap<usize, ThinkingTime>,
     /// A user message_start was seen and its message_end is pending.
     user_open: bool,
     running: bool,

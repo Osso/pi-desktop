@@ -265,7 +265,7 @@ impl ChatView {
             .rows()
             .iter()
             .enumerate()
-            .filter(|(_, row)| matches!(row, crate::transcript::Row::Thinking(_)))
+            .filter(|(_, row)| matches!(row, crate::transcript::Row::Thinking(..)))
             .map(|(ix, _)| format!("thinking:{ix}"))
             .collect();
         self.toggle_all_expanded(ids, cx);

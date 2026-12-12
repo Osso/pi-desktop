@@ -57,7 +57,7 @@ use serde_json::{Value, json};
 use crate::agents::Agents;
 use crate::questions::QuestionsForm;
 use crate::server::Hosts;
-use crate::transcript::{Row, Splice, ToolStatus, Transcript};
+use crate::transcript::{Row, Splice, ThinkingTime, ToolStatus, Transcript};
 
 const MANUAL_DETACH_PREFIX: &str = "manual-detach-";
 
@@ -134,12 +134,13 @@ pub struct ChatView {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Refresh only rows that display elapsed tool time or a review countdown.
+/// Refresh only rows that display a running timer or a review countdown.
 fn timer_row_updates(rows: &[Row]) -> Vec<Splice> {
     rows.iter()
         .enumerate()
         .filter(|(_, row)| match row {
             Row::Tool(tool) => tool.status == ToolStatus::Running,
+            Row::Thinking(_, ThinkingTime::Running { .. }) => true,
             Row::Supervisor { review_at, .. } => review_at.is_some(),
             _ => false,
         })
