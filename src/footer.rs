@@ -104,6 +104,7 @@ pub struct Footer {
     thinking_levels: Vec<String>,
     /// `get_state` compaction setting, for the settings panel.
     auto_compaction: Option<bool>,
+    pub compacting: bool,
     cost: f64,
     /// Context percent (unknown right after compaction) and window size.
     context: Option<(Option<f64>, u64)>,
@@ -122,6 +123,10 @@ impl Footer {
             event["method"].as_str(),
             event["command"].as_str(),
         ) {
+            (Some(kind @ ("compaction_start" | "compaction_end")), _, _) => {
+                self.compacting = kind == "compaction_start";
+                false // The transcript also needs the notice.
+            }
             (Some("extension_ui_request"), Some("setStatus"), _) => {
                 let key = event["statusKey"].as_str().unwrap_or_default();
                 self.set_extension_status(key, event["statusText"].as_str());
@@ -166,6 +171,9 @@ impl Footer {
         self.thinking = data["thinkingLevel"].as_str().map(str::to_owned);
         self.session_file = data["sessionFile"].as_str().map(str::to_owned);
         self.auto_compaction = data["autoCompactionEnabled"].as_bool();
+        if let Some(active) = data["isCompacting"].as_bool() {
+            self.compacting = active;
+        }
 
         // Preserve live statuses when the snapshot does not include them.
         if let Some(statuses) = data["extensionStatuses"].as_object() {

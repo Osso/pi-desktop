@@ -1,6 +1,29 @@
 use super::attach_test_session;
 
 #[gpui_kit::test]
+fn compaction_is_visible_without_a_turn_and_restored_on_attach(cx: &mut gpui_kit::TestAppContext) {
+    use serde_json::json;
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let label = Some("Compacting context…".to_owned());
+        chat.apply_rpc(json!({"type":"compaction_start","reason":"threshold"}), cx);
+        assert_eq!(chat.working_text(None), label);
+        chat.reset_session_view(cx);
+        assert_eq!(chat.working_text(None), None);
+        chat.apply_rpc(json!({"type":"response","command":"get_state","success":true,"data":{"isCompacting":true,"isStreaming":false}}),cx);
+        assert_eq!(chat.working_text(None), label);
+        chat.apply_rpc(json!({"type":"compaction_end","aborted":true}), cx);
+        assert_eq!(chat.working_text(None), None);
+        let status = |text| json!({"type":"extension_ui_request","method":"setStatus","statusKey":"background-compaction","statusText":text});
+        chat.apply_rpc(status("compacting"), cx);
+        assert_eq!(chat.working_text(None), label);
+        chat.apply_rpc(status(""), cx);
+        assert_eq!(chat.working_text(None), None);
+    });
+}
+
+#[gpui_kit::test]
 fn turn_state_events_drive_the_working_line(cx: &mut gpui_kit::TestAppContext) {
     use serde_json::json;
     let (_, chat) = crate::app::tests::open_chat(cx);

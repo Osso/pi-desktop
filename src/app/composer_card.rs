@@ -173,7 +173,16 @@ impl ChatView {
         if self.session.child.is_some() {
             return timer;
         }
-        match (timer, self.session.footer.reply_speed()) {
+        let footer = &self.session.footer;
+        let timer = if footer.compacting || footer.background_compaction_active() {
+            Some(match timer {
+                Some(text) => format!("Compacting context… · {text}"),
+                None => "Compacting context…".to_owned(),
+            })
+        } else {
+            timer
+        };
+        match (timer, footer.reply_speed()) {
             (Some(timer), Some(speed)) => Some(format!("{timer} · {speed}")),
             (None, Some(speed)) => Some(format!("Last reply: {speed}")),
             (timer, None) => timer,

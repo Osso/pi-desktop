@@ -114,8 +114,10 @@ impl ChatView {
     pub(super) fn pending_prompts(&self) -> impl Iterator<Item = &super::attach::WaitingSend> {
         let agent = self.session.child.as_ref().map(|child| &child.id);
         self.composer
-            .sending
+            .left_sends
             .iter()
+            .filter(|send| send.owner == self.session.selected)
+            .chain(&self.composer.sending)
             .map(|s| &s.message)
             .chain(&self.composer.waiting)
             .filter(move |message| message.agent.as_ref() == agent)

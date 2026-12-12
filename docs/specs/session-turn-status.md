@@ -4,6 +4,9 @@ The sidebar and Ctrl+L session list show whether a server worker is working or i
 
 ## What it must do
 
+- [x] Show `Compacting context…` above the main composer during reported compaction, including while a send waits and when reattaching mid-compaction. Clear the label when compaction ends.
+- [x] Returning before a send is acknowledged shows the original pending message without resending it. Acceptance clears it. Rejection restores the original session’s draft and attachments.
+
 - [x] Read `turn.busy` and `turn.since` from a session summary. When `turn` is present, show the turn state; when it is absent, show the activity age. The turn label's tooltip on the open session's row adds the last measured reply speed (`Last reply: 85 tok/s`) once Desktop measured one (user decision 2026-12-10).
 - [x] Show `working` for a busy turn. Show `idle` for the first minute of inactivity, then the elapsed idle time (for example, `idle 5m`). Use the turn timestamp, not the heartbeat.
 - [x] Use the attached client's turn state for the open session. If the summary still reports the prior turn as busy, show `idle` without an age until the idle timestamp arrives.
