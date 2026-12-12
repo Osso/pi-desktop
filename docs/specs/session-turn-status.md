@@ -11,6 +11,7 @@ The sidebar and Ctrl+L session list show whether a server worker is working or i
 - [x] When the open session's turn settles, the working line above the composer keeps its final time as `Worked for 1m 23s` until the next turn starts or another session opens (user request 2026-12-11). Desktop measures it from `agent_start`; it is not shown again after the session is reopened, because saved sessions do not record when the final reply ended.
 - [x] When switching back to a busy session, use its `turn.since` to include time away in the working line and final total. While a main-session tool runs, label the elapsed time `Turn:` to distinguish the turn total from the tool row's duration. A child agent's timer still measures its current activity. A new turn starts fresh.
 - [x] Above the main composer, `Thinking...` counts from the most recent recorded tool completion in this turn, including after reattachment. If there is no recorded completion in this turn, count from turn start. When calls overlap, use the latest finish time, not the last row.
+- [x] Show the main session's last measured output speed next to the timer, for example `Thinking... 9s · 85 tok/s` or `Worked for 1m 23s · 85 tok/s`. Use the full model request duration, including the wait for the first token. Never show the parent's rate in a child view.
 - [x] Use live stream timing for each Thinking row. Show its elapsed time next to the chevron while the block streams. When it ends, keep the measured duration there, as for tool rows. Show no duration for untimed history. Do not change the turn total.
 
 ## How it works
@@ -27,6 +28,7 @@ The sidebar and Ctrl+L session list show whether a server worker is working or i
 ## Tests asserting this spec
 
 - `src/app/composer_card/tests/working_line.rs`: `the_working_line_keeps_the_turn_time_once_the_turn_settles` and `switching_back_to_a_running_tool_keeps_the_whole_turn_time` cover totals. `thinking_counts_from_the_latest_tool_finish_even_after_reattach` covers the main thinking timer.
+- `src/app/composer_card/tests/working_line.rs`: `reply_speed_appears_beside_the_live_and_settled_timers`. `src/app/tests/child_activity.rs` checks that a child does not inherit the parent's reading.
 - `src/app/tests/transcript.rs`: Thinking row duration.
 - `src/server/tests.rs`, and `src/app/sidebar/tests.rs`, `src/app/sessions_view/tests.rs` and the tests in `src/picker.rs`.
 - Installed aso build `4be39b6`, private display: both views showed the idle and working tooltips. The Ctrl+L list rendered an unselected idle label dimmer than an unselected working label; the sidebar used its existing muted detail color for both unselected rows.

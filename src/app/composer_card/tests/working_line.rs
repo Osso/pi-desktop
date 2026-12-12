@@ -100,6 +100,28 @@ fn thinking_counts_from_the_latest_tool_finish_even_after_reattach(
 }
 
 #[gpui_kit::test]
+fn reply_speed_appears_beside_the_live_and_settled_timers(cx: &mut gpui_kit::TestAppContext) {
+    use serde_json::json;
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.apply_rpc(json!({"type":"agent_start"}), cx);
+        let text =
+            |chat: &super::super::ChatView| chat.working_text(chat.working_status().as_ref());
+        assert_eq!(text(chat).as_deref(), Some("Thinking... 0s"));
+        chat.session
+            .footer
+            .record_reply(&json!({"type":"model_request_start"}), 1_000);
+        let reply =
+            json!({"type":"message_end", "message":{"role":"assistant", "usage":{"output":170}}});
+        chat.session.footer.record_reply(&reply, 3_000);
+        assert_eq!(text(chat).as_deref(), Some("Thinking... 0s · 85 tok/s"));
+        chat.apply_rpc(json!({"type":"agent_settled"}), cx);
+        assert_eq!(text(chat).as_deref(), Some("Worked for 0s · 85 tok/s"));
+    });
+}
+
+#[gpui_kit::test]
 fn the_working_line_keeps_the_turn_time_once_the_turn_settles(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
     use gpui_kit::VisualTestContext;

@@ -127,8 +127,16 @@ fn an_idle_child_has_no_working_line_while_the_main_session_runs(cx: &mut TestAp
         chat.links.clear();
         chat.apply_rpc(json!({"type": "agent_start"}), cx);
         assert!(chat.working_status().is_some());
+        chat.session
+            .footer
+            .record_reply(&json!({"type":"model_request_start"}), 1000);
+        chat.session.footer.record_reply(
+            &json!({"type":"message_end", "message":{"role":"assistant", "usage":{"output":85}}}),
+            2000,
+        );
         chat.agents.load(&[agent(1, "running", Value::Null)]);
         chat.select_agent(Some("helper".into()), cx);
         assert_eq!(chat.working_status(), None);
+        assert!(chat.render_working(cx).is_none());
     });
 }

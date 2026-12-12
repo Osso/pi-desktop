@@ -28,7 +28,6 @@ use crate::theme::tokens;
 /// Max width of the composer (T3 Code's `max-w-208`).
 pub(super) const COMPOSER_WIDTH: f32 = 832.;
 
-/// T3 Code's `formatWorkingTimer`: `12s`, `3m 5s`, `3m`, `1h 2m`, `1h`.
 /// What runs: "Waiting for agents..." during `wait_agent`, "Running
 /// <tool>..." during another tool, else the TUI's "Thinking...".
 fn working_label(tool: Option<&str>) -> String {
@@ -49,6 +48,7 @@ fn working_line(cx: &App) -> Div {
         .text_color(tokens::muted_text(cx).opacity(0.85))
 }
 
+/// T3 Code's `formatWorkingTimer`: `12s`, `3m 5s`, `3m`, `1h 2m`, `1h`.
 fn working_timer(secs: u64) -> String {
     if secs < 60 {
         return format!("{secs}s");
@@ -142,14 +142,12 @@ impl ChatView {
             .bg(cx.theme().border)
     }
 
-    /// `Thinking... 12s` (as the TUI) with three dots, while a turn runs;
-    /// then `Worked for 12s` until the next turn. The lit dot moves once a
-    /// second with the timer's tick: an endless animation would redraw the
-    /// whole window every frame.
+    /// Only a live timer has moving dots. A reopened idle session can still have a speed.
     pub(super) fn render_working(&self, cx: &App) -> Option<AnyElement> {
-        let Some((label, secs)) = self.working_status() else {
-            let worked = self.worked_status()?;
-            return Some(working_line(cx).child(worked).into_any_element());
+        let active = self.working_status();
+        let text = self.working_text(active.as_ref())?;
+        let Some((_, secs)) = active else {
+            return Some(working_line(cx).child(text).into_any_element());
         };
         let lit = usize::try_from(secs % 3).unwrap_or(0);
         let dots = (0..3usize).map(|i| {
@@ -162,10 +160,24 @@ impl ChatView {
         Some(
             working_line(cx)
                 .child(h_flex().gap(rpx(3.)).children(dots))
-                // The TUI's words: its working message, by default "Thinking...", then the time.
-                .child(format!("{label} {}", working_timer(secs)))
+                .child(text)
                 .into_any_element(),
         )
+    }
+
+    fn working_text(&self, active: Option<&(String, u64)>) -> Option<String> {
+        let timer = match active {
+            Some((label, secs)) => Some(format!("{label} {}", working_timer(*secs))),
+            None => self.worked_status(),
+        };
+        if self.session.child.is_some() {
+            return timer;
+        }
+        match (timer, self.session.footer.reply_speed()) {
+            (Some(timer), Some(speed)) => Some(format!("{timer} · {speed}")),
+            (None, Some(speed)) => Some(format!("Last reply: {speed}")),
+            (timer, None) => timer,
+        }
     }
 
     /// `Worked for 12s`: the main session's last turn, once it settled.
