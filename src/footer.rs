@@ -95,7 +95,7 @@ pub struct Footer {
     provider: Option<String>,
     fast_mode_supported: bool,
     /// Last measured output rate in tokens per second, including time to first token.
-    reply_speed: Option<f64>,
+    pub(crate) reply_speed: Option<u64>,
     /// When `model_request_start` arrived, in Unix milliseconds.
     request_started_at: Option<u64>,
     session_file: Option<String>,
@@ -189,7 +189,8 @@ impl Footer {
                 let finished = !matches!(message["stopReason"].as_str(), Some("error" | "aborted"));
                 let output = message["usage"]["output"].as_f64().unwrap_or(0.0);
                 if let Some(started) = started.filter(|s| finished && output > 0.0 && now > *s) {
-                    self.reply_speed = Some(output / ((now - started) as f64 / 1000.0));
+                    let speed = output / ((now - started) as f64 / 1000.0);
+                    self.reply_speed = Some(speed.round() as u64);
                 }
             }
             _ => {}
@@ -256,11 +257,9 @@ impl Footer {
         self.statuses.get(MISSION_STATUS_KEY).map(String::as_str)
     }
 
-    /// The latest reply's output speed, e.g. `100 tok/s` (shown on the
-    /// open session's sidebar row).
+    /// Last measured speed for the composer and sidebar tooltip.
     pub fn reply_speed(&self) -> Option<String> {
-        self.reply_speed
-            .map(|speed| format!("{} tok/s", speed.round()))
+        self.reply_speed.map(|speed| format!("{speed} tok/s"))
     }
 
     /// The session's cost, e.g. `cost $0.45` (the prompt box shows the context).

@@ -26,6 +26,7 @@ mod pdf;
 pub mod picker;
 mod questions_panel;
 mod render;
+mod reply_speeds;
 mod row_menu;
 mod rows;
 mod rpc;
@@ -103,6 +104,7 @@ pub struct ChatView {
     /// One hub transport per account, as [`Hosts::accounts`].
     links: Vec<hosts::Link>,
     session: hosts::OpenSessionState,
+    reply_speeds: reply_speeds::ReplySpeeds,
     /// `--session <machine>:<id>`, opened once its machine lists it.
     open_on_start: Option<(String, String)>,
     agents: Agents,
@@ -181,6 +183,9 @@ impl ChatView {
             }
         }
         view.load_dismissed_sessions();
+        if let Some(dir) = crate::hub::config_dir() {
+            view.reply_speeds = reply_speeds::ReplySpeeds::load(dir.join("reply-speeds"));
+        }
         view
     }
 
@@ -278,6 +283,7 @@ impl ChatView {
             toggled_groups: Default::default(),
             links: vec![hosts::Link::default()],
             session: Default::default(),
+            reply_speeds: Default::default(),
             open_on_start: open,
             root_focus: cx.focus_handle(),
             composer: Default::default(),

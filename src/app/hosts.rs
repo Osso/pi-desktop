@@ -645,6 +645,7 @@ impl ChatView {
         self.agent_sync.background_poll = None;
         super::agents::clear_session_agents(&mut self.agents, &mut self.agent_sync.agent_updates);
         self.session.footer = Default::default();
+        self.session.footer.reply_speed = self.saved_reply_speed();
         self.session.branch = None;
         self.composer.queue = Default::default();
         self.workflow_display.workflows = Default::default();

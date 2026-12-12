@@ -109,15 +109,65 @@ fn reply_speed_appears_beside_the_live_and_settled_timers(cx: &mut gpui_kit::Tes
         let text =
             |chat: &super::super::ChatView| chat.working_text(chat.working_status().as_ref());
         assert_eq!(text(chat).as_deref(), Some("Thinking... 0s"));
-        chat.session
-            .footer
-            .record_reply(&json!({"type":"model_request_start"}), 1_000);
+        chat.record_reply_speed(&json!({"type":"model_request_start"}), 1_000);
         let reply =
             json!({"type":"message_end", "message":{"role":"assistant", "usage":{"output":170}}});
-        chat.session.footer.record_reply(&reply, 3_000);
+        chat.record_reply_speed(&reply, 3_000);
         assert_eq!(text(chat).as_deref(), Some("Thinking... 0s · 85 tok/s"));
         chat.apply_rpc(json!({"type":"agent_settled"}), cx);
         assert_eq!(text(chat).as_deref(), Some("Worked for 0s · 85 tok/s"));
+    });
+}
+
+#[gpui_kit::test]
+fn measured_speed_follows_its_session_across_switches_and_restarts(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::reply_speeds::ReplySpeeds;
+    use crate::server::SessionSummary;
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reply-speeds");
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.reply_speeds = ReplySpeeds::load(path.clone());
+        let other = json!({"sessionId":"s2", "owner":"server", "runtimeInstanceId":"r2"});
+        chat.hosts.list[0]
+            .sessions
+            .push(SessionSummary::from_value(&other).unwrap());
+        let start = json!({"type":"model_request_start"});
+        let end =
+            json!({"type":"message_end", "message":{"role":"assistant", "usage":{"output":170}}});
+        chat.record_reply_speed(&start, 1_000);
+        chat.record_reply_speed(&end, 3_000);
+        chat.record_reply_speed(&start, 4_000);
+        attach_test_session(chat, "s2", "r2", cx);
+        chat.record_reply_speed(&end, 5_000);
+        assert_eq!(chat.working_text(None), None);
+        chat.record_reply_speed(&start, 6_000);
+        chat.record_reply_speed(&end, 7_000);
+        attach_test_session(chat, "s1", "r1", cx);
+        assert_eq!(
+            chat.working_text(None).as_deref(),
+            Some("Last reply: 85 tok/s")
+        );
+    });
+    let (_, reopened) = crate::app::tests::open_chat(cx);
+    reopened.update(cx, |chat, cx| {
+        chat.reply_speeds = ReplySpeeds::load(path);
+        chat.reset_session_view(cx);
+        assert_eq!(
+            chat.working_text(None).as_deref(),
+            Some("Last reply: 85 tok/s")
+        );
+        chat.hosts.list[0].host_id = "other".into();
+        chat.reset_session_view(cx);
+        assert_eq!(chat.working_text(None), None);
+        chat.hosts.list[0].host_id = "agent-server".into();
+        chat.hosts.accounts[0].hub = "other@agent-server".into();
+        chat.reset_session_view(cx);
+        assert_eq!(chat.working_text(None), None);
     });
 }
 
