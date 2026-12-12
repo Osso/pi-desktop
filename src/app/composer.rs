@@ -192,7 +192,28 @@ impl ChatView {
             return;
         };
         let send = self.composer.left_sends.remove(ix);
-        let Some(owner) = send.owner.filter(|_| response["success"] != true) else {
+        if response["success"] != true {
+            self.restore_left_send(send);
+        }
+    }
+
+    /// Detach drops unsent commands. A lost connection drops outstanding receipts.
+    pub(super) fn recover_unanswered_sends(&mut self) {
+        for send in std::mem::take(&mut self.composer.left_sends) {
+            if send
+                .owner
+                .as_ref()
+                .is_some_and(|owner| self.hosts.awaiting_rpc(owner.host, &send.id))
+            {
+                self.composer.left_sends.push(send);
+            } else {
+                self.restore_left_send(send);
+            }
+        }
+    }
+
+    fn restore_left_send(&mut self, send: Submission) {
+        let Some(owner) = send.owner else {
             return;
         };
         let message = send.message;

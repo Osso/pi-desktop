@@ -160,6 +160,7 @@ impl ChatView {
         if self.hosts.disconnected(account, reason).is_some() {
             self.end_turn_display();
         }
+        self.recover_unanswered_sends();
         self.logins
             .panels
             .retain(|(ix, _), _| self.hosts.list[*ix].account != account);
@@ -652,6 +653,7 @@ impl ChatView {
         self.session.run_started = None;
         self.session.last_run_secs = None;
         self.composer.left_sends.append(&mut self.composer.sending);
+        self.recover_unanswered_sends();
         self.session.working_message = None;
         self.session.worker_stopped = false;
         self.summary.summarizing = false;

@@ -133,6 +133,14 @@ impl Hosts {
         lost
     }
 
+    /// Only dispatched commands can still receive a reply after detach.
+    pub fn awaiting_rpc(&self, ix: usize, id: &str) -> bool {
+        self.account_of(ix).pending.values().any(|(host, pending)| {
+            *host == Some(ix)
+                && matches!(pending, Pending::Rpc { command, .. } if command["id"] == id)
+        })
+    }
+
     /// The RPC command types sent and not yet answered, sorted.
     #[cfg(test)]
     pub fn unanswered_rpc_types(&self) -> Vec<String> {
