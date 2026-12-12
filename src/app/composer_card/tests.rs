@@ -144,6 +144,39 @@ fn turn_state_events_drive_the_working_line(cx: &mut gpui_kit::TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn switching_back_to_a_running_tool_keeps_the_whole_turn_time(cx: &mut gpui_kit::TestAppContext) {
+    use crate::server::{SessionSummary, SessionTurn};
+    use serde_json::json;
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let now = crate::app::sidebar::unix_now_ms();
+        let streaming = json!({"type":"response", "command":"get_state", "success":true, "data":{"isStreaming":true}});
+        chat.hosts.list[0].sessions[0].turn = Some(SessionTurn { busy: true, since_ms: now as i64 - 83_000 });
+        let other = json!({"sessionId":"s2", "owner":"server", "runtimeInstanceId":"r2",
+            "turn":{"busy":true, "since":now - 5_000}});
+        chat.hosts.list[0].sessions.push(SessionSummary::from_value(&other).unwrap());
+        chat.apply_rpc(streaming.clone(), cx);
+        attach_test_session(chat, "s2", "r2", cx);
+        chat.apply_rpc(streaming.clone(), cx);
+        let other_secs = chat.working_status().unwrap().1;
+        attach_test_session(chat, "s1", "r1", cx);
+        let history = json!({"messages":[{"role":"assistant", "content":[
+            {"type":"toolCall", "id":"eval", "name":"pyrun_eval", "arguments":{}}]}],
+            "toolCallStarts":{"eval":now - 26_000}});
+        let splices = chat.session.main.load_attach_history(&history);
+        chat.show_loaded_history(splices, cx);
+        chat.apply_rpc(streaming, cx);
+        assert_eq!(chat.working_status(), Some(("Running pyrun_eval...".into(), 83)));
+        assert_eq!(other_secs, 5);
+        chat.apply_rpc(json!({"type":"agent_settled"}), cx);
+        assert_eq!(chat.worked_status().as_deref(), Some("Worked for 1m 23s"));
+        chat.apply_rpc(json!({"type":"agent_start"}), cx);
+        assert_eq!(chat.working_status().unwrap().1, 0);
+    });
+}
+
+#[gpui_kit::test]
 fn the_working_line_keeps_the_turn_time_once_the_turn_settles(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
     use gpui_kit::VisualTestContext;

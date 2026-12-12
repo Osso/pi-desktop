@@ -75,12 +75,25 @@ impl ChatView {
             || self.on_composer_event(event, cx)
     }
 
+    /// The worker's busy timestamp survives switching sessions. Convert it once
+    /// so the running line and the final total use the same monotonic clock.
+    fn attached_turn_start(&self) -> std::time::Instant {
+        let now = std::time::Instant::now();
+        let turn = self.selected_session().and_then(|session| session.turn);
+        let Some(busy) = turn.filter(|turn| turn.busy && turn.since_ms > 0) else {
+            return now;
+        };
+        let age_ms = sidebar::unix_now_ms().saturating_sub(busy.since_ms as u64);
+        now.checked_sub(std::time::Duration::from_millis(age_ms))
+            .unwrap_or(now)
+    }
+
     fn apply_turn_snapshot(&mut self, streaming: bool, cx: &mut Context<Self>) {
         self.session.main.set_running(streaming);
         if streaming {
-            self.session
-                .run_started
-                .get_or_insert_with(std::time::Instant::now);
+            if self.session.run_started.is_none() {
+                self.session.run_started = Some(self.attached_turn_start());
+            }
             let splices = self.session.main.resume_running_calls();
             if self.session.child.is_none() {
                 self.sync_rows(splices, cx);
