@@ -352,8 +352,12 @@ impl Host {
         );
     }
 
+    /// Questions for the user, without those whose answer is in flight:
+    /// an answered question leaves at once, so it cannot be answered twice.
     fn inbox_questions(&self) -> impl Iterator<Item = &QuestionSummary> {
-        self.questions.values().filter(|q| q.is_for_user())
+        self.questions
+            .values()
+            .filter(|q| q.is_for_user() && !self.answering.contains(q.id()))
     }
 
     fn request_questions(&mut self) {

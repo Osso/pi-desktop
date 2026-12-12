@@ -33,8 +33,6 @@ pub struct IdleSession {
 pub enum InboxState {
     Waiting,
     Escalated,
-    /// An answer is in flight.
-    Sending,
     /// Last known while the machine is unreachable; not answerable now.
     Offline,
     /// Escalated question center is owned by an offline machine.
@@ -46,7 +44,6 @@ impl InboxState {
         match self {
             Self::Waiting => "Waiting",
             Self::Escalated => "Escalated",
-            Self::Sending => "Sending",
             Self::Offline => "Machine offline",
             Self::Unavailable => "Unavailable",
         }
@@ -147,8 +144,6 @@ impl Hosts {
             InboxState::Unavailable
         } else if !host.is_online() {
             InboxState::Offline
-        } else if host.answering.contains(q.id()) {
-            InboxState::Sending
         } else if escalated {
             InboxState::Escalated
         } else {
@@ -256,10 +251,11 @@ impl Hosts {
         host: usize,
         session_id: &str,
     ) -> impl Iterator<Item = &QuestionSummary> {
-        let questions = self.list.get(host).map(|h| h.questions.values());
-        questions
-            .into_iter()
-            .flatten()
-            .filter(move |q| q.pending_from_main_session(session_id))
+        let host = self.list.get(host);
+        let questions = host.map(|h| h.questions.values());
+        questions.into_iter().flatten().filter(move |q| {
+            q.pending_from_main_session(session_id)
+                && !host.is_some_and(|h| h.answering.contains(q.id()))
+        })
     }
 }

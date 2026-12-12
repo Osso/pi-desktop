@@ -319,6 +319,9 @@ fn a_question_accepts_a_retry_after_rejection_but_not_while_sending() {
         json!({"type":"response", "id":first["id"], "command":"answer_question", "success":false,
             "error":{"code":"invalid_answer", "message":"Choose an option"}}),
     );
+    // Rejected: the question comes back for another answer.
+    let back: Vec<_> = hosts.inbox().iter().map(|item| item.host).collect();
+    assert_eq!(back, [aso]);
     hosts.answer(aso, "q7", answer("yes")).unwrap();
     let retry = sent(&mut hosts);
     assert_eq!(retry.len(), 1);
@@ -339,18 +342,11 @@ fn an_answer_receipt_does_not_clear_a_matching_question_on_another_machine() {
     );
     let first = ix(&hosts, "aso");
     let second = ix(&hosts, "agent-server");
-    let mut requests = Vec::new();
-    for machine in [first, second] {
-        hosts
-            .answer(
-                machine,
-                "q7",
-                Map::from_iter([("q7?".into(), json!("yes"))]),
-            )
-            .unwrap();
-        requests.extend(sent(&mut hosts));
-    }
-    assert_eq!(requests.len(), 2);
+    hosts
+        .answer(first, "q7", Map::from_iter([("q7?".into(), json!("yes"))]))
+        .unwrap();
+    let requests = sent(&mut hosts);
+    assert_eq!(requests.len(), 1);
     let mut resolved = question;
     resolved["state"] = json!("answered");
     let events = hosts.receive(
@@ -382,7 +378,7 @@ fn an_answer_receipt_does_not_clear_a_matching_question_on_another_machine() {
             inbox[0].question_id.as_str(),
             &inbox[0].state
         ),
-        (second, "q7", &InboxState::Sending)
+        (second, "q7", &InboxState::Waiting)
     );
 }
 
@@ -410,7 +406,12 @@ fn answers_go_to_the_origin_machine_without_attaching() {
         )
     );
     assert!(hosts.list[aso].attachment().is_none());
-    assert_eq!(hosts.inbox()[0].state, InboxState::Sending);
+    // The user report: the answered question lingered and was answered
+    // twice. It leaves the inbox, its badge and the session at once.
+    assert!(hosts.inbox().is_empty());
+    assert_eq!(hosts.inbox_count(), 0);
+    assert!(hosts.session_question(aso, "s1", None).is_none());
+    assert!(hosts.answer(aso, "q7", Map::new()).is_err());
     let mut answered = question("q7", "s1", "none", "2026-11-26T10:00:00Z");
     answered["state"] = json!("answered");
     let events = hosts.receive(
