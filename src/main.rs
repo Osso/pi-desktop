@@ -1,6 +1,7 @@
 mod agents;
 mod app;
 mod assets;
+mod authsudo;
 mod bench;
 mod commands;
 mod computer_use;

@@ -20,8 +20,36 @@ NETWORK_RULES = [{"id": 3, "rootRef": "aso/s1", "port": 443, "protocol": "tcp",
                   "destination": {"kind": "host", "host": "example.org"}}]
 
 
+def authsudo_grants(frame):
+    """s1 is granted and s2 is not; s3 has no authsudo daemon, s4 replies
+    malformed data and s5 reports the opposite of the requested change."""
+    assert frame["id"] == {"list": "7", "grant": "8", "revoke": "8"}[frame["action"]]
+    assert set(frame) == {"id", "type", "sessionId", "action", "source"}
+    session_id, action = frame["sessionId"], frame["action"]
+    if session_id == "s1":
+        reply(frame, data={"status": "ok", "granted": action != "revoke"})
+    elif session_id == "s2":
+        reply(frame, data={"status": "ok", "granted": action == "grant"})
+    elif session_id == "s3":
+        reply(frame, data={"status": "unavailable"})
+    elif session_id == "s4":
+        data = {"list": {"status": "ok", "granted": "yes"},
+                "grant": {"status": "ok"},
+                "revoke": {"status": "denied", "granted": False}}[action]
+        reply(frame, data=data)
+    elif session_id == "s5":
+        # The requested change does not take effect.
+        granted = {"list": False, "grant": False, "revoke": True}[action]
+        reply(frame, data={"status": "ok", "granted": granted})
+    else:
+        reply(frame, error={"code": "not_found", "message": "Session metadata not found"})
+
+
 def session_grants(frame):
     """s1 holds one grant of each source; s2 has no broker and no rules."""
+    if frame["source"] == "authsudo":
+        authsudo_grants(frame)
+        return
     selector = {"broker": "scope", "network": "ruleId"}[frame["source"]]
     keys = {"id", "type", "sessionId", "action", "source"}
     assert frame["id"] == {"list": "5", "revoke": "6"}[frame["action"]]

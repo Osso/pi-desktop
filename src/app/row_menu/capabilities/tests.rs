@@ -1,4 +1,4 @@
-//! User request 2026-12-11: a main session row lists its three
+//! User request 2026-12-11: a main session row lists its
 //! capabilities with their state, not one grant entry.
 
 use std::fs;
@@ -82,6 +82,21 @@ fn found(grants: Vec<SessionGrant>) -> Lookups {
     }
 }
 
+/// An authsudo lookup answered with `state` granted (None: not available).
+fn with_authsudo(state: Option<bool>) -> Lookups {
+    Lookups {
+        authsudo: Some(Ok(state)),
+        ..Lookups::default()
+    }
+}
+
+/// This computer's s1 has ended (no runtime); s2 still runs.
+fn ended_hosts() -> Hosts {
+    let mut hosts = machines();
+    hosts.list[0].sessions[0].runtime_instance_id = None;
+    hosts
+}
+
 #[test]
 fn a_remote_main_session_lists_tools_and_the_capabilities_kept_on_its_machine() {
     let dir = tempfile::tempdir().unwrap();
@@ -93,6 +108,7 @@ fn a_remote_main_session_lists_tools_and_the_capabilities_kept_on_its_machine() 
         [
             ("Tools and sub-agents on aso (checking…)", false, false),
             ("Computer use (set on agent-server)", true, false),
+            ("authsudo (set on agent-server)", false, false),
             ("Session grants (only for sessions on aso)", false, false),
         ]
     );
@@ -106,6 +122,7 @@ fn a_remote_main_session_lists_tools_and_the_capabilities_kept_on_its_machine() 
         [
             ("Tools and sub-agents on aso", true, true),
             ("Computer use (set on agent-server)", false, false),
+            ("authsudo (set on agent-server)", false, false),
             ("Session grants (only for sessions on aso)", false, false),
         ]
     );
@@ -158,7 +175,7 @@ fn the_tools_item_is_disabled_with_its_reason_or_absent() {
     );
     assert_eq!(first(tools(0, &Lookups::default())), here);
     // A second account's machine has no tools item; its first item is computer use.
-    assert_eq!(tools(2, &Lookups::default()).len(), 2);
+    assert_eq!(tools(2, &Lookups::default()).len(), 3);
     let agent = RowTarget::Agent {
         owner: Selected {
             host: 1,
@@ -193,11 +210,75 @@ fn computer_use_on_this_computer_toggles_the_summarys_state() {
 }
 
 #[test]
+fn authsudo_on_this_computer_shows_its_state_and_toggles_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let hosts = machines();
+    let item = |id, lookups: &Lookups| items(&hosts, row(0, id), dir.path(), lookups)[2].clone();
+    fn state(item: &CapabilityItem) -> Vec<(&str, bool, bool)> {
+        shown(std::slice::from_ref(item))
+    }
+    assert_eq!(
+        state(&item("s1", &Lookups::default())),
+        [("authsudo (checking…)", false, false)]
+    );
+    let refused = Lookups {
+        authsudo: Some(Err("The local Pi server did not respond in time".into())),
+        ..Lookups::default()
+    };
+    assert_eq!(
+        state(&item("s1", &refused)),
+        [(
+            "authsudo (The local Pi server did not respond in time)",
+            false,
+            false
+        )]
+    );
+    assert_eq!(
+        state(&item("s1", &with_authsudo(None))),
+        [("authsudo (not available)", false, false)]
+    );
+    let off = item("s1", &with_authsudo(Some(false)));
+    assert_eq!((off.label.as_str(), off.checked), ("authsudo", false));
+    assert!(off.action.is_some());
+    let mut failed_broker = with_authsudo(Some(true));
+    failed_broker.grants = Some(Err("Broker unavailable".into()));
+    assert_eq!(
+        state(&item("s1", &failed_broker)),
+        [("authsudo", true, true)]
+    );
+}
+
+#[test]
+fn authsudo_of_an_ended_local_session_can_be_revoked_but_not_granted() {
+    let dir = tempfile::tempdir().unwrap();
+    let hosts = ended_hosts();
+    let item = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[2].clone();
+    let not_granted = item(&with_authsudo(Some(false)));
+    assert_eq!(
+        shown(std::slice::from_ref(&not_granted)),
+        [("authsudo (session not running)", false, false)]
+    );
+    assert_eq!(not_granted.action, None);
+    let granted = item(&with_authsudo(Some(true)));
+    assert_eq!(
+        (granted.label.as_str(), granted.checked),
+        ("authsudo", true)
+    );
+    assert_eq!(
+        granted.action.unwrap().frames(),
+        [
+            json!({"id": "8", "type": "session_grants", "source": "authsudo",
+            "action": "revoke", "sessionId": "s1"})
+        ]
+    );
+}
+
+#[test]
 fn session_grants_list_each_grant_with_its_revoke_and_revoke_all() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = machines();
     let grants_item =
-        |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[2].clone();
+        |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[3].clone();
     let scope = grant(
         "Secrets Broker: mysql-gc:prod (Production)",
         Revoke::Scope("mysql-gc:prod".into()),
@@ -247,7 +328,7 @@ fn session_grants_list_each_grant_with_its_revoke_and_revoke_all() {
 fn session_grants_without_grants_are_disabled_with_the_reason() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = machines();
-    let label = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[2].clone();
+    let label = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[3].clone();
     let disabled = |text: &str| (text.to_owned(), false, Vec::new());
     let state = |item: CapabilityItem| (item.label, item.action.is_some(), item.submenu);
     assert_eq!(
@@ -309,6 +390,10 @@ fn each_capability_click_sends_its_local_server_command() {
         Revoke::Scope("mysql-gc:prod".into()),
     );
     let rule = grant("Network: example.org port 443 tcp", Revoke::Rule(3));
+    let authsudo = |action: &str| {
+        json!({"id": "8", "type": "session_grants", "source": "authsudo",
+            "action": action, "sessionId": "s2"})
+    };
     let revoke = |source: &str, selector: Option<(&str, serde_json::Value)>| {
         let mut frame = json!({"id":"6", "type":"session_grants", "sessionId":"s2",
             "action":"revoke", "source":source});
@@ -317,8 +402,10 @@ fn each_capability_click_sends_its_local_server_command() {
         }
         frame
     };
+    let mut with_grants = found(vec![scope, rule]);
+    with_grants.authsudo = Some(Ok(Some(false)));
     assert_eq!(
-        clicks(0, "s2", &found(vec![scope, rule])),
+        clicks(0, "s2", &with_grants),
         [
             (
                 "Computer use".to_owned(),
@@ -326,6 +413,7 @@ fn each_capability_click_sends_its_local_server_command() {
                     json!({"id":"4", "type":"set_computer_use", "sessionId":"s2", "enabled":false})
                 ]
             ),
+            ("authsudo".to_owned(), vec![authsudo("grant")]),
             (
                 "Secrets Broker: mysql-gc:prod".to_owned(),
                 vec![revoke("broker", Some(("scope", json!("mysql-gc:prod"))))]
@@ -339,5 +427,15 @@ fn each_capability_click_sends_its_local_server_command() {
                 vec![revoke("broker", None), revoke("network", None)]
             ),
         ]
+    );
+    with_grants.authsudo = Some(Ok(Some(true)));
+    let actions = clicks(0, "s2", &with_grants);
+    assert_eq!(
+        actions[1],
+        ("authsudo".to_owned(), vec![authsudo("revoke")])
+    );
+    assert_eq!(
+        actions.last().unwrap().1,
+        [revoke("broker", None), revoke("network", None)]
     );
 }

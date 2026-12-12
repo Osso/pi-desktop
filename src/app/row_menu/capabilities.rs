@@ -1,7 +1,7 @@
 //! A main session row's capabilities, after a line (user request
 //! 2026-12-11): tools and sub-agents on this computer for a session of
-//! another machine, computer use, and the session's grants. This computer's
-//! Pi server keeps all three, so they are read and changed through the
+//! another machine, computer use, authsudo, and the session's grants.
+//! These capabilities are read and changed through the
 //! local `pi server --stdio` only. The menu shows "checking…" for what it
 //! asks the server, then rebuilds with the answers.
 
@@ -26,6 +26,7 @@ type Lookup<T> = Option<Result<T, String>>;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Lookups {
     pub(super) remote: Lookup<Change>,
+    pub(super) authsudo: Lookup<Option<bool>>,
     pub(super) grants: Lookup<SessionGrants>,
 }
 
@@ -50,6 +51,11 @@ enum RemoteExecution {
 pub(super) enum CapabilityAction {
     RemoteExecution(RemoteExecutionTarget, Change),
     ComputerUse {
+        session_id: String,
+        session_label: String,
+        enable: bool,
+    },
+    Authsudo {
         session_id: String,
         session_label: String,
         enable: bool,
@@ -101,6 +107,7 @@ pub(super) struct Capabilities {
     /// None: no entry (a second account's machine, or no local machine).
     remote_execution: Option<RemoteExecution>,
     computer_use: bool,
+    live: bool,
     /// The session's machine when it is not this computer.
     elsewhere: Option<String>,
 }
@@ -124,6 +131,7 @@ impl Capabilities {
             session_label: session.map_or_else(|| session_id.clone(), SessionSummary::label),
             remote_execution: read_remote_execution(machine, local, session_id, agent_dir),
             computer_use: session.is_some_and(|session| session.computer_use),
+            live: session.is_some_and(SessionSummary::is_live),
             elsewhere: (!machine.local).then(|| machine.label.clone()),
         })
     }
@@ -152,8 +160,16 @@ impl Capabilities {
                 None => Some(session_grants::list(&self.session_id, &executor).await),
             }
         };
-        let (remote, grants) = futures::join!(remote, grants);
+        let authsudo = async {
+            if self.elsewhere.is_some() {
+                return None;
+            }
+            let state = crate::authsudo::fetch(&self.session_id, &executor).await;
+            Some(state.map_err(|err| failed("check authsudo access", &err)))
+        };
+        let (remote, grants, authsudo) = futures::join!(remote, grants, authsudo);
         Lookups {
+            authsudo,
             remote: remote.map(|result| result.map_err(|err| failed("list remote grants", &err))),
             grants: grants.map(|result| result.map_err(|err| failed("list session grants", &err))),
         }
@@ -161,7 +177,11 @@ impl Capabilities {
 
     pub(super) fn items(&self, lookups: &Lookups) -> Vec<CapabilityItem> {
         let remote = self.remote_execution_item(&lookups.remote);
-        let rest = [self.computer_use_item(), self.grants_item(&lookups.grants)];
+        let rest = [
+            self.computer_use_item(),
+            self.authsudo_item(&lookups.authsudo),
+            self.grants_item(&lookups.grants),
+        ];
         remote.into_iter().chain(rest).collect()
     }
 
@@ -194,6 +214,25 @@ impl Capabilities {
             checked: self.computer_use,
             ..CapabilityItem::disabled(format!("Computer use (set on {machine})"))
         }
+    }
+
+    fn authsudo_item(&self, lookup: &Lookup<Option<bool>>) -> CapabilityItem {
+        let reason = match (&self.elsewhere, lookup) {
+            (Some(machine), _) => format!("set on {machine}"),
+            (None, None) => CHECKING.into(),
+            (None, Some(Err(error))) => error.clone(),
+            (None, Some(Ok(None))) => "not available".into(),
+            (None, Some(Ok(Some(false)))) if !self.live => "session not running".into(),
+            (None, Some(Ok(Some(granted)))) => {
+                let action = CapabilityAction::Authsudo {
+                    session_id: self.session_id.clone(),
+                    session_label: self.session_label.clone(),
+                    enable: !granted,
+                };
+                return CapabilityItem::toggle("authsudo".into(), *granted, action);
+            }
+        };
+        CapabilityItem::disabled(format!("authsudo ({reason})"))
     }
 
     fn grants_item(&self, lookup: &Lookup<SessionGrants>) -> CapabilityItem {
@@ -338,6 +377,17 @@ impl CapabilityAction {
                 let success = format!("Computer use {state} for {session_label}");
                 (success, "update computer use")
             }
+            Self::Authsudo {
+                session_label,
+                enable,
+                ..
+            } => {
+                let state = if *enable { "allowed" } else { "revoked" };
+                (
+                    format!("authsudo {state} for {session_label}"),
+                    "update authsudo access",
+                )
+            }
             Self::Revoke { done, .. } => (done.clone(), "revoke session grants"),
         }
     }
@@ -351,6 +401,11 @@ impl CapabilityAction {
             Self::ComputerUse {
                 session_id, enable, ..
             } => vec![crate::computer_use::set_frame(session_id, *enable)],
+            Self::Authsudo {
+                session_id, enable, ..
+            } => {
+                vec![crate::authsudo::change_frame(session_id, *enable)]
+            }
             Self::Revoke {
                 session_id,
                 revokes,
@@ -370,7 +425,11 @@ impl CapabilityAction {
         }
         for frame in self.frames() {
             let reply = remote_grants::request(frame.clone(), &executor).await?;
-            session_grants::check_revoke_reply(&frame, &reply)?;
+            if let Self::Authsudo { enable, .. } = &self {
+                crate::authsudo::check_change(&reply, *enable)?;
+            } else {
+                session_grants::check_revoke_reply(&frame, &reply)?;
+            }
         }
         Ok(())
     }

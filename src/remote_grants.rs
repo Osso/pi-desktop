@@ -117,7 +117,16 @@ fn find_local_pi() -> String {
 
 pub(crate) async fn request(frame: Value, executor: &BackgroundExecutor) -> Result<Value> {
     let program = find_local_pi();
-    let timeout = executor.timer(RESPONSE_TIMEOUT);
+    // An authsudo grant waits for a user decision (up to 600s) and the server reply.
+    let deadline = if frame["type"] == "session_grants"
+        && frame["source"] == "authsudo"
+        && frame["action"] == "grant"
+    {
+        Duration::from_secs(630)
+    } else {
+        RESPONSE_TIMEOUT
+    };
+    let timeout = executor.timer(deadline);
     match select(Box::pin(exchange(&program, frame)), timeout).await {
         Either::Left((result, _)) => result,
         Either::Right(_) => bail!("The local Pi server did not respond in time"),
