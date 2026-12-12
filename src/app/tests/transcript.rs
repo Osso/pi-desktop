@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn timer_refreshes_only_rows_with_changing_times() {
-    use crate::transcript::{Row, Splice, ToolRow, ToolStatus};
+    use crate::transcript::{Row, Splice, ThinkingTime, ToolRow, ToolStatus};
     let tool = |status| {
         Row::Tool(std::sync::Arc::new(ToolRow {
             status,
@@ -20,6 +20,9 @@ fn timer_refreshes_only_rows_with_changing_times() {
         Row::Text("Ready".into()),
         tool(ToolStatus::Running),
         review(None),
+        Row::Thinking("Past".into(), ThinkingTime::Finished { elapsed_ms: 830 }),
+        Row::Thinking("Now".into(), ThinkingTime::Running { started_ms: 1000 }),
+        Row::Thinking("History".into(), ThinkingTime::Unknown),
     ];
     assert_eq!(
         super::super::timer_row_updates(&rows),
@@ -30,6 +33,10 @@ fn timer_refreshes_only_rows_with_changing_times() {
             },
             Splice {
                 range: 3..4,
+                count: 1
+            },
+            Splice {
+                range: 6..7,
                 count: 1
             }
         ]
@@ -249,4 +256,38 @@ fn an_extension_notification_is_a_transcript_line(cx: &mut TestAppContext) {
             })
         );
     });
+}
+
+#[gpui_kit::test]
+fn a_finished_thinking_row_shows_its_elapsed_time(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let message = json!({"role": "assistant", "content": [
+        {"type": "thinking", "thinking": "**Preparing parallel verifier calls**"}
+    ]});
+    let update = |kind: &str| {
+        json!({"type": "message_update", "message": message,
+            "assistantMessageEvent": {"type": kind, "contentIndex": 0}})
+    };
+    chat.update(cx, |chat, cx| {
+        for (event, now_ms) in [
+            (update("thinking_start"), 1_000),
+            (update("thinking_end"), 13_500),
+            (json!({"type": "message_end", "message": message}), 14_000),
+            (json!({"type": "agent_settled"}), 14_000),
+        ] {
+            let splices = chat.session.main.apply_at(&event, now_ms);
+            chat.sync_rows(splices, cx);
+        }
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    assert!(
+        visual.debug_bounds("work-entry-0").is_some(),
+        "thinking row is visible"
+    );
+    assert!(
+        visual.debug_bounds("work-meta-0-12.5s").is_some(),
+        "thinking row meta shows 12.5s elapsed"
+    );
 }
