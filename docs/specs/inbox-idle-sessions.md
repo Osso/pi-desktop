@@ -15,8 +15,10 @@ An idle session is a server worker whose summary reports `turn.busy: false` on a
 - [x] The open session stops being listed as soon as its own turn starts, before the hub's summary says so.
 - [x] Each idle row has Stop: it ends that session's worker (as the sidebar Stop does) without opening the session.
 - [x] An opened idle session whose worker is gone closes its panel.
-- [x] Each idle row has Dismiss (user-approved 2026-12-11): the session leaves the list, the badge and Ctrl+I without stopping or opening it, and comes back once it works and goes idle again (a new `turn.since`). An open panel of that session returns to the list. Dismissals are saved per computer in `~/.config/pi-desktop/inbox-dismissed`; dismissing forgets saved dismissals of sessions no machine lists any more. A save error shows a notice and the dismissal lasts for this run.
-- [x] Right-click an idle row and select **Always ignore** to hide that session on that host from Idle sessions, the badge and Ctrl+I across turns and Desktop restarts. This does not open or stop the session or hide its questions. The X button still dismisses only the current idle period.
+- [x] Each idle row has Dismiss (user-approved 2026-12-11): the session leaves the list, the badge and Ctrl+I without stopping or opening it, and comes back once it works and goes idle again (a new `turn.since`). An open panel of that session returns to the list. Dismissing removes only temporary dismissals for sessions no machine lists any more.
+- [x] Right-click an idle row and select **Always ignore** to hide that session on that host from Idle sessions, the badge and Ctrl+I across turns and Desktop restarts, even if the session stops appearing in the host's list. This does not open or stop the session or hide its questions. The X button still dismisses only the current idle period.
+
+Both actions save to `~/.config/pi-desktop/inbox-dismissed` (or `$XDG_CONFIG_HOME/pi-desktop/inbox-dismissed` if set). On a save error, Desktop shows a notice and keeps the change for the current run. To undo **Always ignore**, close Desktop, remove the entry for that host and session from the file, then start Desktop again.
 
 ## How it works
 
@@ -25,7 +27,8 @@ An idle session is a server worker whose summary reports `turn.busy: false` on a
 ## Implementation inventory
 
 - `src/server/inbox.rs`: `Hosts::idle_sessions` filters and orders the listed sessions.
-- `src/app/inbox.rs`: rows, Stop, Dismiss, the session panel, Ctrl+I and the badge count.
+- `src/app/inbox.rs`: the session panel and dismissal actions.
+- `src/app/inbox/list.rs`: rows, Stop, Dismiss, the Always ignore menu, Ctrl+I and the badge count.
 - `src/server/dismissed.rs`: the saved dismissals.
 - `src/app.rs`: `InboxOpen`, `composer_visible`, and the return to the list after a prompt.
 
