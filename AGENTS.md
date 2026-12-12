@@ -1,1 +1,1 @@
-Push requested Pi Desktop changes to `origin/master` and deploy on `aso` with `deploy.sh` without asking again.
+Push requested Pi Desktop changes to `origin/master` and deploy on `aso` with `deploy.sh` without asking again. After deployment, always close old Pi Desktop windows, including separately launched instances. Verify only the updated window remains.
