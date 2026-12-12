@@ -5,7 +5,7 @@ The sidebar and Ctrl+L session list show whether a server worker is working or i
 ## What it must do
 
 - [x] Show `Compacting context…` above the main composer during reported compaction, including while a send waits and when reattaching mid-compaction. Clear the label when compaction ends.
-- [x] Returning before a send is acknowledged shows the original pending message without resending it. Acceptance clears it. Rejection, cancellation before dispatch, or loss of the connection before acknowledgment restores the original session’s draft and attachments without automatic resubmission.
+- [x] On return to a session, show the original pending message without resending it if a reply can still arrive. Acceptance clears the pending message. If the send is rejected, canceled before dispatch when leaving the session, or loses its connection before acknowledgment, restore the message and attachments to the original session’s draft without resending it.
 
 - [x] Read `turn.busy` and `turn.since` from a session summary. When `turn` is present, show the turn state; when it is absent, show the activity age. The turn label's tooltip on the open session's row adds the last measured reply speed (`Last reply: 85 tok/s`) once Desktop measured one (user decision 2026-12-10).
 - [x] Show `working` for a busy turn. Show `idle` for the first minute of inactivity, then the elapsed idle time (for example, `idle 5m`). Use the turn timestamp, not the heartbeat.
