@@ -267,7 +267,6 @@ impl ChatView {
 
     fn render_idle_row(&self, item: &IdleSession, now: i64, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let open = self.idle_row_is_open(item);
         let (idle, _) = crate::picker::turn_label(item.turn, None, now);
         let (host, session_id) = (item.host, item.session_id.clone());
         let key = format!("inbox-session-{host}-{session_id}");
@@ -281,7 +280,7 @@ impl ChatView {
             .items_start()
             .rounded_md()
             .cursor_pointer()
-            .map(|el| match open {
+            .map(|el| match self.idle_row_is_open(item) {
                 true => el.bg(theme.accent.opacity(0.55)),
                 false => el.hover(|el| el.bg(theme.accent)),
             })
