@@ -624,7 +624,8 @@ fn an_idle_session_opened_from_the_inbox_attaches_and_takes_the_prompt(
 #[gpui_kit::test]
 fn always_ignore_hides_only_the_idle_row_across_turns(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
-    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    use gpui_kit::MouseButton;
+    use gpui_kit::test::TestQueryExt as _;
     use serde_json::json;
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
@@ -643,7 +644,12 @@ fn always_ignore_hides_only_the_idle_row_across_turns(cx: &mut gpui_kit::TestApp
     });
     draw(cx, window);
     let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
-    visual.update(|window, cx| window.right_click("inbox-session-0-s2", cx));
+    let row = visual
+        .debug_bounds("inbox-session-0-s2")
+        .expect("idle row")
+        .center();
+    visual.simulate_mouse_down(row, MouseButton::Right, Default::default());
+    visual.simulate_mouse_up(row, MouseButton::Right, Default::default());
     draw(&mut visual, window);
     let at = visual.update(|window, _| window.find_by_label("Always ignore").bounds().center());
     visual.simulate_click(at, Default::default());

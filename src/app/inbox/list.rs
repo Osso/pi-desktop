@@ -1,7 +1,7 @@
 //! Inbox list rendering, badge counts, and entry navigation.
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -271,8 +271,6 @@ impl ChatView {
         let (idle, _) = crate::picker::turn_label(item.turn, None, now);
         let (host, session_id) = (item.host, item.session_id.clone());
         let key = format!("inbox-session-{host}-{session_id}");
-        let view = cx.entity().downgrade();
-        let target = item.clone();
         h_flex()
             .id(SharedString::from(key.clone()))
             .debug_selector(move || key.clone())
@@ -299,20 +297,29 @@ impl ChatView {
             )
             .child(Self::render_idle_label(item, &idle, cx))
             .child(Self::render_idle_actions(item, cx))
-            .context_menu(move |menu, _, _| {
-                let (view, target) = (view.clone(), target.clone());
-                menu.item(
-                    PopupMenuItem::new("Always ignore").on_click(move |_, window, cx| {
-                        if let Err(err) = view.update(cx, |chat, cx| {
-                            chat.dismiss_idle_session(&target, IdleDismissal::Always, window, cx);
-                        }) {
-                            log::warn!("ignore idle session: {err}");
-                        }
-                    }),
-                )
-            })
+            .context_menu(Self::idle_menu(item.clone(), cx))
             .into_any_element()
     }
+
+    fn idle_menu(
+        item: IdleSession,
+        cx: &Context<Self>,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        let view = cx.entity().downgrade();
+        move |menu, _, _| {
+            let (view, item) = (view.clone(), item.clone());
+            menu.item(
+                PopupMenuItem::new("Always ignore").on_click(move |_, window, cx| {
+                    if let Err(err) = view.update(cx, |chat, cx| {
+                        chat.dismiss_idle_session(&item, IdleDismissal::Always, window, cx);
+                    }) {
+                        log::warn!("ignore idle session: {err}");
+                    }
+                }),
+            )
+        }
+    }
+
     fn idle_row_is_open(&self, item: &IdleSession) -> bool {
         matches!(
             self.inbox_entry(),
