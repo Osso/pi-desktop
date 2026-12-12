@@ -16,6 +16,7 @@ An idle session is a server worker whose summary reports `turn.busy: false` on a
 - [x] Each idle row has Stop: it ends that session's worker (as the sidebar Stop does) without opening the session.
 - [x] An opened idle session whose worker is gone closes its panel.
 - [x] Each idle row has Dismiss (user-approved 2026-12-11): the session leaves the list, the badge and Ctrl+I without stopping or opening it, and comes back once it works and goes idle again (a new `turn.since`). An open panel of that session returns to the list. Dismissals are saved per computer in `~/.config/pi-desktop/inbox-dismissed`; dismissing forgets saved dismissals of sessions no machine lists any more. A save error shows a notice and the dismissal lasts for this run.
+- [x] Right-click an idle row and select **Always ignore** to hide that session on that host from Idle sessions, the badge and Ctrl+I across turns and Desktop restarts. This does not open or stop the session or hide its questions. The X button still dismisses only the current idle period.
 
 ## How it works
 
@@ -32,7 +33,8 @@ An idle session is a server worker whose summary reports `turn.busy: false` on a
 
 - `src/server/tests.rs`: idle sessions of an offline machine are left out.
 - `src/app/inbox.rs`: prompt from the panel with the last reply shown (the already open session, and one that attaches first), a shell command from the panel, badge and Ctrl+I order with excluded sessions, Stop on one row, Dismiss until the next turn, and a held click on a session that started working.
-- `src/server/dismissed.rs`: dismissals survive a reload, end with the next turn, forget gone sessions; an unreadable file is an error.
+- `src/app/inbox/tests.rs`: choose Always ignore from the idle row menu and check the badge, questions and worker.
+- `src/server/dismissed.rs`: temporary and permanent dismissals survive a reload. Only temporary dismissals expire or get pruned. An unreadable file is an error.
 
 ## Known gaps (current cycle)
 

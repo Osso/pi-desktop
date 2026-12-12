@@ -19,6 +19,11 @@ use crate::server::{DismissedSessions, InboxState};
 use crate::theme::tokens;
 use crate::transcript::Row;
 
+enum IdleDismissal {
+    ThisTurn,
+    Always,
+}
+
 impl ChatView {
     /// The sidebar's Inbox button: show the inbox in place of the transcript,
     /// back to its list from an open question, or close it.
@@ -132,15 +137,19 @@ impl ChatView {
         }
     }
 
-    /// Hide an idle session from the inbox until its next turn; its open
-    /// panel returns to the list.
+    /// Hiding the idle row also closes its panel, but never stops the worker.
     fn dismiss_idle_session(
         &mut self,
         item: &crate::server::IdleSession,
+        scope: IdleDismissal,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Err(err) = self.hosts.dismiss_idle_session(item) {
+        let saved = match scope {
+            IdleDismissal::ThisTurn => self.hosts.dismiss_idle_session(item),
+            IdleDismissal::Always => self.hosts.dismissed.ignore(item),
+        };
+        if let Err(err) = saved {
             let message = format!("Could not save the inbox dismissal: {err:#}");
             log::warn!("{message}");
             window.push_notification(Notification::error(message), cx);

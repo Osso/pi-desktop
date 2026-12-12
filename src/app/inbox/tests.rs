@@ -621,6 +621,50 @@ fn an_idle_session_opened_from_the_inbox_attaches_and_takes_the_prompt(
     });
 }
 
+#[gpui_kit::test]
+fn always_ignore_hides_only_the_idle_row_across_turns(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    use serde_json::json;
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.hosts.list[0].sessions = vec![
+            listed("s1", Some((false, "2026-11-28T10:00:00Z")), json!({})),
+            listed("s2", Some((false, "2026-11-28T10:05:00Z")), json!({})),
+        ];
+        chat.hosts.receive(
+            0,
+            json!({"type":"question_updated", "revision":10,
+            "question":{"questionId":"q", "sessionId":"s2", "state":"pending",
+            "review":"none", "questions":[{"question":"Which build?"}]}}),
+        );
+        open_inbox(chat, cx);
+        assert_eq!(chat.inbox_badge_count(), 3);
+    });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    visual.update(|window, cx| window.right_click("inbox-session-0-s2", cx));
+    draw(&mut visual, window);
+    let at = visual.update(|window, _| window.find_by_label("Always ignore").bounds().center());
+    visual.simulate_click(at, Default::default());
+    chat.update(&mut visual, |chat, cx| {
+        assert_eq!(chat.inbox_badge_count(), 2);
+        assert!(chat.hosts.take_outbox(0).is_empty());
+        chat.hosts.list[0].sessions[1] =
+            listed("s2", Some((true, "2026-11-28T10:06:00Z")), json!({}));
+        assert_eq!(chat.inbox_badge_count(), 2);
+        chat.hosts.list[0].sessions[1] =
+            listed("s2", Some((false, "2026-11-28T10:07:00Z")), json!({}));
+        assert_eq!(chat.inbox_badge_count(), 2);
+        chat.open_next_question(cx);
+        assert_eq!(chat.inbox_open(), Some((0, "q")));
+        chat.open_next_question(cx);
+        assert!(chat.is_open(0, "s1"));
+        chat.open_next_question(cx);
+        assert_eq!(chat.inbox_open(), Some((0, "q")));
+    });
+}
+
 /// 2026-12-11 (user-approved): a dismissed idle session leaves the inbox and
 /// its badge until it works and goes idle again; it is not stopped or opened.
 #[gpui_kit::test]
