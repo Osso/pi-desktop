@@ -157,7 +157,7 @@ pub(crate) async fn exchange(program: &str, command: Value) -> Result<Value> {
     exchange_at("local Pi", &argv, command, false).await
 }
 
-async fn exchange_at(
+pub(crate) async fn exchange_at(
     name: &str,
     argv: &[String],
     mut command: Value,

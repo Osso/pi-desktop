@@ -70,6 +70,25 @@ mod tests {
         futures::executor::block_on(exchange(FAKE_PI, frame))
     }
 
+    /// Read only. Use an active main session on the configured signing hub.
+    #[test]
+    #[ignore = "requires the provisioned Desktop key and PI_AUTH_SUDO_TEST_SESSION"]
+    fn live_signed_authsudo_list() {
+        let session = std::env::var("PI_AUTH_SUDO_TEST_SESSION").unwrap();
+        let hub = crate::hub::load().unwrap().remove(0);
+        assert_eq!(hub.name, "agent-server");
+        let reply = futures::executor::block_on(crate::remote_grants::exchange_at(
+            &hub.name,
+            &hub.argv,
+            list_frame(&session),
+            true,
+        ))
+        .unwrap();
+        let granted = parse_list(&reply).unwrap();
+        println!("Signed authsudo list: {granted:?}");
+        assert!(granted.is_some(), "authd unavailable");
+    }
+
     #[test]
     fn authsudo_state_and_changes_round_trip_through_local_stdio() {
         // s1 starts granted, s2 starts not granted: `false` is a state,
