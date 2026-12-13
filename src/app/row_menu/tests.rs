@@ -18,6 +18,43 @@ fn summary(status: &str) -> SessionSummary {
 
 use RowAction::*;
 
+#[gpui_kit::test]
+fn agent_menu_opens_project_quotas_without_switching_sessions(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::open_chat;
+    use gpui_kit::AppContext as _;
+    let (window, chat) = open_chat(cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let owner = chat.session.selected.clone().unwrap();
+            let child = RowTarget::Agent {
+                owner: owner.clone(),
+                id: "agent_1".into(),
+            };
+            let other = RowTarget::Session {
+                host: 0,
+                session_id: "s2".into(),
+            };
+            for (row, actions) in [
+                (child, agent_actions(true, &agent("implement", "running"))),
+                (other, session_actions(false, false, true)),
+            ] {
+                let action = actions
+                    .into_iter()
+                    .find(|action| action.label() == "Project quotas")
+                    .expect("quota menu item");
+                chat.run_row_action(&row, action, window, cx);
+                assert!(chat.quotas_shown());
+                assert_eq!(chat.session.selected.as_ref(), Some(&owner));
+                let requests = chat.hosts.take_outbox(0);
+                assert_eq!(requests.len(), 1);
+                assert_eq!(requests[0]["type"], "list_project_quotas");
+            }
+        })
+    })
+    .unwrap();
+}
+
 #[test]
 fn the_open_session_row_offers_stop_only_while_its_turn_runs() {
     assert_eq!(
@@ -27,6 +64,7 @@ fn the_open_session_row_offers_stop_only_while_its_turn_runs() {
             SelectModel,
             ThinkingLevel,
             Stop,
+            ProjectQuotas,
             Restart,
             MoveTo,
             Archive,
@@ -39,6 +77,7 @@ fn the_open_session_row_offers_stop_only_while_its_turn_runs() {
             Rename,
             SelectModel,
             ThinkingLevel,
+            ProjectQuotas,
             Restart,
             MoveTo,
             Archive,
@@ -51,7 +90,7 @@ fn the_open_session_row_offers_stop_only_while_its_turn_runs() {
 fn another_session_row_offers_only_the_machine_actions() {
     assert_eq!(
         session_actions(false, false, true),
-        [Rename, Restart, MoveTo, Archive, Delete]
+        [Rename, ProjectQuotas, Restart, MoveTo, Archive, Delete]
     );
     // A terminal session has no server worker to stop, restart or move.
     assert_eq!(session_actions(false, false, false), [Rename]);
@@ -125,14 +164,14 @@ fn child_row_effort_uses_that_agents_level_not_the_parent_model(cx: &mut gpui_ki
 }
 
 #[test]
-fn a_running_sub_agent_offers_model_thinking_and_close() {
+fn a_running_sub_agent_offers_model_thinking_quotas_and_close() {
     assert_eq!(
         agent_actions(true, &agent("implement", "running")),
-        [SelectModel, ThinkingLevel, Close]
+        [SelectModel, ThinkingLevel, ProjectQuotas, Close]
     );
     assert_eq!(
         agent_actions(true, &agent("explore", "waiting_for_input")),
-        [SelectModel, ThinkingLevel, Close]
+        [SelectModel, ThinkingLevel, ProjectQuotas, Close]
     );
     assert_eq!(
         agent_actions(true, &agent("background", "running")),

@@ -1,7 +1,8 @@
 //! The right-click menus of the sidebar's rows. A right-click opens the menu
 //! and does not open or select the row.
 //!
-//! A session row: Rename, Select model, Thinking level, Stop (while a turn
+//! Project quotas opens the hub panel from live session and sub-agent menus.
+//! Other session actions: Rename, Select model, Thinking level, Stop (while a turn
 //! runs), Restart, Move to…, Archive, Delete. A sub-agent row: Select
 //! model, Thinking level, Close. Model, thinking, Stop and the sub-agent items go through the
 //! attached session's RPC, so they show for the open session and its agents
@@ -43,6 +44,7 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowAction {
     Rename,
+    ProjectQuotas,
     SelectModel,
     ThinkingLevel,
     Stop,
@@ -60,6 +62,7 @@ impl RowAction {
     fn label(self) -> &'static str {
         match self {
             Self::Rename => "Rename",
+            Self::ProjectQuotas => "Project quotas",
             Self::SelectModel => "Select model",
             Self::ThinkingLevel => "Thinking level",
             Self::Stop => "Stop",
@@ -85,6 +88,7 @@ pub(super) fn session_actions(open: bool, turn_running: bool, live: bool) -> Vec
     }
     if live {
         actions.extend([
+            RowAction::ProjectQuotas,
             RowAction::Restart,
             RowAction::MoveTo,
             RowAction::Archive,
@@ -106,6 +110,7 @@ pub(super) fn agent_actions(attached: bool, agent: &Agent) -> Vec<RowAction> {
     vec![
         RowAction::SelectModel,
         RowAction::ThinkingLevel,
+        RowAction::ProjectQuotas,
         RowAction::Close,
     ]
 }
@@ -413,6 +418,7 @@ impl ChatView {
             }
             (RowTarget::Agent { owner, .. }, _)
                 if self.session.selected.as_ref() != Some(owner) => {}
+            (RowTarget::Agent { .. }, RowAction::ProjectQuotas) => self.open_quotas(cx),
             (RowTarget::Agent { id, .. }, RowAction::SelectModel) => {
                 let request = serde_json::json!({
                     "type": "get_available_models",
@@ -439,6 +445,7 @@ impl ChatView {
     ) {
         match action {
             RowAction::Rename => self.open_rename_dialog(host, session_id, window, cx),
+            RowAction::ProjectQuotas => self.open_quotas(cx),
             RowAction::SelectModel | RowAction::Stop if !self.is_open(host, &session_id) => (),
             RowAction::SelectModel => self.request_model_picker("", cx),
             RowAction::Stop => self.abort(cx),
