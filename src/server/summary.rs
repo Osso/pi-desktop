@@ -120,6 +120,16 @@ impl SessionSummary {
         }
     }
 
+    /// The runtime id a project move needs: this session's live server
+    /// worker, when the session is ordinary (no managed project, not the
+    /// Supervisor). The row menu offers the move only where this is Some.
+    pub fn project_move_runtime(&self) -> Option<&str> {
+        if self.supervisor || self.project_id.is_some() {
+            return None;
+        }
+        self.server_runtime_id()
+    }
+
     /// A TUI process runs it: it cannot be opened here.
     pub fn in_terminal(&self) -> bool {
         self.owner == Owner::External && self.running

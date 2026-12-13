@@ -72,6 +72,9 @@ impl Host {
                 dry_run,
                 ..
             } => self.on_move_reply(&session_id, dry_run, data),
+            Pending::ProjectMove { request, confirm } => {
+                self.project_move_reply(request, confirm, data)
+            }
             Pending::Detach | Pending::Hello | Pending::ListMachines => Vec::new(),
         }
     }
@@ -240,6 +243,9 @@ impl Host {
                 result: Err(text.to_owned()),
             }]),
             Pending::Start { open, .. } => Some(start_failure(machine, *open, text)),
+            Pending::ProjectMove { request, confirm } => {
+                Some(self.project_move_failure(request.clone(), *confirm, text.to_owned()))
+            }
             Pending::ListDirectory { .. } => None,
             _ => None,
         }

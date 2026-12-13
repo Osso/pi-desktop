@@ -103,6 +103,10 @@ pub enum HostEvent {
     MovePlanned(Box<SessionMove>),
     /// `move_session` moved the session off this machine.
     Moved(Box<SessionMove>),
+    /// A `preview_project_move` reply: the plan, or why it was refused.
+    ProjectMovePreview(ProjectMoveRequest, Result<ProjectMovePlan, String>),
+    /// A confirming `project_move` reply; inventory already merged.
+    ProjectMoveFinished(ProjectMoveRequest, Result<(), String>),
     /// `unarchive_session` restored the session: it is listed again;
     /// `open` asks to open it.
     Unarchived { session_id: String, open: bool },
@@ -185,6 +189,11 @@ enum Pending {
         session_id: String,
         to: String,
         dry_run: bool,
+    },
+    /// `preview_project_move`, or the confirming `project_move`.
+    ProjectMove {
+        request: ProjectMoveRequest,
+        confirm: bool,
     },
 }
 
@@ -290,6 +299,8 @@ pub struct Host {
     questions_revision: Option<u64>,
     /// Numbers inner RPC commands that come without an id.
     next_rpc: u64,
+    /// One project move at a time on this machine.
+    project_move_pending: bool,
     /// Commands for this machine; [`Hosts`] sends them tagged with `hostId`.
     requests: Vec<(Value, Pending)>,
 }
@@ -321,6 +332,7 @@ impl Host {
             sessions_revision: None,
             questions_revision: None,
             next_rpc: 0,
+            project_move_pending: false,
             requests: Vec::new(),
         }
     }
@@ -332,6 +344,7 @@ impl Host {
         self.device_requests.clear();
         self.logins = LoginList::default();
         self.quotas = ProjectQuotaList::default();
+        self.project_move_pending = false;
         self.requests.clear();
         self.sessions_revision = None;
         self.questions_revision = None;
@@ -738,6 +751,7 @@ mod dismissed;
 mod inbox;
 mod incoming;
 mod logins;
+mod project_move;
 mod quotas;
 mod summary;
 pub use accounts::{Account, Hosts, shown_order};
@@ -745,6 +759,7 @@ pub use device_requests::{DeviceDecision, DeviceRequest};
 pub use dismissed::DismissedSessions;
 pub use inbox::{IdleSession, InboxState};
 pub use logins::{Login, LoginAction, LoginFlow, LoginList};
+pub use project_move::{ProjectMovePlan, ProjectMoveRequest, ProjectMoveSession};
 pub use quotas::{ProjectQuota, ProjectQuotaList, QuotaLimits};
 #[cfg(test)]
 pub use summary::FolderAction;

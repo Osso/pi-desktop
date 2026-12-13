@@ -365,6 +365,21 @@ impl Hosts {
         })
     }
 
+    /// Preview (`plan_id: None`) or confirm (`Some(plan_id)`) moving
+    /// `request.session_id` into a project on the hub. Hub only, like
+    /// the quota commands; the request itself checks the session.
+    pub fn project_move(
+        &mut self,
+        host: usize,
+        request: ProjectMoveRequest,
+        plan_id: Option<&str>,
+    ) -> Result<(), String> {
+        self.require_quota_hub(host)?;
+        self.on_host(host, |machine| {
+            machine.queue_project_move(&request, plan_id)
+        })
+    }
+
     pub fn device_decision_pending(&self, host: usize, fingerprint: &str) -> bool {
         self.account_of(host)
             .pending

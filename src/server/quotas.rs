@@ -58,7 +58,7 @@ pub struct QuotaLimits {
 
 impl QuotaLimits {
     /// The required disk limit: present and greater than zero.
-    fn disk_limit(&self) -> Result<u64, String> {
+    pub(super) fn disk_limit(&self) -> Result<u64, String> {
         let disk_max_bytes = self
             .disk_max_bytes
             .ok_or_else(|| "Disk limit is required".to_owned())?;

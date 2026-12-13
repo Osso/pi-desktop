@@ -8,6 +8,7 @@ mod directories_and_moves;
 mod hub_connections;
 mod inbox;
 mod incoming_replies_and_events;
+mod project_move;
 mod quotas;
 mod session_lists;
 
