@@ -172,6 +172,8 @@ impl ChatView {
             Some("")
         } else if self.logins_shown() {
             Some("Logins")
+        } else if matches!(self.view, super::View::ProjectMove(_)) {
+            Some("Move to project")
         } else if self.quotas_shown() {
             Some("Project quotas")
         } else if self.new_session_shown() {

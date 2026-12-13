@@ -324,7 +324,10 @@ fn set_new_input(
     value: &str,
 ) {
     let input = chat.read_with(cx, |chat, _| {
-        let form = &chat.quotas.new_project[&0];
+        let form = match &chat.view {
+            super::View::ProjectMove(page) => &page.form,
+            _ => &chat.quotas.new_project[&0],
+        };
         match field {
             "project" => form.project_id.clone(),
             "disk" => form.disk.clone(),
@@ -488,5 +491,87 @@ fn quota_create_project_rejection_keeps_the_typed_form(cx: &mut TestAppContext) 
     ));
     assert_eq!(new_input_value(&chat, cx, "project"), "gamma");
     assert_eq!(new_input_value(&chat, cx, "disk"), "50");
+    assert!(sent(&chat, cx).is_empty());
+}
+
+fn move_page(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<ChatView>) {
+    let (window, chat) = open_chat(cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.open_project_move(0, "s1".into(), window, cx);
+        })
+    })
+    .unwrap();
+    let list = only_request(&chat, cx, "list_project_quotas");
+    reply(&chat, cx, &list, quotas_data());
+    draw(cx, window);
+    (window, chat)
+}
+
+fn move_plan(id: &str, folder: &str) -> Value {
+    let dest = format!("/projects/{id}/{folder}");
+    json!({"planId":"plan1","source":"/p","destination":dest,"projectId":id,"sessions":[
+        {"sessionId":"s1","name":null,"cwd":"/p","newCwd":dest,"running":true},
+        {"sessionId":"s2","name":"Stopped","cwd":"/p/nested","newCwd":format!("{dest}/nested"),"running":false}
+    ]})
+}
+
+#[gpui_kit::test]
+fn project_move_reviews_all_sessions_before_confirming(cx: &mut TestAppContext) {
+    let (window, chat) = move_page(cx);
+    click(cx, window, "preview-existing-alpha");
+    let preview = only_request(&chat, cx, "preview_project_move");
+    assert_eq!(preview["create"], false);
+    reply(&chat, cx, &preview, move_plan("alpha", "p"));
+    for selector in [
+        "affected-s1",
+        "affected-s2",
+        "history-warning",
+        "confirm-project-move",
+    ] {
+        assert!(visible(cx, window, selector), "{selector}");
+    }
+    assert!(sent(&chat, cx).is_empty());
+    click(cx, window, "confirm-project-move");
+    let confirm = only_request(&chat, cx, "project_move");
+    assert_eq!(confirm["planId"], "plan1");
+    for key in ["sessionId", "runtimeInstanceId", "projectId", "create"] {
+        assert_eq!(confirm[key], preview[key]);
+    }
+    assert!(!visible(cx, window, "confirm-project-move"));
+    reply(
+        &chat,
+        cx,
+        &confirm,
+        json!({"sessions":[{"sessionId":"s1","cwd":"/projects/alpha/p","owner":"server","status":"running","runtimeInstanceId":"r2","projectId":"alpha"}]}),
+    );
+    let attach = only_request(&chat, cx, "attach_session");
+    assert_eq!(attach["sessionId"], "s1");
+    chat.read_with(cx, |chat, _| {
+        assert!(chat.is_open(0, "s1"));
+        assert!(chat.project_move_runtime(0, "s1").is_none());
+        assert_eq!(
+            chat.hosts.list[0].session("s1").unwrap().cwd,
+            "/projects/alpha/p"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn project_move_new_project_cancel_never_creates(cx: &mut TestAppContext) {
+    let (window, chat) = move_page(cx);
+    set_new_input(cx, window, &chat, "project", "gamma");
+    click(cx, window, "preview-new");
+    assert!(sent(&chat, cx).is_empty());
+    set_new_input(cx, window, &chat, "disk", "50");
+    click(cx, window, "preview-new");
+    let preview = only_request(&chat, cx, "preview_project_move");
+    assert_eq!(preview["create"], true);
+    assert_eq!(preview["diskMaxBytes"], 50_000_000_000u64);
+    assert_eq!(preview.get("memoryMaxBytes"), Some(&Value::Null));
+    reply(&chat, cx, &preview, move_plan("gamma", "src"));
+    click(cx, window, "project-move-cancel");
+    assert!(!visible(cx, window, "confirm-project-move"));
     assert!(sent(&chat, cx).is_empty());
 }

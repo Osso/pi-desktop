@@ -72,6 +72,7 @@ enum View {
     AccessRequests,
     Logins,
     ProjectQuotas,
+    ProjectMove(Box<quotas::ProjectMovePage>),
     /// The inbox, with the question or idle session whose panel is open.
     Inbox {
         open: Option<InboxOpen>,
@@ -610,6 +611,7 @@ impl ChatView {
                 | View::AccessRequests
                 | View::Logins
                 | View::ProjectQuotas
+                | View::ProjectMove(_)
                 | View::Sessions(_)
                 | View::NewSession(_)
         )

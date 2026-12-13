@@ -50,6 +50,7 @@ pub(super) enum RowAction {
     Stop,
     Restart,
     MoveTo,
+    MoveProject,
     Archive,
     Delete,
     Close,
@@ -68,6 +69,7 @@ impl RowAction {
             Self::Stop => "Stop",
             Self::Restart => "Restart",
             Self::MoveTo => "Move to…",
+            Self::MoveProject => "Move to project…",
             Self::Archive => "Archive",
             Self::Delete => "Delete",
             Self::Close => "Close",
@@ -338,6 +340,15 @@ impl ChatView {
         actions: Vec<RowAction>,
         cx: &Context<Self>,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        let mut actions = actions;
+        if let RowTarget::Session { host, session_id } = &target
+            && let Some(index) = actions
+                .iter()
+                .position(|action| *action == RowAction::MoveTo)
+            && self.project_move_runtime(*host, session_id).is_some()
+        {
+            actions.insert(index, RowAction::MoveProject);
+        }
         let thinking = if actions.contains(&RowAction::ThinkingLevel) {
             self.thinking_items(&target)
         } else {
@@ -446,6 +457,7 @@ impl ChatView {
         match action {
             RowAction::Rename => self.open_rename_dialog(host, session_id, window, cx),
             RowAction::ProjectQuotas => self.open_quotas(cx),
+            RowAction::MoveProject => self.open_project_move(host, session_id, window, cx),
             RowAction::SelectModel | RowAction::Stop if !self.is_open(host, &session_id) => (),
             RowAction::SelectModel => self.request_model_picker("", cx),
             RowAction::Stop => self.abort(cx),

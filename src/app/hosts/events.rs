@@ -11,6 +11,7 @@ impl ChatView {
             HostEvent::Offline { attached } => {
                 self.clear_login_panels(ix);
                 self.clear_quota_panels(ix);
+                self.project_move_offline(ix, cx);
                 self.host_went_offline(ix, selected_here && attached.is_some(), cx)
             }
             HostEvent::Changed => self.refresh_changed_host(ix, cx),
@@ -42,6 +43,12 @@ impl ChatView {
             HostEvent::Answered { .. } => {}
             HostEvent::DeviceRequestFailed(text) => self.notice_access_request_error(text, cx),
             HostEvent::LoginAction { id, result } => self.login_action_result(ix, id, result, cx),
+            HostEvent::ProjectMovePreview(request, result) => {
+                self.project_move_preview(ix, request, result, cx)
+            }
+            HostEvent::ProjectMoveFinished(request, result) => {
+                self.project_move_finished(ix, request, result, cx)
+            }
             HostEvent::ProjectQuotaSet { project_id, result } => {
                 self.quota_set_result(ix, project_id, result, cx)
             }

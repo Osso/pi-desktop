@@ -5,8 +5,10 @@ use std::collections::HashMap;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+mod project_move;
 mod usage;
 use gpui_kit::*;
+pub(super) use project_move::ProjectMovePage;
 
 use super::{ChatView, View};
 use crate::server::{ProjectQuota, ProjectQuotaList, QuotaLimits};
@@ -57,6 +59,17 @@ const GB: u64 = 1_000_000_000;
 const GIB: u64 = 1_073_741_824;
 const MIN_MEMORY_BYTES: u64 = GIB;
 const MIN_DISK_HEADROOM_BYTES: u64 = 5 * GB;
+
+impl NewProjectPanel {
+    fn texts(&self, cx: &App) -> NewProjectTexts {
+        NewProjectTexts {
+            project_id: input_text(self.project_id.clone(), cx),
+            disk: input_text(self.disk.clone(), cx),
+            memory_high: input_text(self.memory_high.clone(), cx),
+            memory_max: input_text(self.memory_max.clone(), cx),
+        }
+    }
+}
 
 impl QuotaPanel {
     fn sync(&mut self, project: &ProjectQuota, window: &mut Window, cx: &mut App) {
@@ -297,12 +310,7 @@ impl ChatView {
         if form.busy {
             return;
         }
-        let texts = NewProjectTexts {
-            project_id: input_text(form.project_id.clone(), cx),
-            disk: input_text(form.disk.clone(), cx),
-            memory_high: input_text(form.memory_high.clone(), cx),
-            memory_max: input_text(form.memory_max.clone(), cx),
-        };
+        let texts = form.texts(cx);
         let sent = new_project_limits(&self.hosts.list[host].quotas, &texts)
             .and_then(|(project_id, limits)| self.hosts.create_project(host, &project_id, limits));
         let form = self
@@ -417,7 +425,17 @@ impl ChatView {
             .primary()
             .on_click(cx.listener(move |this, _, _, cx| this.create_project(host, cx)));
         let error = form.and_then(|form| form.error.as_ref()).cloned();
-        let fields: Vec<AnyElement> = [
+        let fields = Self::new_project_fields(host, form, editable, cx);
+        self.new_project_body(host, fields, create, error, cx)
+    }
+
+    fn new_project_fields(
+        host: usize,
+        form: Option<&NewProjectPanel>,
+        editable: bool,
+        cx: &App,
+    ) -> Vec<AnyElement> {
+        [
             NewProjectField {
                 selector: format!("quota-new-id-{host}"),
                 label: "Project ID",
@@ -445,7 +463,17 @@ impl ChatView {
         ]
         .into_iter()
         .map(|field| quota_editor_field(field, editable, cx))
-        .collect();
+        .collect()
+    }
+
+    fn new_project_body(
+        &self,
+        host: usize,
+        fields: Vec<AnyElement>,
+        create: Button,
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         v_flex()
             .id(SharedString::from(format!("new-project-{host}")))
             .flex_none()

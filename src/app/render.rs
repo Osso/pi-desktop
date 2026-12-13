@@ -111,6 +111,7 @@ impl ChatView {
             || self.new_session_shown()
             || self.logins_shown()
             || self.quotas_shown()
+            || matches!(self.view, super::View::ProjectMove(_))
             || self.picker.is_some()
             || self.image_viewer.is_open();
         let root_lost_focus =
@@ -138,6 +139,9 @@ impl ChatView {
         }
         if self.logins_shown() {
             return self.render_logins(cx);
+        }
+        if let super::View::ProjectMove(page) = &self.view {
+            return self.render_project_move(page, cx);
         }
         if self.quotas_shown() {
             return self.render_quotas(cx);
