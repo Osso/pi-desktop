@@ -759,7 +759,7 @@ pub use device_requests::{DeviceDecision, DeviceRequest};
 pub use dismissed::DismissedSessions;
 pub use inbox::{IdleSession, InboxState};
 pub use logins::{Login, LoginAction, LoginFlow, LoginList};
-pub use project_move::{ProjectMovePlan, ProjectMoveRequest, ProjectMoveSession};
+pub use project_move::{ProjectMovePlan, ProjectMoveRequest};
 pub use quotas::{ProjectQuota, ProjectQuotaList, QuotaLimits};
 #[cfg(test)]
 pub use summary::FolderAction;

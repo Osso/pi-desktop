@@ -73,11 +73,42 @@ fn required_text(value: &Value, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn malformed_move(request: ProjectMoveRequest) -> Vec<HostEvent> {
+    vec![HostEvent::ProjectMoveFinished(
+        request,
+        Err("project_move answered with malformed sessions".into()),
+    )]
+}
+
 fn without_sessions(request: ProjectMoveRequest) -> Vec<HostEvent> {
     vec![HostEvent::ProjectMoveFinished(
         request,
         Err("project_move answered without updated sessions".into()),
     )]
+}
+
+/// A preview reply is valid only for the request that asked for it:
+/// the plan's project matches and it lists the initiating session.
+fn preview_result(request: &ProjectMoveRequest, data: &Value) -> Result<ProjectMovePlan, String> {
+    let plan = ProjectMovePlan::from_value(data)
+        .ok_or_else(|| "preview_project_move answered without a valid plan".to_owned())?;
+    if plan.project_id != request.project_id {
+        return Err("preview_project_move answered for a different project".into());
+    }
+    if !plan
+        .sessions
+        .iter()
+        .any(|session| session.session_id == request.session_id)
+    {
+        return Err("preview_project_move answered without the moving session".into());
+    }
+    Ok(plan)
+}
+
+/// Every returned summary must parse; one malformed entry rejects the
+/// reply instead of being silently dropped.
+fn parse_sessions(sessions: &[Value]) -> Option<Vec<SessionSummary>> {
+    sessions.iter().map(SessionSummary::from_value).collect()
 }
 
 impl Host {
@@ -141,8 +172,7 @@ impl Host {
         if confirm {
             return self.project_move_confirm_reply(request, data);
         }
-        let result = ProjectMovePlan::from_value(data)
-            .ok_or_else(|| "preview_project_move answered without a valid plan".to_owned());
+        let result = preview_result(&request, data);
         vec![HostEvent::ProjectMovePreview(request, result)]
     }
 
@@ -157,12 +187,17 @@ impl Host {
         let Some(sessions) = data["sessions"].as_array() else {
             return without_sessions(request);
         };
-        let updated: Vec<SessionSummary> = sessions
-            .iter()
-            .filter_map(SessionSummary::from_value)
-            .collect();
+        let Some(updated) = parse_sessions(sessions) else {
+            return malformed_move(request);
+        };
         if updated.is_empty() {
             return without_sessions(request);
+        }
+        if !updated
+            .iter()
+            .any(|session| session.session_id == request.session_id)
+        {
+            return malformed_move(request);
         }
         for session in updated {
             self.upsert_session(session, SessionIdSource::Listed);

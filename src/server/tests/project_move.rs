@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::project_move::ProjectMoveSession;
 
 // The hub session under move: ordinary (no project), live server worker.
 // A second session stays untouched so a merge can be told from a replace.
@@ -162,19 +163,28 @@ fn a_creating_move_sends_the_limit_fields_and_validates_disk() {
 fn only_an_ordinary_live_main_session_may_be_previewed() {
     let mut hosts = move_hosts();
     let hub_ix = ix(&hosts, "agent-server");
-    let machine = &mut hosts.list[hub_ix];
 
     let mut managed = SessionSummary::from_value(&session("managed", "/p", Some("rt-m"))).unwrap();
     managed.project_id = Some("alpha".into());
     let mut supervisor =
         SessionSummary::from_value(&session("supervisor", "/p", Some("rt-s"))).unwrap();
     supervisor.supervisor = true;
-    machine.sessions.push(managed);
-    machine.sessions.push(supervisor);
+    // A stopped session keeps its last runtime id but is not live.
+    let mut stopped = SessionSummary::from_value(&session("stopped", "/p", Some("rt-e"))).unwrap();
+    stopped.running = false;
+    {
+        let machine = &mut hosts.list[hub_ix];
+        machine.sessions.push(managed);
+        machine.sessions.push(supervisor);
+        machine.sessions.push(stopped);
+    }
 
     // The eligibility the row menu asks about.
     assert_eq!(
-        machine.session("s1").unwrap().project_move_runtime(),
+        hosts.list[hub_ix]
+            .session("s1")
+            .unwrap()
+            .project_move_runtime(),
         Some("rt-1")
     );
 
@@ -183,6 +193,7 @@ fn only_an_ordinary_live_main_session_may_be_previewed() {
         ("s1", "rt-stale"),
         ("managed", "rt-m"),
         ("supervisor", "rt-s"),
+        ("stopped", "rt-e"),
     ] {
         let error = hosts
             .project_move(
@@ -210,17 +221,16 @@ fn only_an_ordinary_live_main_session_may_be_previewed() {
     assert_eq!(error, "A project move needs the plan it was previewed with");
     assert!(sent(&mut hosts).is_empty());
 
-    assert_eq!(
-        machine.session("managed").unwrap().project_move_runtime(),
-        None
-    );
-    assert_eq!(
-        machine
-            .session("supervisor")
-            .unwrap()
-            .project_move_runtime(),
-        None
-    );
+    for id in ["managed", "supervisor", "stopped"] {
+        assert_eq!(
+            hosts.list[hub_ix]
+                .session(id)
+                .unwrap()
+                .project_move_runtime(),
+            None,
+            "{id}"
+        );
+    }
 }
 
 #[test]
@@ -292,10 +302,42 @@ fn malformed_replies_and_failures_report_through_the_move_events() {
             json!({"planId": "plan-1", "source": "/p"}),
         ),
     );
-    assert!(matches!(
-        events.as_slice(),
-        [Event::Host(_, HostEvent::ProjectMovePreview(sent, Err(_))) if sent == &request]
-    ));
+    let preview_error = match events.as_slice() {
+        [Event::Host(_, HostEvent::ProjectMovePreview(req, Err(error)))] => {
+            assert_eq!(*req, request);
+            error.clone()
+        }
+        other => panic!("expected one preview error, got {other:?}"),
+    };
+    assert_eq!(
+        preview_error,
+        "preview_project_move answered without a valid plan"
+    );
+
+    // A plan for another project, or one that omits the moving session,
+    // is rejected instead of being shown.
+    for (label, plan) in [
+        ("other project", {
+            let mut plan = move_plan();
+            plan["projectId"] = json!("alpha");
+            plan
+        }),
+        ("no moving session", {
+            let mut plan = move_plan();
+            plan["sessions"] = json!([{"sessionId": "s2", "name": null, "cwd": "/other",
+                 "newCwd": "/other", "running": false}]);
+            plan
+        }),
+    ] {
+        hosts.project_move(hub_ix, request.clone(), None).unwrap();
+        let frame = sent_move(&mut hosts);
+        let events = hosts.receive(0, ok(&frame["id"], "preview_project_move", plan));
+        let previewed_request = match events.as_slice() {
+            [Event::Host(_, HostEvent::ProjectMovePreview(req, Err(_)))] => req.clone(),
+            other => panic!("{label}: expected one preview error, got {other:?}"),
+        };
+        assert_eq!(previewed_request, request, "{label}");
+    }
 
     // A refused preview surfaces the hub's text in the preview event.
     hosts.project_move(hub_ix, request.clone(), None).unwrap();
@@ -340,6 +382,30 @@ fn malformed_replies_and_failures_report_through_the_move_events() {
             .project_id
             .is_none()
     );
+
+    // A single malformed summary rejects the whole confirm reply:
+    // nothing is merged and nothing is dropped silently.
+    let mut bad = session("s1", "/srv/projects/beta/src", Some("rt-9"));
+    bad.as_object_mut().unwrap().remove("sessionId");
+    hosts
+        .project_move(hub_ix, request.clone(), Some("plan-1"))
+        .unwrap();
+    let frame = sent_move(&mut hosts);
+    let events = hosts.receive(
+        0,
+        ok(&frame["id"], "project_move", json!({"sessions": [bad]})),
+    );
+    assert_eq!(
+        events,
+        [Event::Host(
+            hub_ix,
+            HostEvent::ProjectMoveFinished(
+                request.clone(),
+                Err("project_move answered with malformed sessions".into()),
+            ),
+        )]
+    );
+    assert_eq!(hosts.list[hub_ix].session("s1").unwrap().cwd, "/p");
 
     // A refused confirm reports through the finished event; the gate
     // clears so the user may preview again.

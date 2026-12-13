@@ -506,7 +506,7 @@ impl Host {
 
     /// After an inventory change: a stopped or removed attached session ends
     /// the attachment; a new worker generation is attached again.
-    fn check_attachment(&mut self) -> Vec<HostEvent> {
+    pub(super) fn check_attachment(&mut self) -> Vec<HostEvent> {
         let Some(attached) = self.attached.as_ref() else {
             return Vec::new();
         };
@@ -535,7 +535,11 @@ impl Host {
         }
     }
 
-    fn upsert_session(&mut self, mut session: SessionSummary, id_source: SessionIdSource) {
+    pub(super) fn upsert_session(
+        &mut self,
+        mut session: SessionSummary,
+        id_source: SessionIdSource,
+    ) {
         let existing = self.sessions.iter_mut().find(|existing| {
             existing.session_id == session.session_id
                 || matches!(

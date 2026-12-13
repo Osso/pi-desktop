@@ -122,9 +122,11 @@ impl SessionSummary {
 
     /// The runtime id a project move needs: this session's live server
     /// worker, when the session is ordinary (no managed project, not the
-    /// Supervisor). The row menu offers the move only where this is Some.
+    /// Supervisor) and running. The row menu offers the move only
+    /// where this is Some; a stopped session keeps its last runtime
+    /// id but is not eligible.
     pub fn project_move_runtime(&self) -> Option<&str> {
-        if self.supervisor || self.project_id.is_some() {
+        if self.supervisor || self.project_id.is_some() || !self.running {
             return None;
         }
         self.server_runtime_id()
