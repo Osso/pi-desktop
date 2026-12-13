@@ -428,9 +428,10 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
         }]
     );
 
-    // A malformed account row clears the rows, never a partial list.
+    // A zero diskMaxBytes is not null: the row is malformed, so the
+    // whole list clears (never a zero limit read from a bad value).
     let mut data = quota_data(Some(200_000_000_000));
-    data["accountQuotas"] = json!([{"user": "allison"}]);
+    data["accountQuotas"] = json!([account_quota("allison", 1001, 1, 0)]);
     hosts.list_project_quotas(hub_ix).unwrap();
     let request = sent(&mut hosts).remove(0);
     hosts.receive(0, ok(&request["id"], "list_project_quotas", data));
@@ -438,6 +439,28 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
         matches!(hosts.list[hub_ix].quotas, ProjectQuotaList::Available(_)),
         "the projects still parse"
     );
+    assert!(
+        hosts.list[hub_ix].account_quotas.is_empty(),
+        "a zero diskMaxBytes clears, not a zero-limit row"
+    );
+
+    // A malformed account row likewise clears, never a partial list.
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(
+        0,
+        ok(
+            &request["id"],
+            "list_project_quotas",
+            account_data(214748364800),
+        ),
+    );
+    assert_eq!(hosts.list[hub_ix].account_quotas.len(), 1);
+    let mut data = quota_data(Some(200_000_000_000));
+    data["accountQuotas"] = json!([{"user": "allison"}]);
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(0, ok(&request["id"], "list_project_quotas", data));
     assert!(
         hosts.list[hub_ix].account_quotas.is_empty(),
         "a malformed account list clears, not keeps stale rows"
@@ -470,8 +493,19 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
         "unavailable clears account quotas"
     );
 
-    // An older hub omits accountQuotas: the project write leaves the
-    // (already empty) account rows alone and still confirms.
+    // A reply without accountQuotas clears the rows (no fallback to
+    // earlier rows); the project write still confirms.
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(
+        0,
+        ok(
+            &request["id"],
+            "list_project_quotas",
+            account_data(214748364800),
+        ),
+    );
+    assert_eq!(hosts.list[hub_ix].account_quotas.len(), 1);
     hosts.list_project_quotas(hub_ix).unwrap();
     let request = sent(&mut hosts).remove(0);
     hosts.receive(
@@ -504,7 +538,10 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
             }
         )]
     );
-    assert!(hosts.list[hub_ix].account_quotas.is_empty());
+    assert!(
+        hosts.list[hub_ix].account_quotas.is_empty(),
+        "a write reply without accountQuotas clears the rows"
+    );
 }
 
 #[test]

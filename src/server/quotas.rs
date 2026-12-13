@@ -95,24 +95,24 @@ impl AccountQuota {
             user: user.to_owned(),
             uid: display_uid(&data["uid"])?,
             disk_used_bytes: data["diskUsedBytes"].as_u64()?,
-            disk_max_bytes: data["diskMaxBytes"].as_u64().unwrap_or(0),
+            disk_max_bytes: optional_limit(data.get("diskMaxBytes")?)?.unwrap_or(0),
         })
     }
 }
 
-/// What a quota reply says about account quotas: absent (an older hub),
-/// present but malformed, or the listed rows.
-enum AccountQuotas {
-    Absent,
-    Malformed,
-    Listed(Vec<AccountQuota>),
-}
-
 /// The disk limit the server sets for a requested byte count: the
 /// unit-style quota stores whole KiB, so the read-back ceiling is the
-/// request rounded up to a KiB boundary.
+/// request rounded up to a KiB boundary, saturating at `u64::MAX`
+/// rather than overflowing into a small, wrong ceiling.
 fn account_disk_ceiling(disk_max_bytes: u64) -> u64 {
-    disk_max_bytes.div_ceil(1024).saturating_mul(1024)
+    let remainder = disk_max_bytes % 1024;
+    if remainder == 0 {
+        return disk_max_bytes;
+    }
+    match disk_max_bytes.checked_add(1024 - remainder) {
+        Some(ceiling) => ceiling,
+        None => u64::MAX,
+    }
 }
 
 impl ProjectQuotaList {
@@ -124,20 +124,13 @@ impl ProjectQuotaList {
             .collect()
     }
 
-    /// `accountQuotas` is optional alongside `projects`; a present but
-    /// malformed list must not be read as no accounts.
-    fn parse_account_quotas(data: &Value) -> AccountQuotas {
-        let Some(accounts) = data.get("accountQuotas") else {
-            return AccountQuotas::Absent;
-        };
-        match accounts.as_array().iter().flat_map(|rows| {
-            rows.iter()
-                .map(AccountQuota::parse)
-                .collect::<Option<Vec<_>>>()
-        }) {
-            Some(rows) => AccountQuotas::Listed(rows),
-            None => AccountQuotas::Malformed,
-        }
+    /// `accountQuotas` beside `projects`; a missing or malformed list
+    /// reads as no accounts (no retained rows from an earlier reply).
+    fn parse_account_quotas(data: &Value) -> Vec<AccountQuota> {
+        data["accountQuotas"]
+            .as_array()
+            .and_then(|rows| rows.iter().map(AccountQuota::parse).collect())
+            .unwrap_or_default()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &ProjectQuota> {
@@ -167,15 +160,10 @@ impl Host {
         Vec::new()
     }
 
-    /// A malformed or failed account list clears the rows: stale limits
-    /// must not be edited. An older hub that omits the field leaves
-    /// whatever an earlier reply listed.
+    /// Replace the account rows from a quota reply; a missing or
+    /// malformed list clears them (see `parse_account_quotas`).
     fn replace_account_quotas(&mut self, data: &Value) {
-        match ProjectQuotaList::parse_account_quotas(data) {
-            AccountQuotas::Listed(rows) => self.account_quotas = rows,
-            AccountQuotas::Malformed => self.account_quotas.clear(),
-            AccountQuotas::Absent => {}
-        }
+        self.account_quotas = ProjectQuotaList::parse_account_quotas(data);
     }
 
     pub(super) fn clear_account_quotas(&mut self) {
@@ -286,16 +274,15 @@ impl Host {
         expected_disk_max_bytes: u64,
         data: &Value,
     ) -> Vec<HostEvent> {
-        let result = match ProjectQuotaList::parse_account_quotas(data) {
-            AccountQuotas::Listed(rows)
-                if rows.iter().any(|row| {
-                    row.user == user && row.disk_max_bytes == expected_disk_max_bytes
-                }) =>
-            {
-                self.account_quotas = rows;
-                Ok(())
-            }
-            _ => Err("Could not verify the new limits. Refresh before retrying.".into()),
+        let rows = ProjectQuotaList::parse_account_quotas(data);
+        let result = if rows
+            .iter()
+            .any(|row| row.user == user && row.disk_max_bytes == expected_disk_max_bytes)
+        {
+            self.account_quotas = rows;
+            Ok(())
+        } else {
+            Err("Could not verify the new limits. Refresh before retrying.".into())
         };
         vec![HostEvent::AccountQuotaSet { user, result }]
     }
