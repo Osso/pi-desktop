@@ -15,6 +15,13 @@ fn account_quota(user: &str, uid: Value, used: u64, disk_max: Value) -> Value {
     json!({"user": user, "uid": uid, "diskUsedBytes": used, "diskMaxBytes": disk_max})
 }
 
+fn list_reply(hosts: &mut Hosts, hub_ix: usize, data: Value) {
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let [request]: [Value; 1] = sent(hosts).try_into().unwrap();
+    assert_eq!(request["type"], "list_project_quotas");
+    hosts.receive(0, ok(&request["id"], "list_project_quotas", data));
+}
+
 fn account_data(disk_max: u64) -> Value {
     let mut data = quota_data(Some(200_000_000_000));
     data["accountQuotas"] = json!([account_quota(
@@ -397,16 +404,7 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
     let hub_ix = ix(&hosts, "agent-server");
     assert!(hosts.list[hub_ix].account_quotas.is_empty());
 
-    hosts.list_project_quotas(hub_ix).unwrap();
-    let request = sent(&mut hosts).remove(0);
-    hosts.receive(
-        0,
-        ok(
-            &request["id"],
-            "list_project_quotas",
-            account_data(214748364800),
-        ),
-    );
+    list_reply(&mut hosts, hub_ix, account_data(214748364800));
     assert_eq!(
         hosts.list[hub_ix].account_quotas,
         [AccountQuota {
@@ -420,9 +418,7 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
     // A null limit reads as no hard limit, and a string uid stays as sent.
     let mut data = quota_data(Some(200_000_000_000));
     data["accountQuotas"] = json!([account_quota("allison", json!("1001"), 1, Value::Null)]);
-    hosts.list_project_quotas(hub_ix).unwrap();
-    let request = sent(&mut hosts).remove(0);
-    hosts.receive(0, ok(&request["id"], "list_project_quotas", data));
+    list_reply(&mut hosts, hub_ix, data);
     assert_eq!(
         hosts.list[hub_ix].account_quotas,
         [AccountQuota {
@@ -437,9 +433,7 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
     // whole list clears (never a zero limit read from a bad value).
     let mut data = quota_data(Some(200_000_000_000));
     data["accountQuotas"] = json!([account_quota("allison", json!(1001), 1, json!(0))]);
-    hosts.list_project_quotas(hub_ix).unwrap();
-    let request = sent(&mut hosts).remove(0);
-    hosts.receive(0, ok(&request["id"], "list_project_quotas", data));
+    list_reply(&mut hosts, hub_ix, data);
     assert!(
         matches!(hosts.list[hub_ix].quotas, ProjectQuotaList::Available(_)),
         "the projects still parse"
@@ -450,38 +444,18 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
     );
 
     // A malformed account row likewise clears, never a partial list.
-    hosts.list_project_quotas(hub_ix).unwrap();
-    let request = sent(&mut hosts).remove(0);
-    hosts.receive(
-        0,
-        ok(
-            &request["id"],
-            "list_project_quotas",
-            account_data(214748364800),
-        ),
-    );
+    list_reply(&mut hosts, hub_ix, account_data(214748364800));
     assert_eq!(hosts.list[hub_ix].account_quotas.len(), 1);
     let mut data = quota_data(Some(200_000_000_000));
     data["accountQuotas"] = json!([{"user": "allison"}]);
-    hosts.list_project_quotas(hub_ix).unwrap();
-    let request = sent(&mut hosts).remove(0);
-    hosts.receive(0, ok(&request["id"], "list_project_quotas", data));
+    list_reply(&mut hosts, hub_ix, data);
     assert!(
         hosts.list[hub_ix].account_quotas.is_empty(),
         "a malformed account list clears, not keeps stale rows"
     );
 
     // A failure makes the whole inventory unavailable, accounts included.
-    hosts.list_project_quotas(hub_ix).unwrap();
-    let request = sent(&mut hosts).remove(0);
-    hosts.receive(
-        0,
-        ok(
-            &request["id"],
-            "list_project_quotas",
-            account_data(214748364800),
-        ),
-    );
+    list_reply(&mut hosts, hub_ix, account_data(214748364800));
     assert_eq!(hosts.list[hub_ix].account_quotas.len(), 1);
     hosts.list_project_quotas(hub_ix).unwrap();
     let request = sent(&mut hosts).remove(0);
@@ -500,27 +474,14 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
 
     // A reply without accountQuotas clears the rows (no fallback to
     // earlier rows); the project write still confirms.
-    hosts.list_project_quotas(hub_ix).unwrap();
-    let request = sent(&mut hosts).remove(0);
-    hosts.receive(
-        0,
-        ok(
-            &request["id"],
-            "list_project_quotas",
-            account_data(214748364800),
-        ),
-    );
+    list_reply(&mut hosts, hub_ix, account_data(214748364800));
     assert_eq!(hosts.list[hub_ix].account_quotas.len(), 1);
-    hosts.list_project_quotas(hub_ix).unwrap();
-    let request = sent(&mut hosts).remove(0);
-    hosts.receive(
-        0,
-        ok(
-            &request["id"],
-            "list_project_quotas",
-            quota_data(Some(200_000_000_000)),
-        ),
-    );
+    list_reply(&mut hosts, hub_ix, quota_data(Some(200_000_000_000)));
+    assert!(hosts.list[hub_ix].account_quotas.is_empty());
+
+    // Start with a populated account list so the write must clear it too.
+    list_reply(&mut hosts, hub_ix, account_data(214748364800));
+    assert_eq!(hosts.list[hub_ix].account_quotas.len(), 1);
     hosts
         .set_project_quota(hub_ix, "alpha", Some(250_000_000_000), None, None)
         .unwrap();
@@ -571,16 +532,7 @@ fn account_quota_write_gates_and_verifies_the_kib_ceiling_readback() {
     assert_eq!(hosts.accounts[other].user(), "allison");
     assert_eq!(hosts.accounts[0].user(), "agent-server");
 
-    hosts.list_project_quotas(hub_ix).unwrap();
-    let request = sent(&mut hosts).remove(0);
-    hosts.receive(
-        0,
-        ok(
-            &request["id"],
-            "list_project_quotas",
-            account_data(214748364800),
-        ),
-    );
+    list_reply(&mut hosts, hub_ix, account_data(214748364800));
 
     // Spokes and the second account's hub are never account targets.
     for target in [spoke, other_hub] {
@@ -715,16 +667,7 @@ fn account_quota_write_gates_and_verifies_the_kib_ceiling_readback() {
 fn account_quotas_clear_on_disconnect_and_refuse_offline() {
     let mut hosts = hub(json!({}), vec![], vec![]);
     let hub_ix = ix(&hosts, "agent-server");
-    hosts.list_project_quotas(hub_ix).unwrap();
-    let request = sent(&mut hosts).remove(0);
-    hosts.receive(
-        0,
-        ok(
-            &request["id"],
-            "list_project_quotas",
-            account_data(214748364800),
-        ),
-    );
+    list_reply(&mut hosts, hub_ix, account_data(214748364800));
     assert_eq!(hosts.list[hub_ix].account_quotas.len(), 1);
 
     hosts.disconnected(0, "link lost".into());
