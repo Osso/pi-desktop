@@ -616,17 +616,28 @@ impl Host {
     }
 
     /// Answer an inbox question at its origin machine.
-    fn answer(&mut self, question_id: &str, answers: Map<String, Value>) -> Result<(), String> {
+    fn answer(
+        &mut self,
+        question_id: &str,
+        answers: Map<String, Value>,
+    ) -> Result<(Value, Pending), String> {
         self.send_answer(question_id, "answers", Value::Object(answers))
     }
 
     /// Dismiss an inbox question at its origin machine, so its asker stops waiting.
-    fn cancel(&mut self, question_id: &str) -> Result<(), String> {
+    fn cancel(&mut self, question_id: &str) -> Result<(Value, Pending), String> {
         self.send_answer(question_id, "cancelled", Value::Bool(true))
     }
 
-    /// `field` is `answers` or `cancelled`.
-    fn send_answer(&mut self, question_id: &str, field: &str, value: Value) -> Result<(), String> {
+    /// `field` is `answers` or `cancelled`. Marks the question as being
+    /// answered but does not queue the frame: the caller assigns the
+    /// request id, signs when needed, and enqueues.
+    fn send_answer(
+        &mut self,
+        question_id: &str,
+        field: &str,
+        value: Value,
+    ) -> Result<(Value, Pending), String> {
         self.require_online()?;
         if !self.questions.contains_key(question_id) {
             return Err("The question is no longer open".to_owned());
@@ -634,13 +645,12 @@ impl Host {
         if !self.answering.insert(question_id.to_owned()) {
             return Err("An answer is already being sent for this question".to_owned());
         }
-        self.request(
+        Ok((
             json!({"type": "answer_question", "questionId": question_id, field: value}),
             Pending::Answer {
                 question_id: question_id.to_owned(),
             },
-        );
-        Ok(())
+        ))
     }
 
     /// List one level of directory `path` (absolute) on this machine.

@@ -195,28 +195,35 @@ impl Hosts {
         std::mem::take(&mut self.accounts[account].outbox)
     }
 
-    fn request(&mut self, account: usize, host: Option<usize>, command: Value, pending: Pending) {
-        match self.prepare_request(host, &pending, command) {
-            Ok(command) => self.enqueue(account, host, command, pending),
-            Err(error) => log::warn!("{error}"),
-        }
-    }
-
-    /// Assign the final request id and `hostId`, then sign when this is an
-    /// authsudo approval's answer on the primary hub. Signing runs last,
-    /// over the frame as it will be sent.
-    fn prepare_request(
+    fn request(
         &mut self,
+        account: usize,
         host: Option<usize>,
-        pending: &Pending,
         mut command: Value,
-    ) -> Result<Value, String> {
+        pending: Pending,
+    ) {
         self.next_id += 1;
-        command["id"] = json!(format!("c{}", self.next_id));
+        let id = format!("c{}", self.next_id);
+        command["id"] = json!(id);
         if let Some(ix) = host {
             command["hostId"] = json!(self.list[ix].host_id);
         }
-        self.sign_authsudo_answer(host, pending, &mut command)?;
+        let acc = &mut self.accounts[account];
+        acc.pending.insert(id, (host, pending));
+        acc.outbox.push(command);
+    }
+
+    /// Assign the final request id and `hostId`, then sign an authsudo
+    /// approval's answer. Signing runs last, over the frame as sent.
+    fn prepare_answer(&mut self, ix: usize, mut command: Value) -> Result<Value, String> {
+        self.next_id += 1;
+        command["id"] = json!(format!("c{}", self.next_id));
+        command["hostId"] = json!(self.list[ix].host_id.clone());
+        let question_id = command["questionId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        self.sign_authsudo_answer(ix, &question_id, &mut command)?;
         Ok(command)
     }
 
@@ -232,16 +239,13 @@ impl Hosts {
     /// here, so no unsigned authsudo answer leaves.
     fn sign_authsudo_answer(
         &self,
-        host: Option<usize>,
-        pending: &Pending,
+        ix: usize,
+        question_id: &str,
         command: &mut Value,
     ) -> Result<(), String> {
-        let Pending::Answer { question_id } = pending else {
+        if !self.is_authsudo_hub(ix) {
             return Ok(());
-        };
-        let Some(ix) = host.filter(|&ix| self.is_authsudo_hub(ix)) else {
-            return Ok(());
-        };
+        }
         let machine = &self.list[ix];
         let Some(question) = machine.questions.get(question_id) else {
             return Ok(());
@@ -263,21 +267,11 @@ impl Hosts {
         }
     }
 
-    /// Move machine `ix`'s queued commands to its hub's outbox. A command
-    /// that cannot be sent (an unsigned authsudo answer) is skipped and
-    /// its local marks rolled back; the rest still go out.
+    /// Move machine `ix`'s queued commands to its hub's outbox.
     fn drain(&mut self, ix: usize) {
         let account = self.list[ix].account;
         for (command, pending) in std::mem::take(&mut self.list[ix].requests) {
-            match self.prepare_request(Some(ix), &pending, command) {
-                Ok(command) => self.enqueue(account, Some(ix), command, pending),
-                Err(error) => {
-                    log::warn!("{error}");
-                    if let Pending::Answer { question_id } = &pending {
-                        self.list[ix].forget_answering(question_id);
-                    }
-                }
-            }
+            self.request(account, Some(ix), command, pending);
         }
     }
 
@@ -534,27 +528,28 @@ impl Hosts {
         question_id: &str,
         answers: Map<String, Value>,
     ) -> Result<(), String> {
-        self.on_host(ix, |host| host.answer(question_id, answers))?;
-        self.send_prepared_answer(ix, question_id)
+        self.require_hub(self.list[ix].account)?;
+        let (command, pending) = self.list[ix].answer(question_id, answers)?;
+        self.send_answer(ix, question_id, command, pending)
     }
 
     pub fn cancel(&mut self, ix: usize, question_id: &str) -> Result<(), String> {
-        self.on_host(ix, |host| host.cancel(question_id))?;
-        self.send_prepared_answer(ix, question_id)
+        self.require_hub(self.list[ix].account)?;
+        let (command, pending) = self.list[ix].cancel(question_id)?;
+        self.send_answer(ix, question_id, command, pending)
     }
 
-    /// Sign and enqueue the answer `Host::answer`/`Host::cancel` queued.
-    /// On failure nothing is enqueued and the question can be retried.
-    fn send_prepared_answer(&mut self, ix: usize, question_id: &str) -> Result<(), String> {
+    /// Assign the request id, sign when required, and enqueue. On failure
+    /// nothing is enqueued and the question can be answered again.
+    fn send_answer(
+        &mut self,
+        ix: usize,
+        question_id: &str,
+        command: Value,
+        pending: Pending,
+    ) -> Result<(), String> {
         let account = self.list[ix].account;
-        let index = self.list[ix].requests.iter().position(|(_, pending)| {
-            matches!(pending, Pending::Answer { question_id: id } if id == question_id)
-        });
-        let Some(index) = index else {
-            return Ok(());
-        };
-        let (command, pending) = self.list[ix].requests.remove(index);
-        match self.prepare_request(Some(ix), &pending, command) {
+        match self.prepare_answer(ix, command) {
             Ok(command) => {
                 self.enqueue(account, Some(ix), command, pending);
                 Ok(())
