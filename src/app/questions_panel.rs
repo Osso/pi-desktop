@@ -169,7 +169,7 @@ impl ChatView {
         let pick = match key {
             "up" | "down" => {
                 panel.cursor =
-                    step_option(&option_counts(&panel.form), panel.cursor, key == "down");
+                    step_option(&panel.form.request.questions, panel.cursor, key == "down");
                 cx.notify();
                 return true;
             }
@@ -192,12 +192,12 @@ impl ChatView {
         let question = &panel.form.request.questions[qi];
         let label = question.options[oi].label.clone();
         let multi = question.multi_select;
-        let counts = option_counts(&panel.form);
         panel.form.choose(qi, &label);
+        let questions = &panel.form.request.questions;
         panel.cursor = match multi {
             true => Some((qi, oi)),
-            false => (qi + 1..counts.len())
-                .find(|&next| counts[next] > 0)
+            false => (qi + 1..questions.len())
+                .find(|&next| !questions[next].options.is_empty())
                 .map(|next| (next, 0))
                 .or(Some((qi, oi))),
         };
@@ -714,11 +714,7 @@ impl QuestionsPanel {
         }) {
             return None;
         }
-        let counts = option_counts(&self.form);
-        let answered: Vec<bool> = (0..counts.len())
-            .map(|qi| self.form.is_answered(qi))
-            .collect();
-        let pick = numbered_option(&counts, &answered, self.cursor, digit);
+        let pick = numbered_option(&self.form, self.cursor, digit);
         // A digit typed into a started Other answer is text.
         if pick.is_some_and(|(qi, _)| self.inputs[qi].read(cx).text().len() != 0) {
             return None;
@@ -820,21 +816,16 @@ pub(super) fn same_request(
     same_call && a.questions == b.questions
 }
 
-/// Each question's option count.
-fn option_counts(form: &QuestionsForm) -> Vec<usize> {
-    let questions = &form.request.questions;
-    questions.iter().map(|q| q.options.len()).collect()
-}
-
 /// Move one option down or up, wrapping past questions with no options.
 pub(super) fn step_option(
-    counts: &[usize],
+    questions: &[crate::questions::Question],
     cursor: Option<(usize, usize)>,
     down: bool,
 ) -> Option<(usize, usize)> {
-    let cursor = cursor.filter(|&(q, o)| counts.get(q).is_some_and(|&n| o < n));
+    let cursor =
+        cursor.filter(|&(q, o)| questions.get(q).is_some_and(|item| o < item.options.len()));
     if let Some((q, o)) = cursor {
-        if down && o + 1 < counts[q] {
+        if down && o + 1 < questions[q].options.len() {
             return Some((q, o + 1));
         }
         if !down && o > 0 {
@@ -842,28 +833,30 @@ pub(super) fn step_option(
         }
     }
     let start = cursor.map_or(0, |(q, _)| if down { q + 1 } else { q });
-    let mut wrapped = (start..counts.len()).chain(0..start);
+    let mut wrapped = (start..questions.len())
+        .chain(0..start)
+        .filter(|&q| !questions[q].options.is_empty());
     if down {
-        wrapped.find(|&q| counts[q] > 0).map(|q| (q, 0))
+        wrapped.next().map(|q| (q, 0))
     } else {
         wrapped
-            .rfind(|&q| counts[q] > 0)
-            .map(|q| (q, counts[q] - 1))
+            .next_back()
+            .map(|q| (q, questions[q].options.len() - 1))
     }
 }
 
 /// The option digit `digit` (1-based) picks: in the highlighted question,
 /// else the first unanswered one, else the first.
 pub(super) fn numbered_option(
-    counts: &[usize],
-    answered: &[bool],
+    form: &QuestionsForm,
     cursor: Option<(usize, usize)>,
     digit: usize,
 ) -> Option<(usize, usize)> {
+    let questions = &form.request.questions;
     let qi = cursor
         .map(|(qi, _)| qi)
-        .or_else(|| answered.iter().position(|done| !done))
+        .or_else(|| (0..questions.len()).find(|&i| !form.is_answered(i)))
         .unwrap_or(0);
     let oi = digit.checked_sub(1)?;
-    (oi < *counts.get(qi)?).then_some((qi, oi))
+    (oi < questions.get(qi)?.options.len()).then_some((qi, oi))
 }
