@@ -210,7 +210,9 @@ impl ChatView {
     }
 
     fn sync_new_project_input(&mut self, host: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let form = self.quotas.new_project.entry(host).or_default();
+        let Some(form) = self.quotas.new_project.get_mut(&host) else {
+            return;
+        };
         if !form.shown {
             return;
         }
