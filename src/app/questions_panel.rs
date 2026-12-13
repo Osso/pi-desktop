@@ -248,7 +248,12 @@ impl ChatView {
         if let Some(panel) = self.questions.as_mut() {
             let mut number = 0;
             for (i, input) in panel.inputs.iter().enumerate() {
-                let mut text = input.read(cx).value().to_string();
+                let value = input.read(cx).value();
+                if panel.images[i].is_empty() {
+                    panel.form.set_other(i, &value);
+                    continue;
+                }
+                let mut text = value.to_string();
                 for _ in &panel.images[i] {
                     number += 1;
                     text.push_str(&format!(" [image {number}]"));

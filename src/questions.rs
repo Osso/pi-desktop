@@ -211,7 +211,10 @@ impl QuestionsForm {
     }
 
     pub fn set_other(&mut self, question: usize, text: &str) {
-        self.other[question] = text.trim().to_owned();
+        let text = text.trim();
+        if self.other[question] != text {
+            text.clone_into(&mut self.other[question]);
+        }
     }
 
     fn selected_labels(&self, index: usize) -> impl Iterator<Item = &str> {
@@ -266,7 +269,9 @@ impl QuestionsForm {
 
     /// The `extension_ui_response` carrying the answers.
     pub fn response(&self) -> Value {
-        json!({"type": "extension_ui_response", "id": self.request.id, "answers": self.answers()})
+        let mut response = json!({"type": "extension_ui_response", "id": self.request.id});
+        response["answers"] = Value::Object(self.answers());
+        response
     }
 
     pub fn cancel_response(&self) -> Value {
