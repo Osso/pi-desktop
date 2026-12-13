@@ -161,6 +161,11 @@ impl ChatView {
             self.end_turn_display();
         }
         self.recover_unanswered_sends();
+        if let super::View::ProjectMove(page) = &self.view
+            && self.hosts.list[page.host].account == account
+        {
+            self.project_move_offline(page.host, cx);
+        }
         self.logins
             .panels
             .retain(|(ix, _), _| self.hosts.list[*ix].account != account);

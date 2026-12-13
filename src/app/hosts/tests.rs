@@ -1,6 +1,25 @@
 use super::{Selected, opening_on_resume, reconnect_delay, still_opening};
 use std::time::Duration;
 
+#[gpui_kit::test]
+fn hub_loss_closes_an_in_flight_project_preview(cx: &mut gpui_kit::TestAppContext) {
+    use serde_json::json;
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat,cx| {
+        chat.links.clear();
+        chat.refresh_quotas(0,cx);
+        let frame = chat.hosts.take_outbox(0).remove(0);
+        let project = json!({"projectId":"atlas","uid":1,"diskUsedBytes":0,"diskMaxBytes":null,
+            "memoryCurrentBytes":0,"memoryWorkingBytes":0,"memoryHighBytes":null,"memoryMaxBytes":null});
+        chat.hosts.receive(0,json!({"type":"response","success":true,"id":frame["id"],"data":{"projects":[project]}}));
+        chat.open_project_move(0,"s1","atlas",cx);
+        assert_eq!(chat.hosts.take_outbox(0)[0]["type"],"preview_project_move");
+        chat.links.push(super::Link::default());
+        chat.connection_lost(0,"link lost".into(),cx);
+        assert!(matches!(chat.view,crate::app::View::Transcript));
+    });
+}
+
 #[test]
 fn a_failed_resume_stops_opening_but_an_attach_keeps_opening() {
     // A resume clears the selection and waits for its start: when the

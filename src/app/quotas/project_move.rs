@@ -2,7 +2,7 @@ use super::*;
 use crate::server::{ProjectMovePlan, ProjectMoveRequest};
 
 pub(in crate::app) struct ProjectMovePage {
-    host: usize,
+    pub(in crate::app) host: usize,
     request: ProjectMoveRequest,
     label: String,
     stage: Stage,
@@ -46,10 +46,7 @@ impl ChatView {
             project_id: project_id.into(),
         };
         let stage = match self.hosts.project_move(host, request.clone(), None) {
-            Ok(()) => {
-                self.flush(cx);
-                Stage::Previewing
-            }
+            Ok(()) => Stage::Previewing,
             Err(error) => Stage::Failed(error),
         };
         self.view = View::ProjectMove(Box::new(ProjectMovePage {
@@ -58,6 +55,7 @@ impl ChatView {
             label,
             stage,
         }));
+        self.flush(cx);
         cx.notify();
     }
 
