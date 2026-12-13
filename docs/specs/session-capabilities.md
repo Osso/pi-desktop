@@ -7,16 +7,25 @@ The row menu of a main session lists the session's capabilities with their state
 - [x] After a line, a main session row shows the capability items in this order: tools and sub-agents on this computer, computer use, authsudo, session grants. Sub-agent rows have none. A second account's machine has no tools item.
 - [x] **Tools and sub-agents on `<this host>`** ([remote execution grants](remote-execution-grants.md)): checked when the local server lists a grant for the session; a click grants or revokes it. Disabled with the reason when the session runs on this computer (`(session runs here)`), when local settings do not refuse remote execution (`(allowed for all sessions)`, also when `settings.json` is absent), or when the grant list fails (the error text).
 - [x] **Computer use** ([computer use](computer-use.md)): checked from the summary's `computerUse`. On this computer a click sends `set_computer_use` with the opposite state through the local `pi server --stdio`. For a session on another machine it is disabled, `Computer use (set on <machine>)`, still checked when on: the Pi server refuses the command from the hub link.
-- [x] **authsudo**: Clicking the unchecked item on a running local main session opens a Pi Desktop approval with `Allow for this pi session` and `Deny`. Approval does not run a command. A click on a checked item revokes the grant. A stopped local main session can revoke an existing grant but cannot request one. The item is disabled on remote sessions.
+- [x] **authsudo**: Clicking the unchecked item on a running local main session opens a Pi Desktop approval with `Allow for this pi session` and `Deny`. Approval does not run a command. A click on a checked item revokes the grant. A stopped local main session can revoke an existing grant but cannot request one.
 - [x] Authd scopes the grant to the UID and active root session. Archiving the root invalidates session grants from the menu or command prompt. Restoring it requires fresh approval. Policy denials still apply. See authd `docs/specs/pi-session-authsudo.md`.
 - [x] The authsudo item has its own checked state. If its lookup fails or is unavailable, disable only that item. A broker or network lookup failure does not disable authsudo.
 - [x] **Session grants** (pi-rust `docs/specs/session-grants.md`): for a session on this computer, a submenu with one item per Secrets Broker scope (`Secrets Broker: <scope> (<label>)`) and appfw network rule (`Network: <destination> port <port> <protocol>`). A click revokes it without a question; the notice gives the result. `Revoke all` follows when there is more than one broker or network grant and revokes those grants only. Retry an unavailable service's list request twice, never its revoke. Show `Session grants (none)` only when both services confirm empty lists. Keep any grants that the other service returned. If there are no entries to display, disable the item with the unavailable service's name when only one answers, `(not available)` when neither answers, with the error text when the listing fails or is refused, and `(only for sessions on <this host>)` for a session on another machine.
-- [x] The menu opens with `(checking…)` on the items it asks the local server about, then rebuilds with the answers. A session on another machine with nothing to ask (local settings allow remote execution) opens complete.
-- [x] Every list and change goes through the local `pi server --stdio`, never the hub connection.
+- [x] The menu opens with `(checking…)` on the items it asks the local server about, then rebuilds with the answers.
+- [ ] The remote authsudo item shows `(checking…)` while it waits for the hub’s answer. A remote session with no pending lookup opens with complete menu state.
+- [x] Local capability requests go through the local `pi server --stdio`. Broker and network grants remain local-only.
 - [x] For authsudo, use `session_grants` with `sessionId`, `source: "authsudo"`, and `action: "list"`, `"grant"`, or `"revoke"`. The reply has `status: "ok"` with a Boolean `granted`, or `status: "unavailable"`.
+
+### Remote authsudo
+
+- [ ] Enable remote authsudo only for main sessions on the primary account’s own `agent-server` hub, and only when that hub reports `hello.authsudoProofRequired: true`. Leave authsudo disabled for secondary accounts and spokes. Local authsudo does not use this proof and is unchanged.
+- [ ] Send authsudo `session_grants` list, grant, and revoke requests over a direct SSH stdio connection to that same hub, not over the desktop’s hub connection. Sign each request with Ed25519. For those sessions, also sign answers to questions that the hub marks as authsudo. If the client cannot sign a required request or answer, do not send it unsigned.
+- [ ] To activate the feature, install the Ed25519 private key at `$XDG_CONFIG_HOME/pi-desktop/authsudo-key.pk8` on the desktop with mode `0600`. Pin the matching public key on the primary hub with `server.authsudoPublicKey`. Do not commit or log private key material.
+- [ ] Treat the key as authorization for any process or person that can read it. A valid signature proves access to the key, not human presence or approval.
 
 ## How it works
 
+- The desktop uses `ring` 0.17 for Ed25519 signing with the PKCS#8 private key.
 - `session_grants` (`{"type":"session_grants","sessionId","action":"list|revoke","source":"broker|network"}`, revoke with `scope` or `ruleId`, none for all of a source) is not refused through the hub link, but the server resolves the session's root from its own control DB and talks to its own daemons. Live probe 2026-12-11: agent-server's server answers `unavailable` for both sources (no broker, no appfw there); aso lists real broker grants; an unknown session gets `not_found`. Asking agent-server about its sessions would therefore show nothing, and aso does not know their metadata, so the menu lists grants only for this computer's sessions.
 
 ## Implementation inventory
@@ -36,5 +45,5 @@ The row menu of a main session lists the session's capabilities with their state
 
 ## Known gaps
 
-- [ ] Grants of a session on another machine (e.g. an agent-server tree whose `host=aso` tools hold aso broker grants) are not listed: neither server can resolve that root for the desktop today.
+- [ ] Broker and network grants of a session on another machine (e.g. an agent-server tree whose `host=aso` tools hold aso broker grants) are not listed: neither server can resolve that root for the desktop today.
 - [ ] Not clicked on the user's display: tests assert each click's frames and run those frames against the fake local server. The ignored live test `live_session_menu_grants_and_revokes_remote_execution` clicks the tools item in a headless window; it was not run in this cycle.
