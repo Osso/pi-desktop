@@ -140,6 +140,15 @@ fn quotas_page_lists_usage_and_read_back_limits(cx: &mut TestAppContext) {
     assert!(visible(cx, window, "quota-disk-0-alpha"));
     assert!(visible(cx, window, "quota-memory-high-0-alpha"));
     assert!(visible(cx, window, "quota-memory-max-0-alpha"));
+    let visual = VisualTestContext::from_window(window, cx);
+    let disk = visual.debug_bounds("quota-disk-0-alpha").unwrap();
+    let throttle = visual.debug_bounds("quota-memory-high-0-alpha").unwrap();
+    let hard = visual.debug_bounds("quota-memory-max-0-alpha").unwrap();
+    let page = visual.debug_bounds("project-quotas").unwrap();
+    assert!(disk.size.width < page.size.width / 2.);
+    assert_eq!(disk.origin.x, throttle.origin.x);
+    assert_eq!(throttle.origin.x, hard.origin.x);
+    assert!(disk.bottom() <= throttle.top() && throttle.bottom() <= hard.top());
     // beta's null disk limit renders without an editable input, and its
     // high limit is unlimited; Apply stays disabled for beta.
     assert!(visible(cx, window, "quota-disk-0-beta"));

@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+mod usage;
 use gpui_kit::*;
 
 use super::{ChatView, View};
@@ -238,51 +239,52 @@ impl ChatView {
 
     fn render_machine_quotas(&self, host: usize, cx: &mut Context<Self>) -> AnyElement {
         let machine = &self.hosts.list[host];
-        let contents =
-            match &machine.quotas {
-                ProjectQuotaList::Available(projects) if machine.is_online() => {
-                    if projects.is_empty() {
-                        vec![muted("No project quotas.", cx).into_any_element()]
-                    } else {
-                        let mut rows: Vec<AnyElement> = projects
-                            .iter()
-                            .map(|project| self.render_project_quota(host, project, cx))
-                            .collect();
-                        rows.push(
-                            h_flex()
-                                .gap_2()
-                                .child(
-                                    quota_button(
-                                        format!("quota-refresh-{host}"),
-                                        "Refresh",
-                                        machine.is_online(),
-                                    )
-                                    .outline()
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| this.refresh_quotas(host, cx),
-                                    )),
-                                )
-                                .into_any_element(),
-                        );
-                        rows
-                    }
-                }
-                ProjectQuotaList::Loading if machine.is_online() => {
-                    vec![muted("Loading project quotas…", cx).into_any_element()]
-                }
-                _ => vec![
-                    muted("Project quotas unavailable on this machine", cx)
-                        .debug_selector(move || format!("quotas-unavailable-{host}"))
-                        .into_any_element(),
-                ],
-            };
+        let contents = match &machine.quotas {
+            ProjectQuotaList::Available(projects) if machine.is_online() && projects.is_empty() => {
+                vec![muted("No project quotas.", cx).into_any_element()]
+            }
+            ProjectQuotaList::Available(projects) if machine.is_online() => projects
+                .iter()
+                .map(|project| self.render_project_quota(host, project, cx))
+                .collect(),
+            ProjectQuotaList::Loading if machine.is_online() => {
+                vec![muted("Loading project quotas…", cx).into_any_element()]
+            }
+            _ => vec![
+                muted("Project quotas unavailable on this machine", cx)
+                    .debug_selector(move || format!("quotas-unavailable-{host}"))
+                    .into_any_element(),
+            ],
+        };
         v_flex()
             .id(SharedString::from(format!("machine-quotas-{host}")))
-            .gap_2()
+            .flex_none()
+            .w_full()
+            .max_w(rems(46.))
+            .mx_auto()
+            .gap_3()
+            .py_2()
             .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(machine.label.clone()),
+                h_flex()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(machine.label.clone()),
+                    )
+                    .child(
+                        quota_button(
+                            format!("quota-refresh-{host}"),
+                            "Refresh",
+                            machine.is_online(),
+                        )
+                        .small()
+                        .outline()
+                        .on_click(cx.listener(move |this, _, _, cx| this.refresh_quotas(host, cx))),
+                    ),
             )
             .children(contents)
             .into_any_element()
@@ -310,38 +312,51 @@ impl ChatView {
         let selector = format!("quota-error-{host}-{id}-");
         v_flex()
             .id(SharedString::from(format!("project-quota-{host}-{id}")))
-            .gap_2()
-            .pt_2()
+            .flex_none()
+            .gap_3()
+            .py_3()
             .border_t_1()
             .border_color(cx.theme().border)
             .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .debug_selector({
-                        let selector = format!("quota-project-{host}-{id}");
-                        move || selector.clone()
-                    })
-                    .child(id.clone()),
+                h_flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .debug_selector({
+                                let selector = format!("quota-project-{host}-{id}");
+                                move || selector.clone()
+                            })
+                            .child(id.clone()),
+                    )
+                    .child(
+                        muted(format!("UID {}", project.uid), cx)
+                            .text_xs()
+                            .flex_none(),
+                    ),
             )
-            .child(muted(
-                format!(
-                    "UID {} · Disk used {:.2} GB · RAM {:.2} GiB · Working estimate {:.2} GiB",
-                    project.uid,
-                    project.disk_used_bytes as f64 / GB as f64,
-                    project.memory_current_bytes as f64 / GIB as f64,
-                    project.memory_working_bytes as f64 / GIB as f64,
-                ),
-                cx,
-            ))
-            .children(quota_fields(
-                host,
-                project,
-                panel,
-                online && !busy,
-                disk_read_only,
-                cx,
-            ))
-            .child(h_flex().gap_2().child(apply))
+            .child(usage::usage(project, cx))
+            .children(quota_fields(host, project, panel, can_apply, cx))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .justify_between()
+                    .child(
+                        muted(
+                            if disk_read_only {
+                                "Read-only: no disk limit set."
+                            } else {
+                                "Leave RAM fields blank for unlimited."
+                            },
+                            cx,
+                        )
+                        .text_xs(),
+                    )
+                    .child(apply.small()),
+            )
             .children(error.map(|text| {
                 let selector = format!("{selector}{text}");
                 div()
@@ -397,83 +412,67 @@ fn quota_fields(
     host: usize,
     project: &ProjectQuota,
     panel: Option<&QuotaPanel>,
-    online: bool,
-    disk_read_only: bool,
+    editable: bool,
     cx: &App,
 ) -> Vec<AnyElement> {
-    let id = &project.project_id;
     let fields = [
         (
             "disk",
-            "Disk hard limit (GB)",
+            "Disk hard limit",
             project.disk_max_bytes,
-            panel.and_then(|panel| panel.disk.as_ref()),
-            panel.and_then(|panel| panel.disk_text.as_deref()),
-            disk_read_only || !online,
+            panel.and_then(|p| p.disk.as_ref()),
             GB,
         ),
         (
             "memory-high",
-            "RAM throttle (GiB, blank for unlimited)",
+            "RAM throttle",
             project.memory_high_bytes,
-            panel.and_then(|panel| panel.memory_high.as_ref()),
-            panel.and_then(|panel| panel.memory_high_text.as_deref()),
-            !online,
+            panel.and_then(|p| p.memory_high.as_ref()),
             GIB,
         ),
         (
             "memory-max",
-            "RAM hard limit (GiB, blank for unlimited)",
+            "RAM hard limit",
             project.memory_max_bytes,
-            panel.and_then(|panel| panel.memory_max.as_ref()),
-            panel.and_then(|panel| panel.memory_max_text.as_deref()),
-            !online,
+            panel.and_then(|p| p.memory_max.as_ref()),
             GIB,
         ),
     ];
     fields
         .into_iter()
-        .map(|(name, label, value, input, text, disabled, unit)| {
-            let field_id = format!("quota-{name}-{host}-{id}");
-            let content: AnyElement = match (input, text) {
-                (Some(input), _) => div()
-                    .debug_selector({
-                        let field_id = field_id.clone();
-                        move || field_id.clone()
-                    })
-                    .child(Input::new(input).disabled(disabled))
+        .map(|(name, label, value, input, unit)| {
+            let field_id = format!("quota-{name}-{host}-{}", project.project_id);
+            let current = value.map_or_else(
+                || "Unlimited".to_owned(),
+                |bytes| quota_limit_text(bytes, unit),
+            );
+            let editor = match input {
+                Some(input) => Input::new(input)
+                    .small()
+                    .disabled(!editable)
                     .into_any_element(),
-                (None, Some(text)) => div()
-                    .debug_selector({
-                        let field_id = field_id.clone();
-                        move || field_id.clone()
-                    })
-                    .child(div().text_sm().child(text.to_owned()))
-                    .into_any_element(),
-                (None, None) => {
-                    debug_assert!(name == "disk", "RAM nulls have editable inputs");
-                    div()
-                        .debug_selector({
-                            let field_id = field_id.clone();
-                            move || field_id.clone()
-                        })
-                        .child(div().text_sm().child("Read-only"))
-                        .into_any_element()
-                }
+                None => muted("Read-only", cx).into_any_element(),
             };
-            v_flex()
-                .gap_1()
-                .child(div().text_sm().child(label))
+            h_flex()
+                .flex_wrap()
+                .justify_between()
+                .gap_2()
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(tokens::muted_text(cx))
-                        .child(format!(
-                            "Now: {}",
-                            value.map_or("Unlimited".into(), |bytes| quota_limit_text(bytes, unit))
-                        )),
+                    v_flex()
+                        .child(div().text_sm().child(label))
+                        .child(muted(format!("Current: {current}"), cx).text_xs()),
                 )
-                .child(content)
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w(rems(8.))
+                                .debug_selector(move || field_id.clone())
+                                .child(editor),
+                        )
+                        .child(muted(if unit == GB { "GB" } else { "GiB" }, cx).w(rems(2.))),
+                )
                 .into_any_element()
         })
         .collect()
