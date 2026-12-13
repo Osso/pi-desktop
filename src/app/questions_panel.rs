@@ -146,10 +146,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         let Some(panel) = &self.questions else { return };
-        if panel.form.request.questions[qi].options.is_empty()
-            || !panel.images[qi].is_empty()
-            || !panel.inputs[qi].read(cx).value().is_empty()
-        {
+        if panel.input_owns_keys(qi, panel.inputs[qi].read(cx)) {
             return;
         }
         if self.on_option_key(key, false, window, cx) {
@@ -700,16 +697,20 @@ impl QuestionsPanel {
             .child(button)
     }
 
+    /// Free text and started Other answers keep navigation keys and digits.
+    fn input_owns_keys(&self, qi: usize, input: &TextareaState) -> bool {
+        self.form.request.questions[qi].options.is_empty()
+            || !self.images[qi].is_empty()
+            || input.text().len() != 0
+    }
+
     fn numbered_pick(&self, key: &str, window: &Window, cx: &App) -> Option<(usize, usize)> {
         let digit = key.parse::<usize>().ok().filter(|d| (1..=9).contains(d))?;
         // A free-text field or a started Other answer owns its digits,
         // even when the next unanswered question has numbered options.
         if self.inputs.iter().enumerate().any(|(qi, input)| {
             let input = input.read(cx);
-            input.focus_handle(cx).is_focused(window)
-                && (self.form.request.questions[qi].options.is_empty()
-                    || input.text().len() != 0
-                    || !self.images[qi].is_empty())
+            input.focus_handle(cx).is_focused(window) && self.input_owns_keys(qi, input)
         }) {
             return None;
         }
@@ -719,7 +720,7 @@ impl QuestionsPanel {
             .collect();
         let pick = numbered_option(&counts, &answered, self.cursor, digit);
         // A digit typed into a started Other answer is text.
-        if pick.is_some_and(|(qi, _)| !self.inputs[qi].read(cx).value().is_empty()) {
+        if pick.is_some_and(|(qi, _)| self.inputs[qi].read(cx).text().len() != 0) {
             return None;
         }
         pick
