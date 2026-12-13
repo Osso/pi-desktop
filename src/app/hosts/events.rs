@@ -49,6 +49,9 @@ impl ChatView {
             HostEvent::ProjectMoveFinished(request, result) => {
                 self.project_move_finished(ix, request, result, cx)
             }
+            HostEvent::AccountQuotaSet { user, result } => {
+                self.account_quota_result(ix, user, result, cx)
+            }
             HostEvent::ProjectQuotaSet { project_id, result } => {
                 self.quota_set_result(ix, project_id, result, cx)
             }

@@ -6,6 +6,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+mod account;
 mod project_move;
 mod usage;
 use gpui_kit::*;
@@ -20,6 +21,7 @@ pub(super) type QuotaPanels = HashMap<(usize, String), QuotaPanel>;
 #[derive(Default)]
 pub(super) struct ProjectQuotas {
     pub(super) panels: QuotaPanels,
+    accounts: HashMap<(usize, String), account::AccountEditor>,
     pub(super) new_project: HashMap<usize, NewProjectPanel>,
 }
 
@@ -157,6 +159,7 @@ impl ChatView {
     pub(super) fn clear_quota_panels(&mut self, host: usize) {
         self.quotas.panels.retain(|(ix, _), _| *ix != host);
         self.quotas.new_project.remove(&host);
+        self.quotas.accounts.retain(|(owner, _), _| *owner != host);
     }
 
     pub(super) fn toggle_new_project(&mut self, host: usize, cx: &mut Context<Self>) {
@@ -389,6 +392,10 @@ impl ChatView {
                     .into_any_element(),
             ],
         };
+        let accounts = self.account_rows(host, cx);
+        if !accounts.is_empty() && matches!(machine.quotas, ProjectQuotaList::Unavailable) {
+            contents.clear();
+        }
         let project_count = match &machine.quotas {
             ProjectQuotaList::Available(projects) if machine.is_online() => {
                 Some(project_count_text(projects.len()))
@@ -439,9 +446,14 @@ impl ChatView {
                         )
                         .small()
                         .outline()
-                        .on_click(cx.listener(move |this, _, _, cx| this.refresh_quotas(host, cx))),
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.refresh_machine_limits(host, cx)
+                            }),
+                        ),
                     ),
             )
+            .children(accounts)
             .children(contents)
             .into_any_element()
     }

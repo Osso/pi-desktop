@@ -44,6 +44,24 @@ pub(super) fn disk_cell(host: usize, project: &ProjectQuota, cx: &App) -> AnyEle
     usage_cell(host, &project.project_id, reading, cx)
 }
 
+pub(super) fn account_cell(
+    host: usize,
+    account: &crate::server::AccountQuota,
+    cx: &App,
+) -> AnyElement {
+    let used = account.disk_used_bytes;
+    let limit = account.disk_max_bytes;
+    let reading = Reading {
+        name: "account",
+        amount: amount_text(used, Some(limit), GB),
+        status: percent_text(used, limit),
+        detail: format!("{} of {}", byte_text(used, GB), byte_text(limit, GB)),
+        used,
+        limit: Some(limit),
+    };
+    usage_cell(host, &account.user, reading, cx)
+}
+
 pub(super) fn ram_cell(host: usize, project: &ProjectQuota, cx: &App) -> AnyElement {
     let reading = Reading {
         name: "ram",
@@ -200,7 +218,7 @@ pub(super) fn machine_disk_text(disk: crate::server::DiskSpace) -> String {
     )
 }
 
-fn byte_text(bytes: u64, unit: u64) -> String {
+pub(super) fn byte_text(bytes: u64, unit: u64) -> String {
     let suffix = if unit == GB { "GB" } else { "GiB" };
     format!("{} {suffix}", number_text(bytes, unit))
 }
