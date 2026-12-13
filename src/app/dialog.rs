@@ -321,11 +321,13 @@ fn open_dialog_input(
 
 #[cfg(test)]
 mod tests {
+    use super::TextEntry;
     use gpui_kit::component::input::InputState;
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
-        AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-        Styled as _, TestAppContext, VisualTestContext, Window, div, point, px,
+        AnyWindowHandle, AppContext as _, Context, Entity, Focusable as _, IntoElement,
+        ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div,
+        point, px,
     };
     use serde_json::json;
 
@@ -421,6 +423,41 @@ mod tests {
                 frames[0]["command"],
                 json!({"type":"extension_ui_response","id":"size","value":"Small"})
             );
+        });
+    }
+
+    /// An editor dialog takes the keyboard by default: plain Enter inserts
+    /// a newline, Ctrl+Enter answers with exactly one multiline response.
+    #[gpui_kit::test]
+    fn an_editor_dialog_enter_newlines_and_ctrl_enter_answers_multiline(cx: &mut TestAppContext) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear(); // Keep outgoing responses in the test hub.
+            chat.session.main.apply(&json!({
+                "type": "extension_ui_request", "method": "editor", "id": "notes",
+                "title": "Edit notes", "prefill": "",
+            }));
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.update_window(window, |_, window, cx| {
+            let editor = match &chat.read(cx).session.dialog.as_ref().unwrap().text {
+                Some(TextEntry::Editor(editor)) => editor.clone(),
+                _ => panic!("expected an editor field"),
+            };
+            assert!(editor.read(cx).focus_handle(cx).is_focused(window));
+        })
+        .unwrap();
+        cx.simulate_keystrokes(window, "a enter b ctrl-enter");
+        chat.update(cx, |chat, _| {
+            let frames = chat.hosts.take_outbox(0);
+            assert_eq!(frames.len(), 1, "{frames:?}");
+            assert_eq!(
+                frames[0]["command"],
+                json!({"type": "extension_ui_response", "id": "notes", "value": "a\nb"})
+            );
+            assert!(chat.session.dialog.is_none());
+            assert!(chat.session.main.active_dialog().is_none());
         });
     }
 
