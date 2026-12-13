@@ -21,12 +21,12 @@ Manage resource limits for projects on the connected hub without opening a sessi
 
 ## Move to project
 
-- [ ] Show **Move to project…** in the session row menu only for ordinary live main sessions on an online hub. Do not offer it for managed sessions, sub-agents, offline sessions, or sessions on spokes.
-- [ ] Let the user choose a new project or an existing project on that hub. For a new project, collect a project ID, a required disk hard limit, and optional RAM limits. The destination is the new project's `src` directory. For an existing project, the destination is a new subfolder named from the source directory's basename.
+- [x] Show **Move to project…** in the session row menu only for ordinary live main sessions on an online hub. Do not offer it for managed sessions, sub-agents, offline sessions, or sessions on spokes.
+- [x] Let the user choose a new project or an existing project on that hub. For a new project, collect a project ID, a required disk hard limit, and optional RAM limits. The destination is the new project's `src` directory. For an existing project, the destination is a new subfolder named from the source directory's basename.
 - [ ] The host must exclude Syncthing paths from project moves.
-- [ ] Before confirmation, show the planned source, destination, and project ID. List every affected session with its name, ID, current `cwd`, `newCwd`, and running state. Show the restart effects for affected sessions.
-- [ ] Before confirmation, explicitly warn that other agents in the destination project can read the full session history, including tool output.
-- [ ] Move only after the user confirms the displayed plan. Use the updated live session summaries returned by the hub. Do not replay either request after a disconnect.
+- [x] Before confirmation, show the planned source, destination, and project ID. List every affected session with its name, ID, current `cwd`, `newCwd`, and running state. Show the restart effects for affected sessions.
+- [x] Before confirmation, explicitly warn that other agents in the destination project can read the full session history, including tool output.
+- [x] Move only after the user confirms the displayed plan. Use the updated live session summaries returned by the hub. Do not replay either request after a disconnect.
 
 ## Server commands
 

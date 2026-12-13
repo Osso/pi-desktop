@@ -44,7 +44,7 @@ impl ChatView {
             HostEvent::DeviceRequestFailed(text) => self.notice_access_request_error(text, cx),
             HostEvent::LoginAction { id, result } => self.login_action_result(ix, id, result, cx),
             HostEvent::ProjectMovePreview(request, result) => {
-                self.project_move_preview(ix, request, result, cx)
+                self.project_move_preview(ix, request, result.map(|plan| *plan), cx)
             }
             HostEvent::ProjectMoveFinished(request, result) => {
                 self.project_move_finished(ix, request, result, cx)

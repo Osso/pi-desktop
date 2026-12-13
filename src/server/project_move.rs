@@ -172,7 +172,7 @@ impl Host {
         if confirm {
             return self.project_move_confirm_reply(request, data);
         }
-        let result = preview_result(&request, data);
+        let result = preview_result(&request, data).map(Box::new);
         vec![HostEvent::ProjectMovePreview(request, result)]
     }
 

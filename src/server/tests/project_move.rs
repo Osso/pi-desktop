@@ -83,7 +83,7 @@ fn project_move_targets_the_hub_only_and_previews_with_no_plan_id() {
             hub_ix,
             HostEvent::ProjectMovePreview(
                 request.clone(),
-                Ok(ProjectMovePlan {
+                Ok(Box::new(ProjectMovePlan {
                     plan_id: "plan-1".into(),
                     source: "/p".into(),
                     destination: "/srv/projects/beta/src".into(),
@@ -104,7 +104,7 @@ fn project_move_targets_the_hub_only_and_previews_with_no_plan_id() {
                             running: false,
                         },
                     ],
-                }),
+                })),
             ),
         )]
     );

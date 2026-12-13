@@ -104,7 +104,7 @@ pub enum HostEvent {
     /// `move_session` moved the session off this machine.
     Moved(Box<SessionMove>),
     /// A `preview_project_move` reply: the plan, or why it was refused.
-    ProjectMovePreview(ProjectMoveRequest, Result<ProjectMovePlan, String>),
+    ProjectMovePreview(ProjectMoveRequest, Result<Box<ProjectMovePlan>, String>),
     /// A confirming `project_move` reply; inventory already merged.
     ProjectMoveFinished(ProjectMoveRequest, Result<(), String>),
     /// `unarchive_session` restored the session: it is listed again;
