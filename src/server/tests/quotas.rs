@@ -110,6 +110,37 @@ fn project_quotas_target_the_hub_only_and_spokes_are_rejected() {
 }
 
 #[test]
+fn quota_write_requires_the_edited_project_in_the_readback() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let hub_ix = ix(&hosts, "agent-server");
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let list = sent(&mut hosts).remove(0);
+    hosts.receive(
+        0,
+        ok(
+            &list["id"],
+            "list_project_quotas",
+            quota_data(Some(200_000_000_000)),
+        ),
+    );
+    hosts
+        .set_project_quota(hub_ix, "alpha", Some(250_000_000_000), None, None)
+        .unwrap();
+    let set = sent(&mut hosts).remove(0);
+    let events = hosts.receive(
+        0,
+        ok(&set["id"], "set_project_quota", json!({"projects":[]})),
+    );
+    assert!(matches!(
+        events.as_slice(),
+        [Event::Host(
+            _,
+            HostEvent::ProjectQuotaSet { result: Err(_), .. }
+        )]
+    ));
+}
+
+#[test]
 fn project_quota_failures_mark_inventory_unavailable_and_report_set_errors() {
     let mut hosts = hub(json!({}), vec![], vec![]);
     let hub_ix = ix(&hosts, "agent-server");

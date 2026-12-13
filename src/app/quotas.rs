@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{ChatView, View};
@@ -167,18 +166,24 @@ impl ChatView {
         if !self.quotas_shown() || !self.hosts.is_hub(host) || !self.hosts.list[host].is_online() {
             return;
         }
-        let Some(panel) = self.quotas.panels.get_mut(&(host, project_id.to_owned())) else {
+        let key = (host, project_id.to_owned());
+        let Some(panel) = self.quotas.panels.get(&key) else {
             return;
         };
         if panel.busy {
             return;
         }
-        panel.error = None;
         let input_texts = quota_input_texts(panel, cx);
-        let sent = self.queue_quota_apply(host, project_id, &input_texts, cx);
+        let sent = self.queue_quota_apply(host, project_id, &input_texts);
+        let panel = self
+            .quotas
+            .panels
+            .get_mut(&key)
+            .expect("active quota panel");
+        panel.busy = sent.is_ok();
         panel.error = sent.err();
-        if panel.error.is_none() {
-            panel.busy = true;
+        if panel.busy {
+            self.flush(cx);
         }
         cx.notify();
     }
@@ -188,7 +193,6 @@ impl ChatView {
         host: usize,
         project_id: &str,
         input_texts: &QuotaInputTexts,
-        cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let project = self.hosts.list[host]
             .quotas
@@ -213,9 +217,7 @@ impl ChatView {
             limits.disk,
             limits.memory_high,
             limits.memory_max,
-        )?;
-        self.flush(cx);
-        Ok(())
+        )
     }
 
     pub(super) fn render_quotas(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -326,11 +328,11 @@ impl ChatView {
             )
             .child(muted(
                 format!(
-                    "uid {} · Used disk {} · RAM now {} · Working RAM {}",
+                    "UID {} · Disk used {:.2} GB · RAM {:.2} GiB · Working estimate {:.2} GiB",
                     project.uid,
-                    format_bytes(project.disk_used_bytes),
-                    format_bytes(project.memory_current_bytes),
-                    format_bytes(project.memory_working_bytes),
+                    project.disk_used_bytes as f64 / GB as f64,
+                    project.memory_current_bytes as f64 / GIB as f64,
+                    project.memory_working_bytes as f64 / GIB as f64,
                 ),
                 cx,
             ))
@@ -608,23 +610,6 @@ fn unit_text_quota(value: Option<u64>, unit: u64) -> Option<String> {
 fn quota_limit_text(bytes: u64, unit: u64) -> String {
     let suffix = if unit == GB { "GB" } else { "GiB" };
     format!("{} {suffix}", unit_text(bytes, unit))
-}
-
-fn format_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{} B", bytes)
-    } else if value.fract() == 0.0 {
-        format!("{} {}", value as u64, UNITS[unit])
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
 }
 
 /// Parse a non-negative decimal in `unit` bytes, exactly (`1.5` GiB is
