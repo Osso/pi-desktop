@@ -56,7 +56,7 @@ Local folder suggestions come from disk. For a remote machine, Desktop sends `li
 
 ## Project quotas
 
-The [Project quotas](docs/specs/project-quotas.md) page groups projects under machine headers, with one **Refresh** per machine. Each project shows usage first. Select **Edit limits** to show that project's limit fields, then **Apply** to save them together. **Hide limits** closes the editor without saving or discarding your edits. Read-only projects show usage but have no **Edit limits** control.
+The [Project quotas](docs/specs/project-quotas.md) page shows a compact table for each machine, with one **Refresh** per machine. Each project has one row with disk and RAM usage side by side. Hover over the project name to see its UID, the disk usage to see free space when a limit applies, or the RAM usage to see charged RAM and the working-memory estimate. Select **Edit** to open the limit fields below that row, then **Apply** to save them together. **Hide** closes the editor without saving or discarding your edits. Projects without a disk limit show **Read-only** instead of **Edit**.
 
 ## Keys
 
