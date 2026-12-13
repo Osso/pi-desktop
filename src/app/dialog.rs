@@ -260,7 +260,10 @@ impl ChatView {
 }
 
 pub(super) fn option_label(index: usize, label: &str) -> String {
-    format!("{}  {label}", index + 1)
+    match index {
+        0..9 => format!("{}  {label}", index + 1),
+        _ => label.to_owned(),
+    }
 }
 
 /// An `input` dialog's field; a secret one has the show/hide password button.
