@@ -86,6 +86,56 @@ fn the_open_session_row_offers_stop_only_while_its_turn_runs() {
     );
 }
 
+#[gpui_kit::test]
+fn project_submenu_picks_an_existing_hub_project_without_quota_fields(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::server::{ProjectQuota, ProjectQuotaList};
+    use gpui_kit::AppContext as _;
+    let (window, chat) = crate::app::tests::open_chat(cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let target = RowTarget::Session {
+                host: 0,
+                session_id: "s1".into(),
+            };
+            assert!(chat.project_items(&target).is_empty());
+            chat.hosts.list[0].quotas = ProjectQuotaList::Available(
+                ["atlas", "beta"]
+                    .into_iter()
+                    .map(|id| ProjectQuota {
+                        project_id: id.into(),
+                        uid: "1001".into(),
+                        disk_used_bytes: 0,
+                        disk_max_bytes: None,
+                        memory_current_bytes: None,
+                        memory_working_bytes: None,
+                        memory_high_bytes: None,
+                        memory_max_bytes: None,
+                    })
+                    .collect(),
+            );
+            let choices = chat.project_items(&target);
+            assert_eq!(
+                choices
+                    .iter()
+                    .map(|i| i.title.as_ref())
+                    .collect::<Vec<&str>>(),
+                ["atlas", "beta"]
+            );
+            (choices[1].pick)(chat, window, cx);
+            let frames = chat.hosts.take_outbox(0);
+            assert_eq!(frames.len(), 1);
+            assert_eq!(frames[0]["type"], "preview_project_move");
+            assert_eq!(frames[0]["projectId"], "beta");
+            assert_eq!(frames[0]["create"], false);
+            assert!(frames[0].get("diskMaxBytes").is_none());
+        })
+    })
+    .unwrap();
+}
+
 #[test]
 fn another_session_row_offers_only_the_machine_actions() {
     assert_eq!(MoveTo.label(), "Move to machine…");

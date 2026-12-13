@@ -3,18 +3,16 @@ use crate::server::{ProjectMovePlan, ProjectMoveRequest};
 
 pub(in crate::app) struct ProjectMovePage {
     host: usize,
-    session: String,
-    runtime: String,
+    request: ProjectMoveRequest,
     label: String,
-    pub(super) form: NewProjectPanel,
     stage: Stage,
 }
 
 enum Stage {
-    Choose,
-    Previewing(ProjectMoveRequest),
-    Review(ProjectMoveRequest, ProjectMovePlan),
-    Moving(ProjectMoveRequest),
+    Previewing,
+    Review(ProjectMovePlan),
+    Moving,
+    Failed(String),
 }
 
 impl ChatView {
@@ -29,65 +27,37 @@ impl ChatView {
     pub(in crate::app) fn open_project_move(
         &mut self,
         host: usize,
-        session: String,
-        window: &mut Window,
+        session: &str,
+        project_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(runtime) = self.project_move_runtime(host, &session) else {
+        let Some(runtime) = self.project_move_runtime(host, session) else {
             return;
         };
         let machine = &self.hosts.list[host];
-        let summary = machine.session(&session).expect("eligible session");
+        if !machine.quotas.iter().any(|p| p.project_id == project_id) {
+            return;
+        }
+        let summary = machine.session(session).expect("eligible session");
+        let label = format!("{} · {} · {}", machine.label, summary.label(), summary.cwd);
+        let request = ProjectMoveRequest {
+            session_id: session.into(),
+            runtime_instance_id: runtime.into(),
+            project_id: project_id.into(),
+        };
+        let stage = match self.hosts.project_move(host, request.clone(), None) {
+            Ok(()) => {
+                self.flush(cx);
+                Stage::Previewing
+            }
+            Err(error) => Stage::Failed(error),
+        };
         self.view = View::ProjectMove(Box::new(ProjectMovePage {
             host,
-            session,
-            runtime: runtime.to_owned(),
-            label: format!("{} · {} · {}", machine.label, summary.label(), summary.cwd),
-            form: NewProjectPanel {
-                project_id: quota_input(window, cx, None, true),
-                disk: quota_input(window, cx, None, true),
-                memory_high: quota_input(window, cx, None, true),
-                memory_max: quota_input(window, cx, None, true),
-                ..Default::default()
-            },
-            stage: Stage::Choose,
+            request,
+            label,
+            stage,
         }));
-        self.refresh_quotas(host, cx);
-    }
-
-    fn preview_move_to(&mut self, existing: Option<String>, cx: &mut Context<Self>) {
-        let View::ProjectMove(page) = &mut self.view else {
-            return;
-        };
-        if !matches!(page.stage, Stage::Choose) {
-            return;
-        }
-        let inventory = &self.hosts.list[page.host].quotas;
-        let (project_id, limits) = match existing {
-            Some(id) => (id, None),
-            None => match new_project_limits(inventory, &page.form.texts(cx)) {
-                Ok((id, limits)) => (id, Some(limits)),
-                Err(error) => {
-                    page.form.error = Some(error);
-                    cx.notify();
-                    return;
-                }
-            },
-        };
-        let request = ProjectMoveRequest {
-            session_id: page.session.clone(),
-            runtime_instance_id: page.runtime.clone(),
-            project_id,
-            limits,
-        };
-        match self.hosts.project_move(page.host, request.clone(), None) {
-            Ok(()) => {
-                page.form.error = None;
-                page.stage = Stage::Previewing(request);
-                self.flush(cx);
-            }
-            Err(error) => page.form.error = Some(error),
-        }
         cx.notify();
     }
 
@@ -101,16 +71,13 @@ impl ChatView {
         let View::ProjectMove(page) = &mut self.view else {
             return;
         };
-        if page.host != host || !matches!(&page.stage, Stage::Previewing(sent) if sent == &request)
+        if page.host != host || page.request != request || !matches!(page.stage, Stage::Previewing)
         {
             return;
         }
         page.stage = match result {
-            Ok(plan) => Stage::Review(request, plan),
-            Err(error) => {
-                page.form.error = Some(error);
-                Stage::Choose
-            }
+            Ok(plan) => Stage::Review(plan),
+            Err(error) => Stage::Failed(error),
         };
         cx.notify();
     }
@@ -119,7 +86,7 @@ impl ChatView {
         let View::ProjectMove(page) = &mut self.view else {
             return;
         };
-        let Stage::Review(request, plan) = &page.stage else {
+        let Stage::Review(plan) = &page.stage else {
             return;
         };
         if plan.plan_id != displayed {
@@ -127,16 +94,13 @@ impl ChatView {
         }
         match self
             .hosts
-            .project_move(page.host, request.clone(), Some(displayed))
+            .project_move(page.host, page.request.clone(), Some(displayed))
         {
             Ok(()) => {
-                page.stage = Stage::Moving(request.clone());
+                page.stage = Stage::Moving;
                 self.flush(cx);
             }
-            Err(error) => {
-                page.stage = Stage::Choose;
-                page.form.error = Some(error);
-            }
+            Err(error) => page.stage = Stage::Failed(error),
         }
         cx.notify();
     }
@@ -150,7 +114,8 @@ impl ChatView {
     ) {
         if let View::ProjectMove(page) = &self.view
             && page.host == host
-            && matches!(&page.stage, Stage::Moving(sent) if sent == &request)
+            && page.request == request
+            && matches!(page.stage, Stage::Moving)
         {
             self.view = View::Transcript;
         }
@@ -195,12 +160,14 @@ impl ChatView {
                     .child(page.label.clone()),
             );
         body = match &page.stage {
-            Stage::Choose => body.child(self.move_destinations(page, cx)),
-            Stage::Previewing(_) => body.child("Loading move preview…"),
-            Stage::Review(_, plan) => body.child(Self::move_review(plan, cx)),
-            Stage::Moving(_) => body.child("Moving directory and restarting running sessions…"),
+            Stage::Failed(error) => {
+                body.child(div().text_color(tokens::error(cx)).child(error.clone()))
+            }
+            Stage::Previewing => body.child("Loading move preview…"),
+            Stage::Review(plan) => body.child(Self::move_review(plan, cx)),
+            Stage::Moving => body.child("Moving directory and restarting running sessions…"),
         };
-        if !matches!(page.stage, Stage::Moving(_)) {
+        if !matches!(page.stage, Stage::Moving) {
             body = body.child(
                 h_flex().child(
                     quota_button("project-move-cancel".into(), "Cancel", true)
@@ -221,78 +188,6 @@ impl ChatView {
             .p_4()
             .child(body)
             .into_any_element()
-    }
-
-    fn move_destinations(&self, page: &ProjectMovePage, cx: &mut Context<Self>) -> Div {
-        let projects = match &self.hosts.list[page.host].quotas {
-            ProjectQuotaList::Available(projects) => projects,
-            ProjectQuotaList::Loading => return muted("Loading projects…", cx),
-            ProjectQuotaList::Unavailable => {
-                return muted(
-                    "Project list unavailable. Reopen the move page to retry.",
-                    cx,
-                );
-            }
-        };
-        let mut choices = v_flex()
-            .gap_2()
-            .child(muted("Syncthing directories cannot be moved.", cx));
-        if !projects.is_empty() {
-            choices = choices
-                .child("Existing project · new subfolder named after this directory")
-                .child(
-                    h_flex().flex_wrap().gap_2().children(
-                        projects
-                            .iter()
-                            .map(|project| {
-                                let id = project.project_id.clone();
-                                quota_button(format!("preview-existing-{id}"), "Preview", true)
-                                    .label(format!("Preview · {id}"))
-                                    .small()
-                                    .outline()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.preview_move_to(Some(id.clone()), cx)
-                                    }))
-                            })
-                            .collect::<Vec<_>>(),
-                    ),
-                );
-        }
-        choices
-            .child(
-                div()
-                    .mt_2()
-                    .child("New project · move this directory to src"),
-            )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(Self::new_project_fields(
-                        page.host,
-                        Some(&page.form),
-                        true,
-                        cx,
-                    )),
-            )
-            .child(muted(
-                "Disk limit required. Leave RAM fields blank for unlimited.",
-                cx,
-            ))
-            .child(
-                h_flex().child(
-                    quota_button("preview-new".into(), "Preview new project", true)
-                        .small()
-                        .outline()
-                        .on_click(cx.listener(|this, _, _, cx| this.preview_move_to(None, cx))),
-                ),
-            )
-            .children(
-                page.form
-                    .error
-                    .clone()
-                    .map(|error| div().text_color(tokens::error(cx)).child(error)),
-            )
     }
 
     fn move_review(plan: &ProjectMovePlan, cx: &mut Context<Self>) -> Div {

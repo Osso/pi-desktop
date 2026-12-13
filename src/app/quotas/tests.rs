@@ -324,10 +324,7 @@ fn set_new_input(
     value: &str,
 ) {
     let input = chat.read_with(cx, |chat, _| {
-        let form = match &chat.view {
-            super::View::ProjectMove(page) => &page.form,
-            _ => &chat.quotas.new_project[&0],
-        };
+        let form = &chat.quotas.new_project[&0];
         match field {
             "project" => form.project_id.clone(),
             "disk" => form.disk.clone(),
@@ -496,15 +493,13 @@ fn quota_create_project_rejection_keeps_the_typed_form(cx: &mut TestAppContext) 
 
 fn move_page(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<ChatView>) {
     let (window, chat) = open_chat(cx);
-    cx.update_window(window, |_, window, cx| {
-        chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            chat.open_project_move(0, "s1".into(), window, cx);
-        })
-    })
-    .unwrap();
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.refresh_quotas(0, cx);
+    });
     let list = only_request(&chat, cx, "list_project_quotas");
     reply(&chat, cx, &list, quotas_data());
+    chat.update(cx, |chat, cx| chat.open_project_move(0, "s1", "alpha", cx));
     draw(cx, window);
     (window, chat)
 }
@@ -520,7 +515,6 @@ fn move_plan(id: &str, folder: &str) -> Value {
 #[gpui_kit::test]
 fn project_move_reviews_all_sessions_before_confirming(cx: &mut TestAppContext) {
     let (window, chat) = move_page(cx);
-    click(cx, window, "preview-existing-alpha");
     let preview = only_request(&chat, cx, "preview_project_move");
     assert_eq!(preview["create"], false);
     reply(&chat, cx, &preview, move_plan("alpha", "p"));
@@ -561,7 +555,6 @@ fn project_move_reviews_all_sessions_before_confirming(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn project_move_disconnect_discards_confirmation(cx: &mut TestAppContext) {
     let (window, chat) = move_page(cx);
-    click(cx, window, "preview-existing-alpha");
     let preview = only_request(&chat, cx, "preview_project_move");
     reply(&chat, cx, &preview, move_plan("alpha", "p"));
     assert!(visible(cx, window, "confirm-project-move"));
@@ -580,18 +573,12 @@ fn project_move_disconnect_discards_confirmation(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn project_move_new_project_cancel_never_creates(cx: &mut TestAppContext) {
+fn project_move_cancel_never_moves(cx: &mut TestAppContext) {
     let (window, chat) = move_page(cx);
-    set_new_input(cx, window, &chat, "project", "gamma");
-    click(cx, window, "preview-new");
-    assert!(sent(&chat, cx).is_empty());
-    set_new_input(cx, window, &chat, "disk", "50");
-    click(cx, window, "preview-new");
     let preview = only_request(&chat, cx, "preview_project_move");
-    assert_eq!(preview["create"], true);
-    assert_eq!(preview["diskMaxBytes"], 50_000_000_000u64);
-    assert_eq!(preview.get("memoryMaxBytes"), Some(&Value::Null));
-    reply(&chat, cx, &preview, move_plan("gamma", "src"));
+    assert_eq!(preview["projectId"], "alpha");
+    assert!(preview.get("diskMaxBytes").is_none());
+    reply(&chat, cx, &preview, move_plan("alpha", "p"));
     click(cx, window, "project-move-cancel");
     assert!(!visible(cx, window, "confirm-project-move"));
     assert!(sent(&chat, cx).is_empty());

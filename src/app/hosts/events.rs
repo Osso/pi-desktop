@@ -75,9 +75,8 @@ impl ChatView {
         if self.logins_shown() {
             self.refresh_logins(ix, cx);
         }
-        if self.quotas_shown() || self.new_session_shown() {
-            self.refresh_quotas(ix, cx);
-        }
+        // Session row menus need destinations before the user opens a project page.
+        self.refresh_quotas(ix, cx);
     }
 
     fn apply_selected_rpc(&mut self, selected_here: bool, event: Value, cx: &mut Context<Self>) {

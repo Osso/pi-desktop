@@ -232,6 +232,7 @@ struct RowMenuItems {
     actions: Vec<RowAction>,
     thinking: Rc<Vec<SubItem>>,
     moves: Rc<Vec<SubItem>>,
+    projects: Rc<Vec<SubItem>>,
 }
 
 impl RowMenuItems {
@@ -250,6 +251,7 @@ impl RowMenuItems {
             match action {
                 RowAction::ThinkingLevel => self.submenu(menu, action, &self.thinking, window, cx),
                 RowAction::MoveTo => self.submenu(menu, action, &self.moves, window, cx),
+                RowAction::MoveProject => self.submenu(menu, action, &self.projects, window, cx),
                 _ => menu.item(self.action_item(action)),
             }
         })
@@ -359,6 +361,7 @@ impl ChatView {
             actions,
             thinking: Rc::new(thinking),
             moves: Rc::new(self.move_items(&target)),
+            projects: Rc::new(self.project_items(&target)),
             target,
         });
         move |menu, window, cx| items.open(menu, window, cx)
@@ -394,6 +397,31 @@ impl ChatView {
                 .map(item)
                 .collect(),
         }
+    }
+
+    fn project_items(&self, target: &RowTarget) -> Vec<SubItem> {
+        let RowTarget::Session { host, session_id } = target else {
+            return Vec::new();
+        };
+        let host = *host;
+        if self.project_move_runtime(host, session_id).is_none() {
+            return Vec::new();
+        }
+        self.hosts.list[host]
+            .quotas
+            .iter()
+            .map(|project| {
+                let session = session_id.clone();
+                let id = project.project_id.clone();
+                SubItem {
+                    title: id.clone().into(),
+                    checked: false,
+                    pick: Rc::new(move |this, _, cx| {
+                        this.open_project_move(host, &session, &id, cx)
+                    }),
+                }
+            })
+            .collect()
     }
 
     /// Other online machines for the Move to machine… submenu.
@@ -457,7 +485,7 @@ impl ChatView {
         match action {
             RowAction::Rename => self.open_rename_dialog(host, session_id, window, cx),
             RowAction::ProjectQuotas => self.open_quotas(cx),
-            RowAction::MoveProject => self.open_project_move(host, session_id, window, cx),
+
             RowAction::SelectModel | RowAction::Stop if !self.is_open(host, &session_id) => (),
             RowAction::SelectModel => self.request_model_picker("", cx),
             RowAction::Stop => self.abort(cx),
@@ -468,7 +496,10 @@ impl ChatView {
             RowAction::Delete => {
                 self.confirm_stop_then(host, session_id, AfterStop::Delete, window, cx)
             }
-            RowAction::ThinkingLevel | RowAction::MoveTo | RowAction::Close => {
+            RowAction::ThinkingLevel
+            | RowAction::MoveTo
+            | RowAction::MoveProject
+            | RowAction::Close => {
                 log::warn!("{} is not a session row action", action.label())
             }
         }
