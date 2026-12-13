@@ -222,23 +222,11 @@ impl ChatView {
             &mut form.memory_high,
             &mut form.memory_max,
         ] {
-            if input.is_none() {
+            if form.created || input.is_none() {
                 *input = quota_input(window, cx, None, true);
             }
         }
-        if form.created {
-            form.created = false;
-            for input in [
-                &form.project_id,
-                &form.disk,
-                &form.memory_high,
-                &form.memory_max,
-            ] {
-                if let Some(input) = input {
-                    input.update(cx, |input, cx| input.set_value("", window, cx));
-                }
-            }
-        }
+        form.created = false;
     }
 
     fn apply_quota(&mut self, host: usize, project_id: &str, cx: &mut Context<Self>) {
@@ -352,7 +340,7 @@ impl ChatView {
 
     fn render_machine_quotas(&self, host: usize, cx: &mut Context<Self>) -> AnyElement {
         let machine = &self.hosts.list[host];
-        let contents = match &machine.quotas {
+        let mut contents = match &machine.quotas {
             ProjectQuotaList::Available(projects) if machine.is_online() && projects.is_empty() => {
                 vec![muted("No project quotas.", cx).into_any_element()]
             }
@@ -369,7 +357,6 @@ impl ChatView {
                     .into_any_element(),
             ],
         };
-        let mut contents = contents;
         if machine.is_online() && matches!(machine.quotas, ProjectQuotaList::Available(_)) {
             contents.push(self.render_new_project_toggle(host, cx));
         }
