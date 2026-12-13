@@ -4,14 +4,12 @@
 use super::*;
 
 /// One project move: which session, from which worker generation, into
-/// which project. `limits: Some(..)` creates the project (`create:
-/// true` on the wire); `None` moves into an existing one.
+/// which existing project.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectMoveRequest {
     pub session_id: String,
     pub runtime_instance_id: String,
     pub project_id: String,
-    pub limits: Option<QuotaLimits>,
 }
 
 /// One session a preview says the move affects.
@@ -138,13 +136,8 @@ impl Host {
             "sessionId": request.session_id,
             "runtimeInstanceId": request.runtime_instance_id,
             "projectId": request.project_id,
-            "create": request.limits.is_some(),
+            "create": false,
         });
-        if let Some(limits) = &request.limits {
-            command["diskMaxBytes"] = json!(limits.disk_limit()?);
-            command["memoryHighBytes"] = json!(limits.memory_high_bytes);
-            command["memoryMaxBytes"] = json!(limits.memory_max_bytes);
-        }
         if let Some(plan_id) = plan_id {
             if plan_id.is_empty() {
                 return Err("A project move needs the plan it was previewed with".into());

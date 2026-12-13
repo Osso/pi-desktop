@@ -3,12 +3,11 @@ use crate::server::project_move::ProjectMoveSession;
 
 // The hub session under move: ordinary (no project), live server worker.
 // A second session stays untouched so a merge can be told from a replace.
-fn move_request(limits: Option<QuotaLimits>) -> ProjectMoveRequest {
+fn move_request() -> ProjectMoveRequest {
     ProjectMoveRequest {
         session_id: "s1".into(),
         runtime_instance_id: "rt-1".into(),
         project_id: "beta".into(),
-        limits,
     }
 }
 
@@ -44,7 +43,7 @@ fn project_move_targets_the_hub_only_and_previews_with_no_plan_id() {
     let mut hosts = move_hosts();
     let hub_ix = ix(&hosts, "agent-server");
     let spoke = ix(&hosts, "aso");
-    let request = move_request(None);
+    let request = move_request();
 
     // A spoke is never a move target: nothing is queued for it.
     let error = hosts
@@ -117,49 +116,6 @@ fn project_move_targets_the_hub_only_and_previews_with_no_plan_id() {
 }
 
 #[test]
-fn a_creating_move_sends_the_limit_fields_and_validates_disk() {
-    let mut hosts = move_hosts();
-    let hub_ix = ix(&hosts, "agent-server");
-    let limits = QuotaLimits {
-        disk_max_bytes: Some(250_000_000_000),
-        memory_high_bytes: None,
-        memory_max_bytes: Some(8_589_934_592),
-    };
-
-    let error = hosts
-        .project_move(hub_ix, move_request(Some(QuotaLimits::default())), None)
-        .unwrap_err();
-    assert_eq!(error, "Disk limit is required");
-    let error = hosts
-        .project_move(
-            hub_ix,
-            move_request(Some(QuotaLimits {
-                disk_max_bytes: Some(0),
-                ..limits
-            })),
-            None,
-        )
-        .unwrap_err();
-    assert_eq!(error, "Disk limit must be greater than 0");
-    assert!(sent(&mut hosts).is_empty());
-
-    hosts
-        .project_move(hub_ix, move_request(Some(limits)), Some("plan-1"))
-        .unwrap();
-    let frame = sent_move(&mut hosts);
-    assert_eq!(frame["type"], "project_move");
-    assert_eq!(frame["hostId"], "agent-server");
-    assert_eq!(frame["sessionId"], "s1");
-    assert_eq!(frame["runtimeInstanceId"], "rt-1");
-    assert_eq!(frame["projectId"], "beta");
-    assert_eq!(frame["create"], true);
-    assert_eq!(frame["diskMaxBytes"], 250_000_000_000u64);
-    assert_eq!(frame["memoryHighBytes"], Value::Null);
-    assert_eq!(frame["memoryMaxBytes"], 8_589_934_592u64);
-    assert_eq!(frame["planId"], "plan-1");
-}
-
-#[test]
 fn only_an_ordinary_live_main_session_may_be_previewed() {
     let mut hosts = move_hosts();
     let hub_ix = ix(&hosts, "agent-server");
@@ -202,7 +158,6 @@ fn only_an_ordinary_live_main_session_may_be_previewed() {
                     session_id: id.into(),
                     runtime_instance_id: runtime.into(),
                     project_id: "beta".into(),
-                    limits: None,
                 },
                 None,
             )
@@ -216,7 +171,7 @@ fn only_an_ordinary_live_main_session_may_be_previewed() {
 
     // An empty plan id never leaves as a confirm.
     let error = hosts
-        .project_move(hub_ix, move_request(None), Some(""))
+        .project_move(hub_ix, move_request(), Some(""))
         .unwrap_err();
     assert_eq!(error, "A project move needs the plan it was previewed with");
     assert!(sent(&mut hosts).is_empty());
@@ -241,7 +196,7 @@ fn confirming_merges_updated_summaries_preserving_others_and_reattaches() {
     attach(&mut hosts, hub_ix, "s1", "rt-1");
     assert!(hosts.list[hub_ix].attachment().is_some());
 
-    let request = move_request(None);
+    let request = move_request();
     hosts
         .project_move(hub_ix, request.clone(), Some("plan-1"))
         .unwrap();
@@ -289,7 +244,7 @@ fn confirming_merges_updated_summaries_preserving_others_and_reattaches() {
 fn malformed_replies_and_failures_report_through_the_move_events() {
     let mut hosts = move_hosts();
     let hub_ix = ix(&hosts, "agent-server");
-    let request = move_request(None);
+    let request = move_request();
 
     // A preview without a complete plan reports an error and moves nothing.
     hosts.project_move(hub_ix, request.clone(), None).unwrap();
@@ -421,9 +376,7 @@ fn malformed_replies_and_failures_report_through_the_move_events() {
             HostEvent::ProjectMoveFinished(request, Err("plan_stale (plan_stale)".into()),),
         )]
     );
-    hosts
-        .project_move(hub_ix, move_request(None), None)
-        .unwrap();
+    hosts.project_move(hub_ix, move_request(), None).unwrap();
     assert_eq!(sent_move(&mut hosts)["type"], "preview_project_move");
 }
 
@@ -432,7 +385,7 @@ fn a_disconnect_clears_the_move_gate_without_replaying_the_request() {
     let mut hosts = move_hosts();
     let hub_ix = ix(&hosts, "agent-server");
     hosts
-        .project_move(hub_ix, move_request(None), Some("plan-1"))
+        .project_move(hub_ix, move_request(), Some("plan-1"))
         .unwrap();
     let _frame = sent_move(&mut hosts);
 
@@ -459,8 +412,6 @@ fn a_disconnect_clears_the_move_gate_without_replaying_the_request() {
     );
 
     // The gate itself is free again.
-    hosts
-        .project_move(hub_ix, move_request(None), None)
-        .unwrap();
+    hosts.project_move(hub_ix, move_request(), None).unwrap();
     assert_eq!(sent_move(&mut hosts)["type"], "preview_project_move");
 }
