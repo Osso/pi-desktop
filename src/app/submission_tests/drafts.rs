@@ -267,6 +267,15 @@ fn switching_sessions_restores_only_their_own_text_and_attachments(cx: &mut Test
 fn a_prompt_rejected_after_switching_away_resends_with_its_copied_remote_path(
     cx: &mut TestAppContext,
 ) {
+    check_remote_reply_after_switch(cx, false);
+}
+
+#[gpui_kit::test]
+fn late_acceptance_releases_only_the_original_sessions_copy(cx: &mut TestAppContext) {
+    check_remote_reply_after_switch(cx, true);
+}
+
+fn check_remote_reply_after_switch(cx: &mut TestAppContext, accepted: bool) {
     let dir = tempfile::tempdir().expect("attachment fixture directory");
     let copied = fixture_file(dir.path(), "a-copied.txt");
     let (window, chat) = open_chat(cx);
@@ -304,8 +313,16 @@ fn a_prompt_rejected_after_switching_away_resends_with_its_copied_remote_path(
     switch_session_and_render(cx, window, &chat, "s2", "r2");
     assert!(!pending_is_visible(cx, window));
     chat.update(cx, |chat, cx| {
-        let response = json!({"type":"response", "id":frame["command"]["id"],
-            "command":"prompt", "success":false, "error":"Agent is busy"});
+        simulate_upload(
+            chat,
+            &copied,
+            UploadState::Copied("/fixture/b-copy.txt".into()),
+        );
+        let mut response = json!({"type":"response", "id":frame["command"]["id"],
+            "command":"prompt", "success":accepted});
+        if !accepted {
+            response["error"] = json!("Agent is busy");
+        }
         let reply = json!({"type":"response", "command":"session_rpc", "id":frame["id"],
             "success":true, "data":{"response":response}});
         for event in chat.hosts.receive(0, reply) {
@@ -314,9 +331,20 @@ fn a_prompt_rejected_after_switching_away_resends_with_its_copied_remote_path(
         cx.notify();
     });
     draw(cx, window);
-    chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), ""));
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "");
+        assert!(matches!(chat.upload_state(&copied), Some(UploadState::Copied(path)) if path == "/fixture/b-copy.txt"));
+    });
 
     switch_session_and_render(cx, window, &chat, "s1", "r1");
+    if accepted {
+        chat.read_with(cx, |chat, cx| {
+            assert_eq!(chat.input.read(cx).value(), "");
+            assert!(chat.composer.files.is_empty());
+            assert!(chat.upload_state(&copied).is_none());
+        });
+        return;
+    }
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "Review this file");
         assert_eq!(chat.composer.files.as_slice(), std::slice::from_ref(&copied));
