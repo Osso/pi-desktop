@@ -846,14 +846,9 @@ fn account_disk_value(
 #[gpui_kit::test]
 fn quota_account_row_writes_through_primary_while_secondary_is_down(cx: &mut TestAppContext) {
     let (window, chat, secondary) = account_quota_page(cx);
-    let row = format!("quota-account-{secondary}-allison");
-    draw(cx, window);
-    assert!(
-        VisualTestContext::from_window(window, cx)
-            .debug_bounds(&row)
-            .is_some(),
-        "{row}"
-    );
+    assert_eq!(secondary, 2);
+    let row = "quota-account-2-allison";
+    assert!(visible(cx, window, row));
     assert!(
         !visible(cx, window, "quotas-unavailable-2"),
         "the row replaced the secondary's unavailable placeholder"
@@ -929,7 +924,7 @@ fn quota_account_row_writes_through_primary_while_secondary_is_down(cx: &mut Tes
             .error
             .clone())
             .unwrap(),
-        "Nope"
+        "Nope (quota_rejected)"
     );
     assert!(
         visible(cx, window, "quota-account-apply-0-allison"),
@@ -958,13 +953,7 @@ fn quota_account_row_writes_through_primary_while_secondary_is_down(cx: &mut Tes
             .contains_key(&(0, "allison".to_owned()))),
         "read-back closes the editor"
     );
-    draw(cx, window);
-    assert!(
-        VisualTestContext::from_window(window, cx)
-            .debug_bounds(&row)
-            .is_some(),
-        "{row}"
-    );
+    assert!(visible(cx, window, row));
     // Reopening loads the read-back limit, not the stale typed value.
     click(cx, window, "quota-account-edit-0-allison");
     assert_eq!(account_disk_value(&chat, cx, 0, "allison"), "220");

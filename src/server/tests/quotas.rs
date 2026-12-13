@@ -17,7 +17,12 @@ fn account_quota(user: &str, uid: Value, used: u64, disk_max: Value) -> Value {
 
 fn account_data(disk_max: u64) -> Value {
     let mut data = quota_data(Some(200_000_000_000));
-    data["accountQuotas"] = json!([account_quota("allison", 1001, 107374182400u64, disk_max)]);
+    data["accountQuotas"] = json!([account_quota(
+        "allison",
+        json!(1001),
+        107374182400u64,
+        json!(disk_max)
+    )]);
     data
 }
 
@@ -414,7 +419,7 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
 
     // A null limit reads as no hard limit, and a string uid stays as sent.
     let mut data = quota_data(Some(200_000_000_000));
-    data["accountQuotas"] = json!([account_quota("allison", "1001", 1, Value::Null)]);
+    data["accountQuotas"] = json!([account_quota("allison", json!("1001"), 1, Value::Null)]);
     hosts.list_project_quotas(hub_ix).unwrap();
     let request = sent(&mut hosts).remove(0);
     hosts.receive(0, ok(&request["id"], "list_project_quotas", data));
@@ -431,7 +436,7 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
     // A zero diskMaxBytes is not null: the row is malformed, so the
     // whole list clears (never a zero limit read from a bad value).
     let mut data = quota_data(Some(200_000_000_000));
-    data["accountQuotas"] = json!([account_quota("allison", 1001, 1, 0)]);
+    data["accountQuotas"] = json!([account_quota("allison", json!(1001), 1, json!(0))]);
     hosts.list_project_quotas(hub_ix).unwrap();
     let request = sent(&mut hosts).remove(0);
     hosts.receive(0, ok(&request["id"], "list_project_quotas", data));
