@@ -223,9 +223,16 @@ impl ChatView {
             }
         }
         self.quotas.panels.retain(|(host, project_id), _| {
-            self.hosts.is_hub(*host)
-                && matches!(&self.hosts.list[*host].quotas, ProjectQuotaList::Available(projects)
-                    if projects.iter().any(|project| &project.project_id == project_id))
+            if !self.hosts.is_hub(*host) {
+                return false;
+            }
+            match &self.hosts.list[*host].quotas {
+                ProjectQuotaList::Available(projects) => projects
+                    .iter()
+                    .any(|project| &project.project_id == project_id),
+                ProjectQuotaList::Unavailable => self.hosts.list[*host].is_online(),
+                ProjectQuotaList::Loading => false,
+            }
         });
         for host in 0..self.hosts.list.len() {
             if self.hosts.is_hub(host) {
