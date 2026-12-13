@@ -97,6 +97,11 @@ pub(super) struct Submission {
     pub message: super::attach::WaitingSend,
 }
 
+struct InterruptedPrompt {
+    send: Submission,
+    previous_matches: usize,
+}
+
 /// Text to show in the composer, including for a file-only message.
 pub(super) fn waiting_label(waiting: &super::attach::WaitingSend) -> &str {
     match waiting.typed.as_str() {
@@ -113,10 +118,16 @@ pub(super) fn waiting_label(waiting: &super::attach::WaitingSend) -> &str {
 impl ChatView {
     pub(super) fn pending_prompts(&self) -> impl Iterator<Item = &super::attach::WaitingSend> {
         let agent = self.session.child.as_ref().map(|child| &child.id);
+        let interrupted = self
+            .session
+            .selected
+            .as_ref()
+            .and_then(|owner| self.composer.interrupted.get(owner));
         self.composer
             .left_sends
             .iter()
             .filter(|send| send.owner == self.session.selected)
+            .chain(interrupted.map(|pending| &pending.send))
             .chain(&self.composer.sending)
             .map(|s| &s.message)
             .chain(&self.composer.waiting)
@@ -133,8 +144,54 @@ impl ChatView {
             merge_attachments(message.files, std::mem::take(&mut self.composer.files));
     }
 
+    fn matching_prompts(&self, text: &str) -> usize {
+        self.session
+            .main
+            .typed_prompts()
+            .into_iter()
+            .filter(|prompt| *prompt == text)
+            .count()
+    }
+
+    pub(super) fn interrupt_submissions(&mut self) {
+        for send in std::mem::take(&mut self.composer.sending) {
+            let Some(owner) = send.owner.clone().filter(|_| send.message.agent.is_none()) else {
+                self.restore_submission(send.message);
+                continue;
+            };
+            // The composer permits only one outstanding main prompt per session.
+            let previous_matches = self.matching_prompts(&send.text);
+            self.composer.interrupted.insert(
+                owner,
+                InterruptedPrompt {
+                    send,
+                    previous_matches,
+                },
+            );
+        }
+    }
+
+    pub(super) fn resolve_interrupted_prompt(&mut self, has_history: bool) {
+        let Some(owner) = &self.session.selected else {
+            return;
+        };
+        let Some(pending) = self.composer.interrupted.remove(owner) else {
+            return;
+        };
+        if has_history && self.matching_prompts(&pending.send.text) > pending.previous_matches {
+            self.release_submission_files(pending.send);
+        } else {
+            self.restore_left_send(pending.send);
+        }
+    }
+
     fn confirm_submission(&mut self, ix: usize) {
-        for file in self.composer.sending.remove(ix).message.files {
+        let send = self.composer.sending.remove(ix);
+        self.release_submission_files(send);
+    }
+
+    fn release_submission_files(&mut self, send: Submission) {
+        for file in send.message.files {
             let still_used = self.composer.files.contains(&file)
                 || self
                     .composer

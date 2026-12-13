@@ -157,6 +157,7 @@ pub(super) fn click_before_repaint(
 mod child_activity;
 mod navigation;
 mod questions;
+mod reconnect;
 mod remote_grants;
 mod startup_attach;
 mod submission;

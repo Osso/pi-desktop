@@ -281,9 +281,7 @@ impl ChatView {
     fn end_turn_display(&mut self) {
         self.session.main.set_running(false);
         self.session.run_started = None;
-        for pending in std::mem::take(&mut self.composer.sending) {
-            self.restore_submission(pending.message);
-        }
+        self.interrupt_submissions();
     }
 
     /// The open session left its machine's list (`/delete`, `/archive`, or
@@ -601,6 +599,7 @@ impl ChatView {
             self.select_snapshot_child(&agents, cx);
         }
         self.load_attach_history(history, cx);
+        self.resolve_interrupted_prompt(history["messages"].is_array());
         if let Some(started) = self.session.attach_started.take() {
             log::info!(
                 "session open: attach to snapshot {:?}, build transcript rows {:?}",
