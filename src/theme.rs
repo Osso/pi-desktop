@@ -80,14 +80,40 @@ fn parse_text_size(text: &str) -> Result<f32> {
     Ok(size)
 }
 
+/// The explicit base text size, when the user has picked one (saved or
+/// zoomed); without one, the theme's own sizes stand.
+struct TextSize(f32);
+impl gpui_kit::Global for TextSize {}
+
 fn set_text_size(size: f32, cx: &mut App) {
+    cx.set_global(TextSize(size));
     let theme = Theme::global_mut(cx);
     theme.font_size = gpui_kit::px(size);
     theme.mono_font_size = gpui_kit::px(size - (FONT_SIZE - MONO_FONT_SIZE));
 }
 
+/// Put the explicit text size back after a theme reload reset it to the
+/// theme's own sizes. Unchanged sizes are left alone, so it can run on
+/// every theme change.
+fn apply_text_size(cx: &mut App) {
+    let Some(size) = cx.try_global::<TextSize>().map(|s| s.0) else {
+        return;
+    };
+    let theme = Theme::global(cx);
+    if theme.font_size == gpui_kit::px(size)
+        && theme.mono_font_size == gpui_kit::px(size - (FONT_SIZE - MONO_FONT_SIZE))
+    {
+        return;
+    }
+    set_text_size(size, cx);
+}
+
 /// Apply the saved text size, if any; an unreadable or invalid file is an error.
 pub fn load_text_size(cx: &mut App) -> Result<()> {
+    // gpui-component reloads the theme's own font sizes on a theme change,
+    // also once after startup (its theme-registry observer): put the
+    // explicit size back each time.
+    cx.observe_global::<Theme>(apply_text_size).detach();
     let Some(path) = text_size_path() else {
         return Ok(());
     };
@@ -391,6 +417,36 @@ mod tests {
             super::switch_theme(DARK, cx).unwrap();
             assert_eq!(cx.theme().mode, gpui_kit::component::ThemeMode::Dark);
             assert_eq!(cx.theme().primary, gpui_kit::rgb(EMERALD_500).into());
+        });
+    }
+
+    /// A saved size must survive the theme registry's reload, which
+    /// re-applies pi Dark's own sizes after startup: otherwise the next
+    /// Ctrl+- zooms from the theme's 20, not from the saved size.
+    #[gpui_kit::test]
+    fn an_explicit_text_size_survives_a_theme_registry_reload(cx: &mut gpui_kit::TestAppContext) {
+        theme_at_brightness(cx, "Normal");
+        cx.update(|cx| {
+            // What load_text_size and zoom do, without the settings file.
+            cx.observe_global::<gpui_kit::component::Theme>(super::apply_text_size)
+                .detach();
+            super::set_text_size(16., cx);
+            gpui_kit::component::ThemeRegistry::global_mut(cx)
+                .load_themes_from_str(THEME_JSON)
+                .unwrap();
+        });
+        cx.update(|cx| {
+            assert_eq!(f32::from(cx.theme().font_size), 16.);
+            assert_eq!(f32::from(cx.theme().mono_font_size), 14.);
+            // A zoomed size survives the next reload too.
+            super::set_text_size(15., cx);
+            gpui_kit::component::ThemeRegistry::global_mut(cx)
+                .load_themes_from_str(THEME_JSON)
+                .unwrap();
+        });
+        cx.update(|cx| {
+            assert_eq!(f32::from(cx.theme().font_size), 15.);
+            assert_eq!(f32::from(cx.theme().mono_font_size), 13.);
         });
     }
 
