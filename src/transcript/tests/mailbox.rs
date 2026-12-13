@@ -118,10 +118,9 @@ fn prompt_recall_offers_typed_prompts_but_not_extension_messages() {
             json!({"role": "user", "inputSource": "extension", "content": "Continue working toward this objective"}),
             json!({"role": "user", "content": "check the handoff"}),
         ]);
-    assert_eq!(
-        transcript.typed_prompts(),
-        ["fix the minimap", "check the handoff"]
-    );
+    assert!(transcript
+        .typed_prompts()
+        .eq(["fix the minimap", "check the handoff"].into_iter()));
     assert_eq!(
         transcript.rows()[1],
         Row::Incoming("From main / 623b7b8c:\nR88h110 delivered.".into())

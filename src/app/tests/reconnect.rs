@@ -15,7 +15,7 @@ fn reconnect_only_consumes_a_new_echo_of_the_interrupted_prompt(cx: &mut TestApp
             for _ in 0..previous {
                 chat.apply_rpc(json!({"type":"message_end","message":prompt}), cx);
             }
-            assert_eq!(chat.session.main.typed_prompts().len(), previous);
+            assert_eq!(chat.session.main.typed_prompts().count(), previous);
         });
         draw(cx, window);
         cx.simulate_keystrokes(window, "a enter");
@@ -43,7 +43,7 @@ fn reconnect_only_consumes_a_new_echo_of_the_interrupted_prompt(cx: &mut TestApp
         apply_frame(&chat, cx, ok(&attach["id"], "attach_session", reply));
         draw(cx, window);
         chat.update(cx, |chat, cx| {
-            assert_eq!(chat.session.main.typed_prompts().len(), recovered);
+            assert_eq!(chat.session.main.typed_prompts().count(), recovered);
             assert!(!chat.composer_pending());
             assert_eq!(chat.input.read(cx).value(), draft);
             assert!(
