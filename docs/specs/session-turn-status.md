@@ -5,7 +5,8 @@ The sidebar and Ctrl+L session list show whether a server worker is working or i
 ## What it must do
 
 - [x] Show `Compacting context…` above the main composer during reported compaction, including while a send waits and when reattaching mid-compaction. Clear the label when compaction ends.
-- [x] On return to a session, show the original pending message without resending it if a reply can still arrive. Acceptance clears the pending message. If the send is rejected or canceled before dispatch when leaving the session, restore the message and attachments to the original session’s draft without resending it.
+- [x] On return to a session, show the original pending message without resending it if a reply can still arrive. Acceptance clears the pending message. If switching sessions cancels a send before dispatch, restore the message and attachments to the original session’s draft without resending it.
+- [ ] If a remote prompt gets a `not_attached` rejection before you switch away, reattach and retry once with the same command ID. If that recovery fails, restore the text and attachments to the draft. If a rejection arrives after you switch away, restore the text and attachments to the original session’s draft without reattaching or retrying, even if you have already returned.
 - [x] If the connection drops before acknowledgment, check the reconnect snapshot for confirmation. Show a confirmed prompt only in the transcript, not also in the draft. If the snapshot does not confirm the send, preserve its text and attachments in the original session’s draft. Do not resend it automatically.
 
 - [x] Read `turn.busy` and `turn.since` from a session summary. When `turn` is present, show the turn state; when it is absent, show the activity age. The turn label's tooltip on the open session's row adds the last measured reply speed (`Last reply: 85 tok/s`) once Desktop measured one (user decision 2026-12-10).
