@@ -83,13 +83,17 @@ impl NewProjectPanel {
     }
 }
 
+fn current_limits(project: &ProjectQuota) -> (Option<u64>, Option<u64>, Option<u64>) {
+    (
+        project.disk_max_bytes,
+        project.memory_high_bytes,
+        project.memory_max_bytes,
+    )
+}
+
 impl QuotaPanel {
     fn sync(&mut self, project: &ProjectQuota, window: &mut Window, cx: &mut App) {
-        let limits = (
-            project.disk_max_bytes,
-            project.memory_high_bytes,
-            project.memory_max_bytes,
-        );
+        let limits = current_limits(project);
         if self.busy || self.synced == Some(limits) || (self.synced.is_some() && self.dirty(cx)) {
             return;
         }
@@ -299,15 +303,11 @@ impl ChatView {
             .find(|project| project.project_id == project_id)
             .cloned()
             .ok_or_else(|| "These quotas changed. Refresh before applying.".to_owned())?;
-        let current = (
-            project.disk_max_bytes,
-            project.memory_high_bytes,
-            project.memory_max_bytes,
-        );
+        let current = current_limits(&project);
         let panel = self.quotas.panels.get(&(host, project_id.to_owned()));
         let synced = panel.and_then(|panel| panel.synced);
         if synced != Some(current) {
-            return Err("These quotas changed. Refresh before applying.".into());
+            return Err("These quotas changed. Reload limits before applying.".into());
         }
         let limits = quota_limits(&project, input_texts)?;
         self.hosts.set_project_quota(
@@ -643,6 +643,42 @@ impl ChatView {
             .into_any_element()
     }
 
+    fn quota_editor_action(
+        &self,
+        host: usize,
+        project: &ProjectQuota,
+        editable: bool,
+        conflict: bool,
+        cx: &Context<Self>,
+    ) -> (String, Button) {
+        let id = project.project_id.clone();
+        if conflict {
+            let key = (host, id.clone());
+            let reload = quota_button(format!("quota-reload-{host}-{id}"), "Reload limits", true)
+                .outline()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(panel) = this.quotas.panels.get_mut(&key)
+                        && !panel.busy
+                    {
+                        panel.synced = None;
+                        panel.error = None;
+                        cx.notify();
+                    }
+                }));
+            return (
+                "Limits changed. Reloading discards this project's edits.".into(),
+                reload,
+            );
+        }
+        let apply = quota_button(format!("quota-apply-{host}-{id}"), "Apply", editable)
+            .primary()
+            .on_click(cx.listener(move |this, _, _, cx| this.apply_quota(host, &id, cx)));
+        (
+            format!("UID {}. Leave RAM fields blank for unlimited.", project.uid),
+            apply,
+        )
+    }
+
     fn render_quota_editor(
         &self,
         host: usize,
@@ -651,14 +687,12 @@ impl ChatView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = &project.project_id;
-        let can_apply = panel.is_some_and(|p| !p.busy);
-        let apply = quota_button(format!("quota-apply-{host}-{id}"), "Apply", can_apply)
-            .primary()
-            .on_click(cx.listener({
-                let id = id.clone();
-                move |this, _, _, cx| this.apply_quota(host, &id, cx)
-            }));
-        let error = panel.and_then(|panel| panel.error.as_ref());
+        let editable = panel.is_some_and(|p| !p.busy);
+        let conflict = editable && panel.and_then(|p| p.synced) != Some(current_limits(project));
+        let (hint, action) = self.quota_editor_action(host, project, editable, conflict, cx);
+        let error = panel
+            .filter(|_| !conflict)
+            .and_then(|panel| panel.error.as_ref());
         let selector = format!("quota-error-{host}-{id}-");
         v_flex()
             .id(SharedString::from(format!("project-quota-{host}-{id}")))
@@ -673,21 +707,15 @@ impl ChatView {
                 h_flex()
                     .flex_wrap()
                     .gap_3()
-                    .children(quota_fields(host, project, panel, can_apply, cx)),
+                    .children(quota_fields(host, project, panel, editable, cx)),
             )
             .child(
                 h_flex()
                     .flex_wrap()
                     .gap_3()
                     .justify_between()
-                    .child(
-                        muted(
-                            format!("UID {}. Leave RAM fields blank for unlimited.", project.uid),
-                            cx,
-                        )
-                        .text_xs(),
-                    )
-                    .child(apply.small()),
+                    .child(muted(hint, cx).text_xs())
+                    .child(action.small()),
             )
             .children(error.map(|text| {
                 let selector = format!("{selector}{text}");
