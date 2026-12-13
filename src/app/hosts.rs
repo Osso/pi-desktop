@@ -373,7 +373,16 @@ impl ChatView {
     /// an ended session (TUI ones too) under the server. Running terminal
     /// sessions are not attached.
     pub(super) fn open_session(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
-        self.session.pending_command = None;
+        // A re-selection of the session that is still attaching keeps its
+        // pending command (Ctrl+M before it finished opening); switching
+        // to another session cancels it.
+        let same_attaching = self.session.loading
+            && self.is_open(ix, session_id)
+            && self.hosts.list[ix].open_session_id() == Some(session_id)
+            && self.hosts.list[ix].attachment().is_none();
+        if !same_attaching {
+            self.session.pending_command = None;
+        }
         self.session.pending_agent = None;
         // The chosen session shows in place of the inbox, the sessions
         // list or the New session page; a picker belonged to the previous one.

@@ -159,6 +159,128 @@ fn a_control_attach_answered_observe_without_a_busy_controller_is_genuine_and_do
 }
 
 #[gpui_kit::test]
+fn ctrl_m_pending_model_request_survives_same_row_reselect_but_not_a_switch(
+    cx: &mut TestAppContext,
+) {
+    let (window, chat) = open_chat(cx);
+    cx.update(super::picker::bind_keys);
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    // Ctrl+M with nothing open: a new session starts for the model list.
+    let start = chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.session.selected = None;
+        chat.hosts.list[0].local = true;
+        chat.hosts.take_outbox(0);
+        chat.reset_session_view(cx);
+        cx.notify();
+        visual.simulate_keystrokes("ctrl-m");
+        let frames = chat.hosts.take_outbox(0);
+        let found: Vec<_> = frames
+            .iter()
+            .filter(|f| f["type"] == "start_session")
+            .collect();
+        assert_eq!(found.len(), 1, "ctrl-m started a session: {frames:?}");
+        assert_eq!(
+            chat.session.pending_command.as_ref().map(|c| &c["type"]),
+            Some(&json!("get_available_models"))
+        );
+        found[0].clone()
+    });
+    // The started session (s1 again, now attaching) opens on its reply.
+    let attach = chat.update(cx, |chat, cx| {
+        let started = json!({"sessionId": "s1", "cwd": "/p", "status": "running",
+            "owner": "server", "attachment": "rpc", "runtimeInstanceId": "r1"});
+        let reply = ok(&start["id"], "start_session", json!({"session": started}));
+        for event in chat.hosts.receive(0, reply) {
+            chat.on_hub_event(0, event, cx);
+        }
+        assert!(chat.session.loading, "the new session is attaching");
+        assert_eq!(
+            chat.session.pending_command.as_ref().map(|c| &c["type"]),
+            Some(&json!("get_available_models"))
+        );
+        let frames = chat.hosts.take_outbox(0);
+        let found: Vec<_> = frames
+            .iter()
+            .filter(|f| f["type"] == "attach_session" && f["sessionId"] == "s1")
+            .collect();
+        assert_eq!(
+            found.len(),
+            1,
+            "one attach for the started session: {frames:?}"
+        );
+        found[0].clone()
+    });
+    // Same-row re-select during the attach keeps the pending model request,
+    // and its snapshot reply still sends it.
+    chat.update(cx, |chat, cx| {
+        chat.open_session(0, "s1", cx);
+        assert_eq!(
+            chat.session.pending_command.as_ref().map(|c| &c["type"]),
+            Some(&json!("get_available_models"))
+        );
+        chat.hosts.take_outbox(0);
+        let reply = ok(
+            &attach["id"],
+            "attach_session",
+            json!({"mode": "control", "runtimeInstanceId": "r1", "firstSequence": 0,
+                "snapshot": {"get_messages": {"messages": []}}}),
+        );
+        for event in chat.hosts.receive(0, reply) {
+            chat.on_hub_event(0, event, cx);
+        }
+        assert!(
+            chat.session.pending_command.is_none(),
+            "the snapshot sent it"
+        );
+        let frames = chat.hosts.take_outbox(0);
+        let models: Vec<_> = frames
+            .iter()
+            .filter(|f| f["command"]["type"] == "get_available_models")
+            .collect();
+        assert_eq!(
+            models.len(),
+            1,
+            "the pending model request went out: {frames:?}"
+        );
+        assert_eq!(models[0]["sessionId"], "s1");
+    });
+    // A different selection cancels the pending request.
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.session.selected = None;
+        chat.hosts.list[0].local = true;
+        chat.hosts.take_outbox(0);
+        chat.reset_session_view(cx);
+        cx.notify();
+        visual.simulate_keystrokes("ctrl-m");
+        chat.hosts.take_outbox(0);
+        assert_eq!(
+            chat.session.pending_command.as_ref().map(|c| &c["type"]),
+            Some(&json!("get_available_models"))
+        );
+        let other = json!({"sessionId": "s2", "cwd": "/p", "status": "running",
+            "owner": "server", "attachment": "rpc", "runtimeInstanceId": "r2"});
+        chat.hosts.list[0]
+            .sessions
+            .push(crate::server::SessionSummary::from_value(&other).unwrap());
+        chat.open_session(0, "s2", cx);
+        assert!(
+            chat.session.pending_command.is_none(),
+            "switching sessions cancels the pending model request"
+        );
+        let frames = chat.hosts.take_outbox(0);
+        assert!(
+            frames
+                .iter()
+                .all(|f| f["command"]["type"] != "get_available_models"),
+            "no model request after the switch: {frames:?}"
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn an_ended_session_resumes_once_and_does_not_reopen_after_switching(cx: &mut TestAppContext) {
     let (_, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
