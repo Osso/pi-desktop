@@ -188,19 +188,40 @@ fn up_and_down_move_the_caret_in_a_free_text_question(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn typing_digits_in_an_answer_does_not_pick_another_questions_option(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
-    for (method, options) in [("free", json!([])), ("other", json!([{"label":"Default"}]))] {
+    for (method, initial, expected) in [
+        ("free", "v", "v2"),
+        ("other", "v", "v2"),
+        ("image", "secondary-v", "2"),
+    ] {
+        let options = if method == "free" {
+            json!([])
+        } else {
+            json!([{"label":"Default"}])
+        };
         chat.update(cx, |chat, cx| {
-                let questions = json!([{"question":"Version?", "options":options}, {"question":"Target?", "options":[{"label":"A"}, {"label":"B"}]}]);
-                chat.session.main.apply(&build_question_request(method, questions));
-                cx.notify();
-            });
+            let questions = json!([
+                {"question":"Version?", "options":options},
+                {"question":"Target?", "options":[{"label":"A"}, {"label":"B"}]}
+            ]);
+            chat.session
+                .main
+                .apply(&build_question_request(method, questions));
+            cx.notify();
+        });
         draw(cx, window);
-        cx.simulate_keystrokes(window, "v");
+        if method == "image" {
+            put_answer_image_on_clipboard(cx);
+        }
+        cx.simulate_keystrokes(window, initial);
         draw(cx, window);
         cx.simulate_keystrokes(window, "2");
+        draw(cx, window);
         chat.read_with(cx, |chat, cx| {
             let panel = chat.questions.as_ref().unwrap();
-            assert_eq!(panel.inputs[0].read(cx).value(), "v2", "{method}");
+            assert_eq!(panel.inputs[0].read(cx).value(), expected, "{method}");
+            if method == "image" {
+                assert_eq!(panel.form.answers()["Version?"], "2 [image 1]");
+            }
             assert!(!panel.form.is_selected(1, "B"));
         });
         cx.simulate_keystrokes(window, "escape");
@@ -600,9 +621,18 @@ fn an_image_pasted_into_the_other_field_completes_the_form_until_it_is_removed(
 
 const ANSWER_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=";
 
+fn put_answer_image_on_clipboard(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    use gpui_kit::{ClipboardItem, Image, ImageFormat};
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(ANSWER_PNG)
+        .unwrap();
+    let image = Image::from_bytes(ImageFormat::Png, png);
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&image)));
+}
+
 #[gpui_kit::test]
 fn other_image_limits_apply_to_the_whole_form(cx: &mut TestAppContext) {
-    use base64::Engine as _;
     use gpui_kit::{ClipboardItem, Image, ImageFormat};
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
@@ -618,13 +648,7 @@ fn other_image_limits_apply_to_the_whole_form(cx: &mut TestAppContext) {
     let oversized = Image::from_bytes(ImageFormat::Png, vec![0; 4 * 1024 * 1024 + 1]);
     cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&oversized)));
     cx.simulate_keystrokes(window, "secondary-v");
-    let image = Image::from_bytes(
-        ImageFormat::Png,
-        base64::engine::general_purpose::STANDARD
-            .decode(ANSWER_PNG)
-            .unwrap(),
-    );
-    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&image)));
+    put_answer_image_on_clipboard(cx);
     cx.simulate_keystrokes(window, "secondary-v");
     cx.update_window(window, |_, window, cx| {
         let second = chat.read(cx).questions.as_ref().unwrap().inputs[1].clone();
