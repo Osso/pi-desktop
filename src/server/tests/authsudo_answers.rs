@@ -341,8 +341,8 @@ fn authsudo_hub_names_only_the_online_primary_hub() {
     let aso = ix(&hosts, "aso");
     assert_eq!(hosts.authsudo_hub(hub_ix).as_deref(), Some("agent-server"));
     assert_eq!(hosts.authsudo_hub(aso), None, "a spoke is not its hub");
-    hosts.receive(0, json!({"type": "machine_updated", "machine": {"hostId": "agent-server", "status": "offline"}}));
-    assert_eq!(hosts.authsudo_hub(hub_ix), None, "offline hub");
+    hosts.disconnected(0, "gone".to_owned());
+    assert_eq!(hosts.authsudo_hub(hub_ix), None, "disconnected hub");
 }
 
 #[test]

@@ -119,7 +119,10 @@ impl Hosts {
             return None;
         }
         let acc = &self.accounts[0];
-        if !acc.is_online() || !matches!(acc.authsudo_proof, AuthsudoProof::Required { .. }) {
+        if !acc.is_online()
+            || !self.list[ix].is_online()
+            || !matches!(acc.authsudo_proof, AuthsudoProof::Required { .. })
+        {
             return None;
         }
         Some(acc.hub.clone())
