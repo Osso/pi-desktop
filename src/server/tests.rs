@@ -2,6 +2,7 @@ use super::*;
 use crate::questions::QuestionsRequest;
 
 mod attachment_recovery;
+mod authsudo_answers;
 mod device_requests;
 mod directories_and_moves;
 mod hub_connections;

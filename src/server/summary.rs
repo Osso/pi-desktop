@@ -143,6 +143,8 @@ pub struct QuestionSummary {
     pub created_at_ms: Option<i64>,
     pub state: String,
     pub review: String,
+    /// An authd approval: its answer needs an authsudo proof (see `accounts`).
+    pub authsudo: bool,
 }
 
 impl QuestionSummary {
@@ -159,6 +161,7 @@ impl QuestionSummary {
             created_at_ms: unix_millis_of(&value["createdAt"]),
             state: value["state"].as_str().unwrap_or_default().to_owned(),
             review: value["review"].as_str().unwrap_or("none").to_owned(),
+            authsudo: value["authsudo"].as_bool() == Some(true),
         })
     }
 

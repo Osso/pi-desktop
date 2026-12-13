@@ -3,6 +3,16 @@
 
 use super::*;
 
+/// Whether this hub requires signed authsudo answers, from its `hello`.
+/// A configured hello that required proofs but named no instance is
+/// `Malformed`: answers then fail instead of going unsigned.
+#[derive(Debug)]
+enum AuthsudoProof {
+    NotRequired,
+    Required { instance: String },
+    Malformed,
+}
+
 /// One account: a hub connection (an SSH destination) and what its hub said.
 #[derive(Debug)]
 pub struct Account {
@@ -16,6 +26,8 @@ pub struct Account {
     pub question_store_host: Option<String>,
     /// Last `list_questions` error, shown above the inbox.
     pub question_error: Option<String>,
+    /// The hub instance authsudo answers sign for, from `hello`.
+    authsudo_proof: AuthsudoProof,
     /// This computer's hostname: the machine with this host id is local.
     /// Empty for another user's account, which has no local machine.
     hostname: String,
@@ -33,6 +45,7 @@ impl Account {
             hub_host_id: None,
             question_store_host: None,
             question_error: None,
+            authsudo_proof: AuthsudoProof::NotRequired,
             hostname: hostname.to_owned(),
             pending: HashMap::new(),
             outbox: Vec::new(),
@@ -98,11 +111,32 @@ impl Hosts {
         self.account_of(ix).hub_host_id.as_deref() == Some(self.list[ix].host_id.as_str())
     }
 
+    /// The primary account's configured hub name when machine `ix` is that
+    /// hub itself (`agent-server`) and its hello required authsudo proofs;
+    /// a spoke synced through a hub never qualifies.
+    pub fn authsudo_hub(&self, ix: usize) -> Option<String> {
+        if self.list[ix].account != 0 || !self.is_hub(ix) || !self.is_authsudo_hub(ix) {
+            return None;
+        }
+        let acc = &self.accounts[0];
+        if !acc.is_online() || !matches!(acc.authsudo_proof, AuthsudoProof::Required { .. }) {
+            return None;
+        }
+        Some(acc.hub.clone())
+    }
+
+    /// Machine `ix` is the primary account's own `agent-server` hub: the
+    /// only host whose authsudo answers are signed.
+    fn is_authsudo_hub(&self, ix: usize) -> bool {
+        self.list[ix].account == 0 && self.list[ix].host_id == "agent-server" && self.is_hub(ix)
+    }
+
     /// Account `account`'s hub connection is up: say hello.
     pub fn connected(&mut self, account: usize) {
         let acc = &mut self.accounts[account];
         acc.pending.clear();
         acc.outbox.clear();
+        acc.authsudo_proof = AuthsudoProof::NotRequired;
         acc.status = Status::Unknown;
         self.request(
             account,
@@ -119,6 +153,7 @@ impl Hosts {
         let acc = &mut self.accounts[account];
         acc.pending.clear();
         acc.outbox.clear();
+        acc.authsudo_proof = AuthsudoProof::NotRequired;
         acc.status = Status::Offline(reason);
         let mut lost = None;
         for (ix, host) in self.list.iter_mut().enumerate() {
@@ -160,29 +195,89 @@ impl Hosts {
         std::mem::take(&mut self.accounts[account].outbox)
     }
 
-    fn request(
+    fn request(&mut self, account: usize, host: Option<usize>, command: Value, pending: Pending) {
+        match self.prepare_request(host, &pending, command) {
+            Ok(command) => self.enqueue(account, host, command, pending),
+            Err(error) => log::warn!("{error}"),
+        }
+    }
+
+    /// Assign the final request id and `hostId`, then sign when this is an
+    /// authsudo approval's answer on the primary hub. Signing runs last,
+    /// over the frame as it will be sent.
+    fn prepare_request(
         &mut self,
-        account: usize,
         host: Option<usize>,
+        pending: &Pending,
         mut command: Value,
-        pending: Pending,
-    ) {
+    ) -> Result<Value, String> {
         self.next_id += 1;
-        let id = format!("c{}", self.next_id);
-        command["id"] = json!(id);
+        command["id"] = json!(format!("c{}", self.next_id));
         if let Some(ix) = host {
             command["hostId"] = json!(self.list[ix].host_id);
         }
+        self.sign_authsudo_answer(host, pending, &mut command)?;
+        Ok(command)
+    }
+
+    fn enqueue(&mut self, account: usize, host: Option<usize>, command: Value, pending: Pending) {
+        let id = command["id"].as_str().unwrap_or_default().to_owned();
         let acc = &mut self.accounts[account];
         acc.pending.insert(id, (host, pending));
         acc.outbox.push(command);
     }
 
-    /// Move machine `ix`'s queued commands to its hub's outbox.
+    /// Sign an authsudo approval's answer on the primary account's own hub;
+    /// any other answer goes unsigned. A malformed configured hello fails
+    /// here, so no unsigned authsudo answer leaves.
+    fn sign_authsudo_answer(
+        &self,
+        host: Option<usize>,
+        pending: &Pending,
+        command: &mut Value,
+    ) -> Result<(), String> {
+        let Pending::Answer { question_id } = pending else {
+            return Ok(());
+        };
+        let Some(ix) = host.filter(|&ix| self.is_authsudo_hub(ix)) else {
+            return Ok(());
+        };
+        let machine = &self.list[ix];
+        let Some(question) = machine.questions.get(question_id) else {
+            return Ok(());
+        };
+        if !question.authsudo {
+            return Ok(());
+        }
+        let session = question.session_id.clone();
+        match &self.accounts[machine.account].authsudo_proof {
+            AuthsudoProof::NotRequired => Ok(()),
+            AuthsudoProof::Malformed => Err(format!(
+                "The hub {} requires authsudo proofs but its hello named no server instance",
+                machine.host_id
+            )),
+            AuthsudoProof::Required { instance } => {
+                crate::authsudo::proof::sign(command, &machine.host_id, instance, &session)
+                    .map_err(|err| format!("Cannot sign the authsudo answer: {err:#}"))
+            }
+        }
+    }
+
+    /// Move machine `ix`'s queued commands to its hub's outbox. A command
+    /// that cannot be sent (an unsigned authsudo answer) is skipped and
+    /// its local marks rolled back; the rest still go out.
     fn drain(&mut self, ix: usize) {
         let account = self.list[ix].account;
         for (command, pending) in std::mem::take(&mut self.list[ix].requests) {
-            self.request(account, Some(ix), command, pending);
+            match self.prepare_request(Some(ix), &pending, command) {
+                Ok(command) => self.enqueue(account, Some(ix), command, pending),
+                Err(error) => {
+                    log::warn!("{error}");
+                    if let Pending::Answer { question_id } = &pending {
+                        self.list[ix].forget_answering(question_id);
+                    }
+                }
+            }
         }
     }
 
@@ -439,11 +534,36 @@ impl Hosts {
         question_id: &str,
         answers: Map<String, Value>,
     ) -> Result<(), String> {
-        self.on_host(ix, |host| host.answer(question_id, answers))
+        self.on_host(ix, |host| host.answer(question_id, answers))?;
+        self.send_prepared_answer(ix, question_id)
     }
 
     pub fn cancel(&mut self, ix: usize, question_id: &str) -> Result<(), String> {
-        self.on_host(ix, |host| host.cancel(question_id))
+        self.on_host(ix, |host| host.cancel(question_id))?;
+        self.send_prepared_answer(ix, question_id)
+    }
+
+    /// Sign and enqueue the answer `Host::answer`/`Host::cancel` queued.
+    /// On failure nothing is enqueued and the question can be retried.
+    fn send_prepared_answer(&mut self, ix: usize, question_id: &str) -> Result<(), String> {
+        let account = self.list[ix].account;
+        let index = self.list[ix].requests.iter().position(|(_, pending)| {
+            matches!(pending, Pending::Answer { question_id: id } if id == question_id)
+        });
+        let Some(index) = index else {
+            return Ok(());
+        };
+        let (command, pending) = self.list[ix].requests.remove(index);
+        match self.prepare_request(Some(ix), &pending, command) {
+            Ok(command) => {
+                self.enqueue(account, Some(ix), command, pending);
+                Ok(())
+            }
+            Err(error) => {
+                self.list[ix].forget_answering(question_id);
+                Err(error)
+            }
+        }
     }
 
     pub fn list_directory(&mut self, ix: usize, path: &str) -> Result<(), String> {
@@ -674,6 +794,7 @@ impl Hosts {
             return vec![Event::Rejected(reason)];
         };
         acc.hub_host_id = Some(host_id.to_owned());
+        acc.authsudo_proof = authsudo_proof(account, host_id, data);
         acc.question_store_host = data["questionStoreHost"].as_str().map(str::to_owned);
         acc.question_error = None;
         acc.status = Status::Online;
@@ -756,5 +877,25 @@ impl Hosts {
                 vec![Event::Host(ix, HostEvent::Offline { attached })]
             }
         }
+    }
+}
+
+/// A hello's authsudo proof state: required only on the primary account's
+/// own `agent-server` hub, with its server instance kept for signing.
+fn authsudo_proof(account: usize, host_id: &str, data: &Value) -> AuthsudoProof {
+    if account != 0
+        || host_id != "agent-server"
+        || data["authsudoProofRequired"].as_bool() != Some(true)
+    {
+        return AuthsudoProof::NotRequired;
+    }
+    match data["serverInstanceId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+    {
+        Some(instance) => AuthsudoProof::Required {
+            instance: instance.to_owned(),
+        },
+        None => AuthsudoProof::Malformed,
     }
 }

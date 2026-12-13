@@ -366,6 +366,11 @@ impl Host {
         );
     }
 
+    /// Forget an answer that was never sent, so the question can be retried.
+    pub(super) fn forget_answering(&mut self, question_id: &str) {
+        self.answering.remove(question_id);
+    }
+
     /// Questions for the user, without those whose answer is in flight:
     /// an answered question leaves at once, so it cannot be answered twice.
     fn inbox_questions(&self) -> impl Iterator<Item = &QuestionSummary> {
