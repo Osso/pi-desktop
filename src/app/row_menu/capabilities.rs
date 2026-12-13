@@ -56,6 +56,7 @@ pub(super) enum CapabilityAction {
         enable: bool,
     },
     Authsudo {
+        hub: Option<String>,
         session_id: String,
         session_label: String,
         enable: bool,
@@ -110,6 +111,7 @@ pub(super) struct Capabilities {
     live: bool,
     /// The session's machine when it is not this computer.
     elsewhere: Option<String>,
+    authsudo_hub: Option<String>,
 }
 
 impl Capabilities {
@@ -133,12 +135,13 @@ impl Capabilities {
             computer_use: session.is_some_and(|session| session.computer_use),
             live: session.is_some_and(SessionSummary::is_live),
             elsewhere: (!machine.local).then(|| machine.label.clone()),
+            authsudo_hub: hosts.authsudo_hub(*host),
         })
     }
 
     /// Whether the menu asks the local server anything.
     pub(super) fn needs_lookup(&self) -> bool {
-        self.eligible_target().is_some() || self.elsewhere.is_none()
+        self.eligible_target().is_some() || self.elsewhere.is_none() || self.authsudo_hub.is_some()
     }
 
     fn eligible_target(&self) -> Option<&RemoteExecutionTarget> {
@@ -161,10 +164,12 @@ impl Capabilities {
             }
         };
         let authsudo = async {
-            if self.elsewhere.is_some() {
+            if self.elsewhere.is_some() && self.authsudo_hub.is_none() {
                 return None;
             }
-            let state = crate::authsudo::fetch(&self.session_id, &executor).await;
+            let state =
+                crate::authsudo::fetch(&self.session_id, self.authsudo_hub.as_deref(), &executor)
+                    .await;
             Some(state.map_err(|err| failed("check authsudo access", &err)))
         };
         let (remote, grants, authsudo) = futures::join!(remote, grants, authsudo);
@@ -217,7 +222,11 @@ impl Capabilities {
     }
 
     fn authsudo_item(&self, lookup: &Lookup<Option<bool>>) -> CapabilityItem {
-        let reason = match (&self.elsewhere, lookup) {
+        let unsupported = self
+            .elsewhere
+            .as_ref()
+            .filter(|_| self.authsudo_hub.is_none());
+        let reason = match (unsupported, lookup) {
             (Some(machine), _) => format!("set on {machine}"),
             (None, None) => CHECKING.into(),
             (None, Some(Err(error))) => error.clone(),
@@ -225,6 +234,7 @@ impl Capabilities {
             (None, Some(Ok(Some(false)))) if !self.live => "session not running".into(),
             (None, Some(Ok(Some(granted)))) => {
                 let action = CapabilityAction::Authsudo {
+                    hub: self.authsudo_hub.clone(),
                     session_id: self.session_id.clone(),
                     session_label: self.session_label.clone(),
                     enable: !granted,
@@ -430,10 +440,11 @@ impl CapabilityAction {
             anyhow::bail!("Local settings no longer refuse remote execution");
         }
         for frame in self.frames() {
-            let reply = remote_grants::request(frame.clone(), &executor).await?;
-            if let Self::Authsudo { enable, .. } = &self {
+            if let Self::Authsudo { enable, hub, .. } = &self {
+                let reply = remote_grants::request_at(frame, hub.as_deref(), &executor).await?;
                 crate::authsudo::check_change(&reply, *enable)?;
             } else {
+                let reply = remote_grants::request(frame.clone(), &executor).await?;
                 session_grants::check_revoke_reply(&frame, &reply)?;
             }
         }

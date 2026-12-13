@@ -1,5 +1,4 @@
-//! Session grants on this computer's Pi server, never on the hub connection,
-//! and the local stdio exchange that `computer_use` shares.
+//! Local Pi stdio requests and signed authsudo requests to the primary hub.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -116,7 +115,27 @@ fn find_local_pi() -> String {
 }
 
 pub(crate) async fn request(frame: Value, executor: &BackgroundExecutor) -> Result<Value> {
-    let program = find_local_pi();
+    request_at(frame, None, executor).await
+}
+
+pub(crate) async fn request_at(
+    frame: Value,
+    hub: Option<&str>,
+    executor: &BackgroundExecutor,
+) -> Result<Value> {
+    let send = async {
+        match hub {
+            None => exchange(&find_local_pi(), frame.clone()).await,
+            Some(name) => {
+                let remote = crate::hub::load()?
+                    .into_iter()
+                    .next()
+                    .filter(|h| h.name == name && h.argv.first().is_some_and(|s| s == "ssh"))
+                    .context("Primary SSH hub changed")?;
+                exchange_at(&remote.name, &remote.argv, frame.clone(), true).await
+            }
+        }
+    };
     // An authsudo grant waits for a user decision (up to 600s) and the server reply.
     let deadline = if frame["type"] == "session_grants"
         && frame["source"] == "authsudo"
@@ -127,17 +146,44 @@ pub(crate) async fn request(frame: Value, executor: &BackgroundExecutor) -> Resu
         RESPONSE_TIMEOUT
     };
     let timeout = executor.timer(deadline);
-    match select(Box::pin(exchange(&program, frame)), timeout).await {
+    match select(Box::pin(send), timeout).await {
         Either::Left((result, _)) => result,
-        Either::Right(_) => bail!("The local Pi server did not respond in time"),
+        Either::Right(_) => bail!("The Pi server did not respond in time"),
     }
 }
 
 pub(crate) async fn exchange(program: &str, command: Value) -> Result<Value> {
     let argv = [program.to_owned(), "server".into(), "--stdio".into()];
-    let (mut connection, mut incoming) = HostConnection::spawn("local Pi", &argv)?;
-    send_frame(&mut connection, &mut incoming, hello_frame()).await?;
+    exchange_at("local Pi", &argv, command, false).await
+}
+
+async fn exchange_at(
+    name: &str,
+    argv: &[String],
+    mut command: Value,
+    signed: bool,
+) -> Result<Value> {
+    let (mut connection, mut incoming) = HostConnection::spawn(name, argv)?;
+    let hello = send_frame(&mut connection, &mut incoming, hello_frame()).await?;
+    if signed {
+        let instance = signing_instance(&hello)?;
+        let session = command["sessionId"]
+            .as_str()
+            .context("Missing authsudo session")?
+            .to_owned();
+        crate::authsudo::proof::sign(&mut command, "agent-server", instance, &session)?;
+    }
     send_frame(&mut connection, &mut incoming, command).await
+}
+
+fn signing_instance(hello: &Value) -> Result<&str> {
+    if hello["hostId"] != "agent-server" || hello["authsudoProofRequired"] != true {
+        bail!("Expected an authenticated authsudo endpoint on agent-server");
+    }
+    hello["serverInstanceId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .context("Missing Pi server instance")
 }
 
 async fn send_frame(
@@ -191,6 +237,22 @@ fn response_data(mut message: Value, frame: &Value) -> Result<Option<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_grants_require_the_expected_hub_and_instance() {
+        let mut hello = json!({"hostId":"agent-server","serverInstanceId":"run-1","authsudoProofRequired":true});
+        assert_eq!(signing_instance(&hello).unwrap(), "run-1");
+        for (field, value) in [
+            ("hostId", json!("aso")),
+            ("serverInstanceId", json!("")),
+            ("authsudoProofRequired", json!(false)),
+        ] {
+            let original = hello[field].take();
+            hello[field] = value;
+            assert!(signing_instance(&hello).is_err());
+            hello[field] = original;
+        }
+    }
 
     #[test]
     fn the_agent_dir_uses_the_local_home_or_the_override() {

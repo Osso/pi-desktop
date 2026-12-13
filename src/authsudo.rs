@@ -1,23 +1,21 @@
-//! Per-session authsudo approval on this computer's Pi server, never on the
-//! hub connection: whether sudo confirmation is granted "for this pi
-//! session", listed and switched through the local `pi server --stdio`
-//! (`session_grants`, source `authsudo`). The server resolves the session's
-//! root from its own metadata, so only sessions of this computer can be
-//! asked. A list reply of `unavailable` (no authd) reads as `None`; every
-//! other unexpected reply is an error, never a guessed state.
+//! Query and change grants on the executing Pi server. The primary remote
+//! hub requires signed requests. An unavailable daemon is not an empty grant.
+
+pub(crate) mod proof;
 
 use anyhow::bail;
 use serde_json::{Value, json};
 
-use crate::remote_grants::request;
+use crate::remote_grants::request_at;
 
 /// The session's authsudo state: `Some(granted)`, or `None` when authd is
 /// not available on this computer.
 pub(crate) async fn fetch(
     session_id: &str,
+    hub: Option<&str>,
     executor: &gpui_kit::BackgroundExecutor,
 ) -> anyhow::Result<Option<bool>> {
-    let reply = request(list_frame(session_id), executor).await?;
+    let reply = request_at(list_frame(session_id), hub, executor).await?;
     parse_list(&reply)
 }
 

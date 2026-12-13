@@ -210,6 +210,30 @@ fn computer_use_on_this_computer_toggles_the_summarys_state() {
 }
 
 #[test]
+fn signed_hub_grant_toggle_keeps_its_destination_and_session() {
+    let hosts = machines();
+    let mut capabilities = Capabilities::read_for_row(&hosts, &row(1, "s1"), None).unwrap();
+    capabilities.authsudo_hub = Some("agent-server".into());
+    assert!(capabilities.needs_lookup());
+    for granted in [true, false] {
+        let item = capabilities.authsudo_item(&Some(Ok(Some(granted))));
+        assert_eq!(item.checked, granted);
+        let Some(CapabilityAction::Authsudo {
+            hub,
+            session_id,
+            enable,
+            ..
+        }) = item.action
+        else {
+            panic!("expected authsudo action")
+        };
+        assert_eq!(hub.as_deref(), Some("agent-server"));
+        assert_eq!(session_id, "s1");
+        assert_eq!(enable, !granted);
+    }
+}
+
+#[test]
 fn authsudo_on_this_computer_shows_its_state_and_toggles_it() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = machines();
