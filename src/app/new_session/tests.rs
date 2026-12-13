@@ -73,6 +73,34 @@ fn hub_with_this_computer() -> Hosts {
 }
 
 #[gpui_kit::test]
+fn managed_project_click_starts_once_without_a_directory(cx: &mut TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.hosts = hub_with_this_computer();
+            chat.open_new_session_page(Some(0), window, cx);
+            let list = chat.hosts.take_outbox(0).into_iter().find(|f| f["type"] == "list_project_quotas").unwrap();
+            let data = json!({"projects":[{"projectId":"atlas","uid":42,"diskUsedBytes":0,"diskMaxBytes":1000000000,"memoryCurrentBytes":0,"memoryWorkingBytes":0,"memoryHighBytes":null,"memoryMaxBytes":null}]});
+            chat.hosts.receive(0, ok(&list["id"], "list_project_quotas", data));
+        });
+    }).unwrap();
+    cx.simulate_input(window, "/ordinary");
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    let start = visual
+        .debug_bounds("start-project-0-atlas")
+        .unwrap()
+        .center();
+    visual.simulate_click(start, Default::default());
+    visual.simulate_click(start, Default::default());
+    let request = take_only_start(&chat, cx);
+    assert_eq!(request["projectId"], "atlas");
+    assert!(request.get("cwd").is_none());
+}
+
+#[gpui_kit::test]
 fn cancel_only_closes_a_new_session_page_that_is_still_open(cx: &mut TestAppContext) {
     use crate::app::View;
     use crate::app::tests::{click_before_repaint, draw, open_chat};

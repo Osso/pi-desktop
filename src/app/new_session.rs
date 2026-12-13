@@ -244,7 +244,16 @@ impl ChatView {
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }));
+        self.refresh_session_projects(cx);
         self.path_changed(cx);
+    }
+
+    fn refresh_session_projects(&mut self, cx: &mut Context<Self>) {
+        if let Some(ix) = self.new_session_page().and_then(|page| page.host)
+            && self.hosts.list[ix].is_online()
+        {
+            self.refresh_quotas(ix, cx);
+        }
     }
 
     /// Esc or Cancel: back to the view the page replaced.
@@ -305,6 +314,7 @@ impl ChatView {
         page.machines
             .update(cx, |select, cx| select.set_selected_value(&ix, window, cx));
         page.path.update(cx, |input, cx| input.focus(window, cx));
+        self.refresh_session_projects(cx);
         self.path_changed(cx);
     }
 
@@ -338,6 +348,7 @@ impl ChatView {
             }
         });
         if changed {
+            self.refresh_session_projects(cx);
             self.path_changed(cx);
         }
     }
@@ -361,7 +372,29 @@ impl ChatView {
             }
         };
         self.session.pending_command = None;
-        match self.hosts.start_session(ix, &cwd, None) {
+        let result = self.hosts.start_session(ix, &cwd, None);
+        self.track_session_start(ix, result, cx);
+    }
+
+    fn start_in_project(&mut self, ix: usize, id: &str, cx: &mut Context<Self>) {
+        let Some(page) = self.new_session_page() else {
+            return;
+        };
+        if page.host != Some(ix) || page.start.is_waiting() {
+            return;
+        }
+        self.session.pending_command = None;
+        let result = self.hosts.start_project_session(ix, id);
+        self.track_session_start(ix, result, cx);
+    }
+
+    fn track_session_start(
+        &mut self,
+        ix: usize,
+        result: Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
             Ok(()) => {
                 if let Some(page) = self.new_session_page_mut() {
                     page.start = Start::Waiting(ix);
@@ -379,6 +412,43 @@ impl ChatView {
             page.error = Some(error);
             cx.notify();
         }
+    }
+
+    fn managed_project_starts(&self, ix: usize, cx: &Context<Self>) -> Option<AnyElement> {
+        let host = &self.hosts.list[ix];
+        if !self.hosts.is_hub(ix) || !host.is_online() || host.quotas.iter().next().is_none() {
+            return None;
+        }
+        let buttons = host.quotas.iter().map(|project| {
+            let id = project.project_id.clone();
+            Button::new(SharedString::from(format!("start-project-{ix}-{id}")))
+                .debug_selector(|| format!("start-project-{ix}-{id}"))
+                .small()
+                .outline()
+                .label(format!("Start in {id}"))
+                .disabled(self.new_session_starting())
+                .on_click(cx.listener(move |this, _, _, cx| this.start_in_project(ix, &id, cx)))
+        });
+        Some(
+            v_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(tokens::muted_text(cx))
+                        .child("Managed projects · default checkout"),
+                )
+                .child(
+                    h_flex()
+                        .id("managed-projects")
+                        .flex_wrap()
+                        .gap_1()
+                        .max_h(rems(7.))
+                        .overflow_y_scroll()
+                        .children(buttons),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The page in place of the transcript.
@@ -442,6 +512,7 @@ impl ChatView {
                         .placeholder("No machine online"),
                 ),
             )
+            .children(host.and_then(|ix| self.managed_project_starts(ix, cx)))
             .child(
                 v_flex()
                     .gap_1()
@@ -450,7 +521,7 @@ impl ChatView {
                             cx.stop_propagation();
                         }
                     }))
-                    .child(label("Project"))
+                    .child(label("Directory"))
                     .child(Input::new(&page.path).small().disabled(starting)),
             )
             .children(note.map(|note| {

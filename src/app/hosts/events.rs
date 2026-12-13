@@ -68,7 +68,7 @@ impl ChatView {
         if self.logins_shown() {
             self.refresh_logins(ix, cx);
         }
-        if self.quotas_shown() {
+        if self.quotas_shown() || self.new_session_shown() {
             self.refresh_quotas(ix, cx);
         }
     }
