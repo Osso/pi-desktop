@@ -350,6 +350,21 @@ impl Hosts {
         })
     }
 
+    /// Create a project on the hub; the reply's read-back replaces the
+    /// host's quota inventory and confirms through `ProjectQuotaSet`,
+    /// like `set_project_quota`.
+    pub fn create_project(
+        &mut self,
+        host: usize,
+        project_id: &str,
+        limits: QuotaLimits,
+    ) -> Result<(), String> {
+        self.require_quota_hub(host)?;
+        self.on_host(host, |machine| {
+            machine.queue_create_project(project_id, limits)
+        })
+    }
+
     pub fn device_decision_pending(&self, host: usize, fingerprint: &str) -> bool {
         self.account_of(host)
             .pending
@@ -420,6 +435,13 @@ impl Hosts {
             self.leave_pending_resumes();
         }
         self.on_host(ix, |host| host.start_session(cwd, resume))
+    }
+
+    /// Start a session in a managed project on the hub: no `cwd` is sent;
+    /// the hub picks the project's default checkout.
+    pub fn start_project_session(&mut self, host: usize, project_id: &str) -> Result<(), String> {
+        self.require_quota_hub(host)?;
+        self.on_host(host, |machine| machine.start_project_session(project_id))
     }
 
     pub fn branch_session(

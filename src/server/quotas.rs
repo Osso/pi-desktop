@@ -46,6 +46,29 @@ fn optional_limit(value: &Value) -> Option<Option<u64>> {
     }
 }
 
+/// The limits a project write carries (docs/specs/project-quotas.md):
+/// a disk hard limit is required; either RAM limit may be None
+/// (unlimited, sent as JSON null).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QuotaLimits {
+    pub disk_max_bytes: Option<u64>,
+    pub memory_high_bytes: Option<u64>,
+    pub memory_max_bytes: Option<u64>,
+}
+
+impl QuotaLimits {
+    /// The required disk limit: present and greater than zero.
+    fn disk_limit(&self) -> Result<u64, String> {
+        let disk_max_bytes = self
+            .disk_max_bytes
+            .ok_or_else(|| "Disk limit is required".to_owned())?;
+        if disk_max_bytes == 0 {
+            return Err("Disk limit must be greater than 0".into());
+        }
+        Ok(disk_max_bytes)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum ProjectQuotaList {
     #[default]
@@ -107,16 +130,36 @@ impl Host {
                 self.host_id
             ));
         }
-        let Some(disk_max_bytes) = disk_max_bytes else {
-            return Err("Disk limit is required".into());
+        let limits = QuotaLimits {
+            disk_max_bytes,
+            memory_high_bytes,
+            memory_max_bytes,
         };
-        if disk_max_bytes == 0 {
-            return Err("Disk limit must be greater than 0".into());
-        }
+        let disk_max_bytes = limits.disk_limit()?;
         self.request(
             json!({"type": "set_project_quota", "projectId": project_id,
                 "diskMaxBytes": disk_max_bytes, "memoryHighBytes": memory_high_bytes,
                 "memoryMaxBytes": memory_max_bytes}),
+            Pending::SetProjectQuota {
+                project_id: project_id.into(),
+            },
+        );
+        Ok(())
+    }
+
+    /// Create a project the hub does not list yet; its reply is the
+    /// same `projects` read-back as a quota edit.
+    pub(super) fn queue_create_project(
+        &mut self,
+        project_id: &str,
+        limits: QuotaLimits,
+    ) -> Result<(), String> {
+        self.require_online()?;
+        let disk_max_bytes = limits.disk_limit()?;
+        self.request(
+            json!({"type": "create_project", "projectId": project_id,
+                "diskMaxBytes": disk_max_bytes, "memoryHighBytes": limits.memory_high_bytes,
+                "memoryMaxBytes": limits.memory_max_bytes}),
             Pending::SetProjectQuota {
                 project_id: project_id.into(),
             },

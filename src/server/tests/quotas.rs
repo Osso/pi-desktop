@@ -224,3 +224,152 @@ fn project_quota_failures_mark_inventory_unavailable_and_report_set_errors() {
     assert!(error.contains("offline"), "{error}");
     assert!(sent(&mut hosts).is_empty());
 }
+
+#[test]
+fn create_project_targets_the_hub_only_and_reuses_the_quota_reply() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let hub_ix = ix(&hosts, "agent-server");
+    let spoke = ix(&hosts, "aso");
+    let limits = QuotaLimits {
+        disk_max_bytes: Some(250_000_000_000),
+        memory_high_bytes: None,
+        memory_max_bytes: Some(8_589_934_592),
+    };
+
+    // A spoke is never a project target: no frame is queued for it.
+    let error = hosts.create_project(spoke, "beta", limits).unwrap_err();
+    assert!(error.contains("not a hub"), "{error}");
+    let error = hosts.start_project_session(spoke, "beta").unwrap_err();
+    assert!(error.contains("not a hub"), "{error}");
+    assert!(sent(&mut hosts).is_empty());
+
+    // A disk limit is required; the project need not be listed first.
+    let error = hosts
+        .create_project(hub_ix, "beta", QuotaLimits::default())
+        .unwrap_err();
+    assert_eq!(error, "Disk limit is required");
+    let error = hosts
+        .create_project(
+            hub_ix,
+            "beta",
+            QuotaLimits {
+                disk_max_bytes: Some(0),
+                ..limits
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error, "Disk limit must be greater than 0");
+    assert!(sent(&mut hosts).is_empty());
+
+    hosts.create_project(hub_ix, "beta", limits).unwrap();
+    let frames = sent(&mut hosts);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0]["type"], "create_project");
+    assert_eq!(frames[0]["hostId"], "agent-server");
+    assert_eq!(frames[0]["projectId"], "beta");
+    assert_eq!(frames[0]["diskMaxBytes"], 250_000_000_000u64);
+    assert_eq!(frames[0]["memoryHighBytes"], Value::Null);
+    assert_eq!(frames[0]["memoryMaxBytes"], 8_589_934_592u64);
+
+    let mut created = quota_project(Some(250_000_000_000), None);
+    created["projectId"] = json!("beta");
+    let events = hosts.receive(
+        0,
+        ok(
+            &frames[0]["id"],
+            "create_project",
+            json!({"projects": [created]}),
+        ),
+    );
+    assert_eq!(
+        events,
+        [Event::Host(
+            hub_ix,
+            HostEvent::ProjectQuotaSet {
+                project_id: "beta".into(),
+                result: Ok(()),
+            }
+        )]
+    );
+    assert_eq!(
+        hosts.list[hub_ix]
+            .quotas
+            .iter()
+            .map(|project| project.project_id.as_str())
+            .collect::<Vec<_>>(),
+        ["beta"]
+    );
+
+    hosts.create_project(hub_ix, "gamma", limits).unwrap();
+    let request = sent(&mut hosts).remove(0);
+    let events = hosts.receive(
+        0,
+        failed(&request["id"], "create_project", "quota_rejected"),
+    );
+    assert_eq!(
+        events,
+        [Event::Host(
+            hub_ix,
+            HostEvent::ProjectQuotaSet {
+                project_id: "gamma".into(),
+                result: Err("quota_rejected (quota_rejected)".into()),
+            }
+        )]
+    );
+}
+
+#[test]
+fn start_project_session_sends_no_cwd_and_the_start_reply_opens_it() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let hub_ix = ix(&hosts, "agent-server");
+    hosts.start_project_session(hub_ix, "beta").unwrap();
+    let frames = sent(&mut hosts);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0]["type"], "start_session");
+    assert_eq!(frames[0]["hostId"], "agent-server");
+    assert_eq!(frames[0]["projectId"], "beta");
+    assert!(frames[0].get("cwd").is_none(), "no cwd: {frames:?}");
+    assert!(
+        frames[0].get("resumeSessionId").is_none(),
+        "no resume: {frames:?}"
+    );
+
+    let mut started = session("s1", "/srv/projects/beta", Some("rt-1"));
+    started["projectId"] = json!("beta");
+    let events = hosts.receive(
+        0,
+        ok(
+            &frames[0]["id"],
+            "start_session",
+            json!({"session": started}),
+        ),
+    );
+    assert_eq!(
+        events,
+        [
+            Event::Host(hub_ix, HostEvent::Changed),
+            Event::Host(
+                hub_ix,
+                HostEvent::Started {
+                    session_id: "s1".into(),
+                    text: None,
+                }
+            ),
+        ]
+    );
+    let summary = hosts.list[hub_ix]
+        .session("s1")
+        .expect("the started session is listed");
+    assert_eq!(summary.project_id.as_deref(), Some("beta"));
+
+    hosts.start_project_session(hub_ix, "beta").unwrap();
+    let request = sent(&mut hosts).remove(0);
+    let events = hosts.receive(0, failed(&request["id"], "start_session", "launch_failed"));
+    assert_eq!(
+        events,
+        [Event::Host(
+            hub_ix,
+            HostEvent::StartFailed("launch_failed (launch_failed)".into())
+        )]
+    );
+}

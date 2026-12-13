@@ -408,6 +408,20 @@ impl Host {
         Ok(())
     }
 
+    /// Start a worker in a managed project: the server picks the project's
+    /// default checkout, so no `cwd` is sent.
+    fn start_project_session(&mut self, project_id: &str) -> Result<(), String> {
+        self.require_online()?;
+        self.request(
+            json!({"type": "start_session", "projectId": project_id}),
+            Pending::Start {
+                resume: None,
+                open: true,
+            },
+        );
+        Ok(())
+    }
+
     /// Start a separate worker with the selected branch or the current leaf.
     fn branch_session(&mut self, session_id: &str, entry_id: Option<&str>) -> Result<(), String> {
         self.require_online()?;
@@ -731,7 +745,7 @@ pub use device_requests::{DeviceDecision, DeviceRequest};
 pub use dismissed::DismissedSessions;
 pub use inbox::{IdleSession, InboxState};
 pub use logins::{Login, LoginAction, LoginFlow, LoginList};
-pub use quotas::{ProjectQuota, ProjectQuotaList};
+pub use quotas::{ProjectQuota, ProjectQuotaList, QuotaLimits};
 #[cfg(test)]
 pub use summary::FolderAction;
 pub use summary::{Load, QuestionSummary, SessionMove, SessionSummary, SessionTurn};

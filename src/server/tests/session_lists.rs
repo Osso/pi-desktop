@@ -92,6 +92,26 @@ fn a_summary_lists_its_active_agents_and_none_without_the_field() {
 }
 
 #[test]
+fn a_summary_carries_the_managed_project_id_when_the_hub_reports_one() {
+    let summary = |extra: Value| {
+        let mut value = json!({"sessionId": "s1", "cwd": "/p", "status": "running",
+                "owner": "server", "runtimeInstanceId": "rt-1"});
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        SessionSummary::from_value(&value).unwrap()
+    };
+    assert_eq!(summary(json!({})).project_id, None);
+    assert_eq!(
+        summary(json!({"projectId": "beta"})).project_id.as_deref(),
+        Some("beta")
+    );
+    assert_eq!(summary(json!({"projectId": null})).project_id, None);
+    assert_eq!(summary(json!({"projectId": "  "})).project_id, None);
+}
+
+#[test]
 fn an_unnamed_session_is_labelled_by_its_first_message() {
     let summary = |name: Value, first: Value| {
         SessionSummary::from_value(&json!({"sessionId": "0123456789", "cwd": "/p",
