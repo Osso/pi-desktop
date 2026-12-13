@@ -1,8 +1,8 @@
 //! A main session row's capabilities, after a line (user request
 //! 2026-12-11): tools and sub-agents on this computer for a session of
 //! another machine, computer use, authsudo, and the session's grants.
-//! These capabilities are read and changed through the
-//! local `pi server --stdio` only. The menu shows "checking…" for what it
+//! Use local stdio, or direct primary SSH stdio for agent-server
+//! computer use and signed authsudo. The menu shows "checking…" for what it
 //! asks the server, then rebuilds with the answers.
 
 use std::path::{Path, PathBuf};
@@ -222,6 +222,9 @@ impl Capabilities {
                     checked: self.computer_use,
                     ..CapabilityItem::disabled(format!("Computer use (set on {machine})"))
                 };
+            }
+            if !self.computer_use && self.eligible_target().is_some() && remote.is_none() {
+                return CapabilityItem::disabled(format!("Computer use ({CHECKING})"));
             }
             if !self.computer_use && !matches!(remote, Some(Ok(Change::Revoke))) {
                 return CapabilityItem::disabled(format!(

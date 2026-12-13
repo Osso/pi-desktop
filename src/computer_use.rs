@@ -25,6 +25,31 @@ mod tests {
     }
 
     #[test]
+    fn remote_computer_use_requires_agent_server_stdio() {
+        let send_to = |host: &str, enabled| {
+            let argv = [
+                FAKE_PI.into(),
+                "server".into(),
+                "--stdio".into(),
+                host.into(),
+            ];
+            futures::executor::block_on(crate::remote_grants::exchange_at(
+                "primary",
+                &argv,
+                set_frame("s1", enabled),
+                true,
+            ))
+        };
+        for enabled in [true, false] {
+            assert_eq!(send_to("agent-server", enabled).unwrap(), json!({}));
+        }
+        assert_eq!(
+            send_to("aso", true).unwrap_err().to_string(),
+            "Expected agent-server for computer use"
+        );
+    }
+
+    #[test]
     fn computer_use_switches_through_local_stdio() {
         for enabled in [true, false] {
             assert_eq!(send(set_frame("s1", enabled)).unwrap(), json!({}));

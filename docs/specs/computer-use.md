@@ -15,8 +15,8 @@ Agents may change focus and send input on the user's display only when the user 
 
 ### Computer use on `aso` from an `agent-server` session
 
-- [ ] Desktop on `aso` lets the user turn on Computer use for a main session on the primary `agent-server` only when the session has an explicit [Tools and sub-agents on `aso` grant](remote-execution-grants.md). A policy that permits remote execution for all sessions does not count as an explicit grant.
-- [ ] Desktop lets the user turn Computer use off for that session even after the `aso` grant is removed. Both actions send `set_computer_use` through the direct primary SSH `pi server --stdio` connection to `agent-server`, never through the hub link.
+- [x] Desktop on `aso` lets the user turn on Computer use for a main session on the primary `agent-server` only when the session has an explicit [Tools and sub-agents on `aso` grant](remote-execution-grants.md). A policy that permits remote execution for all sessions does not count as an explicit grant.
+- [x] Desktop lets the user turn Computer use off for that session even after the `aso` grant is removed. Both actions send `set_computer_use` through the direct primary SSH `pi server --stdio` connection to `agent-server`, never through the hub link.
 - [ ] **Server enforcement pending:** When starting a tool process on `aso` for an `agent-server` session or one of its sub-agents, allow computer use only if the session's effective Computer use flag is on and its explicit `aso` grant is present. Neither permission alone allows computer use on `aso`. This does not change local computer use.
 
 ## How it works

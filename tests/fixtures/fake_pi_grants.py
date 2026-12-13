@@ -68,10 +68,11 @@ def session_grants(frame):
         reply(frame, error={"code": "not_found", "message": "Session metadata not found"})
 
 
-assert sys.argv[1:] == ["server", "--stdio"]
+assert sys.argv[1:3] == ["server", "--stdio"]
+host = sys.argv[3] if len(sys.argv) == 4 else "aso"
 hello = json.loads(sys.stdin.readline())
 assert hello == {"id": "0", "type": "hello", "version": 1}
-reply(hello, data={"hostId": "aso", "version": 1})
+reply(hello, data={"hostId": host, "version": 1})
 frame = json.loads(sys.stdin.readline())
 print('{"type":"event","event":"session_list_changed"}', flush=True)
 command = frame["type"]
