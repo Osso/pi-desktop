@@ -225,8 +225,9 @@ impl ChatView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p_4()
-            .gap_3()
+            .px_4()
+            .py_2()
+            .gap_2()
             .children(
                 crate::server::shown_order(&self.hosts.list)
                     .into_iter()
@@ -262,8 +263,7 @@ impl ChatView {
             .w_full()
             .max_w(rems(46.))
             .mx_auto()
-            .gap_3()
-            .py_2()
+            .gap_1()
             .child(
                 h_flex()
                     .justify_between()
@@ -313,8 +313,8 @@ impl ChatView {
         v_flex()
             .id(SharedString::from(format!("project-quota-{host}-{id}")))
             .flex_none()
-            .gap_3()
-            .py_3()
+            .gap_2()
+            .py_2()
             .border_t_1()
             .border_color(cx.theme().border)
             .child(
@@ -338,7 +338,12 @@ impl ChatView {
                     ),
             )
             .child(usage::usage(project, cx))
-            .children(quota_fields(host, project, panel, can_apply, cx))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(quota_fields(host, project, panel, can_apply, cx)),
+            )
             .child(
                 h_flex()
                     .flex_wrap()
@@ -453,26 +458,24 @@ fn quota_fields(
                     .into_any_element(),
                 None => muted("Read-only", cx).into_any_element(),
             };
-            h_flex()
-                .flex_wrap()
-                .justify_between()
-                .gap_2()
-                .child(
-                    v_flex()
-                        .child(div().text_sm().child(label))
-                        .child(muted(format!("Current: {current}"), cx).text_xs()),
-                )
+            v_flex()
+                .flex_basis(rems(12.))
+                .flex_grow(1.)
+                .min_w_0()
+                .child(div().text_sm().child(label))
                 .child(
                     h_flex()
                         .gap_2()
                         .child(
                             div()
-                                .w(rems(8.))
+                                .flex_1()
+                                .min_w_0()
                                 .debug_selector(move || field_id.clone())
                                 .child(editor),
                         )
                         .child(muted(if unit == GB { "GB" } else { "GiB" }, cx).w(rems(2.))),
                 )
+                .child(muted(format!("Current: {current}"), cx).text_xs())
                 .into_any_element()
         })
         .collect()
