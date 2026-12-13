@@ -510,3 +510,91 @@ fn the_composer_stays_while_the_open_sessions_listed_question_shows(cx: &mut Tes
         "the prompt box shows below the question"
     );
 }
+
+/// Pasting an image into a question's Other field answers the question
+/// with the image alone; removing the image takes the answer back. The
+/// composer's attachments are not involved, and pasting text still
+/// types into the field.
+#[gpui_kit::test]
+fn an_image_pasted_into_the_other_field_completes_the_form_until_it_is_removed(
+    cx: &mut TestAppContext,
+) {
+    use base64::Engine as _;
+    use gpui_kit::{ClipboardItem, Image, ImageFormat};
+
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        let questions = json!([{"question": "What does the screenshot show?",
+            "options": [{"label": "Default"}]}]);
+        chat.session
+            .main
+            .apply(&build_question_request("q-image", questions));
+        cx.notify();
+    });
+    draw(cx, window);
+    let files_before = chat.read_with(cx, |chat, _| chat.composer.files.clone());
+    let complete = |cx: &TestAppContext| {
+        chat.read_with(cx, |chat, _| {
+            chat.questions.as_ref().unwrap().form.is_complete()
+        })
+    };
+    assert!(!complete(cx));
+
+    // A tiny valid PNG, the fixture the transcript tests render.
+    let png = base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=")
+        .unwrap();
+    let image = Image::from_bytes(ImageFormat::Png, png);
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&image)));
+    cx.simulate_keystrokes(window, "secondary-v");
+    draw(cx, window);
+
+    assert!(complete(cx), "the image alone answers the question");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.composer.files, files_before);
+        assert_eq!(chat.input.read(cx).value(), "");
+        assert_eq!(
+            chat.questions.as_ref().unwrap().inputs[0].read(cx).value(),
+            ""
+        );
+    });
+    {
+        let visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        assert!(
+            visual.debug_bounds("question-image-remove-0-0").is_some(),
+            "the pasted image shows its remove control"
+        );
+    }
+
+    click(cx, window, "question-image-remove-0-0");
+    draw(cx, window);
+    assert!(!complete(cx), "removing the image takes the answer back");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.composer.files, files_before);
+        assert_eq!(chat.input.read(cx).value(), "");
+    });
+    {
+        let visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        assert!(visual.debug_bounds("question-image-remove-0-0").is_none());
+    }
+
+    // Text paste still types into the Other field.
+    cx.update_window(window, |_, window, cx| {
+        let other = chat.read(cx).questions.as_ref().unwrap().inputs[0].clone();
+        other.update(cx, |input, cx| input.focus(window, cx));
+    })
+    .unwrap();
+    draw(cx, window);
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("looks fine".into())));
+    cx.simulate_keystrokes(window, "secondary-v");
+    draw(cx, window);
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(
+            chat.questions.as_ref().unwrap().inputs[0].read(cx).value(),
+            "looks fine"
+        );
+        assert_eq!(chat.composer.files, files_before);
+        assert_eq!(chat.input.read(cx).value(), "");
+    });
+    assert!(complete(cx));
+}
