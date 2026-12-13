@@ -71,6 +71,94 @@ fn local_server_setup_failure_leaves_remote_chat_usable(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn row_clicks_retry_control_after_the_controller_releases_the_session(cx: &mut TestAppContext) {
+    let busy = |id: &Value| {
+        json!({"type":"response", "id":id, "command":"attach_session", "success":false,
+            "error":{"code":"controller_busy", "message":"another client controls it"}})
+    };
+    let observe_reply = |id: &Value| {
+        ok(
+            id,
+            "attach_session",
+            json!({"mode":"observe", "runtimeInstanceId":"r1", "firstSequence":0,
+            "snapshot":{"get_messages":{"messages":[]}}}),
+        )
+    };
+    let (_, chat) = open_chat(cx);
+    let receive = |chat: &mut ChatView, frame: Value, cx: &mut gpui_kit::Context<ChatView>| {
+        for event in chat.hosts.receive(0, frame) {
+            chat.on_hub_event(0, event, cx);
+        }
+    };
+    let attach = |chat: &mut ChatView, mode: &str| {
+        let frames = chat.hosts.take_outbox(0);
+        let found: Vec<_> = frames
+            .iter()
+            .filter(|f| f["type"] == "attach_session" && f["sessionId"] == "s1")
+            .collect();
+        assert_eq!(found.len(), 1, "expected one {mode} attach, got {frames:?}");
+        let frame = found[0];
+        assert_eq!(&frame["mode"], &json!(mode));
+        frame.clone()
+    };
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.leave_session(cx);
+        chat.hosts.take_outbox(0);
+        chat.select_session_row(0, "s1", cx);
+        let first = attach(chat, "control");
+        receive(chat, busy(&first["id"]), cx);
+        let fallback = attach(chat, "observe");
+        receive(chat, observe_reply(&fallback["id"]), cx);
+        let attached = chat.hosts.list[0].attachment().expect("busy observer");
+        assert!(attached.read_only && attached.controller_busy);
+        chat.hosts.take_outbox(0);
+        chat.select_session_row(0, "s1", cx);
+        let retry = attach(chat, "control");
+        assert_ne!(retry["id"], first["id"]);
+        chat.select_session_row(0, "s1", cx);
+        assert!(chat.hosts.take_outbox(0).is_empty());
+        receive(chat, busy(&retry["id"]), cx);
+        let fallback = attach(chat, "observe");
+        receive(chat, observe_reply(&fallback["id"]), cx);
+        let attached = chat.hosts.list[0].attachment().expect("busy observer again");
+        assert!(attached.read_only && attached.controller_busy);
+        chat.hosts.take_outbox(0);
+        chat.select_session_row(0, "s1", cx);
+        let retry = attach(chat, "control");
+        receive(chat, ok(&retry["id"], "attach_session", json!({"mode":"control", "runtimeInstanceId":"r1", "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}})), cx);
+        let attached = chat.hosts.list[0].attachment().expect("controller");
+        assert!(!attached.read_only && !attached.controller_busy);
+    });
+}
+
+#[gpui_kit::test]
+fn a_control_attach_answered_observe_without_a_busy_controller_is_genuine_and_does_not_retry(
+    cx: &mut TestAppContext,
+) {
+    let (_, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.leave_session(cx);
+        chat.hosts.take_outbox(0);
+        chat.select_session_row(0, "s1", cx);
+        let frames = chat.hosts.take_outbox(0);
+        let [attach] = frames.as_slice() else { panic!("expected one control attach, got {frames:?}") };
+        assert_eq!(&attach["mode"], &json!("control"));
+        let reply = ok(&attach["id"], "attach_session", json!({"mode":"observe", "runtimeInstanceId":"r1", "firstSequence":0, "snapshot":{"get_messages":{"messages":[]}}}));
+        for event in chat.hosts.receive(0, reply) {
+            chat.on_hub_event(0, event, cx);
+        }
+        let attached = chat.hosts.list[0].attachment().expect("genuine observer");
+        assert!(attached.read_only && !attached.controller_busy);
+        chat.hosts.take_outbox(0);
+        chat.select_session_row(0, "s1", cx);
+        assert!(chat.hosts.take_outbox(0).is_empty());
+        assert!(chat.hosts.list[0].attachment().is_some_and(|a| a.read_only && !a.controller_busy));
+    });
+}
+
+#[gpui_kit::test]
 fn an_ended_session_resumes_once_and_does_not_reopen_after_switching(cx: &mut TestAppContext) {
     let (_, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
