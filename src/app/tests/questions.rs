@@ -165,6 +165,37 @@ fn digits_typed_in_the_composer_stay_text_while_a_questions_form_shows(cx: &mut 
     assert!(picked(cx));
 }
 
+/// With the empty Other field focused by default, Down moves the
+/// highlight to the first option and Enter picks it, inserting no text.
+#[gpui_kit::test]
+fn down_then_enter_picks_first_option_with_empty_other_focused(cx: &mut TestAppContext) {
+    use gpui_kit::Focusable as _;
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        cx.notify();
+        chat.session
+            .main
+            .apply(&json!({"type": "extension_ui_request", "id": "q1",
+                "method": "questions", "questions": [{"question": "Which?",
+                "options": [{"label": "A"}, {"label": "B"}]}]}));
+    });
+    draw(cx, window);
+    cx.update_window(window, |_, window, cx| {
+        let other = chat.read(cx).questions.as_ref().unwrap().inputs[0].clone();
+        assert!(other.read(cx).focus_handle(cx).is_focused(window));
+        assert_eq!(other.read(cx).value(), "");
+    })
+    .unwrap();
+    cx.simulate_keystrokes(window, "down enter");
+    chat.read_with(cx, |chat, cx| {
+        let panel = chat.questions.as_ref().unwrap();
+        assert!(panel.form.is_selected(0, "A"));
+        assert!(!panel.form.is_selected(0, "B"));
+        assert_eq!(panel.inputs[0].read(cx).value(), "");
+        assert_eq!(panel.form.answers()["Which?"], "A");
+    });
+}
+
 #[gpui_kit::test]
 fn up_and_down_move_the_caret_in_a_free_text_question(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
