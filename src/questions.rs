@@ -194,6 +194,9 @@ impl QuestionsForm {
     }
 
     pub fn is_selected(&self, question: usize, label: &str) -> bool {
+        if !self.request.questions[question].multi_select && !self.other[question].is_empty() {
+            return false;
+        }
         self.selected[question].iter().any(|l| l == label)
     }
 
