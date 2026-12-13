@@ -24,7 +24,7 @@ use gpui_kit::*;
 
 use super::{ChatView, View};
 use crate::new_session::{CwdError, Start, contract_home, default_machine, expand_home};
-use crate::server::Host;
+use crate::server::{Host, ProjectQuotaList};
 use crate::theme::tokens;
 
 mod completion;
@@ -416,10 +416,25 @@ impl ChatView {
 
     fn managed_project_starts(&self, ix: usize, cx: &Context<Self>) -> Option<AnyElement> {
         let host = &self.hosts.list[ix];
-        if !self.hosts.is_hub(ix) || !host.is_online() || host.quotas.iter().next().is_none() {
+        if !self.hosts.is_hub(ix) || !host.is_online() {
             return None;
         }
-        let buttons = host.quotas.iter().map(|project| {
+        let label = div().text_xs().text_color(tokens::muted_text(cx));
+        let projects = match &host.quotas {
+            ProjectQuotaList::Loading => {
+                return Some(label.child("Loading managed projects…").into_any_element());
+            }
+            ProjectQuotaList::Unavailable => {
+                return Some(
+                    label
+                        .child("Managed projects unavailable")
+                        .into_any_element(),
+                );
+            }
+            ProjectQuotaList::Available(projects) if projects.is_empty() => return None,
+            ProjectQuotaList::Available(projects) => projects,
+        };
+        let buttons = projects.iter().map(|project| {
             let id = project.project_id.clone();
             Button::new(SharedString::from(format!("start-project-{ix}-{id}")))
                 .debug_selector(|| format!("start-project-{ix}-{id}"))
@@ -432,12 +447,7 @@ impl ChatView {
         Some(
             v_flex()
                 .gap_1()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(tokens::muted_text(cx))
-                        .child("Managed projects · default checkout"),
-                )
+                .child(label.child("Managed projects · default checkout"))
                 .child(
                     h_flex()
                         .id("managed-projects")
@@ -600,12 +610,15 @@ impl ChatView {
         typed: &str,
         home: Option<&str>,
     ) -> Option<String> {
+        if let Some(error) = &page.error {
+            return Some(error.clone());
+        }
         match (machine, expand_home(typed.trim(), home)) {
             (Some(host), None) => Some(unknown_home(&host.host_id)),
-            _ => page.error.clone().or_else(|| {
-                let account = machine.map_or(0, |host| host.account);
-                self.hosts.require_hub(account).err()
-            }),
+            _ => self
+                .hosts
+                .require_hub(machine.map_or(0, |host| host.account))
+                .err(),
         }
     }
 

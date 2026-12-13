@@ -15,9 +15,9 @@ Manage resource limits for projects on the connected hub without opening a sessi
 
 ## Managed project creation and session start
 
-- [ ] Create an empty managed project on the local hub without opening a session. Require a disk hard limit. Both RAM limits are optional.
-- [ ] In **New session**, let the user select a managed project. The server starts the session in the project's default checkout. Keep ordinary path selection and path-based starts unchanged.
-- [ ] Accept session summaries with or without `projectId`. Do not infer project membership from `cwd` when `projectId` is absent.
+- [x] Create an empty managed project on the local hub without opening a session. Require a disk hard limit. Both RAM limits are optional.
+- [x] In **New session**, **Start in <project ID>** starts a managed session directly. The server starts the session in the project's default checkout. Keep ordinary path selection and path-based starts unchanged.
+- [x] Accept session summaries with or without `projectId`. Do not infer project membership from `cwd` when `projectId` is absent.
 - Do not move existing directories, checkouts, or sessions into or between managed projects.
 
 ## Server commands
