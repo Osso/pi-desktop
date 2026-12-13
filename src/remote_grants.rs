@@ -199,11 +199,11 @@ async fn send_frame(
                     return Ok(data);
                 }
             }
-            Incoming::Malformed { error, .. } => bail!("Invalid local Pi reply: {error}"),
-            Incoming::Closed(reason) => bail!("Local Pi server: {reason}"),
+            Incoming::Malformed { error, .. } => bail!("Invalid Pi reply: {error}"),
+            Incoming::Closed(reason) => bail!("Pi server: {reason}"),
         }
     }
-    bail!("The local Pi server closed without a reply")
+    bail!("The Pi server closed without a reply")
 }
 
 fn response_data(mut message: Value, frame: &Value) -> Result<Option<Value>> {

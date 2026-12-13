@@ -347,31 +347,24 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn key_file_must_be_regular_owner_only() {
-        use std::os::unix::{ffi::OsStrExt as _, fs::PermissionsExt as _};
+        use std::os::unix::fs::PermissionsExt as _;
         let (_, der) = synthetic_keypair();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("authsudo-key.pk8");
         std::fs::write(&path, &der).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let error = load_key(&path).err().unwrap();
+        let error = load_key(&path).unwrap_err();
         assert!(error.to_string().contains("0600"), "{error:#}");
         assert!(!format!("{error:#}").contains(&STANDARD.encode(&der)));
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(load_key(&path).unwrap(), der);
         let link = dir.path().join("link.pk8");
         std::os::unix::fs::symlink(&path, &link).unwrap();
-        assert!(
-            load_key(&link)
-                .err()
-                .unwrap()
-                .to_string()
-                .contains("symlink")
-        );
-        assert_eq!(path.as_os_str().as_bytes().last(), Some(&b'8'));
+        assert!(load_key(&link).unwrap_err().to_string().contains("symlink"));
     }
 
     #[test]
-    fn a_wrong_key_cannot_sign() {
+    fn a_different_public_key_rejects_the_signature() {
         let (_, other_der) = synthetic_keypair();
         let mut frame = json!({"id": "7", "type": "session_grants", "sessionId": "sess-1", "action": "list", "source": "authsudo"});
         sign_with(&mut frame, &other_der).unwrap();
