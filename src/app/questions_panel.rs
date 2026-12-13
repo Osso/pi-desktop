@@ -3,7 +3,7 @@
 
 use super::*;
 use base64::Engine as _;
-use gpui_kit::component::input::Paste;
+use gpui_kit::component::input::{Enter, MoveDown, MoveUp, Paste};
 use std::sync::Arc;
 
 impl ChatView {
@@ -134,6 +134,27 @@ impl ChatView {
         let form_has_keys =
             panel.focus.contains_focused(window, cx) || self.root_focus.is_focused(window);
         form_has_keys && self.on_option_key(key, m.shift, window, cx)
+    }
+
+    /// Textarea actions run before the panel's key listener. Only an empty Other
+    /// field yields its navigation keys to the option list.
+    fn capture_option_key(
+        &mut self,
+        qi: usize,
+        key: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(panel) = &self.questions else { return };
+        if panel.form.request.questions[qi].options.is_empty()
+            || !panel.images[qi].is_empty()
+            || !panel.inputs[qi].read(cx).value().is_empty()
+        {
+            return;
+        }
+        if self.on_option_key(key, false, window, cx) {
+            cx.stop_propagation();
+        }
     }
 
     /// Up/Down highlight an option, Enter picks it, 1-9 pick that option of
@@ -546,6 +567,17 @@ impl QuestionsPanel {
             .children(self.render_descriptions(qi, question, view, origin, cx))
             .child(
                 div()
+                    .capture_action(cx.listener(move |this, _: &MoveUp, window, cx| {
+                        this.capture_option_key(qi, "up", window, cx);
+                    }))
+                    .capture_action(cx.listener(move |this, _: &MoveDown, window, cx| {
+                        this.capture_option_key(qi, "down", window, cx);
+                    }))
+                    .capture_action(cx.listener(move |this, enter: &Enter, window, cx| {
+                        if !enter.shift {
+                            this.capture_option_key(qi, "enter", window, cx);
+                        }
+                    }))
                     .capture_action(
                         cx.listener(move |this, _: &Paste, _, cx| this.paste_answer_image(qi, cx)),
                     )
