@@ -87,9 +87,7 @@ impl gpui_kit::Global for TextSize {}
 
 fn set_text_size(size: f32, cx: &mut App) {
     cx.set_global(TextSize(size));
-    let theme = Theme::global_mut(cx);
-    theme.font_size = gpui_kit::px(size);
-    theme.mono_font_size = gpui_kit::px(size - (FONT_SIZE - MONO_FONT_SIZE));
+    apply_text_size(cx);
 }
 
 /// Put the explicit text size back after a theme reload reset it to the
@@ -99,13 +97,15 @@ fn apply_text_size(cx: &mut App) {
     let Some(size) = cx.try_global::<TextSize>().map(|s| s.0) else {
         return;
     };
+    let font_size = gpui_kit::px(size);
+    let mono_font_size = gpui_kit::px(size - (FONT_SIZE - MONO_FONT_SIZE));
     let theme = Theme::global(cx);
-    if theme.font_size == gpui_kit::px(size)
-        && theme.mono_font_size == gpui_kit::px(size - (FONT_SIZE - MONO_FONT_SIZE))
-    {
+    if theme.font_size == font_size && theme.mono_font_size == mono_font_size {
         return;
     }
-    set_text_size(size, cx);
+    let theme = Theme::global_mut(cx);
+    theme.font_size = font_size;
+    theme.mono_font_size = mono_font_size;
 }
 
 /// Apply the saved text size, if any; an unreadable or invalid file is an error.
@@ -117,22 +117,12 @@ pub fn load_text_size(cx: &mut App) -> Result<()> {
     let Some(path) = text_size_path() else {
         return Ok(());
     };
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(err).with_context(|| format!("read {}", path.display())),
+    let Some(text) = read_setting(Some(path.clone()))? else {
+        return Ok(());
     };
     let size = parse_text_size(&text).with_context(|| format!("in {}", path.display()))?;
     set_text_size(size, cx);
     Ok(())
-}
-
-fn save_text_size(size: f32) -> Result<()> {
-    let path = text_size_path().context("no home directory for the text-size file")?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
-    }
-    std::fs::write(&path, format!("{size}\n")).with_context(|| format!("write {}", path.display()))
 }
 
 /// Ctrl+= / Ctrl+-: change the base text size by `steps` (0 resets) and save it.
@@ -140,7 +130,7 @@ pub fn zoom(steps: i32, cx: &mut App) {
     let size = zoomed_size(Theme::global(cx).font_size.into(), steps);
     set_text_size(size, cx);
     log::debug!("zoom: base text {size} px");
-    if let Err(err) = save_text_size(size) {
+    if let Err(err) = write_setting(text_size_path(), &size.to_string()) {
         log::error!("save the text size: {err:#}");
     }
     cx.refresh_windows();
