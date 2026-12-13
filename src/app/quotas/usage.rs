@@ -15,6 +15,7 @@ const NEAR_LIMIT_FRACTION: f32 = 0.9;
 pub(super) fn usage(project: &ProjectQuota, cx: &App) -> impl IntoElement {
     h_flex()
         .flex_wrap()
+        .items_start()
         .gap_3()
         .child(summary_width().child(disk_summary(project, cx)))
         .child(summary_width().child(ram_summary(project, cx)))
@@ -53,18 +54,29 @@ fn resource_summary(
     bar: Option<AnyElement>,
     cx: &App,
 ) -> impl IntoElement {
+    let is_percent = headline.ends_with('%');
     v_flex()
         .gap_1()
         .min_w_0()
         .child(
             h_flex()
+                .items_start()
                 .justify_between()
                 .gap_2()
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
                 .child(
                     div()
                         .text_xs()
-                        .text_color(tokens::muted_text(cx))
+                        .font_weight(if is_percent {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(if is_percent {
+                            cx.theme().foreground
+                        } else {
+                            tokens::muted_text(cx)
+                        })
                         .child(headline),
                 ),
         )
@@ -166,8 +178,8 @@ fn byte_text(bytes: u64, unit: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        ProjectQuota, disk_detail, disk_headline, percent_text, ram_detail, ram_headline,
-        used_fraction,
+        disk_detail, disk_headline, percent_text, ram_detail, ram_headline, used_fraction,
+        ProjectQuota,
     };
 
     fn project(disk_max: Option<u64>, memory_max: Option<u64>) -> ProjectQuota {
