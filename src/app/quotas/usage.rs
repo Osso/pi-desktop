@@ -54,8 +54,16 @@ pub(super) fn account_cell(
     let reading = Reading {
         name: "account",
         amount: amount_text(used, Some(limit), GB),
-        status: percent_text(used, limit),
-        detail: format!("{} of {}", byte_text(used, GB), byte_text(limit, GB)),
+        status: if limit > 0 {
+            percent_text(used, limit)
+        } else {
+            "No limit".into()
+        },
+        detail: if limit > 0 {
+            format!("{} of {}", byte_text(used, GB), byte_text(limit, GB))
+        } else {
+            format!("{} used", byte_text(used, GB))
+        },
         used,
         limit: Some(limit),
     };

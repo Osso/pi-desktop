@@ -6,7 +6,7 @@ pub(super) struct AccountEditor {
     pub(super) input: Entity<InputState>,
     baseline: u64,
     busy: bool,
-    error: Option<String>,
+    pub(super) error: Option<String>,
 }
 
 impl ChatView {
@@ -80,9 +80,14 @@ impl ChatView {
             this.toggle_account_editor(key.clone(), window, cx);
         }));
         let selector = format!("quota-account-{host}-{user}");
-        let free = account
-            .disk_max_bytes
-            .saturating_sub(account.disk_used_bytes);
+        let free = if account.disk_max_bytes == 0 {
+            "Unlimited".to_owned()
+        } else {
+            let bytes = account
+                .disk_max_bytes
+                .saturating_sub(account.disk_used_bytes);
+            format!("{} free", usage::byte_text(bytes, GB))
+        };
         let row = quota_row(cx)
             .h(rems(ROW_HEIGHT))
             .child(
@@ -95,7 +100,7 @@ impl ChatView {
                     .child(format!("{user} · Disk (GB)")),
             )
             .child(usage::account_cell(owner, account, cx))
-            .child(muted(format!("{} free", usage::byte_text(free, GB)), cx).w(rems(USAGE_WIDTH)))
+            .child(muted(free, cx).w(rems(USAGE_WIDTH)))
             .child(action_cell().child(action));
         v_flex()
             .flex_none()
@@ -121,7 +126,9 @@ impl ChatView {
             let baseline = account.disk_max_bytes;
             let input = cx.new(|cx| {
                 let mut input = InputState::new(window, cx);
-                input.set_value(unit_text(baseline, GB), window, cx);
+                if baseline > 0 {
+                    input.set_value(unit_text(baseline, GB), window, cx);
+                }
                 input
             });
             self.quotas.accounts.insert(
@@ -154,7 +161,11 @@ impl ChatView {
             hint: Some(format!(
                 "UID {} · Current: {}",
                 account.uid,
-                quota_limit_text(account.disk_max_bytes, GB)
+                if account.disk_max_bytes == 0 {
+                    "Unlimited".to_owned()
+                } else {
+                    quota_limit_text(account.disk_max_bytes, GB)
+                }
             )),
         };
         let apply = quota_button(
