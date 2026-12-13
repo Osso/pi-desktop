@@ -971,6 +971,75 @@ fn quota_account_row_writes_through_primary_while_secondary_is_down(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn quota_account_failed_refresh_keeps_draft_but_empty_inventory_forgets_it(
+    cx: &mut TestAppContext,
+) {
+    let (window, chat, _secondary) = account_quota_page(cx);
+    let key = (0, "allison".to_owned());
+    let inventory = |account_quotas| {
+        json!({"projects": quotas_data()["projects"].clone(),
+            "accountQuotas": account_quotas})
+    };
+    let allison = |disk_max_bytes| {
+        json!([{"user": "allison", "uid": 1001,
+            "diskUsedBytes": 100_000_000_000u64, "diskMaxBytes": disk_max_bytes}])
+    };
+    click(cx, window, "quota-account-edit-0-allison");
+    set_account_disk(cx, window, &chat, 0, "allison", "220");
+    assert_eq!(account_disk_value(&chat, cx, 0, "allison"), "220");
+
+    // A failed refresh marks the inventory unavailable but keeps the draft;
+    // the same inventory returning restores the open editor with it.
+    click(cx, window, "quota-refresh-0");
+    let refresh = only_request(&chat, cx, "list_project_quotas");
+    apply_frame(
+        &chat,
+        cx,
+        json!({"type": "response", "id": refresh["id"], "success": false,
+            "error": {"code": "quota_unavailable", "message": "Nope"}}),
+    );
+    assert!(sent(&chat, cx).is_empty(), "failed refresh must not write");
+    chat.read_with(cx, |chat, _| {
+        assert!(
+            chat.quotas.accounts.contains_key(&key),
+            "failed refresh keeps the dirty account editor"
+        );
+    });
+    click(cx, window, "quota-refresh-0");
+    let refresh = only_request(&chat, cx, "list_project_quotas");
+    reply(&chat, cx, &refresh, inventory(allison(200_000_000_000u64)));
+    assert!(visible(cx, window, "quota-account-disk-0-allison"));
+    assert!(visible(cx, window, "quota-account-apply-0-allison"));
+    assert_eq!(account_disk_value(&chat, cx, 0, "allison"), "220");
+    assert!(sent(&chat, cx).is_empty(), "recovery must not write");
+
+    // An explicit empty account list is authoritative: the draft is
+    // forgotten, so re-adding the same account at the same baseline
+    // opens fresh at 200 instead of resurrecting 220.
+    click(cx, window, "quota-refresh-0");
+    let refresh = only_request(&chat, cx, "list_project_quotas");
+    reply(&chat, cx, &refresh, inventory(json!([])));
+    assert!(!visible(cx, window, "quota-account-2-allison"));
+    chat.read_with(cx, |chat, _| {
+        assert!(
+            !chat.quotas.accounts.contains_key(&key),
+            "empty account inventory drops the departed account's editor"
+        );
+    });
+    click(cx, window, "quota-refresh-0");
+    let refresh = only_request(&chat, cx, "list_project_quotas");
+    reply(&chat, cx, &refresh, inventory(allison(200_000_000_000u64)));
+    assert!(visible(cx, window, "quota-account-2-allison"));
+    assert!(
+        !visible(cx, window, "quota-account-disk-0-allison"),
+        "re-added account must not reopen the stale draft"
+    );
+    click(cx, window, "quota-account-edit-0-allison");
+    assert_eq!(account_disk_value(&chat, cx, 0, "allison"), "200");
+    assert!(sent(&chat, cx).is_empty(), "forgetting must not write");
+}
+
+#[gpui_kit::test]
 fn project_move_cancel_never_moves(cx: &mut TestAppContext) {
     let (window, chat) = move_page(cx);
     let preview = only_request(&chat, cx, "preview_project_move");
