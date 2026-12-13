@@ -255,7 +255,7 @@ impl ChatView {
     pub(super) fn send_prompt(
         &mut self,
         id: &str,
-        text: String,
+        text: &str,
         images: Vec<Value>,
         message: &attach::WaitingSend,
         cx: &mut Context<Self>,

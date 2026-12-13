@@ -457,7 +457,7 @@ impl ChatView {
         }
         self.clear_submitted_draft(window, cx);
         if !self.run_submitted_command(&typed, cx) {
-            self.submit_prompt(&typed, cx);
+            self.submit_prompt(typed, cx);
         }
     }
 
@@ -502,13 +502,13 @@ impl ChatView {
         true
     }
 
-    fn submit_prompt(&mut self, typed: &str, cx: &mut Context<Self>) {
+    fn submit_prompt(&mut self, typed: String, cx: &mut Context<Self>) {
         self.leave_inbox_panel(self.inbox_session().is_some(), View::Inbox { open: None });
         let files = std::mem::take(&mut self.composer.files);
         self.submit_message(
             attach::WaitingSend {
                 agent: self.session.child.as_ref().map(|c| c.id.clone()),
-                typed: typed.to_owned(),
+                typed,
                 files,
                 follow_up: false,
             },

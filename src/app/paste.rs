@@ -76,14 +76,15 @@ fn image_contents(attachments: &[PathBuf]) -> Result<Vec<Value>, String> {
         .map(|(path, mime)| {
             let bytes = std::fs::read(path)
                 .map_err(|err| format!("Could not read {}: {err}", path.display()))?;
-            let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-            Ok(json!({"type": "image", "data": data, "mimeType": mime}))
+            let mut image = json!({"type": "image", "mimeType": mime});
+            image["data"] = Value::String(base64::engine::general_purpose::STANDARD.encode(bytes));
+            Ok(image)
         })
         .collect()
 }
 
 /// The `prompt` command for `text` and `images`.
-pub(super) fn prompt_command(text: String, images: Vec<Value>, behavior: &str) -> Value {
+pub(super) fn prompt_command(text: &str, images: Vec<Value>, behavior: &str) -> Value {
     let mut command = json!({"type": "prompt", "message": text, "streamingBehavior": behavior});
     if !images.is_empty() {
         command["images"] = images.into();
@@ -118,7 +119,7 @@ impl ChatView {
         let sent = self.prepare_message(&message).and_then(|(text, images)| {
             self.composer.next_submission += 1;
             let id = format!("composer-{}", self.composer.next_submission);
-            self.send_prompt(&id, text.clone(), images, &message, cx)?;
+            self.send_prompt(&id, &text, images, &message, cx)?;
             Ok((id, text))
         });
         match sent {

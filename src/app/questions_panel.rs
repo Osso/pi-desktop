@@ -440,7 +440,9 @@ impl QuestionsPanel {
             for image in attachments {
                 let data = base64::engine::general_purpose::STANDARD.encode(&image.bytes);
                 let mime = image.format.mime_type();
-                images.push(json!({"question":question.question,"mimeType":mime,"data":data}));
+                let mut content = json!({"question":question.question,"mimeType":mime});
+                content["data"] = Value::String(data);
+                images.push(content);
             }
         }
         images
