@@ -601,6 +601,52 @@ fn an_image_pasted_into_the_other_field_completes_the_form_until_it_is_removed(
 const ANSWER_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=";
 
 #[gpui_kit::test]
+fn other_image_limits_apply_to_the_whole_form(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    use gpui_kit::{ClipboardItem, Image, ImageFormat};
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.hosts.take_outbox(0);
+        chat.session.main.apply(&build_question_request(
+            "q",
+            json!([{"question":"First?"},{"question":"Second?"}]),
+        ));
+        cx.notify();
+    });
+    draw(cx, window);
+    let oversized = Image::from_bytes(ImageFormat::Png, vec![0; 4 * 1024 * 1024 + 1]);
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&oversized)));
+    cx.simulate_keystrokes(window, "secondary-v");
+    let image = Image::from_bytes(
+        ImageFormat::Png,
+        base64::engine::general_purpose::STANDARD
+            .decode(ANSWER_PNG)
+            .unwrap(),
+    );
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&image)));
+    cx.simulate_keystrokes(window, "secondary-v");
+    cx.update_window(window, |_, window, cx| {
+        let second = chat.read(cx).questions.as_ref().unwrap().inputs[1].clone();
+        second.update(cx, |input, cx| input.focus(window, cx));
+    })
+    .unwrap();
+    draw(cx, window);
+    cx.simulate_keystrokes(
+        window,
+        "secondary-v secondary-v secondary-v secondary-v ctrl-enter",
+    );
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    let response = &frames[0]["command"];
+    assert_eq!(
+        response["answers"],
+        json!({"First?":"[image 1]","Second?":"[image 2] [image 3] [image 4]"})
+    );
+    assert_eq!(response["images"].as_array().unwrap().len(), 4);
+    assert_eq!(response["images"][3]["question"], "Second?");
+}
+
+#[gpui_kit::test]
 fn image_answers_follow_the_question_on_live_and_inbox_routes(cx: &mut TestAppContext) {
     use base64::Engine as _;
     use gpui_kit::{ClipboardItem, Image, ImageFormat};

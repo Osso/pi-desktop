@@ -210,15 +210,13 @@ impl ChatView {
                 .and_then(|host| self.hosts.question(host, &panel.form.request.id))
                 .is_some_and(|question| question.authsudo)
         {
-            self.notice("Approval questions do not accept images.".into(), true, cx);
+            panel.image_error = Some("Approval questions do not accept images.");
+            cx.notify();
             return;
         }
         if panel.images.iter().map(Vec::len).sum::<usize>() >= 4 {
-            self.notice(
-                "Attach up to four images per question form.".into(),
-                true,
-                cx,
-            );
+            panel.image_error = Some("Attach up to four images per question form.");
+            cx.notify();
             return;
         }
         let bytes = panel
@@ -228,20 +226,19 @@ impl ChatView {
             .map(|image| image.bytes.len())
             .sum::<usize>();
         if bytes + image.bytes.len() > 4 * 1024 * 1024 {
-            self.notice(
-                "Images must total 4 MiB or less per question form.".into(),
-                true,
-                cx,
-            );
+            panel.image_error = Some("Images must total 4 MiB or less per question form.");
+            cx.notify();
             return;
         }
         if !matches!(
             image.format,
             ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::Webp
         ) {
-            self.notice("Paste a PNG, JPEG, GIF or WebP image.".into(), true, cx);
+            panel.image_error = Some("Paste a PNG, JPEG, GIF or WebP image.");
+            cx.notify();
             return;
         }
+        panel.image_error = None;
         panel.images[qi].push(Arc::new(image));
         cx.notify();
     }
@@ -393,6 +390,11 @@ impl ChatView {
                     )
                 })
                 .child(panel.render_scroll(max_height, cx))
+                .children(
+                    panel
+                        .image_error
+                        .map(|error| div().text_sm().text_color(tokens::error(cx)).child(error)),
+                )
                 .child(panel.render_actions(cx))
                 .into_any_element(),
         )
@@ -425,6 +427,7 @@ pub(super) struct QuestionsPanel {
     pub(super) inbox: Option<usize>,
     pub(super) inputs: Vec<Entity<TextareaState>>,
     images: Vec<Vec<Arc<Image>>>,
+    image_error: Option<&'static str>,
     /// The option Up/Down highlights and Enter picks: (question, option).
     cursor: Option<(usize, usize)>,
     _subscriptions: Vec<Subscription>,
@@ -549,13 +552,20 @@ impl QuestionsPanel {
     fn answer_images(&self, qi: usize, cx: &Context<ChatView>) -> Div {
         let chips = self.images[qi].iter().enumerate().map(|(index, image)| {
             let id = format!("question-image-remove-{qi}-{index}");
+            let pasted = image.clone();
             let remove = Button::new(SharedString::from(id.clone()))
                 .label("Remove")
                 .ghost()
                 .debug_selector(move || id.clone())
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(panel) = &mut this.questions {
-                        panel.images[qi].remove(index);
+                    if let Some(panel) = &mut this.questions
+                        && let Some(images) = panel.images.get_mut(qi)
+                        && images
+                            .get(index)
+                            .is_some_and(|image| Arc::ptr_eq(image, &pasted))
+                    {
+                        images.remove(index);
+                        panel.image_error = None;
                         cx.notify();
                     }
                 }));
@@ -706,6 +716,7 @@ impl QuestionsPanel {
             focus: cx.focus_handle(),
             inbox,
             images: vec![Vec::new(); inputs.len()],
+            image_error: None,
             inputs,
             cursor: None,
             _subscriptions: subscriptions,
