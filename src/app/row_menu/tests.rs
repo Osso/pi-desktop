@@ -109,8 +109,8 @@ fn project_submenu_picks_an_existing_hub_project_without_quota_fields(
                         uid: "1001".into(),
                         disk_used_bytes: 0,
                         disk_max_bytes: None,
-                        memory_current_bytes: None,
-                        memory_working_bytes: None,
+                        memory_current_bytes: 0,
+                        memory_working_bytes: 0,
                         memory_high_bytes: None,
                         memory_max_bytes: None,
                     })
