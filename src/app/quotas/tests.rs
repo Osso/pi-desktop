@@ -315,3 +315,178 @@ fn quota_apply_is_blocked_when_disconnected(cx: &mut TestAppContext) {
     chat.update(cx, |chat, cx| chat.apply_quota(1, "alpha", cx));
     assert!(sent(&chat, cx).is_empty(), "spoke Apply must not write");
 }
+
+fn set_new_input(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    chat: &Entity<ChatView>,
+    field: &str,
+    value: &str,
+) {
+    let input = chat.read_with(cx, |chat, _| {
+        let form = &chat.quotas.new_project[&0];
+        match field {
+            "project" => form.project_id.clone(),
+            "disk" => form.disk.clone(),
+            "memory-high" => form.memory_high.clone(),
+            "memory-max" => form.memory_max.clone(),
+            _ => unreachable!(),
+        }
+        .expect("new-project input exists")
+    });
+    cx.update_window(window, |_, window, cx| {
+        input.update(cx, |input, cx| input.set_value(value, window, cx));
+    })
+    .unwrap();
+}
+
+fn new_input_value(chat: &Entity<ChatView>, cx: &mut TestAppContext, field: &str) -> String {
+    let input = chat.read_with(cx, |chat, _| {
+        let form = &chat.quotas.new_project[&0];
+        match field {
+            "project" => form.project_id.clone(),
+            "disk" => form.disk.clone(),
+            "memory-high" => form.memory_high.clone(),
+            "memory-max" => form.memory_max.clone(),
+            _ => unreachable!(),
+        }
+        .expect("new-project input exists")
+    });
+    input.read_with(cx, |input, _| input.value().to_string())
+}
+
+#[gpui_kit::test]
+fn quota_new_project_form_stays_hidden_until_asked_for(cx: &mut TestAppContext) {
+    let (window, chat) = open_page(cx);
+    assert!(visible(cx, window, "quota-new-project-0"));
+    assert!(!visible(cx, window, "quota-new-id-0"));
+    assert!(
+        !chat.read_with(cx, |chat, _| chat.quotas.new_project.contains_key(&0)),
+        "no form state exists before the toggle"
+    );
+    click(cx, window, "quota-new-project-0");
+    assert!(visible(cx, window, "quota-new-id-0"));
+    assert!(visible(cx, window, "quota-new-disk-0"));
+    assert!(visible(cx, window, "quota-new-memory-high-0"));
+    assert!(visible(cx, window, "quota-new-memory-max-0"));
+    assert!(visible(cx, window, "quota-create-0"));
+    assert_eq!(new_input_value(&chat, cx, "project"), "");
+    // Cancel hides the form again without writing.
+    click(cx, window, "quota-new-cancel-0");
+    assert!(!visible(cx, window, "quota-new-id-0"));
+    assert!(visible(cx, window, "quota-new-project-0"));
+    assert!(sent(&chat, cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn quota_create_project_submits_empty_project_with_optional_ram(cx: &mut TestAppContext) {
+    let (window, chat) = open_page(cx);
+    click(cx, window, "quota-new-project-0");
+    set_new_input(cx, window, &chat, "project", "gamma");
+    set_new_input(cx, window, &chat, "disk", "50");
+    // RAM fields stay blank: both limits are unlimited (JSON null).
+    click(cx, window, "quota-create-0");
+    let create = only_request(&chat, cx, "create_project");
+    assert_eq!(create["hostId"], "agent-server");
+    assert_eq!(create["projectId"], "gamma");
+    assert_eq!(create["diskMaxBytes"], 50_000_000_000u64);
+    assert_eq!(create["memoryHighBytes"], Value::Null);
+    assert_eq!(create["memoryMaxBytes"], Value::Null);
+    assert!(create.get("sessionId").is_none());
+
+    // The read-back replaces the inventory: gamma appears as its own
+    // panel and the form resets for the next project.
+    let next = json!({"projects":[
+        {"projectId":"alpha","uid":1001,"diskUsedBytes":107374182400u64,"diskMaxBytes":200_000_000_000u64,
+         "memoryCurrentBytes":1610612736u64,"memoryWorkingBytes":2147483648u64,
+         "memoryHighBytes":4294967297u64,"memoryMaxBytes":null},
+        {"projectId":"gamma","uid":1003,"diskUsedBytes":0u64,"diskMaxBytes":50_000_000_000u64,
+         "memoryCurrentBytes":0u64,"memoryWorkingBytes":0u64,
+         "memoryHighBytes":null,"memoryMaxBytes":null}
+    ]});
+    reply(&chat, cx, &create, next);
+    assert!(
+        sent(&chat, cx).is_empty(),
+        "create read-back needs no extra list"
+    );
+    assert!(visible(cx, window, "quota-project-0-gamma"));
+    assert_eq!(new_input_value(&chat, cx, "project"), "");
+    assert_eq!(new_input_value(&chat, cx, "disk"), "");
+    chat.read_with(cx, |chat, _| {
+        let form = &chat.quotas.new_project[&0];
+        assert!(!form.busy && form.error.is_none() && form.shown);
+    });
+}
+
+#[gpui_kit::test]
+fn quota_create_project_validates_before_any_write(cx: &mut TestAppContext) {
+    let (window, chat) = open_page(cx);
+    click(cx, window, "quota-new-project-0");
+    let cases: &[(&[(&str, &str)], &str)] = &[
+        (&[], "Enter a project ID"),
+        (&[("project", "alpha")], "already exists"),
+        (&[("project", "gamma")], "Enter the disk hard limit in GB"),
+        (&[("project", "gamma"), ("disk", "0")], "greater than 0"),
+        (
+            &[("project", "gamma"), ("disk", "4")],
+            "least used disk plus 5 GB",
+        ),
+        (
+            &[("project", "gamma"), ("disk", "50"), ("memory-max", "0.5")],
+            "at least 1 GiB",
+        ),
+        (
+            &[
+                ("project", "gamma"),
+                ("disk", "50"),
+                ("memory-high", "8"),
+                ("memory-max", "6"),
+            ],
+            "must not exceed",
+        ),
+    ];
+    for (fields, error) in cases {
+        for (field, value) in *fields {
+            set_new_input(cx, window, &chat, field, value);
+        }
+        click(cx, window, "quota-create-0");
+        assert!(sent(&chat, cx).is_empty(), "invalid form must not write");
+        chat.read_with(cx, |chat, _| {
+            let text = chat.quotas.new_project[&0].error.clone().unwrap();
+            assert!(text.contains(error), "{fields:?}: {text}");
+        });
+    }
+    // Fixing the fields submits: finite RAM throttles under the hard cap.
+    set_new_input(cx, window, &chat, "memory-max", "12");
+    click(cx, window, "quota-create-0");
+    let create = only_request(&chat, cx, "create_project");
+    assert_eq!(create["projectId"], "gamma");
+    assert_eq!(create["diskMaxBytes"], 50_000_000_000u64);
+    assert_eq!(create["memoryHighBytes"], 8_589_934_592u64);
+    assert_eq!(create["memoryMaxBytes"], 12_884_901_888u64);
+}
+
+#[gpui_kit::test]
+fn quota_create_project_rejection_keeps_the_typed_form(cx: &mut TestAppContext) {
+    let (window, chat) = open_page(cx);
+    click(cx, window, "quota-new-project-0");
+    set_new_input(cx, window, &chat, "project", "gamma");
+    set_new_input(cx, window, &chat, "disk", "50");
+    click(cx, window, "quota-create-0");
+    let create = only_request(&chat, cx, "create_project");
+    assert_eq!(create["type"], "create_project");
+    apply_frame(
+        &chat,
+        cx,
+        json!({"type":"response", "id":create["id"], "success":false,
+            "error":{"code":"quota_rejected","message":"Nope"}}),
+    );
+    assert!(visible(
+        cx,
+        window,
+        "quota-create-error-0-Nope (quota_rejected)"
+    ));
+    assert_eq!(new_input_value(&chat, cx, "project"), "gamma");
+    assert_eq!(new_input_value(&chat, cx, "disk"), "50");
+    assert!(sent(&chat, cx).is_empty());
+}

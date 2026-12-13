@@ -9,7 +9,7 @@ mod usage;
 use gpui_kit::*;
 
 use super::{ChatView, View};
-use crate::server::{ProjectQuota, ProjectQuotaList};
+use crate::server::{ProjectQuota, ProjectQuotaList, QuotaLimits};
 use crate::theme::tokens;
 
 pub(super) type QuotaPanels = HashMap<(usize, String), QuotaPanel>;
@@ -17,6 +17,7 @@ pub(super) type QuotaPanels = HashMap<(usize, String), QuotaPanel>;
 #[derive(Default)]
 pub(super) struct ProjectQuotas {
     pub(super) panels: QuotaPanels,
+    pub(super) new_project: HashMap<usize, NewProjectPanel>,
 }
 
 #[derive(Default)]
@@ -32,6 +33,24 @@ pub(super) struct QuotaPanel {
     /// The limits the inputs were last synced from; Apply refuses when the
     /// server inventory no longer matches them while the panel is dirty.
     synced: Option<(Option<u64>, Option<u64>, Option<u64>)>,
+}
+
+/// The empty-project form for one hub: an ID plus the same three limit
+/// editors as an existing project, with no current values to show.
+#[derive(Default)]
+pub(super) struct NewProjectPanel {
+    project_id: Option<Entity<InputState>>,
+    disk: Option<Entity<InputState>>,
+    memory_high: Option<Entity<InputState>>,
+    memory_max: Option<Entity<InputState>>,
+    busy: bool,
+    error: Option<String>,
+    /// Set when the server confirmed the project; `sync_quota_inputs`
+    /// blanks the inputs and clears this before the next frame.
+    created: bool,
+    /// The form stays hidden until asked for, so the existing projects'
+    /// usage summaries keep their space.
+    shown: bool,
 }
 
 const GB: u64 = 1_000_000_000;
@@ -108,6 +127,16 @@ impl ChatView {
 
     pub(super) fn clear_quota_panels(&mut self, host: usize) {
         self.quotas.panels.retain(|(ix, _), _| *ix != host);
+        self.quotas.new_project.remove(&host);
+    }
+
+    pub(super) fn toggle_new_project(&mut self, host: usize, cx: &mut Context<Self>) {
+        if !self.hosts.is_hub(host) {
+            return;
+        }
+        let form = self.quotas.new_project.entry(host).or_default();
+        form.shown = !form.shown;
+        cx.notify();
     }
 
     pub(super) fn quota_set_result(
@@ -124,12 +153,27 @@ impl ChatView {
         // only a success forces the fields to the read-back values. A
         // refusal keeps the typed text and shows its error.
         let applied = result.is_ok();
-        if let Some(panel) = self.quotas.panels.get_mut(&(host, project_id)) {
+        let error = result.as_ref().err().cloned();
+        if let Some(panel) = self.quotas.panels.get_mut(&(host, project_id.clone())) {
             panel.busy = false;
-            panel.error = result.err();
+            panel.error = error.clone();
             if applied {
                 panel.synced = None;
             }
+        }
+        // A created project also answers through ProjectQuotaSet (the
+        // server reuses the quota reply), so the new-project form takes
+        // its result here: success resets it, failure keeps the text.
+        if let Some(form) = self.quotas.new_project.get_mut(&host)
+            && form.busy
+            && form
+                .project_id
+                .as_ref()
+                .is_some_and(|input| input.read(cx).value().trim() == project_id)
+        {
+            form.busy = false;
+            form.error = error;
+            form.created = applied;
         }
         cx.notify();
     }
@@ -158,6 +202,41 @@ impl ChatView {
                 && matches!(&self.hosts.list[*host].quotas, ProjectQuotaList::Available(projects)
                     if projects.iter().any(|project| &project.project_id == project_id))
         });
+        for host in 0..self.hosts.list.len() {
+            if self.hosts.is_hub(host) {
+                self.sync_new_project_input(host, window, cx);
+            }
+        }
+    }
+
+    fn sync_new_project_input(&mut self, host: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let form = self.quotas.new_project.entry(host).or_default();
+        if !form.shown {
+            return;
+        }
+        for input in [
+            &mut form.project_id,
+            &mut form.disk,
+            &mut form.memory_high,
+            &mut form.memory_max,
+        ] {
+            if input.is_none() {
+                *input = quota_input(window, cx, None, true);
+            }
+        }
+        if form.created {
+            form.created = false;
+            for input in [
+                &form.project_id,
+                &form.disk,
+                &form.memory_high,
+                &form.memory_max,
+            ] {
+                if let Some(input) = input {
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+        }
     }
 
     fn apply_quota(&mut self, host: usize, project_id: &str, cx: &mut Context<Self>) {
@@ -218,6 +297,37 @@ impl ChatView {
         )
     }
 
+    fn create_project(&mut self, host: usize, cx: &mut Context<Self>) {
+        if !self.quotas_shown() || !self.hosts.is_hub(host) || !self.hosts.list[host].is_online() {
+            return;
+        }
+        let Some(form) = self.quotas.new_project.get(&host) else {
+            return;
+        };
+        if form.busy {
+            return;
+        }
+        let texts = NewProjectTexts {
+            project_id: input_text(form.project_id.clone(), cx),
+            disk: input_text(form.disk.clone(), cx),
+            memory_high: input_text(form.memory_high.clone(), cx),
+            memory_max: input_text(form.memory_max.clone(), cx),
+        };
+        let sent = new_project_limits(&self.hosts.list[host].quotas, &texts)
+            .and_then(|(project_id, limits)| self.hosts.create_project(host, &project_id, limits));
+        let form = self
+            .quotas
+            .new_project
+            .get_mut(&host)
+            .expect("active new-project form");
+        form.busy = sent.is_ok();
+        form.error = sent.err();
+        if form.busy {
+            self.flush(cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn render_quotas(&self, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
             .id("project-quotas")
@@ -257,6 +367,10 @@ impl ChatView {
                     .into_any_element(),
             ],
         };
+        let mut contents = contents;
+        if machine.is_online() && matches!(machine.quotas, ProjectQuotaList::Available(_)) {
+            contents.push(self.render_new_project_toggle(host, cx));
+        }
         v_flex()
             .id(SharedString::from(format!("machine-quotas-{host}")))
             .flex_none()
@@ -287,6 +401,104 @@ impl ChatView {
                     ),
             )
             .children(contents)
+            .into_any_element()
+    }
+
+    fn render_new_project_toggle(&self, host: usize, cx: &mut Context<Self>) -> AnyElement {
+        let shown = self
+            .quotas
+            .new_project
+            .get(&host)
+            .is_some_and(|form| form.shown);
+        if !shown {
+            return quota_button(format!("quota-new-project-{host}"), "New project", true)
+                .small()
+                .outline()
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_new_project(host, cx)))
+                .into_any_element();
+        }
+        self.render_new_project(host, cx)
+    }
+
+    fn render_new_project(&self, host: usize, cx: &mut Context<Self>) -> AnyElement {
+        let form = self.quotas.new_project.get(&host);
+        let busy = form.is_some_and(|form| form.busy);
+        let editable = !busy;
+        let create = quota_button(format!("quota-create-{host}"), "Create project", editable)
+            .primary()
+            .on_click(cx.listener(move |this, _, _, cx| this.create_project(host, cx)));
+        let error = form.and_then(|form| form.error.as_ref()).cloned();
+        let fields: Vec<AnyElement> = [
+            NewProjectField {
+                selector: format!("quota-new-id-{host}"),
+                label: "Project ID",
+                suffix: None,
+                input: form.and_then(|form| form.project_id.as_ref()),
+            },
+            NewProjectField {
+                selector: format!("quota-new-disk-{host}"),
+                label: "Disk hard limit",
+                suffix: Some("GB"),
+                input: form.and_then(|form| form.disk.as_ref()),
+            },
+            NewProjectField {
+                selector: format!("quota-new-memory-high-{host}"),
+                label: "RAM throttle",
+                suffix: Some("GiB"),
+                input: form.and_then(|form| form.memory_high.as_ref()),
+            },
+            NewProjectField {
+                selector: format!("quota-new-memory-max-{host}"),
+                label: "RAM hard limit",
+                suffix: Some("GiB"),
+                input: form.and_then(|form| form.memory_max.as_ref()),
+            },
+        ]
+        .into_iter()
+        .map(|field| quota_editor_field(field, editable, cx))
+        .collect();
+        v_flex()
+            .id(SharedString::from(format!("new-project-{host}")))
+            .flex_none()
+            .gap_2()
+            .py_2()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("New project"))
+            .child(h_flex().flex_wrap().gap_2().children(fields))
+            .child(
+                h_flex().gap_2().child(
+                    quota_button(format!("quota-new-cancel-{host}"), "Cancel", true)
+                        .small()
+                        .ghost()
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.toggle_new_project(host, cx)),
+                        ),
+                ),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .justify_between()
+                    .child(
+                        muted(
+                            "Disk limit required. Leave RAM fields blank for unlimited.",
+                            cx,
+                        )
+                        .text_xs(),
+                    )
+                    .child(create.small()),
+            )
+            .children(error.map(|text| {
+                let selector = format!("quota-create-error-{host}-{text}");
+                div()
+                    .text_sm()
+                    .text_color(tokens::error(cx))
+                    .child(text)
+                    .debug_selector(move || selector.clone())
+                    .into_any_element()
+            }))
             .into_any_element()
     }
 
@@ -396,6 +608,12 @@ fn quota_text(input: Option<Entity<InputState>>, fallback: &Option<String>, cx: 
         .unwrap_or_default()
 }
 
+fn input_text(input: Option<Entity<InputState>>, cx: &App) -> String {
+    input
+        .map(|input| input.read(cx).value().to_string())
+        .unwrap_or_default()
+}
+
 fn quota_input(
     window: &mut Window,
     cx: &mut App,
@@ -446,39 +664,96 @@ fn quota_fields(
     fields
         .into_iter()
         .map(|(name, label, value, input, unit)| {
-            let field_id = format!("quota-{name}-{host}-{}", project.project_id);
             let current = value.map_or_else(
                 || "Unlimited".to_owned(),
                 |bytes| quota_limit_text(bytes, unit),
             );
-            let editor = match input {
-                Some(input) => Input::new(input)
-                    .small()
-                    .disabled(!editable)
-                    .into_any_element(),
-                None => muted("Read-only", cx).into_any_element(),
-            };
-            v_flex()
-                .flex_basis(rems(12.))
-                .flex_grow(1.)
-                .min_w_0()
-                .child(div().text_sm().child(label))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .debug_selector(move || field_id.clone())
-                                .child(editor),
-                        )
-                        .child(muted(if unit == GB { "GB" } else { "GiB" }, cx).w(rems(2.))),
-                )
-                .child(muted(format!("Current: {current}"), cx).text_xs())
-                .into_any_element()
+            QuotaEditorField {
+                selector: format!("quota-{name}-{host}-{}", project.project_id),
+                label,
+                suffix: Some(if unit == GB { "GB" } else { "GiB" }),
+                input,
+                hint: Some(format!("Current: {current}")),
+            }
         })
+        .map(|field| quota_editor_field(field, editable, cx))
         .collect()
+}
+
+/// One editor in the new-project form: no current value to show, so the
+/// hint line is always absent.
+struct NewProjectField<'a> {
+    selector: String,
+    label: &'a str,
+    suffix: Option<&'a str>,
+    input: Option<&'a Entity<InputState>>,
+}
+
+impl<'a> From<NewProjectField<'a>> for QuotaEditorField<'a> {
+    fn from(field: NewProjectField<'a>) -> Self {
+        Self {
+            selector: field.selector,
+            label: field.label,
+            suffix: field.suffix,
+            input: field.input,
+            hint: None,
+        }
+    }
+}
+
+/// One labelled limit editor: input, unit suffix, and an optional hint
+/// line under it (an existing project's current value).
+struct QuotaEditorField<'a> {
+    selector: String,
+    label: &'a str,
+    suffix: Option<&'a str>,
+    input: Option<&'a Entity<InputState>>,
+    hint: Option<String>,
+}
+
+fn quota_editor_field<'a>(
+    field: impl Into<QuotaEditorField<'a>>,
+    editable: bool,
+    cx: &App,
+) -> AnyElement {
+    let field = field.into();
+    let editor = match field.input {
+        Some(input) => Input::new(input)
+            .small()
+            .disabled(!editable)
+            .into_any_element(),
+        None => muted("Read-only", cx).into_any_element(),
+    };
+    v_flex()
+        .flex_basis(rems(12.))
+        .flex_grow(1.)
+        .min_w_0()
+        .child(div().text_sm().child(field.label.to_owned()))
+        .child(
+            h_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .debug_selector({
+                            let selector = field.selector.clone();
+                            move || selector.clone()
+                        })
+                        .child(editor),
+                )
+                .children(
+                    field
+                        .suffix
+                        .map(|text| muted(text, cx).w(rems(2.)).into_any_element()),
+                ),
+        )
+        .children(
+            field
+                .hint
+                .map(|text| muted(text, cx).text_xs().into_any_element()),
+        )
+        .into_any_element()
 }
 
 fn quota_button(selector: String, label: &'static str, enabled: bool) -> Button {
@@ -496,55 +771,58 @@ fn muted(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-struct QuotaLimits {
+struct QuotaEdit {
     disk: Option<u64>,
     memory_high: Option<u64>,
     memory_max: Option<u64>,
 }
 
-fn quota_limits(project: &ProjectQuota, texts: &QuotaInputTexts) -> Result<QuotaLimits, String> {
+fn quota_limits(project: &ProjectQuota, texts: &QuotaInputTexts) -> Result<QuotaEdit, String> {
     let disk_edited = texts.disk.trim() != project.initial_disk_text();
     let disk = if !disk_edited {
         project.disk_max_bytes
     } else {
-        let bytes = parse_unit_decimal(&texts.disk, GB)
-            .ok_or_else(|| "Enter the disk hard limit in GB".to_owned())?;
-        if bytes == 0 {
-            return Err("Disk hard limit must be greater than 0".into());
-        }
-        Some(bytes)
+        Some(edited_disk_limit(&texts.disk, project.disk_used_bytes)?)
     };
     let Some(disk) = disk else {
         return Err("Disk hard limit is read-only for this project".into());
     };
-    if disk_edited
-        && disk
-            < project
-                .disk_used_bytes
-                .saturating_add(MIN_DISK_HEADROOM_BYTES)
-    {
-        return Err(format!(
-            "Disk hard limit must be at least used disk plus 5 GB ({})",
-            quota_limit_text(
-                project
-                    .disk_used_bytes
-                    .saturating_add(MIN_DISK_HEADROOM_BYTES),
-                GB
-            )
-        ));
-    }
     let memory_high = memory_limit(&texts.memory_high, project.memory_high_bytes, GIB)?;
     let memory_max = memory_limit(&texts.memory_max, project.memory_max_bytes, GIB)?;
+    check_ram_ceiling(memory_high, memory_max)?;
+    Ok(QuotaEdit {
+        disk: Some(disk),
+        memory_high,
+        memory_max,
+    })
+}
+
+/// A typed disk hard limit: decimal GB, greater than zero, and at least
+/// `disk_used_bytes` plus the minimum headroom. An empty project was
+/// created with nothing used, so its floor is the headroom alone.
+fn edited_disk_limit(text: &str, disk_used_bytes: u64) -> Result<u64, String> {
+    let bytes =
+        parse_unit_decimal(text, GB).ok_or_else(|| "Enter the disk hard limit in GB".to_owned())?;
+    if bytes == 0 {
+        return Err("Disk hard limit must be greater than 0".into());
+    }
+    let minimum = disk_used_bytes.saturating_add(MIN_DISK_HEADROOM_BYTES);
+    if bytes < minimum {
+        return Err(format!(
+            "Disk hard limit must be at least used disk plus 5 GB ({})",
+            quota_limit_text(minimum, GB)
+        ));
+    }
+    Ok(bytes)
+}
+
+fn check_ram_ceiling(memory_high: Option<u64>, memory_max: Option<u64>) -> Result<(), String> {
     if let (Some(high), Some(max)) = (memory_high, memory_max)
         && high > max
     {
         return Err("RAM high must not exceed the RAM hard limit".into());
     }
-    Ok(QuotaLimits {
-        disk: Some(disk),
-        memory_high,
-        memory_max,
-    })
+    Ok(())
 }
 
 fn memory_limit(text: &str, current: Option<u64>, unit: u64) -> Result<Option<u64>, String> {
@@ -566,6 +844,46 @@ fn memory_limit(text: &str, current: Option<u64>, unit: u64) -> Result<Option<u6
         ));
     }
     Ok(Some(bytes))
+}
+
+struct NewProjectTexts {
+    project_id: String,
+    disk: String,
+    memory_high: String,
+    memory_max: String,
+}
+
+/// Validate the new-project form before any write: the ID is required and
+/// must not duplicate a listed project, the disk limit is required, and
+/// either RAM limit may stay blank (unlimited). The limits follow the
+/// same rules as an existing project (`quota_limits`); an empty project
+/// uses no disk yet, so the edited-disk floor is the headroom alone.
+fn new_project_limits(
+    quotas: &ProjectQuotaList,
+    texts: &NewProjectTexts,
+) -> Result<(String, QuotaLimits), String> {
+    let project_id = texts.project_id.trim().to_owned();
+    if project_id.is_empty() {
+        return Err("Enter a project ID".into());
+    }
+    if quotas
+        .iter()
+        .any(|project| project.project_id == project_id)
+    {
+        return Err(format!("Project {project_id} already exists"));
+    }
+    let disk_bytes = edited_disk_limit(&texts.disk, 0)?;
+    let memory_high = memory_limit(&texts.memory_high, None, GIB)?;
+    let memory_max = memory_limit(&texts.memory_max, None, GIB)?;
+    check_ram_ceiling(memory_high, memory_max)?;
+    Ok((
+        project_id,
+        QuotaLimits {
+            disk_max_bytes: Some(disk_bytes),
+            memory_high_bytes: memory_high,
+            memory_max_bytes: memory_max,
+        },
+    ))
 }
 
 impl ProjectQuota {
