@@ -475,6 +475,51 @@ fn quota_failed_refresh_keeps_dirty_draft_until_project_leaves_inventory(cx: &mu
     assert!(sent(&chat, cx).is_empty(), "forgetting must not write");
 }
 
+#[gpui_kit::test]
+fn quota_dirty_refresh_shows_reload_until_server_values_restored(cx: &mut TestAppContext) {
+    let (window, chat) = open_page(cx);
+    let alpha = (0, "alpha".to_owned());
+    toggle_edit(cx, window, "quota-edit-0-alpha");
+    set_input(cx, window, &chat, &alpha, "memory-high", "9");
+    assert_eq!(input_value(&chat, cx, &alpha, "memory-high"), "9");
+    assert!(visible(cx, window, "quota-apply-0-alpha"));
+    assert!(!visible(cx, window, "quota-reload-0-alpha"));
+
+    // A refresh that changed alpha's disk server-side conflicts with the
+    // unsaved memory-high draft: keep the draft, block Apply, offer reload.
+    click(cx, window, "quota-refresh-0");
+    let refresh = only_request(&chat, cx, "list_project_quotas");
+    let changed = json!({"projects":[
+        {"projectId":"alpha","uid":1001,"diskUsedBytes":107374182400u64,"diskMaxBytes":220_000_000_000u64,
+         "memoryCurrentBytes":1610612736u64,"memoryWorkingBytes":2147483648u64,
+         "memoryHighBytes":4294967297u64,"memoryMaxBytes":null},
+        {"projectId":"beta","uid":1002,"diskUsedBytes":53687091200u64,"diskMaxBytes":null,
+         "memoryCurrentBytes":1073741824u64,"memoryWorkingBytes":1610612736u64,
+         "memoryHighBytes":null,"memoryMaxBytes":8589934592u64}
+    ]});
+    reply(&chat, cx, &refresh, changed);
+    assert!(
+        sent(&chat, cx).is_empty(),
+        "conflicting refresh must not write"
+    );
+    assert_eq!(
+        input_value(&chat, cx, &alpha, "memory-high"),
+        "9",
+        "draft survives the conflicting refresh"
+    );
+    assert_eq!(input_value(&chat, cx, &alpha, "disk"), "200");
+    assert!(!visible(cx, window, "quota-apply-0-alpha"));
+    assert!(visible(cx, window, "quota-reload-0-alpha"));
+
+    // Reloading restores the server values and the Apply button, silently.
+    click(cx, window, "quota-reload-0-alpha");
+    assert!(sent(&chat, cx).is_empty(), "reload must not write");
+    assert_eq!(input_value(&chat, cx, &alpha, "disk"), "220");
+    assert_eq!(input_value(&chat, cx, &alpha, "memory-high"), "4");
+    assert!(visible(cx, window, "quota-apply-0-alpha"));
+    assert!(!visible(cx, window, "quota-reload-0-alpha"));
+}
+
 fn set_new_input(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
