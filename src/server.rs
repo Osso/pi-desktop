@@ -685,8 +685,10 @@ impl Host {
         if !self.answering.insert(question_id.to_owned()) {
             return Err("An answer is already being sent for this question".to_owned());
         }
+        let mut command = json!({"type": "answer_question", "questionId": question_id});
+        command[field] = value;
         Ok((
-            json!({"type": "answer_question", "questionId": question_id, field: value}),
+            command,
             Pending::Answer {
                 question_id: question_id.to_owned(),
             },
