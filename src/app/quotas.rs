@@ -151,7 +151,11 @@ impl ChatView {
         }
         match self.hosts.list_project_quotas(host) {
             Ok(()) => self.flush(cx),
-            Err(_) => self.hosts.list[host].quotas = ProjectQuotaList::Unavailable,
+            Err(_) => {
+                let machine = &mut self.hosts.list[host];
+                machine.quotas = ProjectQuotaList::Unavailable;
+                machine.account_quotas.clear();
+            }
         }
         cx.notify();
     }
@@ -234,12 +238,21 @@ impl ChatView {
                     .sync(project, window, cx);
             }
         }
+        let refresh_failed = |host: usize| {
+            let machine = &self.hosts.list[host];
+            matches!(machine.quotas, ProjectQuotaList::Unavailable)
+                && machine.is_online()
+                && self.hosts.is_hub(host)
+        };
         self.quotas.panels.retain(|(host, project_id), _| {
-            let machine = &self.hosts.list[*host];
-            listed.contains(&(*host, project_id.as_str()))
-                || (matches!(machine.quotas, ProjectQuotaList::Unavailable)
-                    && machine.is_online()
-                    && self.hosts.is_hub(*host))
+            listed.contains(&(*host, project_id.as_str())) || refresh_failed(*host)
+        });
+        self.quotas.accounts.retain(|(host, user), _| {
+            refresh_failed(*host)
+                || self.hosts.list[*host]
+                    .account_quotas
+                    .iter()
+                    .any(|account| account.user == *user)
         });
     }
 
