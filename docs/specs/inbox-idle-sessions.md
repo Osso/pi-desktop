@@ -2,13 +2,14 @@
 
 The inbox lists running server sessions that wait for a prompt, under the questions, so one place keeps every session moving. The user approved this behavior on 2026-12-05.
 
-An idle session is a server worker whose summary reports `turn.busy: false` on an online machine. The Supervisor session, terminal (TUI) sessions and summaries without turn state are not listed.
+An idle session is a server worker on an online machine whose summary reports `turn.busy: false` and that has no [working child agents](session-turn-status.md#what-it-must-do). The Supervisor session, terminal (TUI) sessions and summaries without turn state are not listed.
 
 ## What it must do
 
 - [x] List idle sessions under the questions, idle longest first (oldest `turn.since`), with the session label, the machine and the idle time.
 - [x] Count idle sessions in the sidebar Inbox badge with the open questions.
 - [x] Ctrl+I steps through the questions, then the idle sessions, and wraps.
+- [ ] As soon as a child agent is working, exclude its session from the idle list, the idle-session count in the badge, and the idle-session stops in Ctrl+I. This applies even if only a child background job is active. When no child agent is working, apply the usual idle eligibility and dismissal rules again. Do not change the display, badge count, or Ctrl+I order of open questions.
 - [x] A click on an idle row opens that session (it attaches) and shows, in the inbox, the machine and session, its last assistant reply and the prompt box, which takes the keyboard. A held click on a row whose session started working, or is gone, opens nothing.
 - [x] A prompt sent there goes to that session and the inbox returns to its list.
 - [x] A `/command` or `!shell` command sent there shows the session transcript, where its output appears.
