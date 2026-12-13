@@ -149,6 +149,15 @@ fn quotas_page_lists_usage_and_read_back_limits(cx: &mut TestAppContext) {
     assert!(!visible(cx, window, "quota-memory-high-0-alpha"));
     assert!(!visible(cx, window, "quota-memory-max-0-alpha"));
     assert!(!visible(cx, window, "quota-apply-0-alpha"));
+    // A collapsed project must fit both meters in one compact row.
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let alpha = visual.debug_bounds("quota-project-0-alpha").unwrap();
+    let beta = visual.debug_bounds("quota-project-0-beta").unwrap();
+    let pitch = beta.top() - alpha.top();
+    assert!(
+        pitch >= alpha.size.height && pitch <= px(60.),
+        "row pitch: {pitch:?}"
+    );
     // Beta is read-only: no editor and no toggle can open one.
     assert!(visible(cx, window, "quota-readonly-0-beta"));
     assert!(!visible(cx, window, "quota-edit-0-beta"));
