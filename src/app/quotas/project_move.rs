@@ -297,17 +297,41 @@ impl ChatView {
 
     fn move_review(plan: &ProjectMovePlan, cx: &mut Context<Self>) -> Div {
         let id = plan.plan_id.clone();
-        v_flex().gap_2().child(format!("Project: {}",plan.project_id))
-            .child(format!("From: {}",plan.source)).child(format!("To: {}",plan.destination))
-            .child(format!("Affected sessions ({})",plan.sessions.len()))
-            .children(plan.sessions.iter().map(|session| {
-                let effect = if session.running { "Running · restarts automatically" } else { "Stopped · stays stopped" };
-                let selector = format!("affected-{}", session.session_id);
-                v_flex().debug_selector(move || selector.clone()).flex_none().border_t_1().border_color(cx.theme().border).pt_1()
-                    .child(format!("{} · {}",session.name.as_deref().unwrap_or("Unnamed"),session.session_id))
-                    .child(muted(effect,cx)).child(format!("{} → {}",session.cwd,session.new_cwd))
-            }))
-            .child(div().debug_selector(|| "history-warning".into()).text_color(tokens::error(cx)).child("Warning: Other agents in this project will be able to read the full history of every affected session, including tool output."))
-            .child(h_flex().child(quota_button("confirm-project-move".into(),"Confirm move",true).primary().on_click(cx.listener(move |this,_,_,cx| this.confirm_project_move(&id,cx)))))
+        let confirm = quota_button("confirm-project-move".into(), "Confirm move", true)
+            .primary()
+            .on_click(cx.listener(move |this, _, _, cx| this.confirm_project_move(&id, cx)));
+        let sessions = plan.sessions.iter().map(|session| {
+            let effect = if session.running {
+                "Running · restarts automatically"
+            } else {
+                "Stopped · stays stopped"
+            };
+            let selector = format!("affected-{}", session.session_id);
+            let name = session.name.as_deref().unwrap_or("Unnamed");
+            v_flex()
+                .debug_selector(move || selector.clone())
+                .flex_none()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .pt_1()
+                .child(format!("{name} · {}", session.session_id))
+                .child(muted(effect, cx))
+                .child(format!("{} → {}", session.cwd, session.new_cwd))
+        });
+        let warning = "Warning: Other agents in this project will be able to read the full history of every affected session, including tool output.";
+        v_flex()
+            .gap_2()
+            .child(format!("Project: {}", plan.project_id))
+            .child(format!("From: {}", plan.source))
+            .child(format!("To: {}", plan.destination))
+            .child(format!("Affected sessions ({})", plan.sessions.len()))
+            .children(sessions)
+            .child(
+                div()
+                    .debug_selector(|| "history-warning".into())
+                    .text_color(tokens::error(cx))
+                    .child(warning),
+            )
+            .child(h_flex().child(confirm))
     }
 }

@@ -559,6 +559,27 @@ fn project_move_reviews_all_sessions_before_confirming(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn project_move_disconnect_discards_confirmation(cx: &mut TestAppContext) {
+    let (window, chat) = move_page(cx);
+    click(cx, window, "preview-existing-alpha");
+    let preview = only_request(&chat, cx, "preview_project_move");
+    reply(&chat, cx, &preview, move_plan("alpha", "p"));
+    assert!(visible(cx, window, "confirm-project-move"));
+    for status in ["offline", "online"] {
+        apply_frame(
+            &chat,
+            cx,
+            json!({"type":"machine_updated","machine":{"hostId":"agent-server","status":status}}),
+        );
+        assert!(!visible(cx, window, "confirm-project-move"));
+        assert!(sent(&chat, cx).iter().all(|frame| !matches!(
+            frame["type"].as_str(),
+            Some("project_move" | "preview_project_move")
+        )));
+    }
+}
+
+#[gpui_kit::test]
 fn project_move_new_project_cancel_never_creates(cx: &mut TestAppContext) {
     let (window, chat) = move_page(cx);
     set_new_input(cx, window, &chat, "project", "gamma");
