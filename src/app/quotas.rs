@@ -24,6 +24,7 @@ pub(super) struct ProjectQuotas {
 
 #[derive(Default)]
 pub(super) struct QuotaPanel {
+    editing: bool,
     disk: Option<Entity<InputState>>,
     memory_high: Option<Entity<InputState>>,
     memory_max: Option<Entity<InputState>>,
@@ -334,8 +335,8 @@ impl ChatView {
             .min_h_0()
             .overflow_y_scroll()
             .px_4()
-            .py_2()
-            .gap_2()
+            .py_3()
+            .gap_5()
             .children(
                 crate::server::shown_order(&self.hosts.list)
                     .into_iter()
@@ -372,11 +373,15 @@ impl ChatView {
             .id(SharedString::from(format!("machine-quotas-{host}")))
             .flex_none()
             .w_full()
-            .max_w(rems(46.))
+            .max_w(rems(52.))
             .mx_auto()
-            .gap_1()
             .child(
                 h_flex()
+                    .px_3()
+                    .py_2()
+                    .bg(cx.theme().secondary)
+                    .border_l_4()
+                    .border_color(cx.theme().primary)
                     .justify_between()
                     .gap_2()
                     .child(
@@ -384,6 +389,7 @@ impl ChatView {
                             .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
+                            .text_lg()
                             .child(machine.label.clone()),
                     )
                     .child(
@@ -397,7 +403,7 @@ impl ChatView {
                         .on_click(cx.listener(move |this, _, _, cx| this.refresh_quotas(host, cx))),
                     ),
             )
-            .children(contents)
+            .child(v_flex().pl_4().pr_2().py_2().gap_2().children(contents))
             .into_any_element()
     }
 
@@ -408,11 +414,12 @@ impl ChatView {
             .get(&host)
             .is_some_and(|form| form.shown);
         if !shown {
-            return quota_button(format!("quota-new-project-{host}"), "New project", true)
-                .small()
-                .outline()
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_new_project(host, cx)))
-                .into_any_element();
+            let new_project =
+                quota_button(format!("quota-new-project-{host}"), "New project", true)
+                    .small()
+                    .outline()
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_new_project(host, cx)));
+            return h_flex().child(new_project).into_any_element();
         }
         self.render_new_project(host, cx)
     }
@@ -525,12 +532,77 @@ impl ChatView {
         project: &ProjectQuota,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let online = self.hosts.list[host].is_online();
-        let panel = self.quotas.panels.get(&(host, project.project_id.clone()));
-        let busy = panel.is_some_and(|panel| panel.busy);
-        let disk_read_only = project.disk_max_bytes.is_none();
-        let can_apply = online && !busy && !disk_read_only;
         let id = &project.project_id;
+        let key = (host, id.clone());
+        let panel = self.quotas.panels.get(&key);
+        let editing = panel.is_some_and(|p| p.editing) && project.disk_max_bytes.is_some();
+        let action = if project.disk_max_bytes.is_none() {
+            let selector = format!("quota-readonly-{host}-{id}");
+            muted("Read-only: no disk limit set.", cx)
+                .text_xs()
+                .debug_selector(move || selector.clone())
+                .into_any_element()
+        } else {
+            let label = if editing {
+                "Hide limits"
+            } else {
+                "Edit limits"
+            };
+            quota_button(
+                format!("quota-edit-{host}-{id}"),
+                label,
+                panel.is_some_and(|p| !p.busy),
+            )
+            .small()
+            .outline()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(panel) = this.quotas.panels.get_mut(&key) {
+                    panel.editing = !panel.editing;
+                    cx.notify();
+                }
+            }))
+            .into_any_element()
+        };
+        let selector = format!("quota-project-{host}-{id}");
+        v_flex()
+            .flex_none()
+            .gap_2()
+            .py_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .debug_selector(move || selector.clone())
+                            .child(id.clone()),
+                    )
+                    .child(
+                        muted(format!("UID {}", project.uid), cx)
+                            .text_xs()
+                            .flex_none(),
+                    )
+                    .child(div().flex_1())
+                    .child(action),
+            )
+            .child(usage::usage(project, cx))
+            .children(editing.then(|| self.render_quota_editor(host, project, panel, cx)))
+            .into_any_element()
+    }
+
+    fn render_quota_editor(
+        &self,
+        host: usize,
+        project: &ProjectQuota,
+        panel: Option<&QuotaPanel>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let id = &project.project_id;
+        let can_apply = panel.is_some_and(|p| !p.busy);
         let apply = quota_button(format!("quota-apply-{host}-{id}"), "Apply", can_apply)
             .primary()
             .on_click(cx.listener({
@@ -543,30 +615,8 @@ impl ChatView {
             .id(SharedString::from(format!("project-quota-{host}-{id}")))
             .flex_none()
             .gap_2()
-            .py_2()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .child(
-                h_flex()
-                    .gap_3()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .debug_selector({
-                                let selector = format!("quota-project-{host}-{id}");
-                                move || selector.clone()
-                            })
-                            .child(id.clone()),
-                    )
-                    .child(
-                        muted(format!("UID {}", project.uid), cx)
-                            .text_xs()
-                            .flex_none(),
-                    ),
-            )
-            .child(usage::usage(project, cx))
+            .p_2()
+            .bg(cx.theme().secondary)
             .child(
                 h_flex()
                     .flex_wrap()
@@ -578,17 +628,7 @@ impl ChatView {
                     .flex_wrap()
                     .gap_2()
                     .justify_between()
-                    .child(
-                        muted(
-                            if disk_read_only {
-                                "Read-only: no disk limit set."
-                            } else {
-                                "Leave RAM fields blank for unlimited."
-                            },
-                            cx,
-                        )
-                        .text_xs(),
-                    )
+                    .child(muted("Leave RAM fields blank for unlimited.", cx).text_xs())
                     .child(apply.small()),
             )
             .children(error.map(|text| {
