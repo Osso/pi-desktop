@@ -422,14 +422,7 @@ impl ChatView {
                             )
                             .children(project_count.map(|text| muted(text, cx).flex_none())),
                     )
-                    .children(machine.disk.filter(|_| machine.is_online()).map(|disk| {
-                        let text = usage::machine_disk_text(disk);
-                        let selector = format!("quota-space-{host}-{text}");
-                        muted(text, cx)
-                            .text_sm()
-                            .flex_none()
-                            .debug_selector(move || selector.clone())
-                    }))
+                    .children(self.machine_disk_label(host, cx))
                     .child(div().flex_1())
                     .child(
                         quota_button(
@@ -444,6 +437,19 @@ impl ChatView {
             )
             .children(contents)
             .into_any_element()
+    }
+
+    fn machine_disk_label(&self, host: usize, cx: &App) -> Option<AnyElement> {
+        let machine = &self.hosts.list[host];
+        let disk = machine.disk.filter(|_| machine.is_online())?;
+        let text = usage::machine_disk_text(disk);
+        let selector = format!("quota-space-{host}-{text}");
+        Some(
+            muted(text, cx)
+                .flex_none()
+                .debug_selector(move || selector.clone())
+                .into_any_element(),
+        )
     }
 
     fn render_new_project_toggle(&self, host: usize, cx: &mut Context<Self>) -> AnyElement {
