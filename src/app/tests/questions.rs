@@ -540,9 +540,8 @@ fn an_image_pasted_into_the_other_field_completes_the_form_until_it_is_removed(
     };
     assert!(!complete(cx));
 
-    // A tiny valid PNG, the fixture the transcript tests render.
     let png = base64::engine::general_purpose::STANDARD
-        .decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=")
+        .decode(ANSWER_PNG)
         .unwrap();
     let image = Image::from_bytes(ImageFormat::Png, png);
     cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&image)));
@@ -597,4 +596,52 @@ fn an_image_pasted_into_the_other_field_completes_the_form_until_it_is_removed(
         assert_eq!(chat.input.read(cx).value(), "");
     });
     assert!(complete(cx));
+}
+
+const ANSWER_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=";
+
+#[gpui_kit::test]
+fn image_answers_follow_the_question_on_live_and_inbox_routes(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    use gpui_kit::{ClipboardItem, Image, ImageFormat};
+    for inbox in [false, true] {
+        let (window, chat) = open_chat(cx);
+        let questions = json!([{"question":"Which?","options":[{"label":"A"}]}]);
+        chat.update(cx, |chat,cx| {
+            chat.links.clear();
+            chat.hosts.take_outbox(0);
+            if inbox {
+                chat.hosts.receive(0,json!({"type":"question_updated","revision":10,"question":{"questionId":"s1:q1","sessionId":"s1","agentId":null,"blocking":true,"createdAt":"2026-11-28T10:00:00Z","state":"pending","review":"none","answerable":true,"questions":questions}}));
+            } else { chat.session.main.apply(&build_question_request("q1",questions)); }
+            cx.notify();
+        });
+        draw(cx, window);
+        if inbox {
+            cx.simulate_keystrokes(window, "x");
+        }
+        let image = Image::from_bytes(
+            ImageFormat::Png,
+            base64::engine::general_purpose::STANDARD
+                .decode(ANSWER_PNG)
+                .unwrap(),
+        );
+        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&image)));
+        cx.simulate_keystrokes(window, "secondary-v ctrl-enter");
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert_eq!(frames.len(), 1, "{frames:?}");
+        let response = if inbox {
+            assert_eq!(frames[0]["questionId"], "s1:q1");
+            &frames[0]
+        } else {
+            &frames[0]["command"]
+        };
+        assert_eq!(
+            response["answers"]["Which?"],
+            if inbox { "x [image 1]" } else { "[image 1]" }
+        );
+        assert_eq!(
+            response["images"],
+            json!([{"question":"Which?","mimeType":"image/png","data":ANSWER_PNG}])
+        );
+    }
 }

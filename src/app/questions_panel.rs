@@ -2,6 +2,9 @@
 //! request, with option keys, one text input per question, and its answer.
 
 use super::*;
+use base64::Engine as _;
+use gpui_kit::component::input::Paste;
+use std::sync::Arc;
 
 impl ChatView {
     /// The questions the form should show: an inbox question the user
@@ -190,11 +193,70 @@ impl ChatView {
         }
     }
 
+    fn paste_answer_image(&mut self, qi: usize, cx: &mut Context<Self>) {
+        let Some(ClipboardEntry::Image(image)) = cx
+            .read_from_clipboard()
+            .and_then(|item| item.entries.into_iter().next())
+        else {
+            return;
+        };
+        cx.stop_propagation();
+        let Some(panel) = self.questions.as_mut() else {
+            return;
+        };
+        if panel.form.request.is_approval()
+            || panel
+                .inbox
+                .and_then(|host| self.hosts.question(host, &panel.form.request.id))
+                .is_some_and(|question| question.authsudo)
+        {
+            self.notice("Approval questions do not accept images.".into(), true, cx);
+            return;
+        }
+        if panel.images.iter().map(Vec::len).sum::<usize>() >= 4 {
+            self.notice(
+                "Attach up to four images per question form.".into(),
+                true,
+                cx,
+            );
+            return;
+        }
+        let bytes = panel
+            .images
+            .iter()
+            .flatten()
+            .map(|image| image.bytes.len())
+            .sum::<usize>();
+        if bytes + image.bytes.len() > 4 * 1024 * 1024 {
+            self.notice(
+                "Images must total 4 MiB or less per question form.".into(),
+                true,
+                cx,
+            );
+            return;
+        }
+        if !matches!(
+            image.format,
+            ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::Webp
+        ) {
+            self.notice("Paste a PNG, JPEG, GIF or WebP image.".into(), true, cx);
+            return;
+        }
+        panel.images[qi].push(Arc::new(image));
+        cx.notify();
+    }
+
     /// Copy the "Other"/free-text inputs into the form.
     fn read_question_inputs(&mut self, cx: &App) {
         if let Some(panel) = self.questions.as_mut() {
+            let mut number = 0;
             for (i, input) in panel.inputs.iter().enumerate() {
-                panel.form.set_other(i, &input.read(cx).value());
+                let mut text = input.read(cx).value().to_string();
+                for _ in &panel.images[i] {
+                    number += 1;
+                    text.push_str(&format!(" [image {number}]"));
+                }
+                panel.form.set_other(i, &text);
             }
         }
     }
@@ -240,7 +302,12 @@ impl ChatView {
         let id = &panel.form.request.id;
         let cancel = !answered && panel.form.request.is_approval();
         let sent = match (answered, cancel) {
-            (true, _) => self.hosts.answer(host, id, panel.form.answers()),
+            (true, _) => self.hosts.answer_with_images(
+                host,
+                id,
+                panel.form.answers(),
+                panel.encoded_images(),
+            ),
             (false, true) => self.hosts.cancel(host, id),
             (false, false) => Ok(()),
         };
@@ -278,7 +345,12 @@ impl ChatView {
             return false;
         }
         let response = if answered {
-            panel.form.response()
+            let mut response = panel.form.response();
+            let images = panel.encoded_images();
+            if !images.is_empty() {
+                response["images"] = Value::Array(images);
+            }
+            response
         } else {
             panel.form.cancel_response()
         };
@@ -352,12 +424,25 @@ pub(super) struct QuestionsPanel {
     /// The machine of an inbox question; None for the open session's request.
     pub(super) inbox: Option<usize>,
     pub(super) inputs: Vec<Entity<TextareaState>>,
+    images: Vec<Vec<Arc<Image>>>,
     /// The option Up/Down highlights and Enter picks: (question, option).
     cursor: Option<(usize, usize)>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl QuestionsPanel {
+    fn encoded_images(&self) -> Vec<Value> {
+        let mut images = Vec::new();
+        for (question, attachments) in self.form.request.questions.iter().zip(&self.images) {
+            for image in attachments {
+                let data = base64::engine::general_purpose::STANDARD.encode(&image.bytes);
+                let mime = image.format.mime_type();
+                images.push(json!({"question":question.question,"mimeType":mime,"data":data}));
+            }
+        }
+        images
+    }
+
     fn render_scroll(&self, max_height: Pixels, cx: &Context<ChatView>) -> Stateful<Div> {
         let origin = self.inbox.map_or(image_view::LinkOrigin::Session, |host| {
             image_view::LinkOrigin::Inbox {
@@ -449,7 +534,41 @@ impl QuestionsPanel {
             })
             .child(h_flex().flex_wrap().gap_2().children(options))
             .children(self.render_descriptions(qi, question, view, origin, cx))
-            .child(Textarea::new(&self.inputs[qi]))
+            .child(
+                div()
+                    .capture_action(
+                        cx.listener(move |this, _: &Paste, _, cx| this.paste_answer_image(qi, cx)),
+                    )
+                    .child(Textarea::new(&self.inputs[qi])),
+            )
+            .when(!self.images[qi].is_empty(), |row| {
+                row.child(self.answer_images(qi, cx))
+            })
+    }
+
+    fn answer_images(&self, qi: usize, cx: &Context<ChatView>) -> Div {
+        let chips = self.images[qi].iter().enumerate().map(|(index, image)| {
+            let id = format!("question-image-remove-{qi}-{index}");
+            let remove = Button::new(SharedString::from(id.clone()))
+                .label("Remove")
+                .ghost()
+                .debug_selector(move || id.clone())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(panel) = &mut this.questions {
+                        panel.images[qi].remove(index);
+                        cx.notify();
+                    }
+                }));
+            h_flex()
+                .gap_1()
+                .child(
+                    img(image.clone())
+                        .size(rpx(64.))
+                        .object_fit(ObjectFit::Contain),
+                )
+                .child(remove)
+        });
+        h_flex().flex_wrap().gap_2().children(chips)
     }
 
     fn render_question_text(
@@ -539,7 +658,9 @@ impl QuestionsPanel {
         if self.inputs.iter().enumerate().any(|(qi, input)| {
             let input = input.read(cx);
             input.focus_handle(cx).is_focused(window)
-                && (self.form.request.questions[qi].options.is_empty() || input.text().len() != 0)
+                && (self.form.request.questions[qi].options.is_empty()
+                    || input.text().len() != 0
+                    || !self.images[qi].is_empty())
         }) {
             return None;
         }
@@ -584,6 +705,7 @@ impl QuestionsPanel {
             form: QuestionsForm::new(request),
             focus: cx.focus_handle(),
             inbox,
+            images: vec![Vec::new(); inputs.len()],
             inputs,
             cursor: None,
             _subscriptions: subscriptions,

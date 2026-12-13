@@ -562,14 +562,28 @@ impl Hosts {
         self.on_host(ix, |host| host.session_rpc(command))
     }
 
+    #[cfg(test)]
     pub fn answer(
         &mut self,
         ix: usize,
         question_id: &str,
         answers: Map<String, Value>,
     ) -> Result<(), String> {
+        self.answer_with_images(ix, question_id, answers, Vec::new())
+    }
+
+    pub fn answer_with_images(
+        &mut self,
+        ix: usize,
+        question_id: &str,
+        answers: Map<String, Value>,
+        images: Vec<Value>,
+    ) -> Result<(), String> {
         self.require_hub(self.list[ix].account)?;
-        let (command, pending) = self.list[ix].answer(question_id, answers)?;
+        let (mut command, pending) = self.list[ix].answer(question_id, answers)?;
+        if !images.is_empty() {
+            command["images"] = Value::Array(images);
+        }
         self.send_answer(ix, question_id, command, pending)
     }
 
