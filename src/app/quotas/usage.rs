@@ -27,21 +27,21 @@ struct Reading {
     name: &'static str,
     amount: String,
     status: String,
-    detail: String,
     used: u64,
     limit: Option<u64>,
 }
 
 pub(super) fn disk_cell(host: usize, project: &ProjectQuota, cx: &App) -> AnyElement {
-    let reading = Reading {
-        name: "disk",
-        amount: amount_text(project.disk_used_bytes, project.disk_max_bytes, GB),
-        status: disk_headline(project.disk_used_bytes, project.disk_max_bytes),
-        detail: disk_detail(project),
-        used: project.disk_used_bytes,
-        limit: project.disk_max_bytes,
-    };
-    usage_cell(host, &project.project_id, reading, cx)
+    let used = project.disk_used_bytes;
+    let limit = project.disk_max_bytes;
+    let reading = Reading::disk("disk", used, limit);
+    usage_cell(
+        host,
+        &project.project_id,
+        reading,
+        move || disk_detail(used, limit),
+        cx,
+    )
 }
 
 pub(super) fn account_cell(
@@ -51,18 +51,26 @@ pub(super) fn account_cell(
 ) -> AnyElement {
     let used = account.disk_used_bytes;
     let limit = account.disk_max_bytes;
-    let reading = Reading {
-        name: "account",
-        amount: amount_text(used, limit, GB),
-        status: disk_headline(used, limit),
-        detail: match limit {
-            Some(max) => format!("{} of {}", byte_text(used, GB), byte_text(max, GB)),
-            None => format!("{} used", byte_text(used, GB)),
-        },
-        used,
-        limit,
-    };
-    usage_cell(host, &account.user, reading, cx)
+    let reading = Reading::disk("account", used, limit);
+    usage_cell(
+        host,
+        &account.user,
+        reading,
+        move || disk_amount(used, limit),
+        cx,
+    )
+}
+
+impl Reading {
+    fn disk(name: &'static str, used: u64, limit: Option<u64>) -> Self {
+        Self {
+            name,
+            amount: amount_text(used, limit, GB),
+            status: disk_headline(used, limit),
+            used,
+            limit,
+        }
+    }
 }
 
 pub(super) fn ram_cell(host: usize, project: &ProjectQuota, cx: &App) -> AnyElement {
@@ -70,14 +78,30 @@ pub(super) fn ram_cell(host: usize, project: &ProjectQuota, cx: &App) -> AnyElem
         name: "ram",
         amount: amount_text(project.memory_current_bytes, project.memory_max_bytes, GIB),
         status: ram_headline(project),
-        detail: ram_detail(project),
         used: project.memory_current_bytes,
         limit: project.memory_max_bytes,
     };
-    usage_cell(host, &project.project_id, reading, cx)
+    let (charged, working, limit) = (
+        project.memory_current_bytes,
+        project.memory_working_bytes,
+        project.memory_max_bytes,
+    );
+    usage_cell(
+        host,
+        &project.project_id,
+        reading,
+        move || ram_detail(charged, working, limit),
+        cx,
+    )
 }
 
-fn usage_cell(host: usize, project_id: &str, reading: Reading, cx: &App) -> AnyElement {
+fn usage_cell(
+    host: usize,
+    project_id: &str,
+    reading: Reading,
+    detail: impl Fn() -> String + 'static,
+    cx: &App,
+) -> AnyElement {
     let fraction = reading
         .limit
         .filter(|max| *max > 0)
@@ -94,7 +118,6 @@ fn usage_cell(host: usize, project_id: &str, reading: Reading, cx: &App) -> AnyE
         Some(share) => meter(share, near_limit, cx),
         None => div().h(px(BAR_HEIGHT)).into_any_element(),
     };
-    let detail = reading.detail;
     v_flex()
         .id(SharedString::from(format!(
             "quota-{}-usage-{host}-{project_id}",
@@ -118,7 +141,7 @@ fn usage_cell(host: usize, project_id: &str, reading: Reading, cx: &App) -> AnyE
                 ),
         )
         .child(bar)
-        .tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(detail()).build(window, cx))
         .into_any_element()
 }
 
@@ -129,14 +152,22 @@ fn disk_headline(used: u64, limit: Option<u64>) -> String {
     }
 }
 
-fn disk_detail(project: &ProjectQuota) -> String {
-    let used = byte_text(project.disk_used_bytes, GB);
-    match project.disk_max_bytes {
-        Some(max) if max > 0 => {
-            let free = byte_text(max.saturating_sub(project.disk_used_bytes), GB);
-            format!("{used} of {} · {free} free", byte_text(max, GB))
-        }
+fn disk_amount(used: u64, limit: Option<u64>) -> String {
+    let used = byte_text(used, GB);
+    match limit {
+        Some(max) if max > 0 => format!("{used} of {}", byte_text(max, GB)),
         _ => format!("{used} used"),
+    }
+}
+
+fn disk_detail(used: u64, limit: Option<u64>) -> String {
+    let amount = disk_amount(used, limit);
+    match limit {
+        Some(max) if max > 0 => format!(
+            "{amount} · {} free",
+            byte_text(max.saturating_sub(used), GB)
+        ),
+        _ => amount,
     }
 }
 
@@ -147,10 +178,10 @@ fn ram_headline(project: &ProjectQuota) -> String {
     }
 }
 
-fn ram_detail(project: &ProjectQuota) -> String {
-    let charged = byte_text(project.memory_current_bytes, GIB);
-    let working = byte_text(project.memory_working_bytes, GIB);
-    let limit = match project.memory_max_bytes {
+fn ram_detail(charged: u64, working: u64, limit: Option<u64>) -> String {
+    let charged = byte_text(charged, GIB);
+    let working = byte_text(working, GIB);
+    let limit = match limit {
         Some(max) if max > 0 => format!(" of {} hard limit", byte_text(max, GIB)),
         _ => String::new(),
     };
@@ -264,7 +295,7 @@ mod tests {
             "53.7%"
         );
         assert_eq!(
-            disk_detail(&project),
+            disk_detail(project.disk_used_bytes, project.disk_max_bytes),
             "107.37 GB of 200.00 GB · 92.63 GB free"
         );
     }
@@ -274,7 +305,10 @@ mod tests {
         for disk_max in [None, Some(0)] {
             let project = project(disk_max, None);
             assert_eq!(disk_headline(project.disk_used_bytes, disk_max), "No limit");
-            assert_eq!(disk_detail(&project), "107.37 GB used");
+            assert_eq!(
+                disk_detail(project.disk_used_bytes, disk_max),
+                "107.37 GB used"
+            );
         }
     }
 
@@ -283,13 +317,21 @@ mod tests {
         let unlimited = project(Some(200_000_000_000), None);
         assert_eq!(ram_headline(&unlimited), "No hard limit");
         assert_eq!(
-            ram_detail(&unlimited),
+            ram_detail(
+                unlimited.memory_current_bytes,
+                unlimited.memory_working_bytes,
+                unlimited.memory_max_bytes
+            ),
             "1.50 GiB charged · 2.00 GiB working estimate"
         );
         let finite = project(Some(200_000_000_000), Some(8_589_934_592));
         assert_eq!(ram_headline(&finite), "18.8%");
         assert_eq!(
-            ram_detail(&finite),
+            ram_detail(
+                finite.memory_current_bytes,
+                finite.memory_working_bytes,
+                finite.memory_max_bytes
+            ),
             "1.50 GiB charged of 8.00 GiB hard limit · 2.00 GiB working estimate"
         );
     }
