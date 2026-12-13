@@ -347,6 +347,48 @@ fn quota_apply_requires_high_within_max_and_allows_unlimited_combinations(cx: &m
 }
 
 #[gpui_kit::test]
+fn quota_header_tracks_machine_space_without_project_inventory(cx: &mut TestAppContext) {
+    let (window, chat) = open_page(cx);
+    let reading = "quota-space-0-230.59 GB free of 3935.76 GB";
+    let update = |cx: &mut TestAppContext, disk: Value| {
+        apply_frame(
+            &chat,
+            cx,
+            json!({"type":"machine_updated","machine":{
+                "hostId":"agent-server","status":"online","disk":disk
+            }}),
+        );
+    };
+    assert!(!visible(cx, window, reading));
+    update(
+        cx,
+        json!({"totalBytes":3935762763776u64,"availableBytes":230588608512u64}),
+    );
+    assert!(visible(cx, window, reading));
+    click(cx, window, "quota-refresh-0");
+    let request = only_request(&chat, cx, "list_project_quotas");
+    reply(&chat, cx, &request, json!({}));
+    assert!(visible(cx, window, "quotas-unavailable-0"));
+    assert!(visible(cx, window, reading));
+    update(cx, json!({"totalBytes":1000000000,"availableBytes":0}));
+    assert!(visible(cx, window, "quota-space-0-0.00 GB free of 1.00 GB"));
+    update(
+        cx,
+        json!({"totalBytes":1000000000,"availableBytes":2000000000}),
+    );
+    assert!(!visible(
+        cx,
+        window,
+        "quota-space-0-2.00 GB free of 1.00 GB"
+    ));
+    assert!(!visible(
+        cx,
+        window,
+        "quota-space-0-0.00 GB free of 1.00 GB"
+    ));
+}
+
+#[gpui_kit::test]
 fn quota_apply_is_blocked_when_disconnected(cx: &mut TestAppContext) {
     let (window, chat) = open_page(cx);
     toggle_edit(cx, window, "quota-edit-0-alpha");

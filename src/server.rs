@@ -280,6 +280,7 @@ pub struct Host {
     /// CPU and memory use, whole percents, from `list_machines` /
     /// `machine_updated` while online; None offline or from an older pi.
     pub load: Option<Load>,
+    pub disk: Option<DiskSpace>,
     /// The last known sessions; kept while offline.
     pub sessions: Vec<SessionSummary>,
     /// The archived sessions of the last `list_archived_sessions`.
@@ -325,6 +326,7 @@ impl Host {
             home: None,
             last_seen_at: None,
             load: None,
+            disk: None,
             sessions: Vec::new(),
             archived: Vec::new(),
             questions: BTreeMap::new(),
@@ -353,6 +355,7 @@ impl Host {
         self.device_requests.clear();
         self.logins = LoginList::default();
         self.quotas = ProjectQuotaList::default();
+        self.disk = None;
         self.project_move_pending = false;
         self.requests.clear();
         self.sessions_revision = None;
@@ -778,7 +781,7 @@ pub use project_move::{ProjectMovePlan, ProjectMoveRequest};
 pub use quotas::{ProjectQuota, ProjectQuotaList, QuotaLimits};
 #[cfg(test)]
 pub use summary::FolderAction;
-pub use summary::{Load, QuestionSummary, SessionMove, SessionSummary, SessionTurn};
+pub use summary::{DiskSpace, Load, QuestionSummary, SessionMove, SessionSummary, SessionTurn};
 use summary::{SessionIdSource, short_id};
 pub(crate) use summary::{unix_millis_of, unix_seconds_of};
 

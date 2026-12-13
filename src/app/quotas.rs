@@ -422,6 +422,15 @@ impl ChatView {
                             )
                             .children(project_count.map(|text| muted(text, cx).flex_none())),
                     )
+                    .children(machine.disk.filter(|_| machine.is_online()).map(|disk| {
+                        let text = usage::machine_disk_text(disk);
+                        let selector = format!("quota-space-{host}-{text}");
+                        muted(text, cx)
+                            .text_sm()
+                            .flex_none()
+                            .debug_selector(move || selector.clone())
+                    }))
+                    .child(div().flex_1())
                     .child(
                         quota_button(
                             format!("quota-refresh-{host}"),

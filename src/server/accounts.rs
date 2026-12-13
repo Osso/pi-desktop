@@ -873,7 +873,7 @@ impl Hosts {
         );
     }
 
-    /// Apply one `{hostId, status, lastSeenAt, home?, load?}` of `list_machines` or
+    /// Apply one `{hostId, status, lastSeenAt, home?, load?, disk?}` of `list_machines` or
     /// `machine_updated`.
     fn apply_machine(&mut self, account: usize, machine: &Value) -> Vec<Event> {
         let Some(host_id) = parse_host_id(&machine["hostId"]) else {
@@ -899,6 +899,7 @@ impl Hosts {
         host.last_seen_at = unix_seconds_of(&machine["lastSeenAt"]);
         host.home = machine["home"].as_str().map(str::to_owned);
         host.load = Load::from_value(&machine["load"]);
+        host.disk = super::DiskSpace::from_value(&machine["disk"]);
         self.update_machine_link(account, ix, online)
     }
 

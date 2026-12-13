@@ -191,6 +191,14 @@ fn number_text(bytes: u64, unit: u64) -> String {
     format!("{:.2}", bytes as f64 / unit as f64)
 }
 
+pub(super) fn machine_disk_text(disk: crate::server::DiskSpace) -> String {
+    format!(
+        "{} free of {}",
+        byte_text(disk.available_bytes, GB),
+        byte_text(disk.total_bytes, GB)
+    )
+}
+
 fn byte_text(bytes: u64, unit: u64) -> String {
     let suffix = if unit == GB { "GB" } else { "GiB" };
     format!("{} {suffix}", number_text(bytes, unit))

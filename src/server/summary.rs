@@ -320,6 +320,24 @@ impl SessionMove {
     }
 }
 
+/// Space on the hub's home filesystem, independent of account and project limits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiskSpace {
+    pub available_bytes: u64,
+    pub total_bytes: u64,
+}
+
+impl DiskSpace {
+    pub(super) fn from_value(value: &Value) -> Option<Self> {
+        let total_bytes = value["totalBytes"].as_u64()?;
+        let available_bytes = value["availableBytes"].as_u64()?;
+        (total_bytes > 0 && available_bytes <= total_bytes).then_some(Self {
+            available_bytes,
+            total_bytes,
+        })
+    }
+}
+
 /// A machine's load: CPU busy over the last 5 seconds and memory in use,
 /// in whole percents.
 #[derive(Clone, Copy, Debug, PartialEq)]
