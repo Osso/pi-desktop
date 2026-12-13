@@ -3,14 +3,14 @@
 //!
 //! Project quotas opens the hub panel from live session and sub-agent menus.
 //! Other session actions: Rename, Select model, Thinking level, Stop (while a turn
-//! runs), Restart, Move to…, Archive, Delete. A sub-agent row: Select
+//! runs), Restart, Move to machine…, Archive, Delete. A sub-agent row: Select
 //! model, Thinking level, Close. Model, thinking, Stop and the sub-agent items go through the
 //! attached session's RPC, so they show for the open session and its agents
 //! only. Sub-agents change through pi's `call_tool` RPC with the
 //! `set_agent_model` and `close_agent` tools. Restart, Archive and Delete
 //! stop the worker first (pi refuses to archive or delete a running
 //! session), wait until the machine lists the session as ended, then open,
-//! archive or delete it. Archive and Delete ask first. Move to… lists the
+//! archive or delete it. Archive and Delete ask first. Move to machine… lists the
 //! other online machines; picking one asks pi for the plan (`move_session`
 //! dry run), asks to confirm it with the target and the folder action, then
 //! moves the session and opens it on the target. A main session row lists
@@ -68,7 +68,7 @@ impl RowAction {
             Self::ThinkingLevel => "Thinking level",
             Self::Stop => "Stop",
             Self::Restart => "Restart",
-            Self::MoveTo => "Move to…",
+            Self::MoveTo => "Move to machine…",
             Self::MoveProject => "Move to project…",
             Self::Archive => "Archive",
             Self::Delete => "Delete",
@@ -203,7 +203,7 @@ fn take_finished_stops(
 /// What a submenu item does to the view when clicked.
 type Pick = Rc<dyn Fn(&mut ChatView, &mut Window, &mut Context<ChatView>)>;
 
-/// One item of a row menu's submenu: a thinking level or a Move to… machine.
+/// A thinking level or a destination machine.
 struct SubItem {
     title: SharedString,
     checked: bool,
@@ -396,7 +396,7 @@ impl ChatView {
         }
     }
 
-    /// Move to…'s submenu: the session's other online machines.
+    /// Other online machines for the Move to machine… submenu.
     fn move_items(&self, target: &RowTarget) -> Vec<SubItem> {
         let RowTarget::Session { host, .. } = target else {
             return Vec::new();

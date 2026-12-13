@@ -11,7 +11,7 @@ pub(in crate::app) struct OpenSessionState {
     pub(in crate::app) pending_command: Option<Value>,
     /// Child selection to resolve against the attachment's agent list.
     pub(in crate::app) pending_agent: Option<String>,
-    /// A Move to…'s result for session `.0`, shown once its history loads
+    /// The machine move result for session `.0`, shown once its history loads
     /// on the new machine (opening clears the transcript's notices).
     pub(in crate::app) moved_notice: Option<(String, String)>,
     /// The main session's transcript.

@@ -88,6 +88,8 @@ fn the_open_session_row_offers_stop_only_while_its_turn_runs() {
 
 #[test]
 fn another_session_row_offers_only_the_machine_actions() {
+    assert_eq!(MoveTo.label(), "Move to machine…");
+    assert_eq!(MoveProject.label(), "Move to project…");
     assert_eq!(
         session_actions(false, false, true),
         [Rename, ProjectQuotas, Restart, MoveTo, Archive, Delete]

@@ -1,4 +1,4 @@
-//! Move to… of a session row: move the session to another machine through
+//! Move to machine… moves the session through
 //! pi's `move_session`. Picking a machine asks the session's machine for the
 //! plan (a dry run: size and folder action); a confirmation names the target,
 //! the folder action and where the archived copy stays; Move moves the
@@ -11,8 +11,7 @@ use super::ChatView;
 use super::row_menu::RowTarget;
 use crate::server::{Host, SessionMove, SessionSummary};
 
-/// The machines Move to… offers for a session on machine `from`: the other
-/// online ones, in the hub's order.
+/// Other online machines in hub order, excluding `from`.
 pub(super) fn move_targets(hosts: &[Host], from: usize) -> Vec<String> {
     // A session moves within its account: its hub reaches only those machines.
     let account = hosts[from].account;
@@ -43,7 +42,7 @@ pub(super) fn move_question(label: &str, from: &str, plan: &SessionMove) -> Stri
 }
 
 impl ChatView {
-    /// Move to… `to`: ask the session's machine for the plan first.
+    /// Ask the session's machine for a plan to move to `to`.
     pub(super) fn request_move(
         &mut self,
         target: &RowTarget,
@@ -59,7 +58,7 @@ impl ChatView {
         self.after_request(planned, cx);
     }
 
-    /// The plan of a Move to… arrived from machine `from`: confirm it, then move.
+    /// Confirm the plan from `from` before moving the session.
     pub(super) fn confirm_move(&mut self, from: usize, plan: SessionMove, cx: &mut Context<Self>) {
         let Some(handle) = self.sidebar.move_window.take() else {
             log::warn!(

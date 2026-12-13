@@ -61,7 +61,7 @@ pub(super) struct SidebarState {
     shown_block: RefCell<Option<OpenBlock>>,
     /// Row menu Restarts, Archives and Deletes waiting for their workers to stop.
     pub(super) stopping: Vec<StopThen>,
-    /// The window of a Move to… whose plan is on its way: it confirms there.
+    /// The window where the user requested the machine move plan.
     pub(super) move_window: Option<AnyWindowHandle>,
 }
 
