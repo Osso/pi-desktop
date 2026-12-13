@@ -51,6 +51,7 @@ enum RemoteExecution {
 pub(super) enum CapabilityAction {
     RemoteExecution(RemoteExecutionTarget, Change),
     ComputerUse {
+        hub: Option<String>,
         session_id: String,
         session_label: String,
         enable: bool,
@@ -108,6 +109,7 @@ pub(super) struct Capabilities {
     /// None: no entry (a second account's machine, or no local machine).
     remote_execution: Option<RemoteExecution>,
     computer_use: bool,
+    computer_use_hub: Option<String>,
     live: bool,
     /// The session's machine when it is not this computer.
     elsewhere: Option<String>,
@@ -133,6 +135,13 @@ impl Capabilities {
             session_label: session.map_or_else(|| session_id.clone(), SessionSummary::label),
             remote_execution: read_remote_execution(machine, local, session_id, agent_dir),
             computer_use: session.is_some_and(|session| session.computer_use),
+            computer_use_hub: (machine.account == 0
+                && machine.host_id == "agent-server"
+                && hosts.is_hub(*host)
+                && machine.is_online()
+                && hosts.account_of(*host).is_online()
+                && local.is_some_and(|local| local.host_id == "aso"))
+            .then(|| hosts.account_of(*host).hub.clone()),
             live: session.is_some_and(SessionSummary::is_live),
             elsewhere: (!machine.local).then(|| machine.label.clone()),
             authsudo_hub: hosts.authsudo_hub(*host),
@@ -183,7 +192,7 @@ impl Capabilities {
     pub(super) fn items(&self, lookups: &Lookups) -> Vec<CapabilityItem> {
         let remote = self.remote_execution_item(&lookups.remote);
         let rest = [
-            self.computer_use_item(),
+            self.computer_use_item(&lookups.remote),
             self.authsudo_item(&lookups.authsudo),
             self.grants_item(&lookups.grants),
         ];
@@ -206,19 +215,28 @@ impl Capabilities {
         Some(item)
     }
 
-    fn computer_use_item(&self) -> CapabilityItem {
-        let Some(machine) = &self.elsewhere else {
-            let action = CapabilityAction::ComputerUse {
-                session_id: self.session_id.clone(),
-                session_label: self.session_label.clone(),
-                enable: !self.computer_use,
-            };
-            return CapabilityItem::toggle("Computer use".into(), self.computer_use, action);
-        };
-        CapabilityItem {
-            checked: self.computer_use,
-            ..CapabilityItem::disabled(format!("Computer use (set on {machine})"))
+    fn computer_use_item(&self, remote: &Lookup<Change>) -> CapabilityItem {
+        if let Some(machine) = &self.elsewhere {
+            if self.computer_use_hub.is_none() || !self.live {
+                return CapabilityItem {
+                    checked: self.computer_use,
+                    ..CapabilityItem::disabled(format!("Computer use (set on {machine})"))
+                };
+            }
+            if !self.computer_use && !matches!(remote, Some(Ok(Change::Revoke))) {
+                return CapabilityItem::disabled(format!(
+                    "Computer use (allow tools on {} first)",
+                    self.local_host
+                ));
+            }
         }
+        let action = CapabilityAction::ComputerUse {
+            hub: self.computer_use_hub.clone(),
+            session_id: self.session_id.clone(),
+            session_label: self.session_label.clone(),
+            enable: !self.computer_use,
+        };
+        CapabilityItem::toggle("Computer use".into(), self.computer_use, action)
     }
 
     fn authsudo_item(&self, lookup: &Lookup<Option<bool>>) -> CapabilityItem {
@@ -443,6 +461,8 @@ impl CapabilityAction {
             if let Self::Authsudo { enable, hub, .. } = &self {
                 let reply = remote_grants::request_at(frame, hub.as_deref(), &executor).await?;
                 crate::authsudo::check_change(&reply, *enable)?;
+            } else if let Self::ComputerUse { hub, .. } = &self {
+                remote_grants::request_at(frame, hub.as_deref(), &executor).await?;
             } else {
                 let reply = remote_grants::request(frame.clone(), &executor).await?;
                 session_grants::check_revoke_reply(&frame, &reply)?;

@@ -194,6 +194,7 @@ fn computer_use_on_this_computer_toggles_the_summarys_state() {
     let off = computer_use("s1");
     assert_eq!((off.label.as_str(), off.checked), ("Computer use", false));
     let enable = CapabilityAction::ComputerUse {
+        hub: None,
         session_id: "s1".into(),
         session_label: "s1 name".into(),
         enable: true,
@@ -202,11 +203,50 @@ fn computer_use_on_this_computer_toggles_the_summarys_state() {
     let on = computer_use("s2");
     assert_eq!((on.label.as_str(), on.checked), ("Computer use", true));
     let disable = CapabilityAction::ComputerUse {
+        hub: None,
         session_id: "s2".into(),
         session_label: "s2 name".into(),
         enable: false,
     };
     assert_eq!(on.action, Some(disable));
+}
+
+#[test]
+fn computer_use_on_agent_server_requires_an_aso_tools_grant_to_enable() {
+    use crate::server::Status;
+    let dir = tempfile::tempdir().unwrap();
+    settings(dir.path(), true);
+    let mut hosts = machines();
+    hosts.accounts[0].hub_host_id = Some("agent-server".into());
+    hosts.accounts[0].status = Status::Online;
+    hosts.list[1].status = Status::Online;
+    let remote = |change| Lookups {
+        remote: Some(Ok(change)),
+        ..Lookups::default()
+    };
+    let computer = |id, change| items(&hosts, row(1, id), dir.path(), &remote(change))[1].clone();
+    assert!(computer("s1", Change::Grant).action.is_none());
+    let on = computer("s1", Change::Revoke).action.unwrap();
+    assert_eq!(
+        on.frames(),
+        [json!({"id":"4","type":"set_computer_use","sessionId":"s1","enabled":true})]
+    );
+    assert!(matches!(on,CapabilityAction::ComputerUse{hub:Some(hub),..} if hub=="agent-server"));
+    let off = computer("s2", Change::Grant);
+    assert!(off.checked);
+    assert!(matches!(
+        off.action,
+        Some(CapabilityAction::ComputerUse {
+            enable: false,
+            hub: Some(_),
+            ..
+        })
+    ));
+    assert!(
+        items(&hosts, row(2, "s1"), dir.path(), &remote(Change::Revoke))[0]
+            .action
+            .is_none()
+    );
 }
 
 #[test]

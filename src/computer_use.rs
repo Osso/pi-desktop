@@ -1,8 +1,8 @@
-//! Computer use per session on this computer's Pi server, never on the hub
-//! connection. Off by default; Pi gives the tool processes of an enabled
+//! Computer use per session via local or primary SSH stdio, never over the hub
+//! link. Off by default; Pi gives the tool processes of an enabled
 //! session and its sub-agents `PI_COMPUTER_USE=1`, and niri refuses agent
 //! input actions without it. Session summaries carry the state
-//! (`computerUse`); only the change goes through the local server.
+//! (`computerUse`); the session's own server handles the change.
 
 use serde_json::{Value, json};
 

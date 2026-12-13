@@ -1,4 +1,4 @@
-//! Local Pi stdio requests and signed authsudo requests to the primary hub.
+//! Local Pi stdio and direct primary SSH requests for computer use and signed authsudo.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -161,11 +161,15 @@ pub(crate) async fn exchange_at(
     name: &str,
     argv: &[String],
     mut command: Value,
-    signed: bool,
+    primary_ssh: bool,
 ) -> Result<Value> {
     let (mut connection, mut incoming) = HostConnection::spawn(name, argv)?;
     let hello = send_frame(&mut connection, &mut incoming, hello_frame()).await?;
-    if signed {
+    if primary_ssh && command["type"] == "set_computer_use" {
+        if hello["hostId"] != "agent-server" {
+            bail!("Expected agent-server for computer use");
+        }
+    } else if primary_ssh {
         let instance = signing_instance(&hello)?;
         let session = command["sessionId"]
             .as_str()
