@@ -5550,6 +5550,7 @@ dependencies = [
  "log",
  "markdown",
  "pi-theme",
+ "ring",
  "serde",
  "serde_json",
  "serde_stacker",
