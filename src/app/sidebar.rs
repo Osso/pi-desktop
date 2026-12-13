@@ -402,6 +402,17 @@ impl ChatView {
                             )
                             .child(
                                 menu_button(
+                                    "sidebar-quotas",
+                                    Lucide::SlidersHorizontal,
+                                    "Project quotas",
+                                    self.quotas_shown(),
+                                    cx,
+                                )
+                                .debug_selector(|| "sidebar-quotas".into())
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_quotas(cx))),
+                            )
+                            .child(
+                                menu_button(
                                     "sidebar-search",
                                     Lucide::Search,
                                     "Search sessions",

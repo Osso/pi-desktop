@@ -1,0 +1,195 @@
+use super::*;
+
+fn quota_project(disk_max: Option<u64>, memory_high: Option<u64>) -> Value {
+    json!({"projectId": "alpha", "uid": 1001, "diskUsedBytes": 107374182400u64,
+            "diskMaxBytes": disk_max, "memoryCurrentBytes": 1610612736u64,
+            "memoryWorkingBytes": 2147483648u64, "memoryHighBytes": memory_high,
+            "memoryMaxBytes": 8589934592u64})
+}
+
+fn quota_data(disk_max: Option<u64>) -> Value {
+    json!({"projects": [quota_project(disk_max, Some(4294967296))]})
+}
+
+#[test]
+fn project_quotas_target_the_hub_only_and_spokes_are_rejected() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let hub_ix = ix(&hosts, "agent-server");
+    let spoke = ix(&hosts, "aso");
+    assert!(hosts.is_hub(hub_ix) && !hosts.is_hub(spoke));
+
+    // A spoke is never a quota target: no frame is queued for it.
+    let error = hosts.list_project_quotas(spoke).unwrap_err();
+    assert!(error.contains("not a hub"), "{error}");
+    let error = hosts
+        .set_project_quota(spoke, "alpha", Some(250_000_000_000), None, None)
+        .unwrap_err();
+    assert!(error.contains("not a hub"), "{error}");
+    assert!(sent(&mut hosts).is_empty());
+
+    assert!(matches!(
+        hosts.list[hub_ix].quotas,
+        ProjectQuotaList::Loading
+    ));
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let frames = sent(&mut hosts);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0]["type"], "list_project_quotas");
+    assert_eq!(frames[0]["hostId"], "agent-server");
+    assert!(
+        frames[0].get("sessionId").is_none(),
+        "quotas need no active session: {frames:?}"
+    );
+
+    hosts.receive(
+        0,
+        ok(
+            &frames[0]["id"],
+            "list_project_quotas",
+            quota_data(Some(214748364800)),
+        ),
+    );
+    assert_eq!(
+        hosts.list[hub_ix].quotas,
+        ProjectQuotaList::Available(vec![ProjectQuota {
+            project_id: "alpha".into(),
+            uid: "1001".into(),
+            disk_used_bytes: 107374182400,
+            disk_max_bytes: Some(214748364800),
+            memory_current_bytes: 1610612736,
+            memory_working_bytes: 2147483648,
+            memory_high_bytes: Some(4294967296),
+            memory_max_bytes: Some(8589934592),
+        }])
+    );
+    assert!(
+        matches!(hosts.list[spoke].quotas, ProjectQuotaList::Loading),
+        "the spoke inventory stays untouched"
+    );
+
+    hosts
+        .set_project_quota(
+            hub_ix,
+            "alpha",
+            Some(250_000_000_000),
+            None,
+            Some(8589934592),
+        )
+        .unwrap();
+    let frames = sent(&mut hosts);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0]["type"], "set_project_quota");
+    assert_eq!(frames[0]["hostId"], "agent-server");
+    assert_eq!(frames[0]["projectId"], "alpha");
+    assert_eq!(frames[0]["diskMaxBytes"], 250_000_000_000u64);
+    assert_eq!(frames[0]["memoryHighBytes"], Value::Null);
+    assert_eq!(frames[0]["memoryMaxBytes"], 8589934592u64);
+    assert!(
+        frames[0].get("sessionId").is_none(),
+        "set needs no active session: {frames:?}"
+    );
+
+    let events = hosts.receive(
+        0,
+        ok(
+            &frames[0]["id"],
+            "set_project_quota",
+            quota_data(Some(250_000_000_000)),
+        ),
+    );
+    assert_eq!(
+        events,
+        [Event::Host(
+            hub_ix,
+            HostEvent::ProjectQuotaSet {
+                project_id: "alpha".into(),
+                result: Ok(()),
+            }
+        )]
+    );
+}
+
+#[test]
+fn project_quota_failures_mark_inventory_unavailable_and_report_set_errors() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let hub_ix = ix(&hosts, "agent-server");
+
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(
+        0,
+        failed(&request["id"], "list_project_quotas", "unknown_command"),
+    );
+    assert!(matches!(
+        hosts.list[hub_ix].quotas,
+        ProjectQuotaList::Unavailable
+    ));
+
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(
+        0,
+        ok(
+            &request["id"],
+            "list_project_quotas",
+            json!({"projects": [{"projectId": "alpha"}]}),
+        ),
+    );
+    assert!(
+        matches!(hosts.list[hub_ix].quotas, ProjectQuotaList::Unavailable),
+        "a malformed project entry must not parse partially"
+    );
+
+    let error = hosts
+        .set_project_quota(hub_ix, "alpha", Some(250_000_000_000), None, None)
+        .unwrap_err();
+    assert!(error.contains("not listed"), "{error}");
+    assert!(sent(&mut hosts).is_empty());
+
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(
+        0,
+        ok(&request["id"], "list_project_quotas", quota_data(None)),
+    );
+    assert!(matches!(
+        hosts.list[hub_ix].quotas,
+        ProjectQuotaList::Available(_)
+    ));
+    let error = hosts
+        .set_project_quota(hub_ix, "alpha", Some(0), None, None)
+        .unwrap_err();
+    assert_eq!(error, "Disk limit must be greater than 0");
+    assert!(sent(&mut hosts).is_empty());
+
+    hosts
+        .set_project_quota(hub_ix, "alpha", Some(250_000_000_000), None, None)
+        .unwrap();
+    let request = sent(&mut hosts).remove(0);
+    let events = hosts.receive(
+        0,
+        failed(&request["id"], "set_project_quota", "quota_rejected"),
+    );
+    assert_eq!(
+        events,
+        [Event::Host(
+            hub_ix,
+            HostEvent::ProjectQuotaSet {
+                project_id: "alpha".into(),
+                result: Err("quota_rejected (quota_rejected)".into()),
+            }
+        )]
+    );
+
+    hosts.receive(
+        0,
+        json!({"type": "machine_updated", "machine": {"hostId": "agent-server", "status": "offline"}}),
+    );
+    let error = hosts.list_project_quotas(hub_ix).unwrap_err();
+    assert!(error.contains("offline"), "{error}");
+    let error = hosts
+        .set_project_quota(hub_ix, "alpha", Some(250_000_000_000), None, None)
+        .unwrap_err();
+    assert!(error.contains("offline"), "{error}");
+    assert!(sent(&mut hosts).is_empty());
+}

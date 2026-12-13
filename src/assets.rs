@@ -32,6 +32,7 @@ gpui_kit::assets::icon_assets!(
         Pencil,
         Play,
         Rows3,
+        SlidersHorizontal,
         Server,
         ServerCog,
         ServerOff,
@@ -70,7 +71,7 @@ mod tests {
     use gpui_kit::AssetSource as _;
     use gpui_kit::assets::IconName;
 
-    const APP_ICONS: [IconName; 41] = [
+    const APP_ICONS: [IconName; 42] = [
         IconName::SquarePen,
         IconName::Terminal,
         IconName::Diff,
@@ -83,6 +84,7 @@ mod tests {
         IconName::KeyRound,
         IconName::LogIn,
         IconName::Rows3,
+        IconName::SlidersHorizontal,
         IconName::Columns2,
         IconName::X,
         IconName::ChevronRight,

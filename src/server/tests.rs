@@ -7,6 +7,7 @@ mod directories_and_moves;
 mod hub_connections;
 mod inbox;
 mod incoming_replies_and_events;
+mod quotas;
 mod session_lists;
 
 fn session(id: &str, cwd: &str, runtime: Option<&str>) -> Value {

@@ -1,0 +1,303 @@
+use super::ChatView;
+use super::{parse_unit_decimal, unit_text};
+use crate::app::tests::{apply_frame, click, draw, open_chat};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext};
+use serde_json::{Value, json};
+
+fn sent(chat: &Entity<ChatView>, cx: &mut TestAppContext) -> Vec<Value> {
+    chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+}
+
+fn only_request(chat: &Entity<ChatView>, cx: &mut TestAppContext, kind: &str) -> Value {
+    let [request]: [Value; 1] = sent(chat, cx).try_into().unwrap();
+    assert_eq!(request["type"], kind);
+    request
+}
+
+fn reply(chat: &Entity<ChatView>, cx: &mut TestAppContext, request: &Value, data: Value) {
+    apply_frame(
+        chat,
+        cx,
+        json!({"type":"response", "id":request["id"], "success":true,"data":data}),
+    );
+}
+
+fn visible(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static str) -> bool {
+    draw(cx, window);
+    VisualTestContext::from_window(window, cx)
+        .debug_bounds(selector)
+        .is_some()
+}
+
+/// host 0 (agent-server): alpha has finite limits, beta's disk is null.
+fn quotas_data() -> Value {
+    json!({"projects":[
+        {"projectId":"alpha","uid":1001,"diskUsedBytes":107374182400u64,"diskMaxBytes":214748364800u64,
+         "memoryCurrentBytes":1610612736u64,"memoryWorkingBytes":2147483648u64,
+         "memoryHighBytes":4294967297u64,"memoryMaxBytes":null},
+        {"projectId":"beta","uid":1002,"diskUsedBytes":53687091200u64,"diskMaxBytes":null,
+         "memoryCurrentBytes":1073741824u64,"memoryWorkingBytes":1610612736u64,
+         "memoryHighBytes":null,"memoryMaxBytes":8589934592u64}
+    ]})
+}
+
+fn open_page(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<ChatView>) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| chat.links.clear());
+    // A spoke joins the hub list: the page still targets only the hub.
+    apply_frame(
+        &chat,
+        cx,
+        json!({"type":"machine_updated","machine":{"hostId":"aso","status":"online"}}),
+    );
+    sent(&chat, cx);
+    click(cx, window, "sidebar-quotas");
+    let list = only_request(&chat, cx, "list_project_quotas");
+    assert_eq!(list["hostId"], "agent-server");
+    assert!(list.get("sessionId").is_none(), "hub-only command: {list}");
+    reply(&chat, cx, &list, quotas_data());
+    (window, chat)
+}
+
+fn set_input(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    chat: &Entity<ChatView>,
+    key: &(usize, String),
+    field: &str,
+    value: &str,
+) {
+    let input = chat.read_with(cx, |chat, _| {
+        let panel = &chat.quotas.panels[key];
+        match field {
+            "disk" => panel.disk.clone(),
+            "memory-high" => panel.memory_high.clone(),
+            "memory-max" => panel.memory_max.clone(),
+            _ => unreachable!(),
+        }
+        .expect("quota input exists")
+    });
+    cx.update_window(window, |_, window, cx| {
+        input.update(cx, |input, cx| input.set_value(value, window, cx));
+    })
+    .unwrap();
+}
+
+fn input_value(
+    chat: &Entity<ChatView>,
+    cx: &mut TestAppContext,
+    key: &(usize, String),
+    field: &str,
+) -> String {
+    let input = chat.read_with(cx, |chat, _| {
+        let panel = &chat.quotas.panels[key];
+        match field {
+            "disk" => panel.disk.clone(),
+            "memory-high" => panel.memory_high.clone(),
+            "memory-max" => panel.memory_max.clone(),
+            _ => unreachable!(),
+        }
+        .expect("quota input exists")
+    });
+    input.read_with(cx, |input, _| input.value().to_string())
+}
+
+#[gpui_kit::test]
+fn quota_units_round_trip_exact_decimals(cx: &mut TestAppContext) {
+    let _ = cx;
+    assert_eq!(
+        parse_unit_decimal("1.5", 1_073_741_824),
+        Some(1_610_612_736)
+    );
+    assert_eq!(
+        parse_unit_decimal("200", 1_000_000_000),
+        Some(200_000_000_000)
+    );
+    assert_eq!(parse_unit_decimal("0.5", 1_000_000_000), Some(500_000_000));
+    assert_eq!(
+        parse_unit_decimal(" 2 ", 1_073_741_824),
+        Some(2_147_483_648)
+    );
+    assert_eq!(parse_unit_decimal("", 1_000_000_000), None);
+    assert_eq!(parse_unit_decimal("-1", 1_000_000_000), None);
+    assert_eq!(parse_unit_decimal("1.5.2", 1_000_000_000), None);
+    assert_eq!(parse_unit_decimal("abc", 1_000_000_000), None);
+    // 4 GiB + 1 byte: the GiB field rounds to 4.000, so it must read back
+    // as the untouched value rather than a re-parsed 4 GiB.
+    assert_eq!(unit_text(4_294_967_297, 1_073_741_824), "4");
+    assert_eq!(unit_text(1, 1_000_000_000), "0.000000001");
+    assert_eq!(
+        parse_unit_decimal(&unit_text(1_610_612_737, 1_000_000_000), 1_000_000_000),
+        Some(1_610_612_737)
+    );
+}
+
+#[gpui_kit::test]
+fn quotas_page_lists_usage_and_read_back_limits(cx: &mut TestAppContext) {
+    let (window, chat) = open_page(cx);
+    assert!(visible(cx, window, "project-quotas"));
+    assert!(visible(cx, window, "quota-project-0-alpha"));
+    assert!(visible(cx, window, "quota-disk-0-alpha"));
+    assert!(visible(cx, window, "quota-memory-high-0-alpha"));
+    assert!(visible(cx, window, "quota-memory-max-0-alpha"));
+    // beta's null disk limit renders without an editable input, and its
+    // high limit is unlimited; Apply stays disabled for beta.
+    assert!(visible(cx, window, "quota-disk-0-beta"));
+    assert!(
+        !visible(cx, window, "machine-quotas-1"),
+        "spokes render no section"
+    );
+    chat.read_with(cx, |chat, _| {
+        let beta = &chat.quotas.panels[&(0, "beta".to_owned())];
+        assert!(beta.disk.is_none(), "null disk limit has no input");
+        assert!(
+            beta.memory_high.is_some(),
+            "null RAM high is an editable empty input"
+        );
+        assert!(beta.memory_max.is_some());
+        let alpha = &chat.quotas.panels[&(0, "alpha".to_owned())];
+        assert_eq!(alpha.disk_text.as_deref(), Some("200"));
+        assert_eq!(alpha.memory_high_text.as_deref(), Some("4"));
+        assert_eq!(alpha.memory_max_text.as_deref(), Some(""));
+    });
+
+    // Explicit Refresh asks again.
+    click(cx, window, "quota-refresh-0");
+    let refresh = only_request(&chat, cx, "list_project_quotas");
+    reply(&chat, cx, &refresh, quotas_data());
+}
+
+#[gpui_kit::test]
+fn quota_apply_preserves_untouched_exact_values(cx: &mut TestAppContext) {
+    let (window, chat) = open_page(cx);
+    let alpha = (0, "alpha".to_owned());
+    set_input(cx, window, &chat, &alpha, "memory-max", "12");
+    click(cx, window, "quota-apply-0-alpha");
+    let set = only_request(&chat, cx, "set_project_quota");
+    assert_eq!(set["hostId"], "agent-server");
+    assert_eq!(set["projectId"], "alpha");
+    assert_eq!(set["diskMaxBytes"], 200_000_000_000u64);
+    assert_eq!(
+        set["memoryHighBytes"], 4_294_967_297u64,
+        "untouched high keeps its exact byte"
+    );
+    assert_eq!(set["memoryMaxBytes"], 12_884_901_888u64);
+    assert!(set.get("sessionId").is_none());
+
+    // The set reply carries the full list: fields resync from it and no
+    // follow-up list is queued.
+    let next = json!({"projects":[
+        {"projectId":"alpha","uid":1001,"diskUsedBytes":107374182400u64,"diskMaxBytes":200_000_000_000u64,
+         "memoryCurrentBytes":1610612736u64,"memoryWorkingBytes":2147483648u64,
+         "memoryHighBytes":4294967297u64,"memoryMaxBytes":12_884_901_888u64}
+    ]});
+    reply(&chat, cx, &set, next);
+    assert!(
+        sent(&chat, cx).is_empty(),
+        "set read-back needs no extra list"
+    );
+    assert_eq!(input_value(&chat, cx, &alpha, "memory-max"), "12");
+    assert!(visible(cx, window, "quota-disk-0-alpha"));
+}
+
+#[gpui_kit::test]
+fn quota_apply_validates_limits_before_any_write(cx: &mut TestAppContext) {
+    let (window, chat) = open_page(cx);
+    let alpha = (0, "alpha".to_owned());
+    let cases: &[(&str, &str, &str, &str)] = &[
+        ("disk", "100", "least used disk plus 5 GB", "200"),
+        ("disk", "0", "greater than 0", "200"),
+        ("memory-high", "0.5", "at least 1 GiB", "4"),
+        ("memory-max", "not a number", "Enter RAM in GiB", ""),
+    ];
+    for (field, value, error, restore) in cases {
+        set_input(cx, window, &chat, &alpha, field, value);
+        click(cx, window, "quota-apply-0-alpha");
+        assert!(
+            sent(&chat, cx).is_empty(),
+            "invalid {field}={value} must not write"
+        );
+        chat.read_with(cx, |chat, _| {
+            let text = chat.quotas.panels[&alpha].error.clone().unwrap();
+            assert!(text.contains(error), "{field}={value}: {text}");
+        });
+        set_input(cx, window, &chat, &alpha, field, restore);
+    }
+    // Untouched values are valid again.
+    click(cx, window, "quota-apply-0-alpha");
+    let set = only_request(&chat, cx, "set_project_quota");
+    assert_eq!(set["diskMaxBytes"], 200_000_000_000u64);
+}
+
+#[gpui_kit::test]
+fn quota_apply_requires_high_within_max_and_allows_unlimited_combinations(cx: &mut TestAppContext) {
+    let (window, chat) = open_page(cx);
+    let alpha = (0, "alpha".to_owned());
+    // high 8 GiB with max 6 GiB is rejected locally.
+    set_input(cx, window, &chat, &alpha, "memory-high", "8");
+    set_input(cx, window, &chat, &alpha, "memory-max", "6");
+    click(cx, window, "quota-apply-0-alpha");
+    assert!(sent(&chat, cx).is_empty());
+    chat.read_with(cx, |chat, _| {
+        let error = chat.quotas.panels[&alpha].error.clone().unwrap();
+        assert!(error.contains("must not exceed"), "{error}");
+    });
+    // Finite high with unlimited max is allowed.
+    set_input(cx, window, &chat, &alpha, "memory-max", "");
+    click(cx, window, "quota-apply-0-alpha");
+    let set = only_request(&chat, cx, "set_project_quota");
+    assert_eq!(set["memoryHighBytes"], 8_589_934_592u64);
+    assert_eq!(set["memoryMaxBytes"], Value::Null);
+    // Server rejection shows in the panel and keeps the typed text.
+    apply_frame(
+        &chat,
+        cx,
+        json!({"type":"response", "id":set["id"], "success":false,
+            "error":{"code":"quota_rejected","message":"Nope"}}),
+    );
+    assert!(visible(
+        cx,
+        window,
+        "quota-error-0-alpha-Nope (quota_rejected)"
+    ));
+    assert_eq!(input_value(&chat, cx, &alpha, "memory-high"), "8");
+    assert!(sent(&chat, cx).is_empty());
+    // A refresh after the refusal keeps the error and the dirty text.
+    click(cx, window, "quota-refresh-0");
+    let refresh = only_request(&chat, cx, "list_project_quotas");
+    reply(&chat, cx, &refresh, quotas_data());
+    assert!(visible(
+        cx,
+        window,
+        "quota-error-0-alpha-Nope (quota_rejected)"
+    ));
+    assert_eq!(input_value(&chat, cx, &alpha, "memory-high"), "8");
+}
+
+#[gpui_kit::test]
+fn quota_apply_is_blocked_when_disconnected(cx: &mut TestAppContext) {
+    let (window, chat) = open_page(cx);
+    let alpha = (0, "alpha".to_owned());
+    set_input(cx, window, &chat, &alpha, "memory-high", "8");
+
+    // The machine drops off the hub: its panels are cleared, the section
+    // shows unavailable, and Apply cannot write.
+    apply_frame(
+        &chat,
+        cx,
+        json!({"type":"machine_updated","machine":{"hostId":"agent-server","status":"offline"}}),
+    );
+    sent(&chat, cx);
+    chat.read_with(cx, |chat, _| {
+        assert!(
+            chat.quotas.panels.keys().all(|(host, _)| *host != 0),
+            "offline host panels must be cleared"
+        );
+    });
+    assert!(visible(cx, window, "quotas-unavailable-0"));
+    chat.update(cx, |chat, cx| chat.apply_quota(0, "alpha", cx));
+    assert!(sent(&chat, cx).is_empty(), "offline Apply must not write");
+    // A spoke write is refused even through the panel entry point.
+    chat.update(cx, |chat, cx| chat.apply_quota(1, "alpha", cx));
+    assert!(sent(&chat, cx).is_empty(), "spoke Apply must not write");
+}

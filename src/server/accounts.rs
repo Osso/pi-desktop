@@ -221,6 +221,43 @@ impl Hosts {
         self.on_host(host, |machine| machine.queue_login_action(id, action))
     }
 
+    /// Project quotas are managed by the hub itself; a spoke machine is
+    /// never a quota target (its projects are the hub's).
+    fn require_quota_hub(&self, host: usize) -> Result<(), String> {
+        if self.is_hub(host) {
+            Ok(())
+        } else {
+            Err(format!(
+                "Project quotas are managed on the hub; {} is not a hub",
+                self.list[host].host_id
+            ))
+        }
+    }
+
+    pub fn list_project_quotas(&mut self, host: usize) -> Result<(), String> {
+        self.require_quota_hub(host)?;
+        self.on_host(host, Host::request_project_quotas)
+    }
+
+    pub fn set_project_quota(
+        &mut self,
+        host: usize,
+        project_id: &str,
+        disk_max_bytes: Option<u64>,
+        memory_high_bytes: Option<u64>,
+        memory_max_bytes: Option<u64>,
+    ) -> Result<(), String> {
+        self.require_quota_hub(host)?;
+        self.on_host(host, |machine| {
+            machine.queue_set_project_quota(
+                project_id,
+                disk_max_bytes,
+                memory_high_bytes,
+                memory_max_bytes,
+            )
+        })
+    }
+
     pub fn device_decision_pending(&self, host: usize, fingerprint: &str) -> bool {
         self.account_of(host)
             .pending

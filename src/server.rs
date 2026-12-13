@@ -65,6 +65,12 @@ pub enum HostEvent {
         id: String,
         result: Result<Option<LoginFlow>, String>,
     },
+    /// A `set_project_quota` reply: the host inventory already holds the
+    /// server read-back; this only clears the panel's busy/error state.
+    ProjectQuotaSet {
+        project_id: String,
+        result: Result<(), String>,
+    },
     Attached {
         session_id: String,
         read_only: bool,
@@ -124,6 +130,10 @@ enum Pending {
     ListQuestions,
     ListDeviceRequests,
     ListLogins,
+    ListProjectQuotas,
+    SetProjectQuota {
+        project_id: String,
+    },
     LoginAction {
         id: String,
         start: bool,
@@ -218,6 +228,7 @@ impl Pending {
             Self::ListQuestions => "questions",
             Self::ListDeviceRequests => "requests",
             Self::ListLogins => "logins",
+            Self::ListProjectQuotas => "projects",
             _ => return Ok(data),
         };
         if data[field].is_array() {
@@ -261,6 +272,7 @@ pub struct Host {
     answering: HashSet<String>,
     pub device_requests: Vec<DeviceRequest>,
     pub logins: LoginList,
+    pub quotas: ProjectQuotaList,
     attached: Option<Attachment>,
     /// The session an attach is pending for, and its early events.
     attaching: Option<(String, Vec<Value>)>,
@@ -299,6 +311,7 @@ impl Host {
             answering: HashSet::new(),
             device_requests: Vec::new(),
             logins: LoginList::default(),
+            quotas: ProjectQuotaList::default(),
             attached: None,
             attaching: None,
             attach_attempt: 0,
@@ -318,6 +331,7 @@ impl Host {
         self.answering.clear();
         self.device_requests.clear();
         self.logins = LoginList::default();
+        self.quotas = ProjectQuotaList::default();
         self.requests.clear();
         self.sessions_revision = None;
         self.questions_revision = None;
@@ -695,12 +709,14 @@ mod dismissed;
 mod inbox;
 mod incoming;
 mod logins;
+mod quotas;
 mod summary;
 pub use accounts::{Account, Hosts, shown_order};
 pub use device_requests::{DeviceDecision, DeviceRequest};
 pub use dismissed::DismissedSessions;
 pub use inbox::{IdleSession, InboxState};
 pub use logins::{Login, LoginAction, LoginFlow, LoginList};
+pub use quotas::{ProjectQuota, ProjectQuotaList};
 #[cfg(test)]
 pub use summary::FolderAction;
 pub use summary::{Load, QuestionSummary, SessionMove, SessionSummary, SessionTurn};

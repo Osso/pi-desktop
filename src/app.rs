@@ -25,6 +25,7 @@ mod paste;
 mod pdf;
 pub mod picker;
 mod questions_panel;
+mod quotas;
 mod render;
 mod reply_speeds;
 mod row_menu;
@@ -43,6 +44,7 @@ mod update;
 mod workflows;
 
 use questions_panel::QuestionsPanel;
+use quotas::ProjectQuotas as QuotaState;
 
 use crate::theme::tokens;
 use gpui_kit::component::Disableable as _;
@@ -69,6 +71,7 @@ enum View {
     Settings,
     AccessRequests,
     Logins,
+    ProjectQuotas,
     /// The inbox, with the question or idle session whose panel is open.
     Inbox {
         open: Option<InboxOpen>,
@@ -95,6 +98,7 @@ pub struct ChatView {
     local_server_error: Option<String>,
     access_request_error: Option<String>,
     logins: logins::Logins,
+    quotas: QuotaState,
     /// The sidebar's project images (see [`crate::project_icons`]).
     project_icons: crate::project_icons::ProjectIcons,
     /// The machines and projects whose fold the user flipped in the
@@ -279,6 +283,7 @@ impl ChatView {
             local_server_error: None,
             access_request_error: None,
             logins: Default::default(),
+            quotas: Default::default(),
             project_icons: crate::project_icons::ProjectIcons::load(),
             toggled_groups: Default::default(),
             links: vec![hosts::Link::default()],
@@ -604,6 +609,7 @@ impl ChatView {
             View::Inbox { .. }
                 | View::AccessRequests
                 | View::Logins
+                | View::ProjectQuotas
                 | View::Sessions(_)
                 | View::NewSession(_)
         )

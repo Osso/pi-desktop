@@ -36,6 +36,10 @@ impl Host {
             }
             Pending::ListDeviceRequests => self.replace_device_requests(data),
             Pending::ListLogins => self.replace_logins(data),
+            Pending::ListProjectQuotas => self.replace_project_quotas(data),
+            Pending::SetProjectQuota { project_id } => {
+                self.set_project_quota_reply(project_id, data)
+            }
             Pending::LoginAction { id, start } => self.login_reply(id, start, data),
             Pending::DecideDeviceRequest { .. } => Vec::new(),
             Pending::Start { open, .. } => self.on_start_reply(data, open),
@@ -196,6 +200,10 @@ impl Host {
                 self.sessions.retain(|s| s.session_id != session_id);
                 vec![HostEvent::Changed]
             }
+            Pending::ListProjectQuotas => {
+                self.quotas = ProjectQuotaList::Unavailable;
+                Vec::new()
+            }
             Pending::ListLogins => {
                 self.logins = LoginList::Unavailable;
                 Vec::new()
@@ -225,6 +233,10 @@ impl Host {
             Pending::ListDeviceRequests => Some(list_device_requests_failure(machine, code, text)),
             Pending::LoginAction { id, .. } => Some(vec![HostEvent::LoginAction {
                 id: id.clone(),
+                result: Err(text.to_owned()),
+            }]),
+            Pending::SetProjectQuota { project_id } => Some(vec![HostEvent::ProjectQuotaSet {
+                project_id: project_id.clone(),
                 result: Err(text.to_owned()),
             }]),
             Pending::Start { open, .. } => Some(start_failure(machine, *open, text)),

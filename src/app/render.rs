@@ -83,6 +83,7 @@ impl ChatView {
             self.sync_dialog(window, cx);
         }
         self.sync_login_inputs(window, cx);
+        self.sync_quota_inputs(window, cx);
         self.stop_login_callbacks_off_page();
         self.sync_picker(window, cx);
         self.sync_new_session_machines(window, cx);
@@ -109,6 +110,7 @@ impl ChatView {
             || self.sessions_view().is_some()
             || self.new_session_shown()
             || self.logins_shown()
+            || self.quotas_shown()
             || self.picker.is_some()
             || self.image_viewer.is_open();
         let root_lost_focus =
@@ -136,6 +138,9 @@ impl ChatView {
         }
         if self.logins_shown() {
             return self.render_logins(cx);
+        }
+        if self.quotas_shown() {
+            return self.render_quotas(cx);
         }
         if let Some(inbox) = self.render_inbox_view(cx) {
             return inbox;
