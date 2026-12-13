@@ -626,7 +626,7 @@ fn account_quota_write_gates_and_verifies_the_kib_ceiling_readback() {
         ok(
             &frames[0]["id"],
             "set_account_quota",
-            account_data(250_000_000_384),
+            account_data(250_000_001_024),
         ),
     );
     assert_eq!(
@@ -641,7 +641,7 @@ fn account_quota_write_gates_and_verifies_the_kib_ceiling_readback() {
     );
     assert_eq!(
         hosts.list[hub_ix].account_quotas[0].disk_max_bytes,
-        250_000_000_384
+        250_000_001_024
     );
 
     // A read-back below the ceiling is not the write that was sent.
@@ -665,7 +665,7 @@ fn account_quota_write_gates_and_verifies_the_kib_ceiling_readback() {
         )]
     ));
     assert_eq!(
-        hosts.list[hub_ix].account_quotas[0].disk_max_bytes, 250_000_000_384,
+        hosts.list[hub_ix].account_quotas[0].disk_max_bytes, 250_000_001_024,
         "an unverified read-back does not replace the rows"
     );
 
@@ -734,6 +734,6 @@ fn account_quotas_clear_on_disconnect_and_refuse_offline() {
     let error = hosts
         .set_account_quota(hub_ix, "allison", 250_000_000_000)
         .unwrap_err();
-    assert!(error.contains("not connected"), "{error}");
+    assert_eq!(error, "The hub agent-server is unreachable: link lost");
     assert!(sent(&mut hosts).is_empty());
 }

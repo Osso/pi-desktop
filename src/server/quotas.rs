@@ -100,21 +100,6 @@ impl AccountQuota {
     }
 }
 
-/// The disk limit the server sets for a requested byte count: the
-/// unit-style quota stores whole KiB, so the read-back ceiling is the
-/// request rounded up to a KiB boundary, saturating at `u64::MAX`
-/// rather than overflowing into a small, wrong ceiling.
-fn account_disk_ceiling(disk_max_bytes: u64) -> u64 {
-    let remainder = disk_max_bytes % 1024;
-    if remainder == 0 {
-        return disk_max_bytes;
-    }
-    match disk_max_bytes.checked_add(1024 - remainder) {
-        Some(ceiling) => ceiling,
-        None => u64::MAX,
-    }
-}
-
 impl ProjectQuotaList {
     fn parse(data: &Value) -> Option<Vec<ProjectQuota>> {
         data["projects"]
@@ -257,12 +242,15 @@ impl Host {
         if disk_max_bytes == 0 {
             return Err("Disk limit must be greater than 0".into());
         }
+        let expected_disk_max_bytes = disk_max_bytes
+            .checked_next_multiple_of(1024)
+            .ok_or("Disk limit is too large")?;
         self.request(
             json!({"type": "set_account_quota", "user": user,
                 "diskMaxBytes": disk_max_bytes}),
             Pending::SetAccountQuota {
                 user: user.into(),
-                expected_disk_max_bytes: account_disk_ceiling(disk_max_bytes),
+                expected_disk_max_bytes,
             },
         );
         Ok(())
