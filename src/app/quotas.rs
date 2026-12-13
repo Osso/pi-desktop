@@ -335,8 +335,8 @@ impl ChatView {
             .min_h_0()
             .overflow_y_scroll()
             .px_4()
-            .py_3()
-            .gap_5()
+            .py_4()
+            .gap_8()
             .children(
                 crate::server::shown_order(&self.hosts.list)
                     .into_iter()
@@ -366,6 +366,12 @@ impl ChatView {
                     .into_any_element(),
             ],
         };
+        let project_count = match &machine.quotas {
+            ProjectQuotaList::Available(projects) if machine.is_online() => {
+                Some(project_count_text(projects.len()))
+            }
+            _ => None,
+        };
         if machine.is_online() && matches!(machine.quotas, ProjectQuotaList::Available(_)) {
             contents.push(self.render_new_project_toggle(host, cx));
         }
@@ -375,22 +381,28 @@ impl ChatView {
             .w_full()
             .max_w(rems(52.))
             .mx_auto()
+            .gap_3()
             .child(
                 h_flex()
-                    .px_3()
-                    .py_2()
-                    .bg(cx.theme().secondary)
-                    .border_l_4()
-                    .border_color(cx.theme().primary)
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
                     .justify_between()
-                    .gap_2()
+                    .gap_3()
                     .child(
-                        div()
+                        h_flex()
                             .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_lg()
-                            .child(machine.label.clone()),
+                            .gap_3()
+                            .items_baseline()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(machine.label.clone()),
+                            )
+                            .children(project_count.map(|text| muted(text, cx).flex_none())),
                     )
                     .child(
                         quota_button(
@@ -403,7 +415,7 @@ impl ChatView {
                         .on_click(cx.listener(move |this, _, _, cx| this.refresh_quotas(host, cx))),
                     ),
             )
-            .child(v_flex().pl_4().pr_2().py_2().gap_2().children(contents))
+            .children(contents)
             .into_any_element()
     }
 
@@ -481,29 +493,31 @@ impl ChatView {
         error: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        v_flex()
+        let cancel = quota_button(format!("quota-new-cancel-{host}"), "Cancel", true)
+            .small()
+            .ghost()
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_new_project(host, cx)));
+        card(cx)
             .id(SharedString::from(format!("new-project-{host}")))
-            .flex_none()
-            .gap_2()
-            .py_2()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("New project"))
-            .child(h_flex().flex_wrap().gap_2().children(fields))
+            .gap_3()
+            .p_4()
             .child(
-                h_flex().gap_2().child(
-                    quota_button(format!("quota-new-cancel-{host}"), "Cancel", true)
-                        .small()
-                        .ghost()
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.toggle_new_project(host, cx)),
-                        ),
-                ),
+                h_flex()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("New project"),
+                    )
+                    .child(cancel),
             )
+            .child(h_flex().flex_wrap().gap_3().children(fields))
             .child(
                 h_flex()
                     .flex_wrap()
-                    .gap_2()
+                    .gap_3()
                     .justify_between()
                     .child(
                         muted(
@@ -564,32 +578,37 @@ impl ChatView {
             .into_any_element()
         };
         let selector = format!("quota-project-{host}-{id}");
-        v_flex()
-            .flex_none()
-            .gap_2()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
+        card(cx)
             .child(
                 h_flex()
-                    .gap_2()
+                    .px_4()
+                    .pt_3()
+                    .pb_2()
+                    .gap_3()
                     .child(
-                        div()
+                        h_flex()
+                            .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .debug_selector(move || selector.clone())
-                            .child(id.clone()),
+                            .gap_2()
+                            .items_baseline()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_lg()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .debug_selector(move || selector.clone())
+                                    .child(id.clone()),
+                            )
+                            .child(
+                                muted(format!("UID {}", project.uid), cx)
+                                    .text_xs()
+                                    .flex_none(),
+                            ),
                     )
-                    .child(
-                        muted(format!("UID {}", project.uid), cx)
-                            .text_xs()
-                            .flex_none(),
-                    )
-                    .child(div().flex_1())
-                    .child(action),
+                    .child(div().flex_none().child(action)),
             )
-            .child(usage::usage(project, cx))
+            .child(div().px_4().pb_4().child(usage::usage(project, cx)))
             .children(editing.then(|| self.render_quota_editor(host, project, panel, cx)))
             .into_any_element()
     }
@@ -614,19 +633,22 @@ impl ChatView {
         v_flex()
             .id(SharedString::from(format!("project-quota-{host}-{id}")))
             .flex_none()
-            .gap_2()
-            .p_2()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .border_t_1()
+            .border_color(cx.theme().border)
             .bg(cx.theme().secondary)
             .child(
                 h_flex()
                     .flex_wrap()
-                    .gap_2()
+                    .gap_3()
                     .children(quota_fields(host, project, panel, can_apply, cx)),
             )
             .child(
                 h_flex()
                     .flex_wrap()
-                    .gap_2()
+                    .gap_3()
                     .justify_between()
                     .child(muted("Leave RAM fields blank for unlimited.", cx).text_xs())
                     .child(apply.small()),
@@ -782,10 +804,16 @@ fn quota_editor_field<'a>(
         None => muted("Read-only", cx).into_any_element(),
     };
     v_flex()
-        .flex_basis(rems(12.))
+        .flex_basis(rems(9.))
         .flex_grow(1.)
         .min_w_0()
-        .child(div().text_sm().child(field.label.to_owned()))
+        .gap_1()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .child(field.label.to_owned()),
+        )
         .child(
             h_flex()
                 .gap_2()
@@ -811,6 +839,24 @@ fn quota_editor_field<'a>(
                 .map(|text| muted(text, cx).text_xs().into_any_element()),
         )
         .into_any_element()
+}
+
+/// A bordered box that sets one project (or the new-project form) apart
+/// from its neighbours on the page.
+fn card(cx: &App) -> Div {
+    v_flex()
+        .flex_none()
+        .overflow_hidden()
+        .rounded_lg()
+        .border_1()
+        .border_color(cx.theme().border)
+}
+
+fn project_count_text(count: usize) -> String {
+    match count {
+        1 => "1 project".to_owned(),
+        _ => format!("{count} projects"),
+    }
 }
 
 fn quota_button(selector: String, label: &'static str, enabled: bool) -> Button {

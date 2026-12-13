@@ -1,92 +1,125 @@
-//! Compact disk and RAM usage summaries for one project's quota panel.
+//! Disk and RAM usage for one project's quota card.
 //!
-//! The disk hard limit is read in decimal GB and RAM in GiB, matching the
-//! edit fields below. Each resource gets a meter only when its limit is
-//! finite and positive; an unlimited resource shows its reading with no
-//! fabricated bar.
+//! Each resource is one row of fixed columns, so rows never reflow into a
+//! different shape as the window narrows or the text grows:
+//!
+//! ```text
+//! Disk  [=============-----]  85.5%
+//!       94.09 GB of 110.00 GB · 15.91 GB free
+//! RAM   No hard limit
+//!       0.00 GiB charged · 0.00 GiB working estimate
+//! ```
+//!
+//! The disk is read in decimal GB and RAM in GiB, matching the limit
+//! editors. A meter appears only for a finite, positive limit; an unlimited
+//! resource shows its reading with no fabricated bar.
 
 use super::*;
 
-const BAR_HEIGHT: f32 = 6.;
-/// At or past this share of a finite limit the meter fill turns to the
-/// error color.
+const BAR_HEIGHT: f32 = 8.;
+/// The label column, wide enough for "Disk" and "RAM" at large text sizes.
+const LABEL_WIDTH: f32 = 3.5;
+/// The gap between the label, the meter and the percentage, in rem.
+const COLUMN_GAP: f32 = 0.75;
+/// The percentage column keeps every meter the same length.
+const PERCENT_WIDTH: f32 = 4.5;
+/// The first line's height: the meter centres on the label's text.
+const LINE_HEIGHT: f32 = 1.5;
+/// At or past this share of a finite limit the meter and its percentage
+/// turn to the error color.
 const NEAR_LIMIT_FRACTION: f32 = 0.9;
 
-pub(super) fn usage(project: &ProjectQuota, cx: &App) -> impl IntoElement {
-    h_flex()
-        .flex_wrap()
-        .items_start()
-        .gap_3()
-        .child(summary_width().child(disk_summary(project, cx)))
-        .child(summary_width().child(ram_summary(project, cx)))
-}
-
-/// A column that asks for 19 rem and grows to share the row; below twice
-/// that width the flex row wraps it to full width.
-fn summary_width() -> Div {
-    div().flex_basis(rems(19.)).flex_grow(1.).flex_shrink(1.)
-}
-
-fn disk_summary(project: &ProjectQuota, cx: &App) -> impl IntoElement {
-    resource_summary(
-        "Disk",
-        disk_headline(project),
-        disk_detail(project),
-        meter(project.disk_max_bytes, project.disk_used_bytes, cx),
-        cx,
-    )
-}
-
-fn ram_summary(project: &ProjectQuota, cx: &App) -> impl IntoElement {
-    resource_summary(
-        "RAM",
-        ram_headline(project),
-        ram_detail(project),
-        meter(project.memory_max_bytes, project.memory_current_bytes, cx),
-        cx,
-    )
-}
-
-fn resource_summary(
+/// One resource's numbers for a usage row.
+struct Reading {
     title: &'static str,
     headline: String,
     detail: String,
-    bar: Option<AnyElement>,
-    cx: &App,
-) -> impl IntoElement {
-    let has_limit = bar.is_some();
+    used: u64,
+    limit: Option<u64>,
+}
+
+pub(super) fn usage(project: &ProjectQuota, cx: &App) -> impl IntoElement {
     v_flex()
-        .gap_1()
+        .gap_3()
+        .child(usage_row(disk_reading(project), cx))
+        .child(usage_row(ram_reading(project), cx))
+}
+
+fn disk_reading(project: &ProjectQuota) -> Reading {
+    Reading {
+        title: "Disk",
+        headline: disk_headline(project),
+        detail: disk_detail(project),
+        used: project.disk_used_bytes,
+        limit: project.disk_max_bytes,
+    }
+}
+
+fn ram_reading(project: &ProjectQuota) -> Reading {
+    Reading {
+        title: "RAM",
+        headline: ram_headline(project),
+        detail: ram_detail(project),
+        used: project.memory_current_bytes,
+        limit: project.memory_max_bytes,
+    }
+}
+
+fn usage_row(reading: Reading, cx: &App) -> impl IntoElement {
+    let fraction = reading
+        .limit
+        .filter(|max| *max > 0)
+        .map(|max| used_fraction(reading.used, max));
+    let near_limit = fraction.is_some_and(|share| share >= NEAR_LIMIT_FRACTION);
+    // A finite limit shows a meter and its percentage; an unlimited one
+    // says so where the meter would be.
+    let (gauge, percent) = match fraction {
+        Some(share) => (meter(share, near_limit, cx), Some(reading.headline)),
+        None => (
+            div()
+                .text_sm()
+                .text_color(tokens::muted_text(cx))
+                .child(reading.headline)
+                .into_any_element(),
+            None,
+        ),
+    };
+    let percent_color = if near_limit {
+        tokens::error(cx)
+    } else {
+        cx.theme().foreground
+    };
+    v_flex()
         .min_w_0()
         .child(
             h_flex()
-                .items_start()
-                .justify_between()
-                .gap_2()
-                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                .h(rems(LINE_HEIGHT))
+                .gap(rems(COLUMN_GAP))
                 .child(
                     div()
-                        .text_xs()
-                        .font_weight(if has_limit {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_color(if has_limit {
-                            cx.theme().foreground
-                        } else {
-                            tokens::muted_text(cx)
-                        })
-                        .child(headline),
+                        .w(rems(LABEL_WIDTH))
+                        .flex_none()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(reading.title),
+                )
+                .child(div().flex_1().min_w_0().child(gauge))
+                .child(
+                    h_flex()
+                        .w(rems(PERCENT_WIDTH))
+                        .flex_none()
+                        .justify_end()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(percent_color)
+                        .children(percent),
                 ),
         )
         .child(
             div()
-                .text_xs()
+                .pl(rems(LABEL_WIDTH + COLUMN_GAP))
+                .text_sm()
                 .text_color(tokens::muted_text(cx))
-                .child(detail),
+                .child(reading.detail),
         )
-        .children(bar)
 }
 
 fn disk_headline(project: &ProjectQuota) -> String {
@@ -124,30 +157,26 @@ fn ram_detail(project: &ProjectQuota) -> String {
     format!("{charged} charged{limit} · {working} working estimate")
 }
 
-fn meter(limit: Option<u64>, used: u64, cx: &App) -> Option<AnyElement> {
-    let max = limit.filter(|max| *max > 0)?;
-    let fraction = used_fraction(used, max);
-    let fill_color = if fraction >= NEAR_LIMIT_FRACTION {
+fn meter(fraction: f32, near_limit: bool, cx: &App) -> AnyElement {
+    let fill_color = if near_limit {
         tokens::error(cx)
     } else {
         cx.theme().primary
     };
-    Some(
-        div()
-            .h(px(BAR_HEIGHT))
-            .w_full()
-            .overflow_hidden()
-            .rounded_full()
-            .bg(cx.theme().secondary)
-            .child(
-                div()
-                    .h_full()
-                    .w(relative(fraction))
-                    .rounded_full()
-                    .bg(fill_color),
-            )
-            .into_any_element(),
-    )
+    div()
+        .h(px(BAR_HEIGHT))
+        .w_full()
+        .overflow_hidden()
+        .rounded_full()
+        .bg(cx.theme().secondary)
+        .child(
+            div()
+                .h_full()
+                .w(relative(fraction))
+                .rounded_full()
+                .bg(fill_color),
+        )
+        .into_any_element()
 }
 
 /// The used share of `max`, unclamped so an over-limit project reads past
