@@ -165,7 +165,10 @@ fn byte_text(bytes: u64, unit: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ProjectQuota, disk_detail, disk_headline, percent_text, ram_detail, ram_headline,
+        used_fraction,
+    };
 
     fn project(disk_max: Option<u64>, memory_max: Option<u64>) -> ProjectQuota {
         ProjectQuota {
