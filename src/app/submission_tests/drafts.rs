@@ -335,6 +335,25 @@ fn check_remote_reply_after_switch(cx: &mut TestAppContext, accepted: bool) {
         assert_eq!(chat.input.read(cx).value(), "");
         assert!(matches!(chat.upload_state(&copied), Some(UploadState::Copied(path)) if path == "/fixture/b-copy.txt"));
     });
+    let original = crate::app::hosts::Selected {
+        host: 0,
+        session_id: "s1".into(),
+    };
+    chat.read_with(cx, |chat, _cx| {
+        let draft = chat.composer.drafts.get(&original);
+        if accepted {
+            assert!(
+                draft.is_none(),
+                "accepted inactive draft with no text/files/uploads is removed before switching back"
+            );
+        } else {
+            let draft = draft.expect("rejected draft retained before switching back");
+            assert_eq!(draft.files.as_slice(), std::slice::from_ref(&copied));
+            assert!(
+                matches!(draft.uploads.get(&copied).map(|u| &u.state), Some(UploadState::Copied(path)) if path == "/fixture/a-copy.txt")
+            );
+        }
+    });
 
     switch_session_and_render(cx, window, &chat, "s1", "r1");
     if accepted {
