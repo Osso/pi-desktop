@@ -22,7 +22,7 @@ Manage resource limits for projects on the connected hub without opening a sessi
 ## Move to project
 
 - [x] Show **Move to project…** in the session row menu only for ordinary live main sessions on an online hub. Do not offer it for managed sessions, sub-agents, offline sessions, or sessions on spokes.
-- [ ] Show **Move to project…** as a second-level submenu, like **Move to machine…**. List only existing projects on that hub. Do not offer project creation or quota fields in the move. The destination is a new subfolder named from the source directory's basename.
+- [x] Show **Move to project…** as a second-level submenu, like **Move to machine…**. List only existing projects on that hub. Do not offer project creation or quota fields in the move. The destination is a new subfolder named from the source directory's basename.
 - [ ] The host must exclude Syncthing paths from project moves.
 - [x] Before confirmation, show the planned source, destination, and project ID. List every affected session with its name, ID, current `cwd`, `newCwd`, and running state. Show the restart effects for affected sessions.
 - [x] Before confirmation, explicitly warn that other agents in the destination project can read the full session history, including tool output.
