@@ -5,10 +5,10 @@ Manage resource limits for projects on the connected hub without opening a sessi
 ## What it must do
 
 - In the session sidebar, **Project quotas** opens the same page without switching sessions. Show the shortcut on right-click for live session rows, whether open or not, and for active sub-agents of the attached session that support setting effort.
-- List mapped projects from the hub, not from session directories. Never send quota commands to a spoke. Group projects under a distinct header for each machine. Show the machine name and one **Refresh** in that header.
-- Show a compact usage summary for each project before its limit fields. Keep the summary visible when the fields are hidden. Show disk usage in decimal GB and charged RAM and estimated working memory in GiB. Charged RAM includes cache.
-- Show a disk meter for disk usage and a RAM meter for charged RAM. Show each meter only when its current hard limit is finite and greater than zero. Keep the usage values visible without a meter. Do not use the RAM throttle threshold as a meter limit.
-- Keep limit fields hidden by default. For each editable project, **Edit limits** shows its fields and **Apply**. **Hide limits** closes only that editor without applying or discarding unsaved edits. Reopening the editor restores those edits.
+- List mapped projects from the hub, not from session directories. Never send quota commands to a spoke. Group projects under a distinct header for each machine. Show the machine name and one **Refresh** in that header. Show the project count beside the machine name when the machine is online and the quota list is available.
+- Show each project in a bordered card. Put the project ID and UID in the card header, with the limit control on the right for editable projects. Stack the Disk and RAM usage rows below the header and above the limit editor. Keep the usage rows visible when the editor is closed. Show disk usage in decimal GB and charged RAM and estimated working memory in GiB. Charged RAM includes cache.
+- Align the usage rows in label, meter, and right-aligned percentage columns. Put the usage values below the meter column. Show the meter and percentage only when the current hard limit is finite and greater than zero. Otherwise show **No limit** for Disk or **No hard limit** for RAM in the meter column. At 90% or more, use the error color for both the meter fill and the percentage. Do not use the RAM throttle threshold as a meter limit.
+- Keep limit fields hidden by default. For each editable project, **Edit limits** shows its fields and **Apply** in a separate section at the bottom of the same card. **Hide limits** closes only that editor without applying or discarding unsaved edits. Reopening the editor restores those edits.
 - Show all three limit fields in one row when space permits. Wrap them on narrower windows. Keep each current limit with its field. Use decimal GB for the disk hard limit and GiB for the RAM throttle threshold and hard limit. Both RAM limits apply across the project's managed workers, not to each worker separately.
 - Provide one **Apply** per project to submit its limit edits together. Preserve the exact byte values of unchanged limits. Either RAM limit can be unlimited. A finite throttle threshold cannot exceed a finite hard limit.
 - Projects without a disk limit are read-only. Show their usage and a read-only message, but no limit editor or **Edit limits** control. Allow at least 5 GB above disk use for an edited disk limit and at least 1 GiB for a finite RAM limit. The server checks live usage before applying.
@@ -16,6 +16,7 @@ Manage resource limits for projects on the connected hub without opening a sessi
 
 ## Managed project creation and session start
 
+- Show the **New project** form in a separate bordered card with **Cancel** in its header.
 - [x] Create an empty managed project on the local hub without opening a session. Require a disk hard limit. Both RAM limits are optional.
 - [x] In **New session**, **Start in <project ID>** starts a managed session directly. The server starts the session in the project's default checkout. Keep ordinary path selection and path-based starts unchanged.
 - [x] Accept session summaries with or without `projectId`. Do not infer project membership from `cwd` when `projectId` is absent.
