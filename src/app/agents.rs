@@ -430,7 +430,7 @@ pub(super) fn clear_session_agents(agents: &mut Agents, queued: &mut Vec<Value>)
 
 /// The frame for `text` typed while child agent `agent_id` is shown: the
 /// TUI's path, which pi records in the child as user input.
-pub(super) fn steer_agent_command(agent_id: &str, text: String) -> Value {
+pub(super) fn steer_agent_command(agent_id: &str, text: &str) -> Value {
     json!({"type": "steer_agent", "agentId": agent_id, "message": text})
 }
 

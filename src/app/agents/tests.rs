@@ -322,7 +322,7 @@ fn a_replayed_agent_snapshot_does_not_reload_the_open_child(cx: &mut gpui_kit::T
 fn text_typed_into_a_child_agent_is_sent_as_steer_agent_with_the_typed_text() {
     let typed = "I think we can just drop `pi Desktop` text";
     assert_eq!(
-        steer_agent_command("agent_7", typed.to_owned()),
+        steer_agent_command("agent_7", typed),
         json!({"type": "steer_agent", "agentId": "agent_7", "message": typed})
     );
 }
