@@ -39,6 +39,29 @@ const MIN_MEMORY_BYTES: u64 = GIB;
 const MIN_DISK_HEADROOM_BYTES: u64 = 5 * GB;
 
 impl QuotaPanel {
+    fn sync(&mut self, project: &ProjectQuota, window: &mut Window, cx: &mut App) {
+        let limits = (
+            project.disk_max_bytes,
+            project.memory_high_bytes,
+            project.memory_max_bytes,
+        );
+        if self.busy || self.synced == Some(limits) || (self.synced.is_some() && self.dirty(cx)) {
+            return;
+        }
+        self.synced = Some(limits);
+        self.disk_text = unit_text_quota(project.disk_max_bytes, GB);
+        self.memory_high_text = unit_text_quota(project.memory_high_bytes, GIB);
+        self.memory_max_text = unit_text_quota(project.memory_max_bytes, GIB);
+        self.disk = quota_input(
+            window,
+            cx,
+            self.disk_text.clone(),
+            project.disk_max_bytes.is_some(),
+        );
+        self.memory_high = quota_input(window, cx, self.memory_high_text.clone(), true);
+        self.memory_max = quota_input(window, cx, self.memory_max_text.clone(), true);
+    }
+
     fn dirty(&self, cx: &App) -> bool {
         let current = quota_input_texts(self, cx);
         current.disk.trim() != self.disk_text.as_deref().unwrap_or("")
@@ -121,38 +144,12 @@ impl ChatView {
             let ProjectQuotaList::Available(projects) = &self.hosts.list[host].quotas else {
                 continue;
             };
-            let projects = projects.clone();
-            for project in &projects {
-                let disk = unit_text_quota(project.disk_max_bytes, GB);
-                let high = unit_text_quota(project.memory_high_bytes, GIB);
-                let max = unit_text_quota(project.memory_max_bytes, GIB);
-                let synced = (
-                    project.disk_max_bytes,
-                    project.memory_high_bytes,
-                    project.memory_max_bytes,
-                );
-                let panel = self
-                    .quotas
+            for project in projects {
+                self.quotas
                     .panels
                     .entry((host, project.project_id.clone()))
-                    .or_default();
-                if panel.busy {
-                    continue;
-                }
-                // A refresh never discards typed text or its error: fields
-                // resync only from a clean panel, or after a successful
-                // set (synced cleared there). Disk is editable only when
-                // finite; RAM nulls are editable empty (unlimited) inputs.
-                let dirty = panel.dirty(cx);
-                if panel.synced != Some(synced) && (panel.synced.is_none() || !dirty) {
-                    panel.synced = Some(synced);
-                    panel.disk_text = disk.clone();
-                    panel.memory_high_text = high.clone();
-                    panel.memory_max_text = max.clone();
-                    panel.disk = quota_input(window, cx, disk, project.disk_max_bytes.is_some());
-                    panel.memory_high = quota_input(window, cx, high, true);
-                    panel.memory_max = quota_input(window, cx, max, true);
-                }
+                    .or_default()
+                    .sync(project, window, cx);
             }
         }
         self.quotas.panels.retain(|(host, project_id), _| {
@@ -340,7 +337,7 @@ impl ChatView {
                 host,
                 project,
                 panel,
-                online,
+                online && !busy,
                 disk_read_only,
                 cx,
             ))
@@ -417,7 +414,7 @@ fn quota_fields(
         ),
         (
             "memory-high",
-            "RAM high (GiB)",
+            "RAM throttle (GiB, blank for unlimited)",
             project.memory_high_bytes,
             panel.and_then(|panel| panel.memory_high.as_ref()),
             panel.and_then(|panel| panel.memory_high_text.as_deref()),
@@ -426,7 +423,7 @@ fn quota_fields(
         ),
         (
             "memory-max",
-            "RAM hard limit (GiB)",
+            "RAM hard limit (GiB, blank for unlimited)",
             project.memory_max_bytes,
             panel.and_then(|panel| panel.memory_max.as_ref()),
             panel.and_then(|panel| panel.memory_max_text.as_deref()),
