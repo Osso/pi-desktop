@@ -68,7 +68,11 @@ pub(super) fn switch_draft(
 ) -> Draft {
     let saved = open.and_then(|session| drafts.remove(&session));
     if let Some(owner) = owner {
-        if !current.files.is_empty() || !current.text.trim().is_empty() {
+        // A dispatched prompt owns its files, but the draft still holds their remote paths.
+        if !current.files.is_empty()
+            || !current.uploads.is_empty()
+            || !current.text.trim().is_empty()
+        {
             drafts.insert(owner, current);
         }
         return saved.unwrap_or_default();

@@ -319,7 +319,7 @@ fn a_prompt_rejected_after_switching_away_resends_with_its_copied_remote_path(
     switch_session_and_render(cx, window, &chat, "s1", "r1");
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "Review this file");
-        assert_eq!(chat.composer.files, [copied.clone()]);
+        assert_eq!(chat.composer.files.as_slice(), std::slice::from_ref(&copied));
         assert!(
             matches!(chat.upload_state(&copied), Some(UploadState::Copied(path)) if path == "/fixture/a-copy.txt"),
             "the rejected prompt must keep its copied remote path"

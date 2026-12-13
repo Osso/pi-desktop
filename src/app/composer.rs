@@ -191,6 +191,20 @@ impl ChatView {
     }
 
     fn release_submission_files(&mut self, send: Submission) {
+        if send.owner != self.composer.draft_owner {
+            let Some(draft) = send
+                .owner
+                .and_then(|owner| self.composer.drafts.get_mut(&owner))
+            else {
+                return;
+            };
+            for file in send.message.files {
+                if !draft.files.contains(&file) {
+                    draft.uploads.remove(&file);
+                }
+            }
+            return;
+        }
         for file in send.message.files {
             let still_used = self.composer.files.contains(&file)
                 || self
@@ -249,7 +263,9 @@ impl ChatView {
             return;
         };
         let send = self.composer.left_sends.remove(ix);
-        if response["success"] != true {
+        if response["success"] == true {
+            self.release_submission_files(send);
+        } else {
             self.restore_left_send(send);
         }
     }
