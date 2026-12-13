@@ -22,7 +22,7 @@ Manage resource limits for projects on the connected hub without opening a sessi
 ## Move to project
 
 - [x] Show **Move to project…** in the session row menu only for ordinary live main sessions on an online hub. Do not offer it for managed sessions, sub-agents, offline sessions, or sessions on spokes.
-- [x] Let the user choose a new project or an existing project on that hub. For a new project, collect a project ID, a required disk hard limit, and optional RAM limits. The destination is the new project's `src` directory. For an existing project, the destination is a new subfolder named from the source directory's basename.
+- [ ] Show **Move to project…** as a second-level submenu, like **Move to machine…**. List only existing projects on that hub. Do not offer project creation or quota fields in the move. The destination is a new subfolder named from the source directory's basename.
 - [ ] The host must exclude Syncthing paths from project moves.
 - [x] Before confirmation, show the planned source, destination, and project ID. List every affected session with its name, ID, current `cwd`, `newCwd`, and running state. Show the restart effects for affected sessions.
 - [x] Before confirmation, explicitly warn that other agents in the destination project can read the full session history, including tool output.
@@ -34,5 +34,5 @@ Manage resource limits for projects on the connected hub without opening a sessi
 - `create_project` takes `{projectId, diskMaxBytes, memoryHighBytes, memoryMaxBytes}`. It uses the same limit rules as `set_project_quota`: require `diskMaxBytes` and send JSON null for either unset RAM limit.
 - `create_project` returns the same response as `set_project_quota`. All three quota responses contain `projects` with the effective limits, `uid`, `diskUsedBytes`, `memoryCurrentBytes` and `memoryWorkingBytes`.
 - For a new managed session, send outer `start_session` with `projectId` and omit `cwd`. For an ordinary path-based start, send `cwd` as before and omit `projectId`.
-- For the move preview, send `preview_project_move` to the hub with `{sessionId, runtimeInstanceId, projectId, create}`. Set `create` to a boolean. When `create` is true, also send `diskMaxBytes`, `memoryHighBytes`, and `memoryMaxBytes` using the `create_project` limit rules. When `create` is false, omit the limit fields.
-- To confirm, send `project_move` to the same hub with the same fields and values plus the preview's `planId`. The response contains the updated live session summaries.
+- For the move preview, send `preview_project_move` to the hub with `{sessionId, runtimeInstanceId, projectId, create: false}`. Omit the limit fields.
+- To confirm, send `project_move` to the same hub with the same fields and values, including `create: false`, plus the preview's `planId`. The response contains the updated live session summaries.
