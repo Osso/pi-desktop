@@ -17,9 +17,10 @@
 use super::*;
 
 const BAR_HEIGHT: f32 = 4.;
-/// At or past this share of a finite limit the meter and its percentage
-/// turn to the error color.
-const NEAR_LIMIT_FRACTION: f32 = 0.9;
+/// Compare bytes before rounding the percentage or scaling the meter.
+fn near_limit(used: u64, limit: Option<u64>) -> bool {
+    limit.is_some_and(|max| max > 0 && u128::from(used) * 10 >= u128::from(max) * 9)
+}
 
 /// One resource's numbers for a usage cell.
 struct Reading {
@@ -60,7 +61,7 @@ fn usage_cell(host: usize, project_id: &str, reading: Reading, cx: &App) -> AnyE
         .limit
         .filter(|max| *max > 0)
         .map(|max| used_fraction(reading.used, max));
-    let near_limit = fraction.is_some_and(|share| share >= NEAR_LIMIT_FRACTION);
+    let near_limit = near_limit(reading.used, reading.limit);
     let (status_color, status_weight) = match fraction {
         Some(_) if near_limit => (tokens::error(cx), FontWeight::SEMIBOLD),
         Some(_) => (cx.theme().foreground, FontWeight::SEMIBOLD),
@@ -222,6 +223,16 @@ mod tests {
             memory_high_bytes: Some(4_294_967_297),
             memory_max_bytes: memory_max,
         }
+    }
+
+    #[test]
+    fn warning_starts_at_exactly_ninety_percent() {
+        let limit = Some(100_000_000_000);
+        assert!(!super::near_limit(89_999_999_999, limit));
+        assert!(super::near_limit(90_000_000_000, limit));
+        assert!(super::near_limit(u64::MAX, Some(u64::MAX)));
+        assert!(!super::near_limit(1, None));
+        assert!(!super::near_limit(1, Some(0)));
     }
 
     #[test]
