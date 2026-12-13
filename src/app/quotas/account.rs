@@ -4,7 +4,7 @@ use crate::server::AccountQuota;
 
 pub(super) struct AccountEditor {
     pub(super) input: Entity<InputState>,
-    baseline: u64,
+    baseline: Option<u64>,
     busy: bool,
     pub(super) error: Option<String>,
 }
@@ -80,14 +80,13 @@ impl ChatView {
             this.toggle_account_editor(key.clone(), window, cx);
         }));
         let selector = format!("quota-account-{host}-{user}");
-        let free = if account.disk_max_bytes == 0 {
-            "Unlimited".to_owned()
-        } else {
-            let bytes = account
-                .disk_max_bytes
-                .saturating_sub(account.disk_used_bytes);
-            format!("{} free", usage::byte_text(bytes, GB))
-        };
+        let free = account.disk_max_bytes.map_or_else(
+            || "Unlimited".to_owned(),
+            |limit| {
+                let bytes = limit.saturating_sub(account.disk_used_bytes);
+                format!("{} free", usage::byte_text(bytes, GB))
+            },
+        );
         let row = quota_row(cx)
             .h(rems(ROW_HEIGHT))
             .child(
@@ -126,8 +125,8 @@ impl ChatView {
             let baseline = account.disk_max_bytes;
             let input = cx.new(|cx| {
                 let mut input = InputState::new(window, cx);
-                if baseline > 0 {
-                    input.set_value(unit_text(baseline, GB), window, cx);
+                if let Some(limit) = baseline {
+                    input.set_value(unit_text(limit, GB), window, cx);
                 }
                 input
             });
@@ -161,11 +160,10 @@ impl ChatView {
             hint: Some(format!(
                 "UID {} · Current: {}",
                 account.uid,
-                if account.disk_max_bytes == 0 {
-                    "Unlimited".to_owned()
-                } else {
-                    quota_limit_text(account.disk_max_bytes, GB)
-                }
+                account.disk_max_bytes.map_or_else(
+                    || "Unlimited".to_owned(),
+                    |limit| quota_limit_text(limit, GB)
+                )
             )),
         };
         let apply = quota_button(

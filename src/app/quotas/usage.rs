@@ -36,7 +36,7 @@ pub(super) fn disk_cell(host: usize, project: &ProjectQuota, cx: &App) -> AnyEle
     let reading = Reading {
         name: "disk",
         amount: amount_text(project.disk_used_bytes, project.disk_max_bytes, GB),
-        status: disk_headline(project),
+        status: disk_headline(project.disk_used_bytes, project.disk_max_bytes),
         detail: disk_detail(project),
         used: project.disk_used_bytes,
         limit: project.disk_max_bytes,
@@ -53,19 +53,14 @@ pub(super) fn account_cell(
     let limit = account.disk_max_bytes;
     let reading = Reading {
         name: "account",
-        amount: amount_text(used, Some(limit), GB),
-        status: if limit > 0 {
-            percent_text(used, limit)
-        } else {
-            "No limit".into()
-        },
-        detail: if limit > 0 {
-            format!("{} of {}", byte_text(used, GB), byte_text(limit, GB))
-        } else {
-            format!("{} used", byte_text(used, GB))
+        amount: amount_text(used, limit, GB),
+        status: disk_headline(used, limit),
+        detail: match limit {
+            Some(max) => format!("{} of {}", byte_text(used, GB), byte_text(max, GB)),
+            None => format!("{} used", byte_text(used, GB)),
         },
         used,
-        limit: Some(limit),
+        limit,
     };
     usage_cell(host, &account.user, reading, cx)
 }
@@ -127,9 +122,9 @@ fn usage_cell(host: usize, project_id: &str, reading: Reading, cx: &App) -> AnyE
         .into_any_element()
 }
 
-fn disk_headline(project: &ProjectQuota) -> String {
-    match project.disk_max_bytes {
-        Some(max) if max > 0 => percent_text(project.disk_used_bytes, max),
+fn disk_headline(used: u64, limit: Option<u64>) -> String {
+    match limit {
+        Some(max) if max > 0 => percent_text(used, max),
         _ => "No limit".to_owned(),
     }
 }
@@ -264,7 +259,10 @@ mod tests {
     #[test]
     fn finite_disk_shows_percent_used_of_and_free_space() {
         let project = project(Some(200_000_000_000), None);
-        assert_eq!(disk_headline(&project), "53.7%");
+        assert_eq!(
+            disk_headline(project.disk_used_bytes, project.disk_max_bytes),
+            "53.7%"
+        );
         assert_eq!(
             disk_detail(&project),
             "107.37 GB of 200.00 GB · 92.63 GB free"
@@ -275,7 +273,7 @@ mod tests {
     fn unlimited_or_zero_disk_shows_no_percent_or_free_space() {
         for disk_max in [None, Some(0)] {
             let project = project(disk_max, None);
-            assert_eq!(disk_headline(&project), "No limit");
+            assert_eq!(disk_headline(project.disk_used_bytes, disk_max), "No limit");
             assert_eq!(disk_detail(&project), "107.37 GB used");
         }
     }
