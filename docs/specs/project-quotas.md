@@ -1,6 +1,6 @@
 # Project quotas
 
-Manage resource limits for projects on the connected hub without opening a session. The server chooses the project account and enforces the limits.
+Manage resource limits for projects on the connected hub without opening a session. On the local hub, create empty managed projects and select them when starting new sessions. The server chooses the project account and enforces the limits.
 
 ## What it must do
 
@@ -13,6 +13,16 @@ Manage resource limits for projects on the connected hub without opening a sessi
 - Projects without a disk limit are read-only. Allow at least 5 GB above disk use for an edited disk limit and at least 1 GiB for a finite RAM limit. The server checks live usage before applying.
 - Show the limits returned by the server after applying, including disk rounding. Display refusals without claiming success. Do not replay writes after a disconnect.
 
+## Managed project creation and session start
+
+- [ ] Create an empty managed project on the local hub without opening a session. Require a disk hard limit. Both RAM limits are optional.
+- [ ] In **New session**, let the user select a managed project. The server starts the session in the project's default checkout. Keep ordinary path selection and path-based starts unchanged.
+- [ ] Accept session summaries with or without `projectId`. Do not infer project membership from `cwd` when `projectId` is absent.
+- Do not move existing directories, checkouts, or sessions into or between managed projects.
+
 ## Server commands
 
-`list_project_quotas` and `set_project_quota` are outer server requests. A write includes `projectId`, `diskMaxBytes`, `memoryHighBytes` and `memoryMaxBytes`. Use JSON null for unlimited RAM. Both responses contain `projects` with the effective limits, `uid`, `diskUsedBytes`, `memoryCurrentBytes` and `memoryWorkingBytes`.
+- `list_project_quotas`, `set_project_quota`, and `create_project` are outer server requests. Send `create_project` only to the local hub.
+- `create_project` takes `{projectId, diskMaxBytes, memoryHighBytes, memoryMaxBytes}`. It uses the same limit rules as `set_project_quota`: require `diskMaxBytes` and send JSON null for either unset RAM limit.
+- `create_project` returns the same response as `set_project_quota`. All three quota responses contain `projects` with the effective limits, `uid`, `diskUsedBytes`, `memoryCurrentBytes` and `memoryWorkingBytes`.
+- For a new managed session, send outer `start_session` with `projectId` and omit `cwd`. For an ordinary path-based start, send `cwd` as before and omit `projectId`.
