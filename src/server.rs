@@ -121,8 +121,17 @@ pub struct Attachment {
     pub runtime_instance_id: String,
     /// Another client controls the session: only reads are allowed.
     pub read_only: bool,
+    /// Only an observer created by controller_busy can retry on re-selection.
+    pub controller_busy: bool,
     /// Events below this sequence are in the attach snapshot.
     next_sequence: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AttachMode {
+    Control,
+    Observe,
+    BusyObserver,
 }
 
 /// What an outer command id was for.
@@ -167,7 +176,7 @@ enum Pending {
     },
     Attach {
         session_id: String,
-        observe: bool,
+        mode: AttachMode,
         attempt: u64,
     },
     Detach,
@@ -554,18 +563,22 @@ impl Host {
         self.end_attachment();
         self.visit += 1;
         self.attaching = Some((session_id.to_owned(), Vec::new()));
-        self.request_attach(session_id, false);
+        self.request_attach(session_id, AttachMode::Control);
         Ok(())
     }
 
-    fn request_attach(&mut self, session_id: &str, observe: bool) {
+    fn request_attach(&mut self, session_id: &str, mode: AttachMode) {
         self.attach_attempt += 1;
-        let mode = if observe { "observe" } else { "control" };
+        let wire_mode = if mode == AttachMode::Control {
+            "control"
+        } else {
+            "observe"
+        };
         self.request(
-            json!({"type": "attach_session", "sessionId": session_id, "mode": mode}),
+            json!({"type": "attach_session", "sessionId": session_id, "mode": wire_mode}),
             Pending::Attach {
                 session_id: session_id.to_owned(),
-                observe,
+                mode,
                 attempt: self.attach_attempt,
             },
         );

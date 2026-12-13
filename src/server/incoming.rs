@@ -59,8 +59,8 @@ impl Host {
             Pending::Attach {
                 session_id,
                 attempt,
-                ..
-            } => self.on_attached(session_id, attempt, data),
+                mode,
+            } => self.on_attached(session_id, attempt, mode, data),
             Pending::Rpc { .. } => vec![HostEvent::Rpc(data["response"].take())],
             Pending::Answer { question_id } => self.on_answer_reply(question_id, data),
             Pending::ListDirectory { path } => vec![HostEvent::Listed {
@@ -178,9 +178,9 @@ impl Host {
         match pending {
             Pending::Attach {
                 session_id,
-                observe,
+                mode,
                 attempt,
-            } => self.on_attach_failure(session_id, observe, attempt, failure.code, failure.text),
+            } => self.on_attach_failure(session_id, mode, attempt, failure.code, failure.text),
             Pending::Rpc {
                 session_id,
                 command,
@@ -291,7 +291,7 @@ impl Host {
     fn on_attach_failure(
         &mut self,
         session_id: String,
-        observe: bool,
+        mode: AttachMode,
         attempt: u64,
         code: &str,
         text: &str,
@@ -300,8 +300,8 @@ impl Host {
         if attempt != self.attach_attempt || !wanted {
             return Vec::new();
         }
-        if code == "controller_busy" && !observe {
-            self.request_attach(&session_id, true);
+        if code == "controller_busy" && mode == AttachMode::Control {
+            self.request_attach(&session_id, AttachMode::BusyObserver);
             return Vec::new();
         }
         self.attaching = None;
@@ -346,6 +346,7 @@ impl Host {
         &mut self,
         session_id: String,
         attempt: u64,
+        mode: AttachMode,
         data: &mut Value,
     ) -> Vec<HostEvent> {
         let runtime = data["runtimeInstanceId"]
@@ -375,6 +376,7 @@ impl Host {
             session_id: session_id.clone(),
             runtime_instance_id: runtime,
             read_only,
+            controller_busy: read_only && mode == AttachMode::BusyObserver,
             next_sequence: data["firstSequence"].as_u64().unwrap_or(0),
         });
         let mut events = Self::take_attached_events(session_id, read_only, data);
@@ -531,7 +533,14 @@ impl Host {
     fn reattach(&mut self) {
         if let Some(attached) = self.attached.take() {
             self.attaching = Some((attached.session_id.clone(), Vec::new()));
-            self.request_attach(&attached.session_id, attached.read_only);
+            let mode = if attached.controller_busy {
+                AttachMode::BusyObserver
+            } else if attached.read_only {
+                AttachMode::Observe
+            } else {
+                AttachMode::Control
+            };
+            self.request_attach(&attached.session_id, mode);
         }
     }
 

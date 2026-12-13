@@ -350,6 +350,25 @@ impl ChatView {
         }
     }
 
+    /// Only an explicit row selection retries control after another client held it.
+    pub(super) fn select_session_row(
+        &mut self,
+        ix: usize,
+        session_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_session(ix, session_id, cx);
+        if let Some(selected) = self.session.selected.clone()
+            && selected.host == ix
+            && selected.session_id == session_id
+            && self.hosts.list[ix]
+                .attachment()
+                .is_some_and(|a| a.session_id == session_id && a.controller_busy)
+        {
+            self.attach(&selected, cx);
+        }
+    }
+
     /// Open `session_id` on machine `ix`: attach to a running worker, resume
     /// an ended session (TUI ones too) under the server. Running terminal
     /// sessions are not attached.

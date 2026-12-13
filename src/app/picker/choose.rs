@@ -53,7 +53,7 @@ impl ChatView {
             PickerKind::Session(_) => {
                 let host = command["host"].as_u64().unwrap_or_default() as usize;
                 let session_id = command["sessionId"].as_str().unwrap_or_default();
-                self.open_session(host, session_id, cx);
+                self.select_session_row(host, session_id, cx);
             }
             _ => self.send(command, cx),
         }

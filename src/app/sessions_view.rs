@@ -476,7 +476,7 @@ impl ChatView {
         match archived {
             // It opens once restored (HostEvent::Unarchived).
             true => self.restore_entry(entry.host, &entry.session_id, true, cx),
-            false => self.open_session(entry.host, &entry.session_id, cx),
+            false => self.select_session_row(entry.host, &entry.session_id, cx),
         }
     }
 

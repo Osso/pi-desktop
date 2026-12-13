@@ -143,7 +143,9 @@ impl ChatView {
         let stop_id = session.session_id.clone();
         thread_row(id, look, label, trailing, cx)
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| this.open_session(host, &session_id, cx)))
+            .on_click(
+                cx.listener(move |this, _, _, cx| this.select_session_row(host, &session_id, cx)),
+            )
             .when(open && session.is_live(), |row| {
                 row.child(
                     icon_button(("stop-session", host), Lucide::CircleStop, cx)
