@@ -369,7 +369,9 @@ fn start_project_session_sends_no_cwd_and_the_start_reply_opens_it() {
         events,
         [Event::Host(
             hub_ix,
-            HostEvent::StartFailed("launch_failed (launch_failed)".into())
+            HostEvent::StartFailed(
+                "Could not start a session on agent-server: launch_failed (launch_failed)".into(),
+            )
         )]
     );
 }
