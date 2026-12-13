@@ -38,21 +38,16 @@ impl SignedFields {
         if host.is_empty() || instance.is_empty() || session.is_empty() {
             bail!("authsudo proof needs a host, server instance and session id");
         }
-        let request_id = required_string(
-            frame
-                .as_object()
-                .ok_or_else(|| anyhow::anyhow!("authsudo proof frame must be an object"))?,
-            "id",
-        )?;
         let object = frame
             .as_object()
             .ok_or_else(|| anyhow::anyhow!("authsudo proof frame must be an object"))?;
-        let (command, action, question_id, decision) =
-            match object.get("type").and_then(Value::as_str) {
-                Some("session_grants") => session_grants_fields(object)?,
-                Some("answer_question") => answer_question_fields(object)?,
-                _ => bail!("authsudo proof only signs session_grants and answer_question frames"),
-            };
+        let request_id = required_string(object, "id")?;
+        let command = required_string(object, "type")?;
+        let (action, question_id, decision) = match command.as_str() {
+            "session_grants" => session_grants_fields(object)?,
+            "answer_question" => answer_question_fields(object)?,
+            _ => bail!("authsudo proof only signs session_grants and answer_question frames"),
+        };
         check_frame_session(object, session, command == "answer_question")?;
         Ok(Self {
             host: host.to_owned(),
@@ -70,7 +65,7 @@ impl SignedFields {
 /// `list`/`grant`/`revoke` for source `authsudo`; the decision signs empty.
 fn session_grants_fields(
     object: &serde_json::Map<String, Value>,
-) -> Result<(String, String, String, String)> {
+) -> Result<(String, String, String)> {
     if object.get("source").and_then(Value::as_str) != Some("authsudo") {
         bail!("authsudo proof only signs session_grants for source authsudo");
     }
@@ -81,18 +76,13 @@ fn session_grants_fields(
     if !matches!(action, "list" | "grant" | "revoke") {
         bail!("authsudo proof only signs session_grants list, grant and revoke");
     }
-    Ok((
-        "session_grants".to_owned(),
-        action.to_owned(),
-        String::new(),
-        String::new(),
-    ))
+    Ok((action.to_owned(), String::new(), String::new()))
 }
 
 /// The decision is the single answer, or `cancelled` for a cancelled reply.
 fn answer_question_fields(
     object: &serde_json::Map<String, Value>,
-) -> Result<(String, String, String, String)> {
+) -> Result<(String, String, String)> {
     let question_id = required_string(object, "questionId")?;
     let cancelled = match object.get("cancelled") {
         None => false,
@@ -119,7 +109,7 @@ fn answer_question_fields(
             .ok_or_else(|| anyhow::anyhow!("answer_question answer must be a string"))?;
         answer.to_owned()
     };
-    Ok((String::new(), String::new(), question_id, decision))
+    Ok((String::new(), question_id, decision))
 }
 
 /// A frame naming a session must name the session being signed for; only

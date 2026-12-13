@@ -39,6 +39,7 @@ fn run_child(test: &str, key_mode: Option<u32>) {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
         }
     }
+    let (_, test) = test.split_once("::").unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture"])
         .env("XDG_CONFIG_HOME", dir.path())
@@ -46,7 +47,7 @@ fn run_child(test: &str, key_mode: Option<u32>) {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed;"),
         "child {test} failed\nstdout: {}\nstderr: {}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
