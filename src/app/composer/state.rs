@@ -49,6 +49,16 @@ pub(in crate::app) struct Draft {
 }
 
 impl Draft {
+    pub(super) fn append_text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if !self.text.is_empty() {
+            self.text.push_str("\n\n");
+        }
+        self.text.push_str(text);
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         // A dispatched prompt owns its files, but the draft still holds their remote paths.
         self.files.is_empty() && self.uploads.is_empty() && self.text.trim().is_empty()
@@ -84,10 +94,7 @@ pub(super) fn switch_draft(
         return current;
     };
     if !current.text.trim().is_empty() {
-        if !saved.text.is_empty() {
-            saved.text.push_str("\n\n");
-        }
-        saved.text.push_str(&current.text);
+        saved.append_text(&current.text);
     }
     saved.files = merge_attachments(saved.files, current.files);
     saved.uploads.extend(current.uploads);

@@ -371,19 +371,15 @@ impl ChatView {
 
     /// Messages waiting for file copies belong before the current input in the outgoing draft.
     fn take_current_draft(&mut self, cx: &App) -> Draft {
-        let mut texts = Vec::new();
-        let mut files = Vec::new();
+        let mut draft = Draft::default();
         for waiting in self.composer.waiting.drain(..) {
-            texts.push(waiting.typed);
-            files = merge_attachments(files, waiting.files);
+            draft.append_text(&waiting.typed);
+            draft.files = merge_attachments(draft.files, waiting.files);
         }
-        texts.push(self.input.read(cx).value().to_string());
-        texts.retain(|t| !t.is_empty());
-        Draft {
-            text: texts.join("\n\n"),
-            files: merge_attachments(files, std::mem::take(&mut self.composer.files)),
-            uploads: std::mem::take(&mut self.composer.uploads),
-        }
+        draft.append_text(&self.input.read(cx).value());
+        draft.files = merge_attachments(draft.files, std::mem::take(&mut self.composer.files));
+        draft.uploads = std::mem::take(&mut self.composer.uploads);
+        draft
     }
 
     pub(super) fn apply_composer_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -397,7 +393,7 @@ impl ChatView {
         else {
             return;
         };
-        let current = self.input.read(cx).value().to_string();
+        let current = self.input.read(cx).value();
         let value = if current.trim().is_empty() {
             text
         } else {
