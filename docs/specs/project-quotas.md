@@ -1,6 +1,6 @@
 # Project quotas
 
-Manage resource limits for projects on the connected hub without opening a session. On the local hub, create empty managed projects and select them when starting new sessions. The server chooses the project account and enforces the limits.
+Manage project limits and Allison’s account disk quota without opening a session. On the local hub, create empty managed projects and select them when starting new sessions. The server chooses the project account and enforces the limits.
 
 ## What it must do
 
@@ -17,6 +17,13 @@ Manage resource limits for projects on the connected hub without opening a sessi
 - When a successful refresh reports server limits that differ from the values on which a project’s unsaved edits are based, replace that project’s **Apply** with **Reload limits**. Show **Reload limits** only while this conflict exists. Selecting it discards only that project’s unsaved limit edits and fills its fields with the latest limits already received from the server. Do not send a write request.
 - Projects without a disk limit are read-only. Show their usage and a **Read-only** label, but no limit editor or **Edit** button. Allow at least 5 GB above disk use for an edited disk limit and at least 1 GiB for a finite RAM limit. The server checks live usage before applying.
 - Keep the editor open after **Apply** and show the limits returned by the server, including disk rounding. Display refusals without claiming success. Do not replay writes after a disconnect.
+
+## Account disk quota
+
+- [ ] Show Allison’s account quota under the machine header whose account matches the quota user. Show the row even when project quotas for that machine are unavailable. Do not treat filesystem space in the header as account quota data.
+- [ ] Show used space, free space under the hard limit, and the hard limit in decimal GB. Show a meter for used space against the hard limit.
+- [ ] Provide one disk limit field under **Edit**. Require at least 5 GB above current disk use. Apply the same value to the disk soft and hard limits. Do not change inode limits.
+- [ ] Report write failures. Do not retry an account quota write automatically, including after a disconnect.
 
 ## Managed project creation and session start
 
@@ -39,6 +46,7 @@ Manage resource limits for projects on the connected hub without opening a sessi
 - `list_project_quotas`, `set_project_quota`, and `create_project` are outer server requests. Send `create_project` only to the local hub.
 - `create_project` takes `{projectId, diskMaxBytes, memoryHighBytes, memoryMaxBytes}`. It uses the same limit rules as `set_project_quota`: require `diskMaxBytes` and send JSON null for either unset RAM limit.
 - `create_project` returns the same response as `set_project_quota`. All three quota responses contain `projects` with the effective limits, `uid`, `diskUsedBytes`, `memoryCurrentBytes` and `memoryWorkingBytes`.
+- [ ] Read `accountQuotas` alongside `projects` in the quota response from the primary authorized hub. Send the outer `set_account_quota` request with `{user, diskMaxBytes}` through that hub only. Account quota reads and writes do not require a separate account daemon.
 - For a new managed session, send outer `start_session` with `projectId` and omit `cwd`. For an ordinary path-based start, send `cwd` as before and omit `projectId`.
 - For the move preview, send `preview_project_move` to the hub with `{sessionId, runtimeInstanceId, projectId, create: false}`. Omit the limit fields.
 - To confirm, send `project_move` to the same hub with the same fields and values, including `create: false`, plus the preview's `planId`. The response contains the updated live session summaries.
