@@ -5,7 +5,7 @@
 use super::*;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use ring::rand::{SecureRandom as _, SystemRandom};
+use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair as _, UnparsedPublicKey};
 use std::sync::Mutex;
 
@@ -18,15 +18,19 @@ struct SigningEnv {
     _guard: std::sync::MutexGuard<'static, ()>,
 }
 
+fn synthetic_keypair() -> Ed25519KeyPair {
+    let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).expect("synthetic pkcs8");
+    Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("synthetic keypair")
+}
+
 impl SigningEnv {
     fn new(key_mode: u32) -> Self {
         let guard = CONFIG_ENV.lock().unwrap();
         let previous = std::env::var_os("XDG_CONFIG_HOME");
         let dir = tempfile::tempdir().unwrap();
-        std::env::set_var("XDG_CONFIG_HOME", dir.path());
-        let keypair = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
-            .and_then(|pkcs8| Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()))
-            .expect("synthetic keypair");
+        // SAFETY: CONFIG_ENV serializes every test that touches this variable.
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path()) };
+        let keypair = synthetic_keypair();
         let key_dir = dir.path().join("pi-desktop");
         std::fs::create_dir_all(&key_dir).unwrap();
         let path = key_dir.join("authsudo-key.pk8");
@@ -48,10 +52,9 @@ impl SigningEnv {
         let guard = CONFIG_ENV.lock().unwrap();
         let previous = std::env::var_os("XDG_CONFIG_HOME");
         let dir = tempfile::tempdir().unwrap();
-        std::env::set_var("XDG_CONFIG_HOME", dir.path());
-        let keypair = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
-            .and_then(|pkcs8| Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()))
-            .expect("synthetic keypair");
+        // SAFETY: CONFIG_ENV serializes every test that touches this variable.
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path()) };
+        let keypair = synthetic_keypair();
         Self {
             dir,
             keypair,
@@ -100,8 +103,9 @@ impl SigningEnv {
 impl Drop for SigningEnv {
     fn drop(&mut self) {
         match &self.previous {
-            Some(value) => std::env::set_var("XDG_CONFIG_HOME", value),
-            None => std::env::remove_var("XDG_CONFIG_HOME"),
+            // SAFETY: CONFIG_ENV serializes every test that touches this variable.
+            Some(value) => unsafe { std::env::set_var("XDG_CONFIG_HOME", value) },
+            None => unsafe { std::env::remove_var("XDG_CONFIG_HOME") },
         }
     }
 }
@@ -109,8 +113,7 @@ impl Drop for SigningEnv {
 /// A hello from hub `agent-server` (the stock test setup's hub), with the
 /// given extra fields, then its machines and `sessions`/`questions`.
 fn authsudo_hub(hello_extra: Value, sessions: Vec<Value>, questions: Vec<Value>) -> Hosts {
-    let mut hosts = host_with_hello(hello_extra, sessions, questions);
-    hosts
+    host_with_hello(hello_extra, sessions, questions)
 }
 
 fn host_with_hello(hello_extra: Value, sessions: Vec<Value>, questions: Vec<Value>) -> Hosts {
