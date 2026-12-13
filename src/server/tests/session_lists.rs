@@ -483,7 +483,7 @@ fn idle_sessions_leave_out_machines_that_are_offline() {
     );
     let listed = |hosts: &Hosts| -> Vec<String> {
         hosts
-            .idle_sessions()
+            .idle_sessions(None)
             .into_iter()
             .map(|item| format!("{}:{}", item.host_id, item.session_id))
             .collect()

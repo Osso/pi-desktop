@@ -423,7 +423,16 @@ impl ChatView {
         if self.session.loading || self.hosts.list.get(selected.host)?.attachment().is_none() {
             return None;
         }
-        Some((selected, self.session.main.is_running()))
+        let children = if self.agents.is_loaded() {
+            self.agents.list()
+        } else {
+            &self.hosts.list[selected.host]
+                .session(&selected.session_id)?
+                .agents
+        };
+        let busy =
+            self.session.main.is_running() || children.iter().any(crate::agents::Agent::is_working);
+        Some((selected, busy))
     }
 
     fn attach(&mut self, selected: &Selected, cx: &mut Context<Self>) {

@@ -59,7 +59,7 @@ enum Lead {
 
 impl ChatView {
     /// The open session's status, as T3 Code's thread status pill.
-    fn session_status(&self, cx: &App) -> Option<Status> {
+    fn session_status(&self, busy: bool, cx: &App) -> Option<Status> {
         if self.session.main.active_dialog().is_some() {
             return Some(Status {
                 label: "Pending Approval",
@@ -72,7 +72,7 @@ impl ChatView {
                 color: tokens::awaiting_input(cx),
             });
         }
-        self.session.main.is_running().then(|| Status::working(cx))
+        busy.then(|| Status::working(cx))
     }
 
     pub(super) fn render_session(
@@ -116,14 +116,20 @@ impl ChatView {
             .context_menu(menu)
             .into_any_element();
         }
+        let local_busy = self.attached_turn().filter(|_| open).map(|(_, busy)| busy);
+        let (trailing, turn_busy) = session_trailing(session, local_busy, unix_now());
         let lead = match (open, session.is_live()) {
-            (true, _) => self.session_status(cx).map_or(Lead::None, Lead::Status),
+            (true, _) => self
+                .session_status(
+                    turn_busy
+                        .or(local_busy)
+                        .unwrap_or_else(|| self.session.main.is_running()),
+                    cx,
+                )
+                .map_or(Lead::None, Lead::Status),
             (false, true) => Lead::Live,
             (false, false) => Lead::None,
         };
-        let local_busy = self.attached_turn().filter(|_| open).map(|(_, busy)| busy);
-        let (trailing, turn_busy) = session_trailing(session, local_busy, unix_now());
-
         let look = RowLook {
             selected: open && self.session.child.is_none() && !self.body_view(),
             active: open,
@@ -297,7 +303,7 @@ pub(super) fn session_trailing(
     local_busy: Option<bool>,
     now: i64,
 ) -> (String, Option<bool>) {
-    let (text, busy) = match session.turn {
+    let (text, busy) = match session.display_turn() {
         Some(turn) => {
             let (label, busy) = turn_label(turn, local_busy, now);
             (label, Some(busy))

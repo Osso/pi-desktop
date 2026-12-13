@@ -84,7 +84,7 @@ impl Hosts {
 
     /// Idle server workers on every online machine, idle longest first. The
     /// Supervisor, terminal sessions and dismissed ones are left out.
-    pub fn idle_sessions(&self) -> Vec<IdleSession> {
+    pub fn idle_sessions(&self, attached: Option<(usize, &str, bool)>) -> Vec<IdleSession> {
         let mut items: Vec<IdleSession> = self
             .list
             .iter()
@@ -96,6 +96,15 @@ impl Hosts {
                     .filter(|session| session.is_live() && !session.supervisor)
                     .filter_map(move |session| {
                         let turn = session.turn.filter(|turn| !turn.busy)?;
+                        let busy = match attached {
+                            Some((host, id, busy)) if host == ix && id == session.session_id => {
+                                busy
+                            }
+                            _ => session.display_turn()?.busy,
+                        };
+                        if busy {
+                            return None;
+                        }
                         Some(IdleSession {
                             host: ix,
                             host_id: host.host_id.clone(),

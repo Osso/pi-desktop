@@ -108,6 +108,13 @@ impl SessionSummary {
         self.last_active_ms.map(|ms| ms.div_euclid(1000))
     }
 
+    /// Keep the main worker's own turn intact for its timer and controls.
+    pub fn display_turn(&self) -> Option<SessionTurn> {
+        let mut turn = self.turn?;
+        turn.busy |= self.running && self.agents.iter().any(Agent::is_working);
+        Some(turn)
+    }
+
     /// A server worker runs it: it can be attached and stopped.
     pub fn is_live(&self) -> bool {
         self.server_runtime_id().is_some()

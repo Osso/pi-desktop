@@ -276,7 +276,7 @@ fn session_detail(
         archived,
         session.running,
         session.in_terminal(),
-        session.turn,
+        session.display_turn(),
     ) {
         (false, true, false, Some(turn)) => {
             let (label, busy) = turn_label(turn, local_busy, now);

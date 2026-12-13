@@ -69,6 +69,10 @@ impl Agent {
         self.is_active() && self.agent_type != "background"
     }
 
+    pub fn is_working(&self) -> bool {
+        self.is_active() && self.lifecycle != "waiting_for_input"
+    }
+
     /// The agent can still take a steering message.
     pub fn is_active(&self) -> bool {
         !matches!(self.lifecycle.as_str(), "completed" | "failed" | "aborted")

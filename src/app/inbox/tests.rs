@@ -332,6 +332,28 @@ fn listed(
     crate::server::SessionSummary::from_value(&summary).unwrap()
 }
 
+#[gpui_kit::test]
+fn working_children_keep_idle_main_out_of_inbox(cx: &mut gpui_kit::TestAppContext) {
+    use serde_json::json;
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, _| {
+        let idle = Some((false,"2026-12-13T07:00:00Z"));
+        let child = json!({"id":"quarry-gap","agentType":"implement","lifecycle":"running","activity":"pyrun_eval"});
+        let job = json!({"id":"pyrun","parentId":"quarry-gap","agentType":"background","lifecycle":"running"});
+        chat.hosts.list[0].sessions = vec![listed("s1",idle,json!({})), listed("world-of-osso",idle,json!({"agents":[child,job]}))];
+        assert_eq!(chat.inbox_badge_count(),1);
+        assert_eq!(chat.idle_sessions()[0].session_id,"s1");
+        chat.agents.load(&[child,job.clone()]);
+        assert_eq!(chat.inbox_badge_count(),0);
+        assert!(chat.attached_turn().unwrap().1);
+        chat.agents.load(&[job]);
+        assert!(chat.idle_sessions().is_empty());
+        chat.agents.load(&[json!({"id":"pyrun","lifecycle":"completed"}),json!({"id":"quarry-gap","lifecycle":"waiting_for_input"})]);
+        assert_eq!(chat.inbox_badge_count(),1);
+        assert!(!chat.session.main.is_running());
+    });
+}
+
 fn open_inbox(chat: &mut super::ChatView, cx: &mut gpui_kit::Context<super::ChatView>) {
     chat.links.clear();
     chat.view = super::View::Inbox { open: None };

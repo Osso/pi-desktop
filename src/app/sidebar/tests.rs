@@ -80,6 +80,13 @@ fn sidebar_session_turn_detail_keeps_the_model_and_replaces_heartbeat_age() {
     summary["model"] = serde_json::Value::Null;
     let session = SessionSummary::from_value(&summary).unwrap();
     assert_eq!(session_trailing(&session, None, 600).0, "idle 5m");
+    summary["agents"] = json!([{"id":"quarry-gap","lifecycle":"running","agentType":"implement","activity":"pyrun_eval"}]);
+    let session = SessionSummary::from_value(&summary).unwrap();
+    assert_eq!(
+        session_trailing(&session, None, 600),
+        ("working".into(), Some(true))
+    );
+    assert!(!session.turn.unwrap().busy);
 }
 
 #[test]
