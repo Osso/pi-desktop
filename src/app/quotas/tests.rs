@@ -30,6 +30,11 @@ fn visible(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static 
         .is_some()
 }
 
+/// Editors hide by default; this toggle opens and closes one panel.
+fn toggle_edit(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static str) {
+    click(cx, window, selector);
+}
+
 /// host 0 (agent-server): alpha has finite limits, beta's disk is null.
 fn quotas_data() -> Value {
     json!({"projects":[
@@ -138,6 +143,20 @@ fn quotas_page_lists_usage_and_read_back_limits(cx: &mut TestAppContext) {
     let (window, chat) = open_page(cx);
     assert!(visible(cx, window, "project-quotas"));
     assert!(visible(cx, window, "quota-project-0-alpha"));
+    // Usage shows by default; limit editors stay hidden until asked.
+    assert!(visible(cx, window, "quota-edit-0-alpha"));
+    assert!(!visible(cx, window, "quota-disk-0-alpha"));
+    assert!(!visible(cx, window, "quota-memory-high-0-alpha"));
+    assert!(!visible(cx, window, "quota-memory-max-0-alpha"));
+    assert!(!visible(cx, window, "quota-apply-0-alpha"));
+    // Beta is read-only: no editor and no toggle can open one.
+    assert!(visible(cx, window, "quota-readonly-0-beta"));
+    assert!(!visible(cx, window, "quota-edit-0-beta"));
+    assert!(!visible(cx, window, "quota-disk-0-beta"));
+    assert!(!visible(cx, window, "quota-memory-high-0-beta"));
+    assert!(!visible(cx, window, "quota-memory-max-0-beta"));
+    assert!(!visible(cx, window, "quota-apply-0-beta"));
+    toggle_edit(cx, window, "quota-edit-0-alpha");
     assert!(visible(cx, window, "quota-disk-0-alpha"));
     assert!(visible(cx, window, "quota-memory-high-0-alpha"));
     assert!(visible(cx, window, "quota-memory-max-0-alpha"));
@@ -154,9 +173,8 @@ fn quotas_page_lists_usage_and_read_back_limits(cx: &mut TestAppContext) {
     if page.size.width >= px(720.) {
         assert_eq!(disk.top(), hard.top());
     }
-    // beta's null disk limit renders without an editable input, and its
-    // high limit is unlimited; Apply stays disabled for beta.
-    assert!(visible(cx, window, "quota-disk-0-beta"));
+    // beta's null disk limit keeps its panel input read-only in state,
+    // but the read-only project renders no editor at all.
     assert!(
         !visible(cx, window, "machine-quotas-1"),
         "spokes render no section"
@@ -182,8 +200,35 @@ fn quotas_page_lists_usage_and_read_back_limits(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn quota_editors_hidden_by_default_and_toggle_independently(cx: &mut TestAppContext) {
+    let (window, chat) = open_page(cx);
+    let alpha = (0, "alpha".to_owned());
+    // The editable project starts collapsed; beta never gets an editor.
+    assert!(visible(cx, window, "quota-edit-0-alpha"));
+    assert!(visible(cx, window, "quota-readonly-0-beta"));
+    assert!(!visible(cx, window, "quota-edit-0-beta"));
+    assert!(!visible(cx, window, "quota-disk-0-alpha"));
+    assert!(!visible(cx, window, "quota-apply-0-alpha"));
+    // Opening alpha leaves beta read-only.
+    toggle_edit(cx, window, "quota-edit-0-alpha");
+    assert!(visible(cx, window, "quota-disk-0-alpha"));
+    assert!(!visible(cx, window, "quota-disk-0-beta"));
+    assert!(!visible(cx, window, "quota-edit-0-beta"));
+    // Unsaved text survives hiding and re-opening alpha.
+    set_input(cx, window, &chat, &alpha, "memory-high", "9");
+    toggle_edit(cx, window, "quota-edit-0-alpha");
+    assert!(!visible(cx, window, "quota-disk-0-alpha"));
+    assert!(!visible(cx, window, "quota-apply-0-alpha"));
+    assert_eq!(input_value(&chat, cx, &alpha, "memory-high"), "9");
+    toggle_edit(cx, window, "quota-edit-0-alpha");
+    assert!(visible(cx, window, "quota-disk-0-alpha"));
+    assert_eq!(input_value(&chat, cx, &alpha, "memory-high"), "9");
+}
+
+#[gpui_kit::test]
 fn quota_apply_preserves_untouched_exact_values(cx: &mut TestAppContext) {
     let (window, chat) = open_page(cx);
+    toggle_edit(cx, window, "quota-edit-0-alpha");
     let alpha = (0, "alpha".to_owned());
     set_input(cx, window, &chat, &alpha, "memory-max", "12");
     click(cx, window, "quota-apply-0-alpha");
@@ -211,12 +256,15 @@ fn quota_apply_preserves_untouched_exact_values(cx: &mut TestAppContext) {
         "set read-back needs no extra list"
     );
     assert_eq!(input_value(&chat, cx, &alpha, "memory-max"), "12");
+    // Apply leaves the editor expanded.
     assert!(visible(cx, window, "quota-disk-0-alpha"));
+    assert!(visible(cx, window, "quota-apply-0-alpha"));
 }
 
 #[gpui_kit::test]
 fn quota_apply_validates_limits_before_any_write(cx: &mut TestAppContext) {
     let (window, chat) = open_page(cx);
+    toggle_edit(cx, window, "quota-edit-0-alpha");
     let alpha = (0, "alpha".to_owned());
     let cases: &[(&str, &str, &str, &str)] = &[
         ("disk", "100", "least used disk plus 5 GB", "200"),
@@ -246,6 +294,7 @@ fn quota_apply_validates_limits_before_any_write(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn quota_apply_requires_high_within_max_and_allows_unlimited_combinations(cx: &mut TestAppContext) {
     let (window, chat) = open_page(cx);
+    toggle_edit(cx, window, "quota-edit-0-alpha");
     let alpha = (0, "alpha".to_owned());
     // high 8 GiB with max 6 GiB is rejected locally.
     set_input(cx, window, &chat, &alpha, "memory-high", "8");
@@ -291,6 +340,7 @@ fn quota_apply_requires_high_within_max_and_allows_unlimited_combinations(cx: &m
 #[gpui_kit::test]
 fn quota_apply_is_blocked_when_disconnected(cx: &mut TestAppContext) {
     let (window, chat) = open_page(cx);
+    toggle_edit(cx, window, "quota-edit-0-alpha");
     let alpha = (0, "alpha".to_owned());
     set_input(cx, window, &chat, &alpha, "memory-high", "8");
 
