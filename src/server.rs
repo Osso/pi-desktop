@@ -71,6 +71,12 @@ pub enum HostEvent {
         project_id: String,
         result: Result<(), String>,
     },
+    /// A `set_account_quota` reply: the host inventory already holds the
+    /// server read-back; this only clears the panel's busy/error state.
+    AccountQuotaSet {
+        user: String,
+        result: Result<(), String>,
+    },
     Attached {
         session_id: String,
         read_only: bool,
@@ -146,6 +152,12 @@ enum Pending {
     ListProjectQuotas,
     SetProjectQuota {
         project_id: String,
+    },
+    SetAccountQuota {
+        user: String,
+        /// The read-back ceiling the server sets: the requested limit
+        /// rounded up to whole KiB (see `account_disk_ceiling`).
+        expected_disk_max_bytes: u64,
     },
     LoginAction {
         id: String,
@@ -292,6 +304,9 @@ pub struct Host {
     pub device_requests: Vec<DeviceRequest>,
     pub logins: LoginList,
     pub quotas: ProjectQuotaList,
+    /// Account disk quotas the hub lists alongside the projects; empty
+    /// until a quota reply lists them, and cleared with the link.
+    pub account_quotas: Vec<AccountQuota>,
     attached: Option<Attachment>,
     /// The session an attach is pending for, and its early events.
     attaching: Option<(String, Vec<Value>)>,
@@ -334,6 +349,7 @@ impl Host {
             device_requests: Vec::new(),
             logins: LoginList::default(),
             quotas: ProjectQuotaList::default(),
+            account_quotas: Vec::new(),
             attached: None,
             attaching: None,
             attach_attempt: 0,
@@ -355,6 +371,7 @@ impl Host {
         self.device_requests.clear();
         self.logins = LoginList::default();
         self.quotas = ProjectQuotaList::default();
+        self.account_quotas.clear();
         self.disk = None;
         self.project_move_pending = false;
         self.requests.clear();
@@ -778,7 +795,7 @@ pub use dismissed::DismissedSessions;
 pub use inbox::{IdleSession, InboxState};
 pub use logins::{Login, LoginAction, LoginFlow, LoginList};
 pub use project_move::{ProjectMovePlan, ProjectMoveRequest};
-pub use quotas::{ProjectQuota, ProjectQuotaList, QuotaLimits};
+pub use quotas::{AccountQuota, ProjectQuota, ProjectQuotaList, QuotaLimits};
 #[cfg(test)]
 pub use summary::FolderAction;
 pub use summary::{DiskSpace, Load, QuestionSummary, SessionMove, SessionSummary, SessionTurn};

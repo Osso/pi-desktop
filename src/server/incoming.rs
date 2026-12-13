@@ -40,6 +40,10 @@ impl Host {
             Pending::SetProjectQuota { project_id } => {
                 self.set_project_quota_reply(project_id, data)
             }
+            Pending::SetAccountQuota {
+                user,
+                expected_disk_max_bytes,
+            } => self.set_account_quota_reply(user, expected_disk_max_bytes, data),
             Pending::LoginAction { id, start } => self.login_reply(id, start, data),
             Pending::DecideDeviceRequest { .. } => Vec::new(),
             Pending::Start { open, .. } => self.on_start_reply(data, open),
@@ -205,6 +209,7 @@ impl Host {
             }
             Pending::ListProjectQuotas => {
                 self.quotas = ProjectQuotaList::Unavailable;
+                self.clear_account_quotas();
                 Vec::new()
             }
             Pending::ListLogins => {
@@ -240,6 +245,10 @@ impl Host {
             }]),
             Pending::SetProjectQuota { project_id } => Some(vec![HostEvent::ProjectQuotaSet {
                 project_id: project_id.clone(),
+                result: Err(text.to_owned()),
+            }]),
+            Pending::SetAccountQuota { user, .. } => Some(vec![HostEvent::AccountQuotaSet {
+                user: user.clone(),
                 result: Err(text.to_owned()),
             }]),
             Pending::Start { open, .. } => Some(start_failure(machine, *open, text)),

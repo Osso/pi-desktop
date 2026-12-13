@@ -77,6 +77,44 @@ pub enum ProjectQuotaList {
     Unavailable,
 }
 
+/// One account's disk use and hard limit, from the hub's
+/// `accountQuotas` (the unit-style quota of a Linux login user).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountQuota {
+    pub user: String,
+    pub uid: String,
+    pub disk_used_bytes: u64,
+    /// Zero when the hub reports no hard limit.
+    pub disk_max_bytes: u64,
+}
+
+impl AccountQuota {
+    fn parse(data: &Value) -> Option<Self> {
+        let user = data["user"].as_str().filter(|user| !user.is_empty())?;
+        Some(Self {
+            user: user.to_owned(),
+            uid: display_uid(&data["uid"])?,
+            disk_used_bytes: data["diskUsedBytes"].as_u64()?,
+            disk_max_bytes: data["diskMaxBytes"].as_u64().unwrap_or(0),
+        })
+    }
+}
+
+/// What a quota reply says about account quotas: absent (an older hub),
+/// present but malformed, or the listed rows.
+enum AccountQuotas {
+    Absent,
+    Malformed,
+    Listed(Vec<AccountQuota>),
+}
+
+/// The disk limit the server sets for a requested byte count: the
+/// unit-style quota stores whole KiB, so the read-back ceiling is the
+/// request rounded up to a KiB boundary.
+fn account_disk_ceiling(disk_max_bytes: u64) -> u64 {
+    disk_max_bytes.div_ceil(1024).saturating_mul(1024)
+}
+
 impl ProjectQuotaList {
     fn parse(data: &Value) -> Option<Vec<ProjectQuota>> {
         data["projects"]
@@ -84,6 +122,22 @@ impl ProjectQuotaList {
             .iter()
             .map(ProjectQuota::parse)
             .collect()
+    }
+
+    /// `accountQuotas` is optional alongside `projects`; a present but
+    /// malformed list must not be read as no accounts.
+    fn parse_account_quotas(data: &Value) -> AccountQuotas {
+        let Some(accounts) = data.get("accountQuotas") else {
+            return AccountQuotas::Absent;
+        };
+        match accounts.as_array().iter().flat_map(|rows| {
+            rows.iter()
+                .map(AccountQuota::parse)
+                .collect::<Option<Vec<_>>>()
+        }) {
+            Some(rows) => AccountQuotas::Listed(rows),
+            None => AccountQuotas::Malformed,
+        }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &ProjectQuota> {
@@ -109,7 +163,23 @@ impl Host {
             Some(projects) => ProjectQuotaList::Available(projects),
             None => ProjectQuotaList::Unavailable,
         };
+        self.replace_account_quotas(data);
         Vec::new()
+    }
+
+    /// A malformed or failed account list clears the rows: stale limits
+    /// must not be edited. An older hub that omits the field leaves
+    /// whatever an earlier reply listed.
+    fn replace_account_quotas(&mut self, data: &Value) {
+        match ProjectQuotaList::parse_account_quotas(data) {
+            AccountQuotas::Listed(rows) => self.account_quotas = rows,
+            AccountQuotas::Malformed => self.account_quotas.clear(),
+            AccountQuotas::Absent => {}
+        }
+    }
+
+    pub(super) fn clear_account_quotas(&mut self) {
+        self.account_quotas.clear();
     }
 
     pub(super) fn queue_set_project_quota(
@@ -175,10 +245,58 @@ impl Host {
         let result = match ProjectQuotaList::parse(data) {
             Some(rows) if rows.iter().any(|row| row.project_id == project_id) => {
                 self.quotas = ProjectQuotaList::Available(rows);
+                self.replace_account_quotas(data);
                 Ok(())
             }
             _ => Err("Could not verify the new limits. Refresh before retrying.".into()),
         };
         vec![HostEvent::ProjectQuotaSet { project_id, result }]
+    }
+
+    pub(super) fn queue_set_account_quota(
+        &mut self,
+        user: &str,
+        disk_max_bytes: u64,
+    ) -> Result<(), String> {
+        self.require_online()?;
+        if !self
+            .account_quotas
+            .iter()
+            .any(|account| account.user == user)
+        {
+            return Err(format!("Account {user} is not listed on {}", self.host_id));
+        }
+        if disk_max_bytes == 0 {
+            return Err("Disk limit must be greater than 0".into());
+        }
+        self.request(
+            json!({"type": "set_account_quota", "user": user,
+                "diskMaxBytes": disk_max_bytes}),
+            Pending::SetAccountQuota {
+                user: user.into(),
+                expected_disk_max_bytes: account_disk_ceiling(disk_max_bytes),
+            },
+        );
+        Ok(())
+    }
+
+    pub(super) fn set_account_quota_reply(
+        &mut self,
+        user: String,
+        expected_disk_max_bytes: u64,
+        data: &Value,
+    ) -> Vec<HostEvent> {
+        let result = match ProjectQuotaList::parse_account_quotas(data) {
+            AccountQuotas::Listed(rows)
+                if rows.iter().any(|row| {
+                    row.user == user && row.disk_max_bytes == expected_disk_max_bytes
+                }) =>
+            {
+                self.account_quotas = rows;
+                Ok(())
+            }
+            _ => Err("Could not verify the new limits. Refresh before retrying.".into()),
+        };
+        vec![HostEvent::AccountQuotaSet { user, result }]
     }
 }

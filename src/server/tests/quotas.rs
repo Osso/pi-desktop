@@ -11,6 +11,16 @@ fn quota_data(disk_max: Option<u64>) -> Value {
     json!({"projects": [quota_project(disk_max, Some(4294967296))]})
 }
 
+fn account_quota(user: &str, uid: Value, used: u64, disk_max: Value) -> Value {
+    json!({"user": user, "uid": uid, "diskUsedBytes": used, "diskMaxBytes": disk_max})
+}
+
+fn account_data(disk_max: u64) -> Value {
+    let mut data = quota_data(Some(200_000_000_000));
+    data["accountQuotas"] = json!([account_quota("allison", 1001, 107374182400u64, disk_max)]);
+    data
+}
+
 #[test]
 fn project_quotas_target_the_hub_only_and_spokes_are_rejected() {
     let mut hosts = hub(json!({}), vec![], vec![]);
@@ -374,4 +384,314 @@ fn start_project_session_sends_no_cwd_and_the_start_reply_opens_it() {
             )
         )]
     );
+}
+
+#[test]
+fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let hub_ix = ix(&hosts, "agent-server");
+    assert!(hosts.list[hub_ix].account_quotas.is_empty());
+
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(
+        0,
+        ok(
+            &request["id"],
+            "list_project_quotas",
+            account_data(214748364800),
+        ),
+    );
+    assert_eq!(
+        hosts.list[hub_ix].account_quotas,
+        [AccountQuota {
+            user: "allison".into(),
+            uid: "1001".into(),
+            disk_used_bytes: 107374182400,
+            disk_max_bytes: 214748364800,
+        }]
+    );
+
+    // A null limit reads as no hard limit, and a string uid stays as sent.
+    let mut data = quota_data(Some(200_000_000_000));
+    data["accountQuotas"] = json!([account_quota("allison", "1001", 1, Value::Null)]);
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(0, ok(&request["id"], "list_project_quotas", data));
+    assert_eq!(
+        hosts.list[hub_ix].account_quotas,
+        [AccountQuota {
+            user: "allison".into(),
+            uid: "1001".into(),
+            disk_used_bytes: 1,
+            disk_max_bytes: 0,
+        }]
+    );
+
+    // A malformed account row clears the rows, never a partial list.
+    let mut data = quota_data(Some(200_000_000_000));
+    data["accountQuotas"] = json!([{"user": "allison"}]);
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(0, ok(&request["id"], "list_project_quotas", data));
+    assert!(
+        matches!(hosts.list[hub_ix].quotas, ProjectQuotaList::Available(_)),
+        "the projects still parse"
+    );
+    assert!(
+        hosts.list[hub_ix].account_quotas.is_empty(),
+        "a malformed account list clears, not keeps stale rows"
+    );
+
+    // A failure makes the whole inventory unavailable, accounts included.
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(
+        0,
+        ok(
+            &request["id"],
+            "list_project_quotas",
+            account_data(214748364800),
+        ),
+    );
+    assert_eq!(hosts.list[hub_ix].account_quotas.len(), 1);
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(
+        0,
+        failed(&request["id"], "list_project_quotas", "unknown_command"),
+    );
+    assert!(matches!(
+        hosts.list[hub_ix].quotas,
+        ProjectQuotaList::Unavailable
+    ));
+    assert!(
+        hosts.list[hub_ix].account_quotas.is_empty(),
+        "unavailable clears account quotas"
+    );
+
+    // An older hub omits accountQuotas: the project write leaves the
+    // (already empty) account rows alone and still confirms.
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(
+        0,
+        ok(
+            &request["id"],
+            "list_project_quotas",
+            quota_data(Some(200_000_000_000)),
+        ),
+    );
+    hosts
+        .set_project_quota(hub_ix, "alpha", Some(250_000_000_000), None, None)
+        .unwrap();
+    let set = sent(&mut hosts).remove(0);
+    let events = hosts.receive(
+        0,
+        ok(
+            &set["id"],
+            "set_project_quota",
+            quota_data(Some(250_000_000_000)),
+        ),
+    );
+    assert_eq!(
+        events,
+        [Event::Host(
+            hub_ix,
+            HostEvent::ProjectQuotaSet {
+                project_id: "alpha".into(),
+                result: Ok(()),
+            }
+        )]
+    );
+    assert!(hosts.list[hub_ix].account_quotas.is_empty());
+}
+
+#[test]
+fn account_quota_write_gates_and_verifies_the_kib_ceiling_readback() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let hub_ix = ix(&hosts, "agent-server");
+    let spoke = ix(&hosts, "aso");
+    let other = hosts.add_account("allison@agent-server");
+    link_account(
+        &mut hosts,
+        other,
+        "agent-server",
+        json!([{"hostId": "agent-server", "status": "online"}]),
+        json!([]),
+    );
+    let other_hub = hosts
+        .list
+        .iter()
+        .position(|machine| machine.account == other && machine.host_id == "agent-server")
+        .expect("the second account lists its own agent-server");
+    assert_eq!(hosts.list[other_hub].account, other);
+    assert_eq!(hosts.accounts[other].user(), "allison");
+    assert_eq!(hosts.accounts[0].user(), "agent-server");
+
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(
+        0,
+        ok(
+            &request["id"],
+            "list_project_quotas",
+            account_data(214748364800),
+        ),
+    );
+
+    // Spokes and the second account's hub are never account targets.
+    for target in [spoke, other_hub] {
+        let error = hosts
+            .set_account_quota(target, "allison", 250_000_000_000)
+            .unwrap_err();
+        assert!(
+            error.contains("primary hub") || error.contains("not a hub"),
+            "{error}"
+        );
+    }
+    assert!(
+        hosts.take_outbox(other).is_empty(),
+        "no frame queued for the second account"
+    );
+    let error = hosts
+        .set_account_quota(hub_ix, "oscar", 250_000_000_000)
+        .unwrap_err();
+    assert!(error.contains("not listed"), "{error}");
+    let error = hosts.set_account_quota(hub_ix, "allison", 0).unwrap_err();
+    assert_eq!(error, "Disk limit must be greater than 0");
+    assert!(sent(&mut hosts).is_empty());
+
+    // Only the wire fields the hub needs: user and diskMaxBytes.
+    hosts
+        .set_account_quota(hub_ix, "allison", 250_000_000_001)
+        .unwrap();
+    let frames = sent(&mut hosts);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0]["type"], "set_account_quota");
+    assert_eq!(frames[0]["hostId"], "agent-server");
+    assert_eq!(frames[0]["user"], "allison");
+    assert_eq!(frames[0]["diskMaxBytes"], 250_000_000_001u64);
+    assert!(
+        frames[0].get("sessionId").is_none(),
+        "set needs no active session: {frames:?}"
+    );
+
+    // The server stores the request rounded up to whole KiB, so the
+    // ceiling is the verified read-back.
+    let events = hosts.receive(
+        0,
+        ok(
+            &frames[0]["id"],
+            "set_account_quota",
+            account_data(250_000_000_384),
+        ),
+    );
+    assert_eq!(
+        events,
+        [Event::Host(
+            hub_ix,
+            HostEvent::AccountQuotaSet {
+                user: "allison".into(),
+                result: Ok(()),
+            }
+        )]
+    );
+    assert_eq!(
+        hosts.list[hub_ix].account_quotas[0].disk_max_bytes,
+        250_000_000_384
+    );
+
+    // A read-back below the ceiling is not the write that was sent.
+    hosts
+        .set_account_quota(hub_ix, "allison", 250_000_000_001)
+        .unwrap();
+    let request = sent(&mut hosts).remove(0);
+    let events = hosts.receive(
+        0,
+        ok(
+            &request["id"],
+            "set_account_quota",
+            account_data(214748364800),
+        ),
+    );
+    assert!(matches!(
+        events.as_slice(),
+        [Event::Host(
+            _,
+            HostEvent::AccountQuotaSet { result: Err(_), .. }
+        )]
+    ));
+    assert_eq!(
+        hosts.list[hub_ix].account_quotas[0].disk_max_bytes, 250_000_000_384,
+        "an unverified read-back does not replace the rows"
+    );
+
+    // No accountQuotas in the reply cannot verify the write either.
+    hosts
+        .set_account_quota(hub_ix, "allison", 250_000_000_001)
+        .unwrap();
+    let request = sent(&mut hosts).remove(0);
+    let events = hosts.receive(
+        0,
+        ok(
+            &request["id"],
+            "set_account_quota",
+            quota_data(Some(200_000_000_000)),
+        ),
+    );
+    assert!(matches!(
+        events.as_slice(),
+        [Event::Host(
+            _,
+            HostEvent::AccountQuotaSet { result: Err(_), .. }
+        )]
+    ));
+
+    hosts
+        .set_account_quota(hub_ix, "allison", 250_000_000_001)
+        .unwrap();
+    let request = sent(&mut hosts).remove(0);
+    let events = hosts.receive(
+        0,
+        failed(&request["id"], "set_account_quota", "quota_rejected"),
+    );
+    assert_eq!(
+        events,
+        [Event::Host(
+            hub_ix,
+            HostEvent::AccountQuotaSet {
+                user: "allison".into(),
+                result: Err("quota_rejected (quota_rejected)".into()),
+            }
+        )]
+    );
+}
+
+#[test]
+fn account_quotas_clear_on_disconnect_and_refuse_offline() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let hub_ix = ix(&hosts, "agent-server");
+    hosts.list_project_quotas(hub_ix).unwrap();
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(
+        0,
+        ok(
+            &request["id"],
+            "list_project_quotas",
+            account_data(214748364800),
+        ),
+    );
+    assert_eq!(hosts.list[hub_ix].account_quotas.len(), 1);
+
+    hosts.disconnected(0, "link lost".into());
+    assert!(
+        hosts.list[hub_ix].account_quotas.is_empty(),
+        "disconnect clears account quotas"
+    );
+    let error = hosts
+        .set_account_quota(hub_ix, "allison", 250_000_000_000)
+        .unwrap_err();
+    assert!(error.contains("not connected"), "{error}");
+    assert!(sent(&mut hosts).is_empty());
 }

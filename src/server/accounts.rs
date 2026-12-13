@@ -57,7 +57,7 @@ impl Account {
     }
 
     /// The user part of the destination (`allison@agent-server` → `allison`).
-    fn user(&self) -> &str {
+    pub fn user(&self) -> &str {
         self.hub.split_once('@').map_or(&self.hub, |(user, _)| user)
     }
 }
@@ -347,6 +347,26 @@ impl Hosts {
                 memory_high_bytes,
                 memory_max_bytes,
             )
+        })
+    }
+
+    /// Set one listed account's disk hard limit on the primary hub;
+    /// the reply's read-back confirms through `AccountQuotaSet`.
+    pub fn set_account_quota(
+        &mut self,
+        host: usize,
+        user: &str,
+        disk_max_bytes: u64,
+    ) -> Result<(), String> {
+        self.require_quota_hub(host)?;
+        if self.list[host].account != 0 {
+            return Err(format!(
+                "Account quotas are managed on the primary hub; {} is not the primary hub",
+                self.list[host].host_id
+            ));
+        }
+        self.on_host(host, |machine| {
+            machine.queue_set_account_quota(user, disk_max_bytes)
         })
     }
 
