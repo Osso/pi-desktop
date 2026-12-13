@@ -247,7 +247,7 @@ impl ChatView {
                         el.bg(theme.accent).text_color(theme.accent_foreground)
                     })
                     .hover(|el| el.bg(theme.accent))
-                    .child(format!("{}  {option}", ix + 1))
+                    .child(option_label(ix, option))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(panel) = this.session.dialog.as_mut() {
                             panel.selected = ix;
@@ -257,6 +257,10 @@ impl ChatView {
             }))
             .into_any_element()
     }
+}
+
+pub(super) fn option_label(index: usize, label: &str) -> String {
+    format!("{}  {label}", index + 1)
 }
 
 /// An `input` dialog's field; a secret one has the show/hide password button.
@@ -333,6 +337,13 @@ mod tests {
 
     use super::dialog_input;
     use crate::app::tests::{draw, open_chat, open_test_window};
+
+    #[test]
+    fn option_labels_show_only_available_digit_shortcuts() {
+        assert_eq!(super::option_label(0, "First"), "1  First");
+        assert_eq!(super::option_label(8, "Ninth"), "9  Ninth");
+        assert_eq!(super::option_label(9, "Tenth"), "Tenth");
+    }
 
     /// An `input` dialog's field alone, masked as a secret one starts.
     struct Field {
