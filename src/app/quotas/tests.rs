@@ -108,9 +108,8 @@ fn input_value(
     input.read_with(cx, |input, _| input.value().to_string())
 }
 
-#[gpui_kit::test]
-fn quota_units_round_trip_exact_decimals(cx: &mut TestAppContext) {
-    let _ = cx;
+#[test]
+fn quota_units_round_trip_exact_decimals() {
     assert_eq!(
         parse_unit_decimal("1.5", 1_073_741_824),
         Some(1_610_612_736)
@@ -136,6 +135,17 @@ fn quota_units_round_trip_exact_decimals(cx: &mut TestAppContext) {
         parse_unit_decimal(&unit_text(1_610_612_737, 1_000_000_000), 1_000_000_000),
         Some(1_610_612_737)
     );
+}
+
+#[test]
+fn disk_limit_round_trips_the_last_byte_and_rejects_overflow() {
+    use super::GB;
+    let largest = unit_text(u64::MAX, GB);
+    assert_eq!(largest, "18446744073.709551615");
+    assert_eq!(parse_unit_decimal(&largest, GB), Some(u64::MAX));
+    assert_eq!(parse_unit_decimal("18446744073.709551616", GB), None);
+    assert_eq!(parse_unit_decimal(&u128::MAX.to_string(), GB), None);
+    assert_eq!(parse_unit_decimal("1.0000000000000000001", GB), None);
 }
 
 #[gpui_kit::test]

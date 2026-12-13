@@ -1102,27 +1102,20 @@ impl ProjectQuota {
 /// value rounded to three decimals. An untouched field is recognised by this
 /// exact text, so its server bytes are resent unchanged.
 fn unit_text(bytes: u64, unit: u64) -> String {
-    if unit == GB {
-        let whole = bytes / unit;
-        let remainder = bytes % unit;
-        if remainder == 0 {
-            return whole.to_string();
-        }
-        let width = unit.to_string().len() - 1;
-        let fraction = format!("{remainder:0width$}")
-            .trim_end_matches('0')
-            .to_owned();
-        return format!("{whole}.{fraction}");
-    }
-    let scaled = (u128::from(bytes) * 1000 + u128::from(unit) / 2) / u128::from(unit);
-    let whole = scaled / 1000;
-    let fraction = scaled % 1000;
-    if fraction == 0 {
-        whole.to_string()
+    let (scaled, scale, digits) = if unit == GB {
+        (u128::from(bytes), u128::from(GB), 9)
     } else {
-        let fraction = format!("{fraction:03}");
-        format!("{whole}.{}", fraction.trim_end_matches('0'))
+        let unit = u128::from(unit);
+        let thousandths = (u128::from(bytes) * 1000 + unit / 2) / unit;
+        (thousandths, 1000, 3)
+    };
+    let whole = scaled / scale;
+    let fraction = scaled % scale;
+    if fraction == 0 {
+        return whole.to_string();
     }
+    let fraction = format!("{fraction:0digits$}");
+    format!("{whole}.{}", fraction.trim_end_matches('0'))
 }
 
 fn unit_text_quota(value: Option<u64>, unit: u64) -> Option<String> {
