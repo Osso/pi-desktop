@@ -1,6 +1,6 @@
 //! Per-project disk and memory quotas without opening a session on the machine.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
@@ -214,14 +214,19 @@ impl ChatView {
         if !self.quotas_shown() {
             return;
         }
-        for host in 0..self.hosts.list.len() {
+        let mut listed = HashSet::with_capacity(self.quotas.panels.len());
+        for (host, machine) in self.hosts.list.iter().enumerate() {
             if !self.hosts.is_hub(host) {
                 continue;
             }
-            let ProjectQuotaList::Available(projects) = &self.hosts.list[host].quotas else {
+            if let Some(form) = self.quotas.new_project.get_mut(&host) {
+                Self::sync_new_project_input(form, window, cx);
+            }
+            let ProjectQuotaList::Available(projects) = &machine.quotas else {
                 continue;
             };
             for project in projects {
+                listed.insert((host, project.project_id.as_str()));
                 self.quotas
                     .panels
                     .entry((host, project.project_id.clone()))
@@ -230,28 +235,19 @@ impl ChatView {
             }
         }
         self.quotas.panels.retain(|(host, project_id), _| {
-            if !self.hosts.is_hub(*host) {
-                return false;
-            }
-            match &self.hosts.list[*host].quotas {
-                ProjectQuotaList::Available(projects) => projects
-                    .iter()
-                    .any(|project| &project.project_id == project_id),
-                ProjectQuotaList::Unavailable => self.hosts.list[*host].is_online(),
-                ProjectQuotaList::Loading => false,
-            }
+            let machine = &self.hosts.list[*host];
+            listed.contains(&(*host, project_id.as_str()))
+                || (matches!(machine.quotas, ProjectQuotaList::Unavailable)
+                    && machine.is_online()
+                    && self.hosts.is_hub(*host))
         });
-        for host in 0..self.hosts.list.len() {
-            if self.hosts.is_hub(host) {
-                self.sync_new_project_input(host, window, cx);
-            }
-        }
     }
 
-    fn sync_new_project_input(&mut self, host: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(form) = self.quotas.new_project.get_mut(&host) else {
-            return;
-        };
+    fn sync_new_project_input(
+        form: &mut NewProjectPanel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !form.shown {
             return;
         }
