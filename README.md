@@ -54,6 +54,10 @@ The working directory is the project a new session starts in when you type with 
 
 Local folder suggestions come from disk. For a remote machine, Desktop sends `list_directory` after the directory stays unchanged for 150 ms and ignores stale replies.
 
+## Project quotas
+
+The [Project quotas](docs/specs/project-quotas.md) page groups projects under machine headers, with one **Refresh** per machine. Each project shows usage first. Select **Edit limits** to show that project's limit fields, then **Apply** to save them together. **Hide limits** closes the editor without saving or discarding your edits. Read-only projects show usage but have no **Edit limits** control.
+
 ## Keys
 
 - Enter sends; Shift+Enter adds a line.
