@@ -472,7 +472,13 @@ mod tests {
     fn other_text_overrides_a_single_choice() {
         let mut form = QuestionsForm::new(request());
         form.choose(0, "vitest");
-        form.set_other(0, "bun test");
-        assert_eq!(form.response()["answers"]["Runner?"], "bun test");
+        for other in ["bun test", "[image 1]"] {
+            form.set_other(0, other);
+            assert_eq!(form.response()["answers"]["Runner?"], other);
+            assert!(!form.is_selected(0, "vitest"));
+            form.set_other(0, " ");
+            assert!(form.is_selected(0, "vitest"));
+            assert_eq!(form.response()["answers"]["Runner?"], "vitest");
+        }
     }
 }
