@@ -48,6 +48,13 @@ pub(in crate::app) struct Draft {
     pub(in crate::app) uploads: Uploads,
 }
 
+impl Draft {
+    pub(super) fn is_empty(&self) -> bool {
+        // A dispatched prompt owns its files, but the draft still holds their remote paths.
+        self.files.is_empty() && self.uploads.is_empty() && self.text.trim().is_empty()
+    }
+}
+
 /// Keep the first occurrence of a file when combining two attachment lists.
 pub(super) fn merge_attachments(mut first: Vec<PathBuf>, second: Vec<PathBuf>) -> Vec<PathBuf> {
     if first.is_empty() {
@@ -68,11 +75,7 @@ pub(super) fn switch_draft(
 ) -> Draft {
     let saved = open.and_then(|session| drafts.remove(&session));
     if let Some(owner) = owner {
-        // A dispatched prompt owns its files, but the draft still holds their remote paths.
-        if !current.files.is_empty()
-            || !current.uploads.is_empty()
-            || !current.text.trim().is_empty()
-        {
+        if !current.is_empty() {
             drafts.insert(owner, current);
         }
         return saved.unwrap_or_default();
