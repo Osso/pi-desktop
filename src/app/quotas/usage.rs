@@ -54,7 +54,7 @@ fn resource_summary(
     bar: Option<AnyElement>,
     cx: &App,
 ) -> impl IntoElement {
-    let is_percent = headline.ends_with('%');
+    let has_limit = bar.is_some();
     v_flex()
         .gap_1()
         .min_w_0()
@@ -67,12 +67,12 @@ fn resource_summary(
                 .child(
                     div()
                         .text_xs()
-                        .font_weight(if is_percent {
+                        .font_weight(if has_limit {
                             FontWeight::SEMIBOLD
                         } else {
                             FontWeight::NORMAL
                         })
-                        .text_color(if is_percent {
+                        .text_color(if has_limit {
                             cx.theme().foreground
                         } else {
                             tokens::muted_text(cx)
@@ -178,8 +178,8 @@ fn byte_text(bytes: u64, unit: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        disk_detail, disk_headline, percent_text, ram_detail, ram_headline, used_fraction,
-        ProjectQuota,
+        ProjectQuota, disk_detail, disk_headline, percent_text, ram_detail, ram_headline,
+        used_fraction,
     };
 
     fn project(disk_max: Option<u64>, memory_max: Option<u64>) -> ProjectQuota {
