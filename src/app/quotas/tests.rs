@@ -776,23 +776,27 @@ fn project_move_disconnect_discards_confirmation(cx: &mut TestAppContext) {
     }
 }
 
-/// Allison's account listed on the shared host while her secondary
-/// connection stays down: the primary hub's `accountQuotas` row renders
-/// under the secondary and only the primary may write to it.
+/// Allison's account listed on the shared host while the secondary's own
+/// project inventory is unavailable: the primary hub's `accountQuotas`
+/// row replaces the placeholder under the secondary, and only the
+/// primary may write to it.
 fn account_quota_page(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<ChatView>, usize) {
     let (window, chat) = open_page(cx);
     chat.update(cx, |chat, cx| {
         let mut foreign = crate::server::Host::new("agent-server".into(), false);
         foreign.account = chat.hosts.add_account("allison@agent-server");
         chat.hosts.accounts[foreign.account].hub_host_id = Some("agent-server".into());
+        foreign.status = crate::server::Status::Online;
+        foreign.quotas = crate::server::ProjectQuotaList::Unavailable;
         chat.hosts.list.push(foreign);
-        let secondary = chat.hosts.list.len() - 1;
-        chat.hosts.list[secondary].status =
-            crate::server::Status::Offline("hub unavailable".into());
         cx.notify();
     });
     // Index 1 is the aso spoke `open_page` added; Allison's machine follows.
     let secondary = 2;
+    assert!(
+        visible(cx, window, "quotas-unavailable-2"),
+        "secondary shows the unavailable placeholder before the primary reply"
+    );
     let data = json!({
         "projects": quotas_data()["projects"].clone(),
         "accountQuotas": [{"user": "allison", "uid": 1001,
@@ -850,6 +854,10 @@ fn quota_account_row_writes_through_primary_while_secondary_is_down(cx: &mut Tes
             .is_some(),
         "{row}"
     );
+    assert!(
+        !visible(cx, window, "quotas-unavailable-2"),
+        "the row replaced the secondary's unavailable placeholder"
+    );
     assert!(visible(cx, window, "quota-account-edit-0-allison"));
     // The editor stays hidden until asked for.
     assert!(!visible(cx, window, "quota-account-disk-0-allison"));
@@ -875,6 +883,15 @@ fn quota_account_row_writes_through_primary_while_secondary_is_down(cx: &mut Tes
         "104",
         "refusal keeps the typed value"
     );
+    assert!(
+        chat.read_with(cx, |chat, _| chat.quotas.accounts
+            [&(0, "allison".to_owned())]
+            .error
+            .clone())
+            .unwrap()
+            .contains("at least used disk plus 5 GB"),
+        "panel error names the floor"
+    );
     assert!(visible(cx, window, "quota-account-apply-0-allison"));
 
     // A valid edit goes only to the primary account's outbox.
@@ -886,9 +903,16 @@ fn quota_account_row_writes_through_primary_while_secondary_is_down(cx: &mut Tes
     assert_eq!(set["diskMaxBytes"], 220_000_000_000u64);
     assert!(set.get("sessionId").is_none(), "hub-only command: {set}");
     assert!(
+        chat.read_with(cx, |chat, _| chat.quotas.accounts
+            [&(0, "allison".to_owned())]
+            .error
+            .is_none()),
+        "a queued write clears the earlier refusal"
+    );
+    assert!(
         chat.update(cx, |chat, _| chat.hosts.take_outbox(1))
             .is_empty(),
-        "no write through the unavailable secondary"
+        "no write through the secondary"
     );
 
     // A server refusal keeps the typed value and shows its message.
@@ -899,6 +923,14 @@ fn quota_account_row_writes_through_primary_while_secondary_is_down(cx: &mut Tes
             "error": {"code": "quota_rejected", "message": "Nope"}}),
     );
     assert_eq!(account_disk_value(&chat, cx, 0, "allison"), "220");
+    assert_eq!(
+        chat.read_with(cx, |chat, _| chat.quotas.accounts
+            [&(0, "allison".to_owned())]
+            .error
+            .clone())
+            .unwrap(),
+        "Nope"
+    );
     assert!(
         visible(cx, window, "quota-account-apply-0-allison"),
         "failure keeps the editor open"
