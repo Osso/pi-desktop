@@ -674,10 +674,7 @@ impl QuestionsPanel {
         let label = option.label.clone();
         let highlighted = self.cursor == Some((qi, oi));
         let button = Button::new(("question-option", qi * 16 + oi))
-            .label(match oi {
-                0..9 => format!("{}  {}", oi + 1, option.label),
-                _ => option.label.clone(),
-            })
+            .label(super::dialog::option_label(oi, &option.label))
             .on_click(cx.listener(move |this, _, _, cx| this.choose(qi, &label, cx)));
         // The outline variant draws `selected` like hover: a picked
         // option is a filled button with a check instead.
