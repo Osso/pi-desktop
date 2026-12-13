@@ -1,125 +1,103 @@
-//! Disk and RAM usage for one project's quota card.
+//! Disk and RAM cells for one project's quota row.
 //!
-//! Each resource is one row of fixed columns, so rows never reflow into a
-//! different shape as the window narrows or the text grows:
+//! Each cell sits in a fixed-width column under the machine's shared
+//! headings, so the units live in the heading and the cell shows only the
+//! numbers, with a short meter under them:
 //!
 //! ```text
-//! Disk  [=============-----]  85.5%
-//!       94.09 GB of 110.00 GB · 15.91 GB free
-//! RAM   No hard limit
-//!       0.00 GiB charged · 0.00 GiB working estimate
+//! Disk (GB)              RAM (GiB)
+//! 94.09 / 110.00  85.5%  1.50     No hard limit
+//! [=========---]
 //! ```
 //!
-//! The disk is read in decimal GB and RAM in GiB, matching the limit
-//! editors. A meter appears only for a finite, positive limit; an unlimited
-//! resource shows its reading with no fabricated bar.
+//! Hovering a cell shows the full reading: free disk space, or charged RAM
+//! with the working estimate. A meter appears only for a finite, positive
+//! limit; an unlimited resource shows its reading with no fabricated bar.
 
 use super::*;
 
-const BAR_HEIGHT: f32 = 8.;
-/// The label column, wide enough for "Disk" and "RAM" at large text sizes.
-const LABEL_WIDTH: f32 = 3.5;
-/// The gap between the label, the meter and the percentage, in rem.
-const COLUMN_GAP: f32 = 0.75;
-/// The percentage column keeps every meter the same length.
-const PERCENT_WIDTH: f32 = 4.5;
-/// The first line's height: the meter centres on the label's text.
-const LINE_HEIGHT: f32 = 1.5;
+const BAR_HEIGHT: f32 = 4.;
 /// At or past this share of a finite limit the meter and its percentage
 /// turn to the error color.
 const NEAR_LIMIT_FRACTION: f32 = 0.9;
 
-/// One resource's numbers for a usage row.
+/// One resource's numbers for a usage cell.
 struct Reading {
-    title: &'static str,
-    headline: String,
+    name: &'static str,
+    amount: String,
+    status: String,
     detail: String,
     used: u64,
     limit: Option<u64>,
 }
 
-pub(super) fn usage(project: &ProjectQuota, cx: &App) -> impl IntoElement {
-    v_flex()
-        .gap_3()
-        .child(usage_row(disk_reading(project), cx))
-        .child(usage_row(ram_reading(project), cx))
-}
-
-fn disk_reading(project: &ProjectQuota) -> Reading {
-    Reading {
-        title: "Disk",
-        headline: disk_headline(project),
+pub(super) fn disk_cell(host: usize, project: &ProjectQuota, cx: &App) -> AnyElement {
+    let reading = Reading {
+        name: "disk",
+        amount: amount_text(project.disk_used_bytes, project.disk_max_bytes, GB),
+        status: disk_headline(project),
         detail: disk_detail(project),
         used: project.disk_used_bytes,
         limit: project.disk_max_bytes,
-    }
+    };
+    usage_cell(host, &project.project_id, reading, cx)
 }
 
-fn ram_reading(project: &ProjectQuota) -> Reading {
-    Reading {
-        title: "RAM",
-        headline: ram_headline(project),
+pub(super) fn ram_cell(host: usize, project: &ProjectQuota, cx: &App) -> AnyElement {
+    let reading = Reading {
+        name: "ram",
+        amount: amount_text(project.memory_current_bytes, project.memory_max_bytes, GIB),
+        status: ram_headline(project),
         detail: ram_detail(project),
         used: project.memory_current_bytes,
         limit: project.memory_max_bytes,
-    }
+    };
+    usage_cell(host, &project.project_id, reading, cx)
 }
 
-fn usage_row(reading: Reading, cx: &App) -> impl IntoElement {
+fn usage_cell(host: usize, project_id: &str, reading: Reading, cx: &App) -> AnyElement {
     let fraction = reading
         .limit
         .filter(|max| *max > 0)
         .map(|max| used_fraction(reading.used, max));
     let near_limit = fraction.is_some_and(|share| share >= NEAR_LIMIT_FRACTION);
-    // A finite limit shows a meter and its percentage; an unlimited one
-    // says so where the meter would be.
-    let (gauge, percent) = match fraction {
-        Some(share) => (meter(share, near_limit, cx), Some(reading.headline)),
-        None => (
-            div()
-                .text_sm()
-                .text_color(tokens::muted_text(cx))
-                .child(reading.headline)
-                .into_any_element(),
-            None,
-        ),
+    let (status_color, status_weight) = match fraction {
+        Some(_) if near_limit => (tokens::error(cx), FontWeight::SEMIBOLD),
+        Some(_) => (cx.theme().foreground, FontWeight::SEMIBOLD),
+        None => (tokens::muted_text(cx), FontWeight::NORMAL),
     };
-    let percent_color = if near_limit {
-        tokens::error(cx)
-    } else {
-        cx.theme().foreground
+    // An unlimited resource keeps the bar's space so readings line up
+    // across rows.
+    let bar = match fraction {
+        Some(share) => meter(share, near_limit, cx),
+        None => div().h(px(BAR_HEIGHT)).into_any_element(),
     };
+    let detail = reading.detail;
     v_flex()
-        .min_w_0()
+        .id(SharedString::from(format!(
+            "quota-{}-usage-{host}-{project_id}",
+            reading.name
+        )))
+        .w(rems(USAGE_WIDTH))
+        .flex_none()
+        .gap_1()
         .child(
             h_flex()
-                .h(rems(LINE_HEIGHT))
-                .gap(rems(COLUMN_GAP))
+                .justify_between()
+                .gap_2()
+                .text_sm()
+                .child(div().min_w_0().truncate().child(reading.amount))
                 .child(
                     div()
-                        .w(rems(LABEL_WIDTH))
                         .flex_none()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(reading.title),
-                )
-                .child(div().flex_1().min_w_0().child(gauge))
-                .child(
-                    h_flex()
-                        .w(rems(PERCENT_WIDTH))
-                        .flex_none()
-                        .justify_end()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(percent_color)
-                        .children(percent),
+                        .font_weight(status_weight)
+                        .text_color(status_color)
+                        .child(reading.status),
                 ),
         )
-        .child(
-            div()
-                .pl(rems(LABEL_WIDTH + COLUMN_GAP))
-                .text_sm()
-                .text_color(tokens::muted_text(cx))
-                .child(reading.detail),
-        )
+        .child(bar)
+        .tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx))
+        .into_any_element()
 }
 
 fn disk_headline(project: &ProjectQuota) -> String {
@@ -197,18 +175,32 @@ fn used_fraction(used: u64, max: u64) -> f32 {
     (used as f32 / max as f32).clamp(0., 1.)
 }
 
+/// The cell's numbers without a unit (the column heading names it): use
+/// over a finite limit, or use alone.
+fn amount_text(used: u64, limit: Option<u64>, unit: u64) -> String {
+    let used = number_text(used, unit);
+    match limit {
+        Some(max) if max > 0 => format!("{used} / {}", number_text(max, unit)),
+        _ => used,
+    }
+}
+
 /// Usage readings use two decimals; the exact limit text stays in the edit
 /// fields.
+fn number_text(bytes: u64, unit: u64) -> String {
+    format!("{:.2}", bytes as f64 / unit as f64)
+}
+
 fn byte_text(bytes: u64, unit: u64) -> String {
     let suffix = if unit == GB { "GB" } else { "GiB" };
-    format!("{:.2} {suffix}", bytes as f64 / unit as f64)
+    format!("{} {suffix}", number_text(bytes, unit))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        ProjectQuota, disk_detail, disk_headline, percent_text, ram_detail, ram_headline,
-        used_fraction,
+        GB, GIB, ProjectQuota, amount_text, disk_detail, disk_headline, percent_text, ram_detail,
+        ram_headline, used_fraction,
     };
 
     fn project(disk_max: Option<u64>, memory_max: Option<u64>) -> ProjectQuota {
@@ -257,6 +249,16 @@ mod tests {
             ram_detail(&finite),
             "1.50 GiB charged of 8.00 GiB hard limit · 2.00 GiB working estimate"
         );
+    }
+
+    #[test]
+    fn amount_text_shows_use_over_finite_limit_without_unit() {
+        assert_eq!(
+            amount_text(107_374_182_400, Some(200_000_000_000), GB),
+            "107.37 / 200.00"
+        );
+        assert_eq!(amount_text(1_610_612_736, None, GIB), "1.50");
+        assert_eq!(amount_text(1_610_612_736, Some(0), GIB), "1.50");
     }
 
     #[test]

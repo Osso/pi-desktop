@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 mod project_move;
 mod usage;
@@ -60,6 +61,16 @@ const GB: u64 = 1_000_000_000;
 const GIB: u64 = 1_073_741_824;
 const MIN_MEMORY_BYTES: u64 = GIB;
 const MIN_DISK_HEADROOM_BYTES: u64 = 5 * GB;
+
+/// One project row's fixed height, in rem: a reading line over a thin
+/// meter, so a 720 px window lists nine or more projects.
+const ROW_HEIGHT: f32 = 2.6;
+/// The Disk and RAM columns' width, in rem.
+const USAGE_WIDTH: f32 = 10.5;
+/// The limit-control column's width, in rem.
+const ACTION_WIDTH: f32 = 4.5;
+/// The gap between the row's columns, in rem.
+const COLUMN_GAP: f32 = 0.75;
 
 impl NewProjectPanel {
     fn texts(&self, cx: &App) -> NewProjectTexts {
@@ -336,7 +347,7 @@ impl ChatView {
             .overflow_y_scroll()
             .px_4()
             .py_4()
-            .gap_8()
+            .gap_6()
             .children(
                 crate::server::shown_order(&self.hosts.list)
                     .into_iter()
@@ -353,10 +364,15 @@ impl ChatView {
             ProjectQuotaList::Available(projects) if machine.is_online() && projects.is_empty() => {
                 vec![muted("No project quotas.", cx).into_any_element()]
             }
-            ProjectQuotaList::Available(projects) if machine.is_online() => projects
-                .iter()
-                .map(|project| self.render_project_quota(host, project, cx))
-                .collect(),
+            ProjectQuotaList::Available(projects) if machine.is_online() => {
+                std::iter::once(quota_headings(cx))
+                    .chain(
+                        projects
+                            .iter()
+                            .map(|project| self.render_project_quota(host, project, cx)),
+                    )
+                    .collect()
+            }
             ProjectQuotaList::Loading if machine.is_online() => {
                 vec![muted("Loading project quotas…", cx).into_any_element()]
             }
@@ -373,7 +389,12 @@ impl ChatView {
             _ => None,
         };
         if machine.is_online() && matches!(machine.quotas, ProjectQuotaList::Available(_)) {
-            contents.push(self.render_new_project_toggle(host, cx));
+            contents.push(
+                div()
+                    .pt_2()
+                    .child(self.render_new_project_toggle(host, cx))
+                    .into_any_element(),
+            );
         }
         v_flex()
             .id(SharedString::from(format!("machine-quotas-{host}")))
@@ -381,12 +402,9 @@ impl ChatView {
             .w_full()
             .max_w(rems(52.))
             .mx_auto()
-            .gap_3()
             .child(
                 h_flex()
-                    .pb_2()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
+                    .pb_1()
                     .justify_between()
                     .gap_3()
                     .child(
@@ -398,7 +416,7 @@ impl ChatView {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_xl()
+                                    .text_lg()
                                     .font_weight(FontWeight::BOLD)
                                     .child(machine.label.clone()),
                             )
@@ -552,16 +570,18 @@ impl ChatView {
         let editing = panel.is_some_and(|p| p.editing) && project.disk_max_bytes.is_some();
         let action = if project.disk_max_bytes.is_none() {
             let selector = format!("quota-readonly-{host}-{id}");
-            muted("Read-only: no disk limit set.", cx)
+            muted("Read-only", cx)
+                .id(SharedString::from(format!(
+                    "quota-readonly-tip-{host}-{id}"
+                )))
                 .text_xs()
                 .debug_selector(move || selector.clone())
+                .tooltip(|window, cx| {
+                    Tooltip::new("Read-only: no disk limit set.").build(window, cx)
+                })
                 .into_any_element()
         } else {
-            let label = if editing {
-                "Hide limits"
-            } else {
-                "Edit limits"
-            };
+            let label = if editing { "Hide" } else { "Edit" };
             quota_button(
                 format!("quota-edit-{host}-{id}"),
                 label,
@@ -578,37 +598,25 @@ impl ChatView {
             .into_any_element()
         };
         let selector = format!("quota-project-{host}-{id}");
-        card(cx)
-            .child(
-                h_flex()
-                    .px_4()
-                    .pt_3()
-                    .pb_2()
-                    .gap_3()
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_2()
-                            .items_baseline()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_lg()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .debug_selector(move || selector.clone())
-                                    .child(id.clone()),
-                            )
-                            .child(
-                                muted(format!("UID {}", project.uid), cx)
-                                    .text_xs()
-                                    .flex_none(),
-                            ),
-                    )
-                    .child(div().flex_none().child(action)),
-            )
-            .child(div().px_4().pb_4().child(usage::usage(project, cx)))
+        let uid = format!("UID {}", project.uid);
+        let name = div()
+            .id(SharedString::from(format!("quota-name-{host}-{id}")))
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .font_weight(FontWeight::SEMIBOLD)
+            .debug_selector(move || selector.clone())
+            .tooltip(move |window, cx| Tooltip::new(uid.clone()).build(window, cx))
+            .child(id.clone());
+        let row = quota_row(cx)
+            .h(rems(ROW_HEIGHT))
+            .child(name)
+            .child(usage::disk_cell(host, project, cx))
+            .child(usage::ram_cell(host, project, cx))
+            .child(action_cell().child(action));
+        v_flex()
+            .flex_none()
+            .child(row)
             .children(editing.then(|| self.render_quota_editor(host, project, panel, cx)))
             .into_any_element()
     }
@@ -633,10 +641,10 @@ impl ChatView {
         v_flex()
             .id(SharedString::from(format!("project-quota-{host}-{id}")))
             .flex_none()
-            .gap_3()
-            .px_4()
-            .py_3()
-            .border_t_1()
+            .gap_2()
+            .px_2()
+            .py_2()
+            .border_b_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().secondary)
             .child(
@@ -650,7 +658,13 @@ impl ChatView {
                     .flex_wrap()
                     .gap_3()
                     .justify_between()
-                    .child(muted("Leave RAM fields blank for unlimited.", cx).text_xs())
+                    .child(
+                        muted(
+                            format!("UID {}. Leave RAM fields blank for unlimited.", project.uid),
+                            cx,
+                        )
+                        .text_xs(),
+                    )
                     .child(apply.small()),
             )
             .children(error.map(|text| {
@@ -841,8 +855,38 @@ fn quota_editor_field<'a>(
         .into_any_element()
 }
 
-/// A bordered box that sets one project (or the new-project form) apart
-/// from its neighbours on the page.
+/// One line of a machine's project table: the project column takes the
+/// spare width, the usage and action columns keep fixed widths.
+fn quota_row(cx: &App) -> Div {
+    h_flex()
+        .flex_none()
+        .px_2()
+        .gap(rems(COLUMN_GAP))
+        .border_b_1()
+        .border_color(cx.theme().border)
+}
+
+fn action_cell() -> Div {
+    h_flex().w(rems(ACTION_WIDTH)).flex_none().justify_end()
+}
+
+/// The column headings shared by all of one machine's project rows.
+fn quota_headings(cx: &App) -> AnyElement {
+    let heading = |text: &'static str| div().w(rems(USAGE_WIDTH)).flex_none().child(text);
+    quota_row(cx)
+        .py_1()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(tokens::muted_text(cx))
+        .child(div().flex_1().min_w_0().child("Project"))
+        .child(heading("Disk (GB)"))
+        .child(heading("RAM (GiB)"))
+        .child(action_cell().child("Limits"))
+        .into_any_element()
+}
+
+/// A bordered box that sets the new-project form apart from the project
+/// table.
 fn card(cx: &App) -> Div {
     v_flex()
         .flex_none()
