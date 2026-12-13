@@ -417,6 +417,64 @@ fn quota_apply_is_blocked_when_disconnected(cx: &mut TestAppContext) {
     assert!(sent(&chat, cx).is_empty(), "spoke Apply must not write");
 }
 
+#[gpui_kit::test]
+fn quota_failed_refresh_keeps_dirty_draft_until_project_leaves_inventory(cx: &mut TestAppContext) {
+    let (window, chat) = open_page(cx);
+    let alpha = (0, "alpha".to_owned());
+    toggle_edit(cx, window, "quota-edit-0-alpha");
+    set_input(cx, window, &chat, &alpha, "memory-high", "9");
+    assert_eq!(input_value(&chat, cx, &alpha, "memory-high"), "9");
+
+    // A failed list refresh marks the inventory unavailable but must not
+    // discard the unsaved draft.
+    click(cx, window, "quota-refresh-0");
+    let refresh = only_request(&chat, cx, "list_project_quotas");
+    apply_frame(
+        &chat,
+        cx,
+        json!({"type":"response", "id":refresh["id"], "success":false,
+            "error":{"code":"quota_unavailable","message":"Nope"}}),
+    );
+    assert!(visible(cx, window, "quotas-unavailable-0"));
+    assert!(sent(&chat, cx).is_empty(), "failed refresh must not write");
+    chat.read_with(cx, |chat, _| {
+        assert!(
+            chat.quotas.panels.contains_key(&alpha),
+            "failed refresh keeps the dirty panel"
+        );
+    });
+    assert_eq!(input_value(&chat, cx, &alpha, "memory-high"), "9");
+
+    // The same inventory returning restores the expanded editor and draft.
+    click(cx, window, "quota-refresh-0");
+    let refresh = only_request(&chat, cx, "list_project_quotas");
+    reply(&chat, cx, &refresh, quotas_data());
+    assert!(visible(cx, window, "quota-memory-high-0-alpha"));
+    assert!(visible(cx, window, "quota-apply-0-alpha"));
+    assert_eq!(input_value(&chat, cx, &alpha, "memory-high"), "9");
+    assert!(sent(&chat, cx).is_empty(), "recovery must not write");
+
+    // A valid empty inventory is authoritative: alpha leaves, so its
+    // draft is forgotten when the original inventory returns.
+    click(cx, window, "quota-refresh-0");
+    let refresh = only_request(&chat, cx, "list_project_quotas");
+    reply(&chat, cx, &refresh, json!({"projects": []}));
+    assert!(!visible(cx, window, "quota-project-0-alpha"));
+    chat.read_with(cx, |chat, _| {
+        assert!(
+            !chat.quotas.panels.contains_key(&alpha),
+            "empty inventory drops the departed project's panel"
+        );
+    });
+
+    click(cx, window, "quota-refresh-0");
+    let refresh = only_request(&chat, cx, "list_project_quotas");
+    reply(&chat, cx, &refresh, quotas_data());
+    toggle_edit(cx, window, "quota-edit-0-alpha");
+    assert_eq!(input_value(&chat, cx, &alpha, "memory-high"), "4");
+    assert!(sent(&chat, cx).is_empty(), "forgetting must not write");
+}
+
 fn set_new_input(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
