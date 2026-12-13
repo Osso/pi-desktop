@@ -148,7 +148,6 @@ impl ChatView {
         self.session
             .main
             .typed_prompts()
-            .into_iter()
             .filter(|prompt| *prompt == text)
             .count()
     }
@@ -552,7 +551,7 @@ impl ChatView {
         if self.composer.history.is_none() && (!empty || !older) {
             return false;
         }
-        let prompts = self.session.main.typed_prompts();
+        let prompts: Vec<_> = self.session.main.typed_prompts().collect();
         let browsing = self
             .composer
             .history

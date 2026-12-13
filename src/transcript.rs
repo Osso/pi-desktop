@@ -313,14 +313,11 @@ impl Transcript {
     }
 
     /// The prompts the user typed, oldest first: what Up/Down recalls.
-    pub fn typed_prompts(&self) -> Vec<&str> {
-        self.rows
-            .iter()
-            .filter_map(|row| match row {
-                Row::User(text, _) => Some(text.as_str()),
-                _ => None,
-            })
-            .collect()
+    pub fn typed_prompts(&self) -> impl Iterator<Item = &str> {
+        self.rows.iter().filter_map(|row| match row {
+            Row::User(text, _) => Some(text.as_str()),
+            _ => None,
+        })
     }
 
     /// True between `agent_start` and `agent_settled`.
