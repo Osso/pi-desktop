@@ -264,6 +264,80 @@ fn switching_sessions_restores_only_their_own_text_and_attachments(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn a_prompt_rejected_after_switching_away_resends_with_its_copied_remote_path(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().expect("attachment fixture directory");
+    let copied = fixture_file(dir.path(), "a-copied.txt");
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].local = false;
+        let session = SessionSummary::from_value(&json!({"sessionId": "s2",
+            "cwd": "/fixture", "status": "running", "owner": "server",
+            "runtimeInstanceId": "r2"}))
+        .expect("second session fixture");
+        chat.hosts.list[0].sessions.push(session);
+    });
+    draw(cx, window);
+    chat.update(cx, |chat, cx| {
+        simulate_upload(
+            chat,
+            &copied,
+            UploadState::Copied("/fixture/a-copy.txt".into()),
+        );
+        cx.notify();
+    });
+    submit_text(cx, window, &chat, "Review this file");
+    draw(cx, window);
+    assert!(pending_is_visible(cx, window));
+    let frame = chat
+        .update(cx, |chat, _| chat.hosts.take_outbox(0))
+        .into_iter()
+        .find(|f| f["command"]["type"] == "prompt")
+        .expect("prompt sent");
+    assert_eq!(
+        frame["command"]["message"],
+        "Review this file\n/fixture/a-copy.txt"
+    );
+
+    switch_session_and_render(cx, window, &chat, "s2", "r2");
+    assert!(!pending_is_visible(cx, window));
+    chat.update(cx, |chat, cx| {
+        let response = json!({"type":"response", "id":frame["command"]["id"],
+            "command":"prompt", "success":false, "error":"Agent is busy"});
+        let reply = json!({"type":"response", "command":"session_rpc", "id":frame["id"],
+            "success":true, "data":{"response":response}});
+        for event in chat.hosts.receive(0, reply) {
+            chat.on_hub_event(0, event, cx);
+        }
+        cx.notify();
+    });
+    draw(cx, window);
+    chat.read_with(cx, |chat, cx| assert_eq!(chat.input.read(cx).value(), ""));
+
+    switch_session_and_render(cx, window, &chat, "s1", "r1");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "Review this file");
+        assert_eq!(chat.composer.files, [copied.clone()]);
+        assert!(
+            matches!(chat.upload_state(&copied), Some(UploadState::Copied(path)) if path == "/fixture/a-copy.txt"),
+            "the rejected prompt must keep its copied remote path"
+        );
+    });
+    submit_text(cx, window, &chat, "Review this file");
+    let resent = chat
+        .update(cx, |chat, _| chat.hosts.take_outbox(0))
+        .into_iter()
+        .find(|f| f["command"]["type"] == "prompt")
+        .expect("prompt resent after rejection");
+    assert_eq!(
+        resent["command"]["message"],
+        "Review this file\n/fixture/a-copy.txt"
+    );
+}
+
+#[gpui_kit::test]
 fn an_unqueueable_session_start_keeps_the_first_prompt_editable(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
