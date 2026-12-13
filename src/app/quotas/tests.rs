@@ -1,6 +1,7 @@
 use super::ChatView;
 use super::{parse_unit_decimal, unit_text};
 use crate::app::tests::{apply_frame, click, draw, open_chat};
+use gpui_kit::px;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
