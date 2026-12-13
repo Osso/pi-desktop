@@ -20,11 +20,11 @@ impl ProjectQuota {
             project_id: data["projectId"].as_str()?.into(),
             uid: display_uid(&data["uid"])?,
             disk_used_bytes: data["diskUsedBytes"].as_u64()?,
-            disk_max_bytes: optional_limit(&data["diskMaxBytes"])?,
-            memory_current_bytes: data["memoryCurrentBytes"].as_u64().unwrap_or(0),
-            memory_working_bytes: data["memoryWorkingBytes"].as_u64().unwrap_or(0),
-            memory_high_bytes: optional_limit(&data["memoryHighBytes"])?,
-            memory_max_bytes: optional_limit(&data["memoryMaxBytes"])?,
+            disk_max_bytes: optional_limit(data.get("diskMaxBytes")?)?,
+            memory_current_bytes: data["memoryCurrentBytes"].as_u64()?,
+            memory_working_bytes: data["memoryWorkingBytes"].as_u64()?,
+            memory_high_bytes: optional_limit(data.get("memoryHighBytes")?)?,
+            memory_max_bytes: optional_limit(data.get("memoryMaxBytes")?)?,
         })
     }
 }
@@ -55,8 +55,12 @@ pub enum ProjectQuotaList {
 }
 
 impl ProjectQuotaList {
-    pub fn is_available(&self) -> bool {
-        matches!(self, Self::Available(_))
+    fn parse(data: &Value) -> Option<Vec<ProjectQuota>> {
+        data["projects"]
+            .as_array()?
+            .iter()
+            .map(ProjectQuota::parse)
+            .collect()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &ProjectQuota> {
@@ -78,13 +82,7 @@ impl Host {
     }
 
     pub(super) fn replace_project_quotas(&mut self, data: &Value) -> Vec<HostEvent> {
-        let projects = data["projects"].as_array().and_then(|entries| {
-            entries
-                .iter()
-                .map(ProjectQuota::parse)
-                .collect::<Option<Vec<_>>>()
-        });
-        self.quotas = match projects {
+        self.quotas = match ProjectQuotaList::parse(data) {
             Some(projects) => ProjectQuotaList::Available(projects),
             None => ProjectQuotaList::Unavailable,
         };
@@ -131,10 +129,13 @@ impl Host {
         project_id: String,
         data: &Value,
     ) -> Vec<HostEvent> {
-        self.replace_project_quotas(data);
-        vec![HostEvent::ProjectQuotaSet {
-            project_id,
-            result: Ok(()),
-        }]
+        let result = match ProjectQuotaList::parse(data) {
+            Some(rows) if rows.iter().any(|row| row.project_id == project_id) => {
+                self.quotas = ProjectQuotaList::Available(rows);
+                Ok(())
+            }
+            _ => Err("Could not verify the new limits. Refresh before retrying.".into()),
+        };
+        vec![HostEvent::ProjectQuotaSet { project_id, result }]
     }
 }

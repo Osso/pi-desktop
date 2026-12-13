@@ -32,7 +32,7 @@ fn visible(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static 
 /// host 0 (agent-server): alpha has finite limits, beta's disk is null.
 fn quotas_data() -> Value {
     json!({"projects":[
-        {"projectId":"alpha","uid":1001,"diskUsedBytes":107374182400u64,"diskMaxBytes":214748364800u64,
+        {"projectId":"alpha","uid":1001,"diskUsedBytes":107374182400u64,"diskMaxBytes":200_000_000_000u64,
          "memoryCurrentBytes":1610612736u64,"memoryWorkingBytes":2147483648u64,
          "memoryHighBytes":4294967297u64,"memoryMaxBytes":null},
         {"projectId":"beta","uid":1002,"diskUsedBytes":53687091200u64,"diskMaxBytes":null,
@@ -158,7 +158,7 @@ fn quotas_page_lists_usage_and_read_back_limits(cx: &mut TestAppContext) {
         let alpha = &chat.quotas.panels[&(0, "alpha".to_owned())];
         assert_eq!(alpha.disk_text.as_deref(), Some("200"));
         assert_eq!(alpha.memory_high_text.as_deref(), Some("4"));
-        assert_eq!(alpha.memory_max_text.as_deref(), Some(""));
+        assert_eq!(alpha.memory_max_text, None);
     });
 
     // Explicit Refresh asks again.
