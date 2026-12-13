@@ -558,7 +558,7 @@ fn an_image_pasted_into_the_other_field_completes_the_form_until_it_is_removed(
         );
     });
     {
-        let visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
         assert!(
             visual.debug_bounds("question-image-remove-0-0").is_some(),
             "the pasted image shows its remove control"
@@ -573,7 +573,7 @@ fn an_image_pasted_into_the_other_field_completes_the_form_until_it_is_removed(
         assert_eq!(chat.input.read(cx).value(), "");
     });
     {
-        let visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
         assert!(visual.debug_bounds("question-image-remove-0-0").is_none());
     }
 
