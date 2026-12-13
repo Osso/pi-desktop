@@ -84,8 +84,8 @@ pub struct AccountQuota {
     pub user: String,
     pub uid: String,
     pub disk_used_bytes: u64,
-    /// Zero when the hub reports no hard limit.
-    pub disk_max_bytes: u64,
+    /// No hard limit when the hub reports null.
+    pub disk_max_bytes: Option<u64>,
 }
 
 impl AccountQuota {
@@ -95,7 +95,7 @@ impl AccountQuota {
             user: user.to_owned(),
             uid: display_uid(&data["uid"])?,
             disk_used_bytes: data["diskUsedBytes"].as_u64()?,
-            disk_max_bytes: optional_limit(data.get("diskMaxBytes")?)?.unwrap_or(0),
+            disk_max_bytes: optional_limit(data.get("diskMaxBytes")?)?,
         })
     }
 }
@@ -265,7 +265,7 @@ impl Host {
         let rows = ProjectQuotaList::parse_account_quotas(data);
         let result = if rows
             .iter()
-            .any(|row| row.user == user && row.disk_max_bytes == expected_disk_max_bytes)
+            .any(|row| row.user == user && row.disk_max_bytes == Some(expected_disk_max_bytes))
         {
             self.account_quotas = rows;
             Ok(())

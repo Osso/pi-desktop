@@ -413,7 +413,7 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
             user: "allison".into(),
             uid: "1001".into(),
             disk_used_bytes: 107374182400,
-            disk_max_bytes: 214748364800,
+            disk_max_bytes: Some(214748364800),
         }]
     );
 
@@ -429,7 +429,7 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
             user: "allison".into(),
             uid: "1001".into(),
             disk_used_bytes: 1,
-            disk_max_bytes: 0,
+            disk_max_bytes: None,
         }]
     );
 
@@ -641,7 +641,7 @@ fn account_quota_write_gates_and_verifies_the_kib_ceiling_readback() {
     );
     assert_eq!(
         hosts.list[hub_ix].account_quotas[0].disk_max_bytes,
-        250_000_001_024
+        Some(250_000_001_024)
     );
 
     // A read-back below the ceiling is not the write that was sent.
@@ -665,7 +665,8 @@ fn account_quota_write_gates_and_verifies_the_kib_ceiling_readback() {
         )]
     ));
     assert_eq!(
-        hosts.list[hub_ix].account_quotas[0].disk_max_bytes, 250_000_001_024,
+        hosts.list[hub_ix].account_quotas[0].disk_max_bytes,
+        Some(250_000_001_024),
         "an unverified read-back does not replace the rows"
     );
 
