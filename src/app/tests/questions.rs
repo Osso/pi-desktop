@@ -167,8 +167,11 @@ fn digits_typed_in_the_composer_stay_text_while_a_questions_form_shows(cx: &mut 
 
 /// With the empty Other field focused by default, Down moves the
 /// highlight to the first option and Enter picks it, inserting no text.
+/// Up then wraps from the pick to the last option. Starting text with
+/// Shift+Enter makes the field own its keys again, so Up/Down move
+/// the caret instead of the highlight.
 #[gpui_kit::test]
-fn down_then_enter_picks_first_option_with_empty_other_focused(cx: &mut TestAppContext) {
+fn option_keys_from_an_empty_focused_other(cx: &mut TestAppContext) {
     use gpui_kit::Focusable as _;
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
@@ -193,6 +196,28 @@ fn down_then_enter_picks_first_option_with_empty_other_focused(cx: &mut TestAppC
         assert!(!panel.form.is_selected(0, "B"));
         assert_eq!(panel.inputs[0].read(cx).value(), "");
         assert_eq!(panel.form.answers()["Which?"], "A");
+    });
+    // Single-choice keeps the highlight on the picked option, so Up wraps
+    // to B and Enter picks it instead.
+    cx.simulate_keystrokes(window, "up enter");
+    chat.read_with(cx, |chat, cx| {
+        let panel = chat.questions.as_ref().unwrap();
+        assert!(panel.form.is_selected(0, "B"));
+        assert!(!panel.form.is_selected(0, "A"));
+        assert_eq!(panel.inputs[0].read(cx).value(), "");
+        assert_eq!(panel.form.answers()["Which?"], "B");
+    });
+    // Shift+Enter starts multiline text: the field now owns Up/Down for
+    // caret movement, and the text becomes the answer over the pick.
+    cx.simulate_keystrokes(window, "a shift-enter b");
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "up x down y");
+    chat.read_with(cx, |chat, cx| {
+        let panel = chat.questions.as_ref().unwrap();
+        assert_eq!(panel.inputs[0].read(cx).value(), "ax\nby");
+        assert!(!panel.form.is_selected(0, "A"));
+        assert!(!panel.form.is_selected(0, "B"));
+        assert_eq!(panel.form.answers()["Which?"], "ax\nby");
     });
 }
 
