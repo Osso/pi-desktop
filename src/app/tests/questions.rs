@@ -528,13 +528,10 @@ fn a_dialog_and_its_server_listing_are_one_request() {
     ));
 }
 
-#[test]
-fn a_digit_picks_in_the_highlighted_or_first_unanswered_question() {
-    use super::questions_panel::numbered_option;
-    // Question 0 has three options, question 1 two.
-    let mut form = crate::questions::QuestionsForm::new(crate::questions::QuestionsRequest {
+fn navigation_form(counts: &[usize]) -> crate::questions::QuestionsForm {
+    crate::questions::QuestionsForm::new(crate::questions::QuestionsRequest {
         id: "q".to_owned(),
-        questions: [3, 2]
+        questions: counts
             .iter()
             .enumerate()
             .map(|(i, &n)| crate::questions::Question {
@@ -550,7 +547,13 @@ fn a_digit_picks_in_the_highlighted_or_first_unanswered_question() {
             })
             .collect(),
         tool_call_id: None,
-    });
+    })
+}
+
+#[test]
+fn a_digit_picks_in_the_highlighted_or_first_unanswered_question() {
+    use super::questions_panel::numbered_option;
+    let mut form = navigation_form(&[3, 2]);
     assert_eq!(numbered_option(&form, None, 2), Some((0, 1)));
     form.choose(0, "option 0");
     assert_eq!(numbered_option(&form, None, 2), Some((1, 1)));
@@ -560,33 +563,13 @@ fn a_digit_picks_in_the_highlighted_or_first_unanswered_question() {
     assert_eq!(numbered_option(&form, None, 1), Some((0, 0)));
     // A cursor past the last question picks nothing instead of panicking.
     assert_eq!(numbered_option(&form, Some((9, 0)), 1), None);
-    let empty = crate::questions::QuestionsForm::new(crate::questions::QuestionsRequest {
-        id: "empty".to_owned(),
-        questions: Vec::new(),
-        tool_call_id: None,
-    });
-    assert_eq!(numbered_option(&empty, None, 1), None);
+    assert_eq!(numbered_option(&navigation_form(&[]), None, 1), None);
 }
 
 #[test]
 fn up_down_walk_every_question_option_and_wrap() {
     // Question 0 has two options, question 1 none (free text), question 2 one.
-    let question = |text: &str, options: usize| crate::questions::Question {
-        question: text.to_owned(),
-        header: None,
-        options: (0..options)
-            .map(|o| crate::questions::Choice {
-                label: format!("option {o}"),
-                description: None,
-            })
-            .collect(),
-        multi_select: false,
-    };
-    let questions = vec![
-        question("Two?", 2),
-        question("Free?", 0),
-        question("One?", 1),
-    ];
+    let questions = navigation_form(&[2, 0, 1]).request.questions;
     assert_eq!(step_option(&questions, None, true), Some((0, 0)));
     assert_eq!(step_option(&questions, None, false), Some((2, 0)));
     assert_eq!(step_option(&questions, Some((0, 0)), true), Some((0, 1)));
@@ -602,7 +585,7 @@ fn up_down_walk_every_question_option_and_wrap() {
     assert_eq!(step_option(&questions, Some((9, 0)), false), Some((2, 0)));
     assert_eq!(step_option(&questions, Some((2, 9)), true), Some((0, 0)));
     assert_eq!(step_option(&questions, Some((2, 9)), false), Some((2, 0)));
-    assert_eq!(step_option(&[question("Free?", 0)], None, true), None);
+    assert_eq!(step_option(&questions[1..2], None, true), None);
     assert_eq!(step_option(&[], None, true), None);
     assert_eq!(step_option(&[], None, false), None);
 }
