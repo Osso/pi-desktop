@@ -7,10 +7,10 @@ Wire: the `get_agent_messages` success `data` may include `"backgroundJob": {"to
 ## What it must do
 
 - [x] When `data.backgroundJob` is present, the child view shows one tool card built with the existing tool-card rendering: bash `command` / pyrun_eval `code` as the call arguments, `output` as the card output text (`src/transcript.rs` `BackgroundJob::tool_row`, `src/app/tools.rs`).
-- [x] The card shows running while the agent lifecycle is running/active, finished (`Done`) once terminal (`completed`/`aborted`), and error when `failed`.
+- [x] The card shows running while the agent lifecycle is running/active, finished (`Done`) when `completed` or `aborted`, and error when `failed`. A terminal agent state update changes the status of the visible card without waiting for the final history read.
 - [x] A later reply replaces the card in place with grown output; exactly one background-job card is shown.
 - [x] While the shown agent is a running background job, Desktop uses a poll timer to request `get_agent_messages` every `AGENT_REFRESH` (3 s), even when the snapshot revision does not change. If a read is pending when the timer ticks, Desktop skips that tick without scheduling a catch-up request. Polling stops when the job is terminal, the view switches, or the session resets. When the user returns from a full-page view, polling resumes if the displayed job is still running.
-- [x] If a history read fails while the child view already shows a running background-job card, the card keeps its last output and polling continues every 3 s. The failure itself does not trigger an immediate retry. If the job finished during the read, Desktop still requests its final output.
+- [x] If a history read fails while the child view already shows a running background-job card, the card keeps its last output and polling continues every 3 s. The failure itself does not trigger an immediate retry. If the job finished during the read, Desktop still requests its final output. If the final read fails, the card keeps its last output and terminal status, the view shows a read error notice, and polling does not resume.
 - [x] Without `backgroundJob`, behavior is unchanged: no card is added and no poll starts.
 
 ## How it works
@@ -28,7 +28,7 @@ Wire: the `get_agent_messages` success `data` may include `"backgroundJob": {"to
 
 ## Tests asserting this spec
 
-- `src/app/agents/tests.rs`: `a_running_pyrun_background_job_shows_a_running_card_with_code_and_output`, `a_later_background_reply_replaces_the_card_output`, `terminal_bash_jobs_show_their_final_status_without_polling`, `a_running_background_job_poll_sends_reads_until_it_completes`, `returning_from_access_requests_resumes_the_visible_job_poll`.
+- `src/app/agents/tests.rs`: `a_running_pyrun_background_job_shows_a_running_card_with_code_and_output`, `a_later_background_reply_replaces_the_card_output`, `terminal_bash_jobs_show_their_final_status_without_polling`, `a_failed_final_read_keeps_output_but_not_a_running_job`, `a_running_background_job_poll_sends_reads_until_it_completes`, `returning_from_access_requests_resumes_the_visible_job_poll`.
 
 ## Known gaps (current cycle)
 
