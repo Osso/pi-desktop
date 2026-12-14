@@ -215,33 +215,29 @@ impl Hosts {
         mut command: Value,
         pending: Pending,
     ) {
-        self.address_command(host, &mut command);
-        self.enqueue(account, host, command, pending);
+        let (_, id) = self.address_command(host, &mut command);
+        self.enqueue(account, host, id, command, pending);
     }
 
-    fn address_command(&mut self, host: Option<usize>, command: &mut Value) -> u64 {
+    /// Return the local sequence and the exact ID used to match the hub reply.
+    fn address_command(&mut self, host: Option<usize>, command: &mut Value) -> (u64, String) {
         self.next_id += 1;
-        command["id"] = json!(format!("c{}", self.next_id));
+        let id = format!("c{}", self.next_id);
+        command["id"] = Value::String(id.clone());
         if let Some(ix) = host {
             command["hostId"] = json!(self.list[ix].host_id);
         }
-        self.next_id
+        (self.next_id, id)
     }
 
-    /// Assign the final request id and `hostId`, then sign an authsudo
-    /// approval's answer. Signing runs last, over the frame as sent.
-    fn prepare_answer(&mut self, ix: usize, mut command: Value) -> Result<Value, String> {
-        self.address_command(Some(ix), &mut command);
-        let question_id = command["questionId"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        self.sign_authsudo_answer(ix, &question_id, &mut command)?;
-        Ok(command)
-    }
-
-    fn enqueue(&mut self, account: usize, host: Option<usize>, command: Value, pending: Pending) {
-        let id = command["id"].as_str().unwrap_or_default().to_owned();
+    fn enqueue(
+        &mut self,
+        account: usize,
+        host: Option<usize>,
+        id: String,
+        command: Value,
+        pending: Pending,
+    ) {
         let acc = &mut self.accounts[account];
         acc.pending.insert(id, (host, pending));
         acc.outbox.push(command);
@@ -508,8 +504,8 @@ impl Hosts {
         let account = self.list[ix].account;
         self.require_hub(account)?;
         let mut command = self.list[ix].stop_command(session_id)?;
-        let request_id = self.address_command(Some(ix), &mut command);
-        self.enqueue(account, Some(ix), command, Pending::Stop { request_id });
+        let (request_id, id) = self.address_command(Some(ix), &mut command);
+        self.enqueue(account, Some(ix), id, command, Pending::Stop { request_id });
         Ok(request_id)
     }
 
@@ -635,20 +631,17 @@ impl Hosts {
         &mut self,
         ix: usize,
         question_id: &str,
-        command: Value,
+        mut command: Value,
         pending: Pending,
     ) -> Result<(), String> {
-        let account = self.list[ix].account;
-        match self.prepare_answer(ix, command) {
-            Ok(command) => {
-                self.enqueue(account, Some(ix), command, pending);
-                Ok(())
-            }
-            Err(error) => {
-                self.list[ix].forget_answering(question_id);
-                Err(error)
-            }
+        let (_, id) = self.address_command(Some(ix), &mut command);
+        // Sign the final frame, including the hub request and machine IDs.
+        if let Err(error) = self.sign_authsudo_answer(ix, question_id, &mut command) {
+            self.list[ix].forget_answering(question_id);
+            return Err(error);
         }
+        self.enqueue(self.list[ix].account, Some(ix), id, command, pending);
+        Ok(())
     }
 
     pub fn list_directory(&mut self, ix: usize, path: &str) -> Result<(), String> {
