@@ -422,7 +422,7 @@ fn switching_during_send_keeps_the_prompt_with_its_original_session(cx: &mut Tes
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, _| {
             chat.links.clear();
-            let other = json!({"sessionId":"s2","owner":"server","runtimeInstanceId":"r2"});
+            let other = json!({"sessionId":"s2","status":"running","owner":"server","runtimeInstanceId":"r2"});
             chat.hosts.list[0]
                 .sessions
                 .push(SessionSummary::from_value(&other).unwrap());

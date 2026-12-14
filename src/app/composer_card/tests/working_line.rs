@@ -62,7 +62,7 @@ fn switching_back_to_a_running_tool_keeps_the_whole_turn_time(cx: &mut gpui_kit:
         let now = crate::app::sidebar::unix_now_ms();
         let streaming = json!({"type":"response", "command":"get_state", "success":true, "data":{"isStreaming":true}});
         chat.hosts.list[0].sessions[0].turn = Some(SessionTurn { busy: true, since_ms: now as i64 - 83_000 });
-        let other = json!({"sessionId":"s2", "owner":"server", "runtimeInstanceId":"r2",
+        let other = json!({"sessionId":"s2", "status":"running", "owner":"server", "runtimeInstanceId":"r2",
             "turn":{"busy":true, "since":now - 5_000}});
         chat.hosts.list[0].sessions.push(SessionSummary::from_value(&other).unwrap());
         chat.apply_rpc(streaming.clone(), cx);
@@ -155,7 +155,7 @@ fn measured_speed_follows_its_session_across_switches_and_restarts(
     chat.update(cx, |chat, cx| {
         chat.links.clear();
         chat.reply_speeds = ReplySpeeds::load(path.clone());
-        let other = json!({"sessionId":"s2", "owner":"server", "runtimeInstanceId":"r2"});
+        let other = json!({"sessionId":"s2", "status":"running", "owner":"server", "runtimeInstanceId":"r2"});
         chat.hosts.list[0]
             .sessions
             .push(SessionSummary::from_value(&other).unwrap());

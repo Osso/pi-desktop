@@ -169,7 +169,7 @@ fn an_old_session_menu_cannot_change_or_stop_the_new_session(cx: &mut gpui_kit::
             chat.links.clear();
             chat.agents.load(std::slice::from_ref(&snapshot));
             chat.session.footer.apply(&json!({"type":"response", "command":"get_state", "success":true, "data":{"model":{"id":"parent", "reasoning":true}, "thinkingLevel":"low"}}));
-            chat.hosts.list[0].sessions.push(SessionSummary::from_value(&json!({"sessionId":"s2", "cwd":"/work", "owner":"server", "runtimeInstanceId":"r2"})).unwrap());
+            chat.hosts.list[0].sessions.push(SessionSummary::from_value(&json!({"sessionId":"s2", "cwd":"/work", "status":"running", "owner":"server", "runtimeInstanceId":"r2"})).unwrap());
             let high = |target| chat.thinking_items(target).into_iter().find(|item| item.title == "High").unwrap();
             (high(&target), high(&child))
         });
