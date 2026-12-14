@@ -23,7 +23,7 @@ if ! git merge-base --is-ancestor HEAD origin/master; then
 fi
 git merge --ff-only origin/master
 git log --oneline -1
-cargo build
+cargo build --target-dir target
 # The bar finds the icon through the desktop file named after the app_id.
 install -Dm644 assets/pi-desktop.svg ~/.local/share/icons/hicolor/scalable/apps/pi-desktop.svg
 install -Dm644 assets/pi-desktop.desktop ~/.local/share/applications/pi-desktop.desktop
