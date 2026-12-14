@@ -333,6 +333,30 @@ fn listed(
 }
 
 #[gpui_kit::test]
+fn early_child_updates_drive_idle_status_before_the_full_list(cx: &mut gpui_kit::TestAppContext) {
+    use serde_json::json;
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, _| {
+        let idle = Some((false, "2026-12-13T07:00:00Z"));
+        let summary = json!({"agents":[{"id":"old","lifecycle":"running"}]});
+        chat.hosts.list[0].sessions = vec![listed("s1", idle, summary)];
+        assert!(!chat.agents.is_loaded());
+        assert!(chat.idle_sessions().is_empty());
+        chat.agents
+            .update(&json!({"id":"other","lifecycle":"completed"}));
+        assert!(chat.idle_sessions().is_empty());
+        chat.agents
+            .update(&json!({"id":"old","lifecycle":"completed"}));
+        assert_eq!(chat.inbox_badge_count(), 1);
+        chat.agents
+            .update(&json!({"id":"new","lifecycle":"running"}));
+        assert!(chat.idle_sessions().is_empty());
+        chat.agents.load(&[]);
+        assert_eq!(chat.inbox_badge_count(), 1);
+    });
+}
+
+#[gpui_kit::test]
 fn working_children_keep_idle_main_out_of_inbox(cx: &mut gpui_kit::TestAppContext) {
     use serde_json::json;
     let (_, chat) = crate::app::tests::open_chat(cx);
