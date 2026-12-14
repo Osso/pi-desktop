@@ -208,11 +208,10 @@ fn bash_truncation_note(details: &serde_json::Value) -> Option<String> {
 
 fn render_read(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let path = worklog::relative_path(tool.args["path"].as_str().unwrap_or_default(), &rcx.cwd);
     let facts = read_facts(tool, cx);
     detail_box(cx)
         .child(block(
-            format!("{path}{}", worklog::read_range(&tool.args)),
+            worklog::preview(tool, &rcx.cwd),
             theme.foreground.opacity(0.9),
         ))
         .when(!tool.output.trim().is_empty(), |el| {
@@ -250,7 +249,7 @@ fn read_facts(tool: &ToolRow, cx: &App) -> Vec<(String, Hsla)> {
 fn render_edit(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
     let lines = worklog::edit_lines(tool);
     let (added, removed) = diff::stats(&lines);
-    let path = worklog::relative_path(tool.args["path"].as_str().unwrap_or_default(), &rcx.cwd);
+    let path = worklog::preview(tool, &rcx.cwd);
     let applied = tool.details()["diff"].is_string();
     detail_box(cx)
         .child(render_edit_header(path, added, removed, cx))
@@ -306,7 +305,7 @@ fn render_edit_header(path: String, added: usize, removed: usize, cx: &App) -> D
 fn render_write(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let content = tool.args["content"].as_str().unwrap_or_default();
-    let path = worklog::relative_path(tool.args["path"].as_str().unwrap_or_default(), &rcx.cwd);
+    let path = worklog::preview(tool, &rcx.cwd);
     let (shown, hidden) = diff::added_preview(content, EXPANDED_LINES);
     detail_box(cx)
         .child(

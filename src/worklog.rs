@@ -197,7 +197,7 @@ fn question_preview(questions: &Value) -> String {
 }
 
 /// `:start-end` for a read's `offset`/`limit`, as the TUI's `formatReadLineRange`.
-pub fn read_range(args: &Value) -> String {
+fn read_range(args: &Value) -> String {
     let number = |key: &str| args[key].as_u64().filter(|n| *n > 0);
     let (offset, limit) = (number("offset"), number("limit"));
     if args["offset"].is_null() && args["limit"].is_null() {
