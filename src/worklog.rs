@@ -7,7 +7,7 @@
 //!
 //! Also collects the files the session edited, for the diff panel.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 
@@ -309,6 +309,13 @@ pub fn edit_lines<'a>(tool: &'a ToolRow) -> Vec<DiffLine<'a>> {
     }
 }
 
+fn edit_stats(tool: &ToolRow) -> (usize, usize) {
+    match tool.details()["diff"].as_str() {
+        Some(display) => diff::display_stats(display),
+        None => diff::edit_arg_stats(&tool.args),
+    }
+}
+
 /// Small facts at the end of an entry, as the TUI shows them on tool cards.
 pub fn meta(tool: &ToolRow, now_ms: u64) -> Vec<(String, Tone)> {
     let elapsed = || {
@@ -325,10 +332,7 @@ pub fn meta(tool: &ToolRow, now_ms: u64) -> Vec<(String, Tone)> {
             elapsed().chain(exit).collect()
         }
         "edit" => {
-            let (added, removed) = match tool.details()["diff"].as_str() {
-                Some(display) => diff::display_stats(display),
-                None => diff::edit_arg_stats(&tool.args),
-            };
+            let (added, removed) = edit_stats(tool);
             vec![
                 (format!("+{added}"), Tone::Added),
                 (format!("−{removed}"), Tone::Removed),
@@ -365,19 +369,27 @@ pub struct EditedFile<'a> {
     pub removed: usize,
 }
 
-/// Files changed by successful `edit` and `write` calls, in order of first change.
-pub fn edited_files<'a>(rows: &'a [Row]) -> Vec<EditedFile<'a>> {
+fn file_change(row: &Row) -> Option<&ToolRow> {
+    let Row::Tool(tool) = row else { return None };
+    let changed = tool.status == ToolStatus::Done && matches!(tool.name.as_str(), "edit" | "write");
+    changed.then_some(tool)
+}
+
+/// Keep totals for every file, but only build diff lines for open cards.
+pub fn edited_files<'a>(
+    rows: &'a [Row],
+    selected: Option<&str>,
+    collapsed: &HashSet<String>,
+) -> Vec<EditedFile<'a>> {
+    let changes = rows.iter().enumerate().filter_map(|(ix, row)| {
+        let tool = file_change(row)?;
+        Some((ix, tool, str_field(&tool.args, "path")))
+    });
+    // A selection left over from another transcript shows all files.
+    let selected = selected.filter(|&path| changes.clone().any(|(_, _, p)| p == path));
     let mut files = Vec::new();
     let mut by_path = HashMap::new();
-    for (ix, row) in rows.iter().enumerate() {
-        let Row::Tool(tool) = row else { continue };
-        if tool.status != ToolStatus::Done {
-            continue;
-        }
-        let Some((lines, (added, removed))) = changed_lines(tool) else {
-            continue;
-        };
-        let path = str_field(&tool.args, "path");
+    for (ix, tool, path) in changes {
         let file_ix = *by_path.entry(path).or_insert_with(|| {
             let index = files.len();
             files.push(EditedFile {
@@ -389,6 +401,8 @@ pub fn edited_files<'a>(rows: &'a [Row]) -> Vec<EditedFile<'a>> {
             index
         });
         let file = &mut files[file_ix];
+        let visible = selected.is_none_or(|p| p == path) && !collapsed.contains(path);
+        let (lines, (added, removed)) = changed_lines(tool, visible);
         file.added += added;
         file.removed += removed;
         file.changes.push((ix, lines));
@@ -397,20 +411,22 @@ pub fn edited_files<'a>(rows: &'a [Row]) -> Vec<EditedFile<'a>> {
 }
 
 /// An `edit`'s or `write`'s diff lines with their added and removed counts.
-fn changed_lines<'a>(tool: &'a ToolRow) -> Option<(Vec<DiffLine<'a>>, (usize, usize))> {
-    match tool.name.as_str() {
-        "edit" => {
-            let lines = edit_lines(tool);
-            let counts = diff::stats(&lines);
-            Some((lines, counts))
+fn changed_lines(tool: &ToolRow, visible: bool) -> (Vec<DiffLine<'_>>, (usize, usize)) {
+    if tool.name == "write" {
+        let content = str_field(&tool.args, "content");
+        if !visible {
+            return (Vec::new(), (diff::file_lines(content).count(), 0));
         }
-        "write" => {
-            let lines = diff::added_lines(str_field(&tool.args, "content"));
-            let count = lines.len();
-            Some((lines, (count, 0)))
-        }
-        _ => None,
+        let lines = diff::added_lines(content);
+        let count = lines.len();
+        return (lines, (count, 0));
     }
+    if !visible {
+        return (Vec::new(), edit_stats(tool));
+    }
+    let lines = edit_lines(tool);
+    let counts = diff::stats(&lines);
+    (lines, counts)
 }
 
 #[cfg(test)]
@@ -704,7 +720,23 @@ mod tests {
             Row::Tool(Arc::new(edit)),
             Row::Tool(Arc::new(rewrite)),
         ];
-        let files = edited_files(&rows);
+        let collapsed = HashSet::new();
+        let files = edited_files(&rows, None, &collapsed);
+        assert_eq!(edited_files(&rows, Some("/w/c.rs"), &collapsed), files);
+        let filtered = edited_files(&rows, Some("/w/b.rs"), &collapsed);
+        assert_eq!(filtered[1], files[1]);
+        assert_eq!((filtered[0].added, filtered[0].removed), (5, 2));
+        assert_eq!(filtered[0].changes.len(), 3);
+        assert!(
+            filtered[0]
+                .changes
+                .iter()
+                .all(|(_, lines)| lines.is_empty())
+        );
+        let folded = edited_files(&rows, None, &HashSet::from(["/w/b.rs".into()]));
+        assert_eq!(folded[0], files[0]);
+        assert_eq!(folded[1].added, 3);
+        assert!(folded[1].changes[0].1.is_empty());
         let summary: Vec<(&str, Vec<usize>, (usize, usize))> = files
             .iter()
             .map(|f| {
