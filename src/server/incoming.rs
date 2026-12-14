@@ -638,9 +638,9 @@ fn start_failure(machine: &str, open: bool, text: &str) -> Vec<HostEvent> {
     ))]
 }
 
-/// A failed access-request list; servers without the command have none.
+/// Discovery can race a disconnect. The next online event requests a fresh list.
 fn list_device_requests_failure(machine: &str, code: &str, text: &str) -> Vec<HostEvent> {
-    if code == "unknown_command" {
+    if matches!(code, "unknown_command" | "machine_offline") {
         return Vec::new();
     }
     vec![HostEvent::DeviceRequestFailed(format!(
