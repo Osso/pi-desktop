@@ -127,6 +127,10 @@ On Linux, run `PYTHONPATH=<desktop-control/scripts> python3 tests/pyrun-hover.py
 
 `cargo test` includes round trips through `tests/fixtures/fake_pi_server.py`, a fake `pi server` hub with two spokes that speaks the section 4 and 7 protocol (in-memory sessions and questions per machine, an echo instead of a model, and a fake-only `fake_link` command that takes a spoke offline): routing by `hostId`, a spoke going offline and back, the merged inbox. It also serves visual checks: on a computer named like the hub file's name, `PI_DESKTOP_PI=tests/fixtures/fake_pi_server.py` runs it as the hub (default state: hub agent-server, spokes aso and travel-laptop, the laptop offline).
 
+## Deployment
+
+Run `./deploy.sh aso` to deploy Pi Desktop on `aso`. The script requires a clean `master` checkout and rejects local changes or unpushed commits. It fetches from Git, fast-forwards `master` to `origin/master`, builds Pi Desktop, then restarts it. It does not rely on Syncthing to update the checkout.
+
 ## Updates
 
 On Linux x86_64 and macOS Apple Silicon the sidebar offers "Update to v…" when a newer GitHub release exists; a click downloads it, checks its SHA-256 and restarts ([spec](docs/specs/self-update.md)). Releases come from `v*` tags (`.github/workflows/release.yml`).
