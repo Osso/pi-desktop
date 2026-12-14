@@ -1,26 +1,58 @@
 #!/bin/sh
-# A failed build on the target must leave the running Desktop alone.
+# Exercise the target checkout with real Git, but never build, install or restart.
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-sandbox=$(mktemp -d)
+mkdir -p "$root/target"
+sandbox=$(mktemp -d "$root/target/deploy-test.XXXXXX")
 trap 'rm -rf "$sandbox"' EXIT
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
+export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
+export target_dir="$sandbox/target" effects="$sandbox/effects"
+origin="$sandbox/origin"
+git init -q -b master "$origin"
+echo base > "$origin/file"
+git -C "$origin" add file
+git -C "$origin" commit -qm base
+git clone -q "$origin" "$target_dir"
+echo advanced > "$origin/file"
+git -C "$origin" commit -qam advanced
+
 cat > "$sandbox/ssh" <<'SSH'
 #!/bin/sh
-# Run the deployment body against a disposable target, not the real checkout.
-cd() { :; }
-git() {
-    if [ "$1 $2" = 'branch --show-current' ]; then echo master; fi
-}
-cargo() { echo 'fixture: build failed' >&2; return 42; }
+cd() { command cd "$target_dir"; }
+cargo() { echo "cargo $*" >> "$effects"; return 42; }
 . /dev/stdin
 SSH
 printf '%s\n' '#!/bin/sh' 'echo "$0" >> "$effects"' > "$sandbox/record"
 chmod +x "$sandbox/ssh" "$sandbox/record"
 for cmd in install systemctl systemd-run; do ln -s record "$sandbox/$cmd"; done
-status=0
-PATH="$sandbox:$PATH" effects="$sandbox/effects" "$root/deploy.sh" fixture-host > "$sandbox/log" 2>&1 || status=$?
-[ "$status" -eq 42 ] && [ ! -e "$sandbox/effects" ] || {
-    cat "$sandbox/log" >&2
-    echo "Expected build failure 42 and no install or restart; got $status" >&2
-    exit 1
+
+deploy() {
+    status=0
+    : > "$effects"
+    PATH="$sandbox:$PATH" "$root/deploy.sh" fixture-host > "$sandbox/log" 2>&1 || status=$?
+    if [ "$status" -ne "$1" ] || [ "$(cat "$effects")" != "$2" ]; then
+        cat "$sandbox/log" "$effects" >&2
+        echo "Expected exit $1 and actions '$2'; got $status" >&2
+        exit 1
+    fi
 }
+
+# Local changes must survive even when origin has advanced.
+base=$(git -C "$target_dir" rev-parse HEAD)
+echo local > "$target_dir/file"
+deploy 1 ''
+[ "$(git -C "$target_dir" rev-parse HEAD)" = "$base" ]
+[ "$(cat "$target_dir/file")" = local ]
+git -C "$target_dir" restore file
+
+# Only a clean fast-forward reaches Cargo. Its failure prevents installation.
+deploy 42 'cargo build'
+[ "$(git -C "$target_dir" rev-parse HEAD)" = "$(git -C "$origin" rev-parse HEAD)" ]
+cmp "$target_dir/file" "$origin/file"
+
+git -C "$target_dir" commit -qm local --allow-empty
+ahead=$(git -C "$target_dir" rev-parse HEAD)
+deploy 1 ''
+[ "$(git -C "$target_dir" rev-parse HEAD)" = "$ahead" ]
