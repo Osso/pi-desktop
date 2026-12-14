@@ -463,7 +463,7 @@ fn tick_poll(cx: &mut gpui_kit::TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn returning_from_settings_resumes_the_visible_job_poll(cx: &mut gpui_kit::TestAppContext) {
+fn returning_from_access_requests_resumes_the_visible_job_poll(cx: &mut gpui_kit::TestAppContext) {
     let (window, chat) = crate::app::tests::open_chat(cx);
     chat.update(cx, |chat, cx| {
         chat.links.clear();
@@ -475,13 +475,13 @@ fn returning_from_settings_resumes_the_visible_job_poll(cx: &mut gpui_kit::TestA
             background_reply(&id, json!({"toolName":"bash", "output":"starting"})),
             cx,
         );
-        chat.toggle_settings(cx);
+        chat.toggle_access_requests(cx);
     });
     crate::app::tests::draw(cx, window);
     tick_poll(cx);
     chat.update(cx, |chat, cx| {
         assert_eq!(read_count(chat), 0);
-        chat.toggle_settings(cx);
+        chat.toggle_access_requests(cx);
     });
     crate::app::tests::draw(cx, window);
     tick_poll(cx);
