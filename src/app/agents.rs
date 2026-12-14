@@ -56,6 +56,7 @@ impl ChatView {
         self.agent_sync.agent_refresh = None;
         let shown = self.session.child.as_ref().map(|c| c.id.as_str());
         if apply_queued_updates(&mut self.agents, &mut self.agent_sync.agent_updates, shown) {
+            self.sync_background_job_status(cx);
             self.refresh_child(cx);
         }
         cx.notify();
@@ -109,6 +110,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let shown_changed = self.load_agent_list(agents);
+        self.sync_background_job_status(cx);
         if let Some(target) = self.session.pending_agent.take() {
             if self.agents.get(&target).is_none() {
                 self.select_main(cx);
@@ -264,7 +266,8 @@ impl ChatView {
         }
     }
 
-    fn request_child_history(&mut self, retry: bool, cx: &mut Context<Self>) {
+    /// A recovery lookup can delay history reads, but not a known terminal status.
+    fn sync_background_job_status(&mut self, cx: &mut Context<Self>) {
         if let Some(child) = &mut self.session.child
             && child.transcript.background_job_running()
             && let Some(agent) = self.agents.get(&child.id)
@@ -273,6 +276,9 @@ impl ChatView {
             self.agent_sync.background_poll = None;
             self.sync_rows(vec![splice], cx);
         }
+    }
+
+    fn request_child_history(&mut self, retry: bool, cx: &mut Context<Self>) {
         let Some(child) = self.session.child.as_mut() else {
             return;
         };
