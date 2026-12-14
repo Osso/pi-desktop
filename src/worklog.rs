@@ -349,7 +349,7 @@ pub fn meta(tool: &ToolRow, now_ms: u64) -> Vec<(String, Tone)> {
             vec![(format!("+{lines}"), Tone::Added)]
         }
         "read" if tool.status == ToolStatus::Done => {
-            let lines = tool.output.lines().count();
+            let lines = *tool.read_lines.get_or_init(|| tool.output.lines().count());
             vec![(plural(lines, "line"), Tone::Muted)]
         }
         "ask_questions" | "read" => Vec::new(),

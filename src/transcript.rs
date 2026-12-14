@@ -153,6 +153,8 @@ pub struct ToolRow {
     /// Pretty JSON for an expanded generic card; code is borrowed from `args`.
     pub formatted_args: OnceLock<String>,
     pub output: SharedString,
+    /// Count read output only when its completed card is displayed.
+    pub read_lines: OnceLock<usize>,
     pub images: Vec<std::sync::Arc<gpui_kit::Image>>,
     pub status: ToolStatus,
     /// The call's arguments, as streamed so far.
@@ -197,6 +199,7 @@ impl ToolRow {
     fn show_result(&mut self, result: &ToolResult) {
         self.status = result.status;
         self.output.clone_from(&result.output);
+        self.read_lines.take();
         self.images.clone_from(&result.images);
         self.details.clone_from(&result.details);
         if let (Some(answers), Some(details)) = (&result.queued_answers, &mut self.details)

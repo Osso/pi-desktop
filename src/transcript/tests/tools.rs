@@ -88,6 +88,24 @@ fn an_earlier_tool_card_keeps_its_output_after_a_live_update() {
 }
 
 #[test]
+fn read_card_count_follows_replaced_output_without_changing_earlier_snapshots() {
+    let mut t = Transcript::default();
+    let call = json!({"type":"toolCall", "id":"r1", "name":"read", "arguments":{}});
+    t.apply(&json!({"type":"message_end", "message":assistant(json!([call]))}));
+    let finish = |text: &str| {
+        json!({"type":"tool_execution_end", "toolCallId":"r1",
+        "result":{"content":[{"type":"text", "text":text}]}})
+    };
+    let label = |tool: &ToolRow| crate::worklog::meta(tool, 0).remove(0).0;
+    t.apply(&finish("first\r\n\r\nthird\n"));
+    assert_eq!(label(tool_rows(&t)[0]), "3 lines");
+    let earlier = t.rows().to_vec();
+    t.apply(&finish("replacement"));
+    assert_eq!(label(tool_rows(&t)[0]), "1 line");
+    assert!(matches!(&earlier[..], [Row::Tool(tool)] if label(tool) == "3 lines"));
+}
+
+#[test]
 fn streamed_edit_result_shows_the_applied_diff() {
     let mut t = Transcript::default();
     let call =
@@ -361,6 +379,7 @@ fn load_messages_pairs_tool_results_from_history() {
             name: "read".into(),
             summary: "/etc/hosts".into(),
             formatted_args: Default::default(),
+            read_lines: Default::default(),
             output: "no such file".into(),
             images: vec![],
             status: ToolStatus::Error,
