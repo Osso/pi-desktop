@@ -351,17 +351,11 @@ fn a_second_stop_then_does_not_drop_the_first() {
     assert!(take_finished_stops(&mut stopping, 0, &aso).is_empty());
     // s1 ends first: its archive runs; s2 and the other machine's stop keep waiting.
     aso.sessions = vec![session("s1", "ended"), session("s2", "running")];
-    let done: Vec<(String, StopStep)> = take_finished_stops(&mut stopping, 0, &aso)
-        .into_iter()
-        .map(|(p, step)| (p.session_id, step))
-        .collect();
+    let done = take_finished_stops(&mut stopping, 0, &aso);
     assert_eq!(done, [("s1".into(), StopStep::Ready(AfterStop::Archive))]);
     // s2 ends: its delete still runs.
     aso.sessions = vec![session("s1", "ended"), session("s2", "ended")];
-    let done: Vec<(String, StopStep)> = take_finished_stops(&mut stopping, 0, &aso)
-        .into_iter()
-        .map(|(p, step)| (p.session_id, step))
-        .collect();
+    let done = take_finished_stops(&mut stopping, 0, &aso);
     assert_eq!(done, [("s2".into(), StopStep::Ready(AfterStop::Delete))]);
     let left: Vec<&str> = stopping.iter().map(|p| p.session_id.as_str()).collect();
     assert_eq!(left, ["s9"]);

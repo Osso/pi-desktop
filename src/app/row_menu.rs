@@ -185,18 +185,19 @@ fn take_finished_stops(
     stopping: &mut Vec<StopThen>,
     ix: usize,
     host: &Host,
-) -> Vec<(StopThen, StopStep)> {
-    let (finished, waiting): (Vec<_>, Vec<_>) = std::mem::take(stopping)
-        .into_iter()
-        .map(|pending| {
-            let step = match pending.host == ix {
-                true => after_stop_step(pending.then, host.session(&pending.session_id)),
-                false => StopStep::Waiting,
-            };
-            (pending, step)
-        })
-        .partition(|(_, step)| *step != StopStep::Waiting);
-    *stopping = waiting.into_iter().map(|(pending, _)| pending).collect();
+) -> Vec<(String, StopStep)> {
+    let mut finished = Vec::new();
+    stopping.retain_mut(|pending| {
+        if pending.host != ix {
+            return true;
+        }
+        let step = after_stop_step(pending.then, host.session(&pending.session_id));
+        if step == StopStep::Waiting {
+            return true;
+        }
+        finished.push((std::mem::take(&mut pending.session_id), step));
+        false
+    });
     finished
 }
 
@@ -608,7 +609,7 @@ impl ChatView {
     /// Machine `ix`'s sessions changed: do what waits for a stopped worker there.
     pub(super) fn continue_after_stop(&mut self, ix: usize, cx: &mut Context<Self>) {
         let finished = take_finished_stops(&mut self.sidebar.stopping, ix, &self.hosts.list[ix]);
-        for (StopThen { session_id, .. }, step) in finished {
+        for (session_id, step) in finished {
             self.after_stop(ix, session_id, step, cx);
         }
     }
