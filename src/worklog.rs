@@ -161,7 +161,7 @@ pub fn preview(tool: &ToolRow, cwd: &Path) -> String {
             .unwrap_or_default()
             .to_owned(),
         "read" => format!("{}{}", path(), read_range(args)),
-        "edit" | "write" | "ls" => path(),
+        "edit" | "write" | "ls" => path().to_owned(),
         "grep" => match args["path"].as_str() {
             Some(dir) => format!(
                 "{} in {}",
@@ -214,12 +214,13 @@ fn read_range(args: &Value) -> String {
 }
 
 /// `path` relative to `cwd` when it lies inside it.
-pub fn relative_path(path: &str, cwd: &Path) -> String {
+pub fn relative_path<'a>(path: &'a str, cwd: &Path) -> &'a str {
     Path::new(path)
         .strip_prefix(cwd)
         .ok()
         .filter(|rel| !rel.as_os_str().is_empty())
-        .map_or_else(|| path.to_owned(), |rel| rel.display().to_string())
+        .and_then(Path::to_str)
+        .unwrap_or(path)
 }
 
 /// Milliseconds the call ran: until it finished, or until `now` while running.
@@ -580,6 +581,9 @@ mod tests {
         assert_eq!(heading(&custom), "Search current session history");
         assert_eq!(read_range(&json!({"offset": 7})), ":7");
         assert_eq!(read_range(&json!({"limit": 3})), ":1-3");
+        assert_eq!(relative_path("/w/src/café.rs", cwd), "src/café.rs");
+        assert_eq!(relative_path("/w", cwd), "/w");
+        assert_eq!(relative_path("/work/a", cwd), "/work/a");
         assert_eq!(relative_path("/etc/hosts", cwd), "/etc/hosts");
     }
 

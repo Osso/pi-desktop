@@ -281,7 +281,7 @@ impl ChatView {
         )
         .chain(files.iter().map(|file| {
             let path = file.path.clone();
-            let name = split_path(&worklog::relative_path(&file.path, &cwd)).1;
+            let name = split_path(worklog::relative_path(&file.path, &cwd)).1;
             chip(
                 SharedString::from(format!("diff-chip:{path}")),
                 name,
@@ -478,7 +478,7 @@ fn diff_collapse_icon(collapsed: bool, cx: &App) -> Icon {
 
 fn diff_file_path(file: &EditedFile, cwd: &std::path::Path, cx: &App) -> Div {
     let theme = cx.theme();
-    let (dir, name) = split_path(&worklog::relative_path(&file.path, cwd));
+    let (dir, name) = split_path(worklog::relative_path(&file.path, cwd));
     h_flex()
         .flex_1()
         .min_w_0()
