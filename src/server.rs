@@ -129,8 +129,8 @@ pub struct Attachment {
     pub read_only: bool,
     /// Only an observer created by controller_busy can retry on re-selection.
     pub controller_busy: bool,
-    /// Events below this sequence are in the attach snapshot.
-    next_sequence: u64,
+    /// First acceptable sequence. None after receiving the largest wire sequence.
+    next_sequence: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

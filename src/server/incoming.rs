@@ -386,7 +386,7 @@ impl Host {
             runtime_instance_id: runtime,
             read_only,
             controller_busy: read_only && mode == AttachMode::BusyObserver,
-            next_sequence: data["firstSequence"].as_u64().unwrap_or(0),
+            next_sequence: Some(data["firstSequence"].as_u64().unwrap_or(0)),
         });
         let mut events = Self::take_attached_events(session_id, read_only, data);
         for message in early {
@@ -449,10 +449,10 @@ impl Host {
             return Vec::new();
         }
         if let Some(sequence) = message["sequence"].as_u64() {
-            if sequence < attached.next_sequence {
+            if attached.next_sequence.is_none_or(|next| sequence < next) {
                 return Vec::new();
             }
-            attached.next_sequence = sequence + 1;
+            attached.next_sequence = sequence.checked_add(1);
         }
         vec![HostEvent::Rpc(message["event"].take())]
     }
