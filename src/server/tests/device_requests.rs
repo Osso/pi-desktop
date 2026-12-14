@@ -137,7 +137,9 @@ fn device_discovery_reports_other_errors_and_offline_decisions_still_fail() {
 
 #[test]
 fn device_requests_refresh_after_a_machine_reconnects_but_not_on_status_heartbeats() {
-    let mut hosts = hub(json!({}), vec![], vec![]);
+    let mut hosts = hub_with_device_discovery(json!({}), vec![], vec![]);
+    let initial = sent(&mut hosts);
+    let old = initial.iter().find(|cmd| cmd["hostId"] == "aso").unwrap();
     let machine =
         |status| json!({"type":"machine_updated", "machine":{"hostId":"aso","status":status}});
     let snapshot = || {
@@ -160,4 +162,24 @@ fn device_requests_refresh_after_a_machine_reconnects_but_not_on_status_heartbea
         .collect();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0]["hostId"], "aso");
+    hosts.receive(
+        0,
+        ok(
+            &requests[0]["id"],
+            "list_device_requests",
+            json!({"requests":[]}),
+        ),
+    );
+    hosts.receive(
+        0,
+        ok(
+            &old["id"],
+            "list_device_requests",
+            json!({"requests":[pixel_request()]}),
+        ),
+    );
+    assert!(
+        hosts.list[aso].device_requests.is_empty(),
+        "the old connection restored an obsolete request"
+    );
 }
