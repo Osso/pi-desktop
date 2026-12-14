@@ -8,7 +8,9 @@ cat > "$sandbox/ssh" <<'SSH'
 #!/bin/sh
 # Run the deployment body against a disposable target, not the real checkout.
 cd() { :; }
-git() { :; }
+git() {
+    if [ "$1 $2" = 'branch --show-current' ]; then echo master; fi
+}
 cargo() { echo 'fixture: build failed' >&2; return 42; }
 . /dev/stdin
 SSH
