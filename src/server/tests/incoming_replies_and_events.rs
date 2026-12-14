@@ -184,6 +184,9 @@ fn only_the_attached_generation_reaches_the_view_in_sequence() {
         event("s1", "r0", 11, "old generation"),
         event("s1", "r1", 10, "duplicate"),
         event("s1", "r1", 11, "second"),
+        event("s1", "r1", u64::MAX, "last"),
+        event("s1", "r1", u64::MAX, "duplicate last"),
+        event("s1", "r1", 0, "stale"),
     ] {
         seen.extend(hosts.receive(0, message));
     }
@@ -194,7 +197,7 @@ fn only_the_attached_generation_reaches_the_view_in_sequence() {
             other => panic!("{other:?}"),
         })
         .collect();
-    assert_eq!(texts, ["first", "second"]);
+    assert_eq!(texts, ["first", "second", "last"]);
 }
 
 #[test]
