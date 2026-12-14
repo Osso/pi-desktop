@@ -942,7 +942,7 @@ impl Hosts {
             (false, _) => {
                 let attached = host.reset_link();
                 let acc = &mut self.accounts[account];
-                // Reconnect requests these lists again. Revisions from the old link may be higher.
+                // Inventory replies belong to the old link. Keep receipts for explicit actions.
                 acc.pending.retain(|_, (target, pending)| {
                     *target != Some(ix)
                         || !matches!(
@@ -950,6 +950,8 @@ impl Hosts {
                             Pending::ListSessions
                                 | Pending::ListQuestions
                                 | Pending::ListDeviceRequests
+                                | Pending::ListLogins
+                                | Pending::ListProjectQuotas
                         )
                 });
                 let hub = acc.hub_host_id.as_deref().unwrap_or(&acc.hub);
