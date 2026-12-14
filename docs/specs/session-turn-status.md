@@ -1,6 +1,6 @@
 # Session turn status
 
-The sidebar and Ctrl+L session list show whether a server worker is working or idle.
+The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to distinguish working sessions from idle sessions.
 
 ## What it must do
 
@@ -12,8 +12,8 @@ The sidebar and Ctrl+L session list show whether a server worker is working or i
 - [x] Read `turn.busy` and `turn.since` from a session summary. When `turn` is present, show the turn state; when it is absent, show the activity age. The turn label's tooltip on the open session's row adds the last measured reply speed (`Last reply: 85 tok/s`) once Desktop measured one (user decision 2026-12-10).
 - [x] Show `working` for a busy turn. Show `idle` for the first minute of inactivity, then the elapsed idle time (for example, `idle 5m`). Use the turn timestamp, not the heartbeat.
 - [x] Use the attached client's turn state for the open session. If the summary still reports the prior turn as busy, show `idle` without an age until the idle timestamp arrives.
-- [x] Before the open session's full child list loads, a live update, including a terminal update, takes precedence over the matching summary child row in the sidebar.
-- [x] In the sidebar and Ctrl+L, show the session as `working` if its main turn is busy or at least one child agent is working. A child agent is working while it has a busy turn or an active background job, even if its turn has ended. When no child agent is working, use the main turn state again. This status rule does not start, extend, or reset the main turn or its composer timers.
+- [x] For an attached session, use live child updates to determine its busy state in the sidebar, Ctrl+L, and the idle inbox, even before the full child list loads. A live update, including one that reports a child has finished, overrides the matching summary child. Summary children with no matching live update still count until the full list loads. Then use the full list instead of the summary.
+- [x] A session is working if its main turn is busy or at least one child agent is working. Show `working` in the sidebar and Ctrl+L, and exclude the session from the idle inbox. A child agent is working while it has a busy turn or an active background job, even if its turn has ended. When no child agent is working, use the main turn state again. This status rule does not start, extend, or reset the main turn or its composer timers.
 - [x] Use muted text for idle and retain the existing working color. Hovering over the detail explains the state.
 - [x] When the open session's turn settles, the working line above the composer keeps its final time as `Worked for 1m 23s` until the next turn starts or another session opens (user request 2026-12-11). Desktop measures it from `agent_start`; it is not shown again after the session is reopened, because saved sessions do not record when the final reply ended.
 - [x] When switching back to a busy session, use its `turn.since` to include time away in the working line and final total. While a main-session tool runs, label the elapsed time `Turn:` to distinguish the turn total from the tool row's duration. A child agent's timer still measures its current activity. A new turn starts fresh.
@@ -39,6 +39,7 @@ The sidebar and Ctrl+L session list show whether a server worker is working or i
 - `src/app/composer_card/tests/working_line.rs`: `the_working_line_keeps_the_turn_time_once_the_turn_settles` and `switching_back_to_a_running_tool_keeps_the_whole_turn_time` cover totals. `thinking_counts_from_the_latest_tool_finish_even_after_reattach` covers the main thinking timer.
 - `src/app/composer_card/tests/working_line.rs`: `reply_speed_appears_beside_the_live_and_settled_timers` and `measured_speed_follows_its_session_across_switches_and_restarts`. `src/app/tests/child_activity.rs` checks that a child does not inherit the parent's reading.
 - `src/app/tests/transcript.rs`: Thinking row duration.
+- `src/app/inbox/tests.rs`: `early_child_updates_drive_idle_status_before_the_full_list` covers early live updates, unmatched summary children, and the switch to the full list.
 - `src/server/tests.rs`, and `src/app/sidebar/tests.rs`, `src/app/sessions_view/tests.rs` and the tests in `src/picker.rs`.
 - Installed aso build `4be39b6`, private display: both views showed the idle and working tooltips. The Ctrl+L list rendered an unselected idle label dimmer than an unselected working label; the sidebar used its existing muted detail color for both unselected rows.
 
