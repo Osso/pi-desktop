@@ -481,7 +481,18 @@ fn a_running_background_job_poll_sends_reads_until_it_completes(cx: &mut gpui_ki
     });
     tick_poll(cx);
     chat.update(cx, |chat, cx| {
-        // The poll re-requested the job on its own; answer that request.
+        let id = pending_read_id(chat);
+        chat.apply_rpc(
+            json!({"type":"response", "command":"get_agent_messages", "id":id,
+            "success":false, "error":"read timed out"}),
+            cx,
+        );
+        assert_eq!(background_tool(chat).output.as_str(), "step one\n");
+        assert_eq!(read_count(chat), 0, "no immediate retry");
+    });
+    tick_poll(cx);
+    chat.update(cx, |chat, cx| {
+        // The next scheduled poll recovers without a new agent revision.
         let poll_id = pending_read_id(chat);
         chat.apply_rpc(
             background_reply(
