@@ -262,7 +262,6 @@ fn agents_show_under_running_sessions_that_are_not_open() {
     };
     let rows = |session: &SessionSummary, open| {
         summary_agent_rows(session, open)
-            .into_iter()
             .map(|(agent, depth)| (agent.id.clone(), agent.name.clone(), depth))
             .collect::<Vec<_>>()
     };

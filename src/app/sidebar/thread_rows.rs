@@ -171,12 +171,12 @@ impl ChatView {
         let Some(owner) = self.session.selected.as_ref() else {
             return Vec::new();
         };
-        let selected = self.session.child.as_ref().map(|c| c.id.clone());
+        let selected = self.session.child.as_ref().map(|c| c.id.as_str());
         self.agents
-            .visible(selected.as_deref())
+            .visible(selected)
             .map(|agent| {
                 let id = agent.id.clone();
-                let is_selected = selected.as_deref() == Some(agent.id.as_str());
+                let is_selected = selected == Some(agent.id.as_str());
                 let look = RowLook {
                     selected: is_selected && !self.body_view(),
                     active: is_selected,
@@ -210,43 +210,42 @@ impl ChatView {
             .collect()
     }
 
-    /// The agents of a running session that is not open, from its summary;
-    /// a click opens the session and shows the agent.
+    /// Show summary agents until the session's live list loads.
     pub(super) fn render_summary_agent_rows(
         &self,
         host: usize,
         session: &SessionSummary,
         live: bool,
         cx: &Context<Self>,
-    ) -> Vec<AnyElement> {
-        summary_agent_rows(session, live)
-            .into_iter()
-            .map(|(agent, depth)| {
-                let id = format!("agent:{host}:{}:{}", session.session_id, agent.id);
-                let session_id = session.session_id.clone();
-                let agent_id = agent.id.clone();
-                agent_row(id, agent, depth, RowLook::default(), cx)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_session_agent(host, &session_id, agent_id.clone(), cx)
-                    }))
-                    .into_any_element()
-            })
-            .collect()
+    ) -> impl Iterator<Item = AnyElement> {
+        summary_agent_rows(session, live).map(move |(agent, depth)| {
+            let id = format!("agent:{host}:{}:{}", session.session_id, agent.id);
+            let session_id = session.session_id.clone();
+            let agent_id = agent.id.clone();
+            agent_row(id, agent, depth, RowLook::default(), cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_session_agent(host, &session_id, agent_id.clone(), cx)
+                }))
+                .into_any_element()
+        })
     }
 }
 
 /// The agent rows under a running session, with their nesting depth: the
 /// agents its summary lists. A session whose live list is loaded (`live`)
 /// shows that instead.
-pub(super) fn summary_agent_rows(session: &SessionSummary, live: bool) -> Vec<(&Agent, usize)> {
-    if live || !session.running {
-        return Vec::new();
-    }
-    session
-        .agents
+pub(super) fn summary_agent_rows(
+    session: &SessionSummary,
+    live: bool,
+) -> impl Iterator<Item = (&Agent, usize)> {
+    let agents = if live || !session.running {
+        &[]
+    } else {
+        session.agents.as_slice()
+    };
+    agents
         .iter()
-        .map(|agent| (agent, agents::depth(agent, &session.agents)))
-        .collect()
+        .map(move |agent| (agent, agents::depth(agent, agents)))
 }
 
 /// An agent row, indented by `depth`: status dot, "name · activity", type.
