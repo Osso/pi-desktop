@@ -439,16 +439,17 @@ impl Hosts {
         })
     }
 
-    /// Leaving the selection does not cancel the worker start. Its reply still updates inventory.
+    /// Leaving cancels automatic opening, not the restore or worker start itself.
     pub fn leave_pending_resumes(&mut self) {
         for account in &mut self.accounts {
             for (_, pending) in account.pending.values_mut() {
-                if let Pending::Start {
-                    resume: Some(_),
-                    open,
-                } = pending
-                {
-                    *open = false;
+                match pending {
+                    Pending::Start {
+                        resume: Some(_),
+                        open,
+                    }
+                    | Pending::Unarchive { open, .. } => *open = false,
+                    _ => {}
                 }
             }
         }
