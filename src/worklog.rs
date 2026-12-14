@@ -414,11 +414,9 @@ pub fn edited_files<'a>(
 fn changed_lines(tool: &ToolRow, visible: bool) -> (Vec<DiffLine<'_>>, (usize, usize)) {
     if tool.name == "write" {
         let content = str_field(&tool.args, "content");
-        if !visible {
-            return (Vec::new(), (diff::file_lines(content).count(), 0));
-        }
-        let lines = diff::added_lines(content);
-        let count = lines.len();
+        let limit = if visible { usize::MAX } else { 0 };
+        let (lines, hidden) = diff::added_preview(content, limit);
+        let count = lines.len() + hidden;
         return (lines, (count, 0));
     }
     if !visible {

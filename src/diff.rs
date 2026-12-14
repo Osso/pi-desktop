@@ -160,12 +160,7 @@ pub fn diff_from_edit_args(args: &Value) -> Vec<DiffLine<'_>> {
     lines
 }
 
-/// A written file's content as added lines numbered from 1.
-pub fn added_lines(content: &str) -> Vec<DiffLine<'_>> {
-    added_preview(content, usize::MAX).0
-}
-
-/// The visible added lines and the number of file lines after them.
+/// Added lines numbered from 1 and the count after the limit. Use zero for counts only.
 pub fn added_preview(content: &str, limit: usize) -> (Vec<DiffLine<'_>>, usize) {
     let mut lines = file_lines(content);
     let visible = lines
@@ -426,6 +421,7 @@ mod tests {
     #[test]
     fn write_preview_reports_hidden_lines_without_changing_the_full_diff() {
         let content = "one\r\ttwo\r\n\nlast\r";
+        assert_eq!(added_preview(content, 0), (Vec::new(), 4));
         let (shown, hidden) = added_preview(content, 2);
         assert_eq!(
             shown,
@@ -436,7 +432,7 @@ mod tests {
         );
         assert_eq!(hidden, 2);
         assert_eq!(
-            added_lines(content).last(),
+            added_preview(content, usize::MAX).0.last(),
             Some(&line(LineKind::Added, None, Some(4), "last"))
         );
     }
@@ -452,7 +448,8 @@ mod tests {
 
     #[test]
     fn written_content_is_numbered_added_lines() {
-        let lines = added_lines("one\ntwo\n");
+        let (lines, hidden) = added_preview("one\ntwo\n", usize::MAX);
+        assert_eq!(hidden, 0);
         assert_eq!(lines[1], line(LineKind::Added, None, Some(2), "two"));
         assert_eq!(stats(&lines), (2, 0));
     }
