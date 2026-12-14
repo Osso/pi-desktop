@@ -327,6 +327,44 @@ fn a_session_gone_after_its_stop_is_an_error_except_for_delete(cx: &mut gpui_kit
     });
 }
 
+#[gpui_kit::test]
+fn rejected_stop_cancels_only_its_own_follow_up(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{apply_frame, open_chat};
+    for retry in [false, true] {
+        let (_, chat) = open_chat(cx);
+        let stop = chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.stop_then(0, "s1".into(), AfterStop::Delete, cx);
+            if retry {
+                chat.stop_then(0, "s1".into(), AfterStop::Archive, cx);
+            }
+            chat.hosts.take_outbox(0).remove(0)
+        });
+        assert_eq!(stop["type"], "stop_session");
+        apply_frame(
+            &chat,
+            cx,
+            json!({"type":"response", "id":stop["id"], "command":"stop_session", "success":false, "error":{"code":"stale_runtime", "message":"worker changed"}}),
+        );
+        apply_frame(
+            &chat,
+            cx,
+            json!({"type":"session_updated", "hostId":stop["hostId"], "revision":2, "session":{"sessionId":"s1", "cwd":"/p", "status":"ended"}}),
+        );
+        let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let follow_ups: Vec<_> = sent
+            .iter()
+            .filter_map(|frame| frame["type"].as_str())
+            .filter(|kind| matches!(*kind, "archive_session" | "delete_session"))
+            .collect();
+        if retry {
+            assert_eq!(follow_ups, ["archive_session"]);
+        } else {
+            assert!(follow_ups.is_empty(), "{sent:?}");
+        }
+    }
+}
+
 #[test]
 fn a_second_stop_then_does_not_drop_the_first() {
     let session = |id: &str, status: &str| {
