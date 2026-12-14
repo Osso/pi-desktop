@@ -4,7 +4,7 @@ When Desktop automatically reattaches to the same parent session, the user's sel
 
 ## What it must do
 
-- [x] If the recovered list contains the selected child, request its history once and show its current transcript.
+- [x] If the recovered list contains the selected child, request its history once for that recovery, even if the recovered revision differs from the revision before reattachment. Show the returned transcript without making a second request for the recovered revision. Later updates to the selected child can still refresh its history.
 - [x] If the recovered list omits the child, show the parent instead and do not request the absent child's history. The recovered list sets sidebar membership for all children. An earlier update cannot restore an omitted child; a later update can add it again.
 - [x] Selecting the same child again while the list is loading keeps the lookup active. Selecting the parent or a different child cancels that lookup for the original child.
 
@@ -12,4 +12,4 @@ When Desktop automatically reattaches to the same parent session, the user's sel
 
 ## Implementation and tests
 
-`src/app/hosts.rs` handles the replacement snapshot and tests retained and removed children. `src/app/agents.rs` handles child selection and history receipts, and tests leaving a child while a request is pending. `src/server.rs` routes reads to the current attachment.
+`src/app/hosts.rs` handles the replacement snapshot. `reattach_refreshes_the_selected_child_only_while_listed` in `src/app/hosts/tests.rs` checks that recovery makes one history request for a changed revision and none when the list omits the child. `src/app/agents.rs` handles child selection and history receipts, and tests leaving a child while a request is pending. `src/server.rs` routes reads to the current attachment.
