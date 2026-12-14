@@ -178,6 +178,30 @@ fn background_poll_waits_for_recovered_child_membership(cx: &mut gpui_kit::TestA
 }
 
 #[gpui_kit::test]
+fn a_job_can_finish_while_the_recovery_list_is_pending(cx: &mut gpui_kit::TestAppContext) {
+    use crate::transcript::{Row, ToolStatus};
+    use serde_json::json;
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.agents.load(&[json!({"id":"job", "agentType":"background", "lifecycle":"running"})]);
+        chat.select_agent(Some("job".into()), cx);
+        let request = chat.hosts.take_outbox(0).remove(0);
+        chat.apply_rpc(json!({"type":"response", "command":"get_agent_messages", "id":request["command"]["id"],
+            "success":true, "data":{"messages":[],"backgroundJob":{"toolName":"bash", "output":"last output"}}}), cx);
+        chat.session_attached(false, &json!({"messages":[]}), json!({}), cx);
+        chat.hosts.take_outbox(0);
+        chat.apply_rpc(json!({"type":"agent_updated", "agent":{"id":"job", "agentType":"background", "revision":2, "lifecycle":"completed"}}), cx);
+        chat.apply_agent_updates(cx);
+        assert!(chat.hosts.take_outbox(0).is_empty());
+        assert!(matches!(chat.shown().rows(), [Row::Tool(tool)] if tool.status == ToolStatus::Done && tool.output == "last output"));
+        chat.apply_rpc(json!({"type":"response", "command":"get_agents", "success":false, "error":"timeout"}), cx);
+        assert!(matches!(chat.shown().rows(), [Row::Tool(tool), Row::Notice {error: true, ..}] if tool.status == ToolStatus::Done));
+        assert!(chat.hosts.take_outbox(0).is_empty());
+    });
+}
+
+#[gpui_kit::test]
 fn reselecting_child_during_recovery_still_loads_its_history(cx: &mut gpui_kit::TestAppContext) {
     use crate::transcript::Row;
     use serde_json::json;
