@@ -14,7 +14,6 @@ use gpui_kit::*;
 use super::diffview;
 use super::rows::RowContext;
 use super::rpx;
-use crate::diff;
 use crate::theme::tokens;
 use crate::transcript::{ToolRow, ToolStatus};
 use crate::worklog;
@@ -247,8 +246,7 @@ fn read_facts(tool: &ToolRow, cx: &App) -> Vec<(String, Hsla)> {
 }
 
 fn render_edit(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
-    let lines = worklog::edit_lines(tool);
-    let (added, removed) = *tool.change_counts.get_or_init(|| diff::stats(&lines));
+    let (lines, (added, removed)) = worklog::edit_preview(tool);
     let path = worklog::preview(tool, &rcx.cwd);
     let applied = tool.details()["diff"].is_string();
     detail_box(cx)

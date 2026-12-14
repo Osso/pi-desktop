@@ -118,8 +118,8 @@ fn streamed_edit_result_shows_the_applied_diff() {
                        "result": {"content": [{"type": "text", "text": "ok"}], "details": {"diff": "-1 a\n+1 b"}}}),
         ],
     );
-    let lines = crate::worklog::edit_lines(tool_rows(&t)[0]);
-    assert_eq!(crate::diff::stats(&lines), (1, 1));
+    let (lines, counts) = crate::worklog::edit_preview(tool_rows(&t)[0]);
+    assert_eq!(counts, (1, 1));
     assert_eq!((lines[0].text, lines[1].text), ("a", "b"));
     assert_eq!(tool_rows(&t)[0].status, ToolStatus::Done);
 
@@ -134,6 +134,9 @@ fn streamed_edit_result_shows_the_applied_diff() {
     t.apply(&json!({"type":"tool_execution_end", "toolCallId":"e1",
         "result":{"details":{"diff":"+1 first\n+2 second"}}}));
     assert_eq!(labels(tool_rows(&t)[0]), ["+2", "−0"]);
+    let (lines, counts) = crate::worklog::edit_preview(tool_rows(&t)[0]);
+    assert_eq!(counts, (2, 0));
+    assert_eq!((lines[0].text, lines[1].text), ("first", "second"));
     assert!(matches!(&earlier[..], [Row::Tool(tool)] if labels(tool) == ["+1", "−1"]));
 }
 

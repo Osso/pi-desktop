@@ -308,11 +308,13 @@ pub enum Tone {
 }
 
 /// The diff of an edit: pi's `details.diff` once applied, else the arguments.
-pub fn edit_lines<'a>(tool: &'a ToolRow) -> Vec<DiffLine<'a>> {
-    match tool.details()["diff"].as_str() {
+pub fn edit_preview(tool: &ToolRow) -> (Vec<DiffLine<'_>>, (usize, usize)) {
+    let lines = match tool.details()["diff"].as_str() {
         Some(text) => diff::parse_display_diff(text),
         None => diff::diff_from_edit_args(&tool.args),
-    }
+    };
+    let counts = *tool.change_counts.get_or_init(|| diff::stats(&lines));
+    (lines, counts)
 }
 
 fn change_counts(tool: &ToolRow) -> (usize, usize) {
@@ -445,9 +447,7 @@ fn changed_lines(tool: &ToolRow, visible: bool) -> (Vec<DiffLine<'_>>, (usize, u
         let added = lines.len();
         return (lines, (added, 0));
     }
-    let lines = edit_lines(tool);
-    let counts = *tool.change_counts.get_or_init(|| diff::stats(&lines));
-    (lines, counts)
+    edit_preview(tool)
 }
 
 #[cfg(test)]
