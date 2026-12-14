@@ -140,7 +140,7 @@ impl ChatView {
         let is_selected = selected == Some(&clicked_key);
         let title = Self::render_entry_title(view, entry, &clicked_key, is_selected);
         let note = Self::render_entry_note(view, &clicked_key, is_selected, cx);
-        Self::entry_row_shell(entry, clicked_key, is_selected, cx)
+        Self::entry_row_shell(entry, clicked_key, is_selected, view.archived, cx)
             .child(Self::render_entry_dot(entry, cx))
             .child(div().flex_1().min_w_0().child(title))
             .children(note)
@@ -155,6 +155,7 @@ impl ChatView {
         entry: &Entry,
         clicked_key: (usize, String),
         is_selected: bool,
+        archived: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let theme = cx.theme();
@@ -183,7 +184,12 @@ impl ChatView {
                 false => el.hover(|el| el.bg(accent)),
             })
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.click_session_entry(&clicked_key, window, cx)
+                if this
+                    .sessions_view()
+                    .is_some_and(|view| view.archived == archived)
+                {
+                    this.click_session_entry(&clicked_key, window, cx);
+                }
             }))
     }
 
