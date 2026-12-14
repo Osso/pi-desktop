@@ -200,30 +200,27 @@ pub struct SplitRow<'a> {
 /// Pair each run of removed lines with the added lines that follow it;
 /// context and gaps show on both sides. Return at most `limit` rows and the count left out.
 pub fn split_rows<'a>(mut lines: &'a [DiffLine<'a>], limit: usize) -> (Vec<SplitRow<'a>>, usize) {
-    let mut rows = Vec::new();
+    let mut rows = Vec::with_capacity(lines.len().min(limit));
     let mut hidden = 0;
-    while let Some((line, rest)) = lines.split_first() {
-        if matches!(line.kind, LineKind::Context | LineKind::Gap) {
-            if rows.len() < limit {
-                rows.push(SplitRow {
-                    left: Some(line),
-                    right: Some(line),
-                });
-            } else {
-                hidden += 1;
+    while let Some(line) = lines.first() {
+        let (left, right, rest) = match line.kind {
+            LineKind::Context | LineKind::Gap => {
+                let (shared, rest) = lines.split_at(1);
+                (shared, shared, rest)
             }
-            lines = rest;
-            continue;
-        }
-        let (removed, rest) = split_leading_kind(lines, LineKind::Removed);
-        let (added, rest) = split_leading_kind(rest, LineKind::Added);
-        let pairs = removed.len().max(added.len());
+            LineKind::Removed | LineKind::Added => {
+                let (removed, rest) = split_leading_kind(lines, LineKind::Removed);
+                let (added, rest) = split_leading_kind(rest, LineKind::Added);
+                (removed, added, rest)
+            }
+        };
+        let pairs = left.len().max(right.len());
         let visible = pairs.min(limit - rows.len());
         hidden += pairs - visible;
         for pair in 0..visible {
             rows.push(SplitRow {
-                left: removed.get(pair),
-                right: added.get(pair),
+                left: left.get(pair),
+                right: right.get(pair),
             });
         }
         lines = rest;
