@@ -136,6 +136,48 @@ fn reattach_refreshes_the_selected_child_only_while_listed(cx: &mut gpui_kit::Te
 }
 
 #[gpui_kit::test]
+fn background_poll_waits_for_recovered_child_membership(cx: &mut gpui_kit::TestAppContext) {
+    use serde_json::json;
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    let job = json!({"id":"job", "agentType":"background", "lifecycle":"running"});
+    let reply = |id: &serde_json::Value| {
+        json!({"type":"response", "command":"get_agent_messages", "id":id,
+        "success":true, "data":{"messages":[],"backgroundJob":{"toolName":"bash", "output":"working"}}})
+    };
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.agents.load(std::slice::from_ref(&job));
+        chat.select_agent(Some("job".into()), cx);
+        let request = chat.hosts.take_outbox(0).remove(0);
+        chat.apply_rpc(reply(&request["command"]["id"]), cx);
+        assert!(chat.shown().background_job_running());
+        chat.session_attached(false, &json!({"messages":[]}), json!({}), cx);
+        let sent = chat.hosts.take_outbox(0);
+        assert!(sent.iter().any(|f| f["command"]["type"] == "get_agents"));
+    });
+    let tick = |cx: &mut gpui_kit::TestAppContext| {
+        cx.run_until_parked();
+        cx.background_executor.advance_clock(Duration::from_secs(3));
+        cx.run_until_parked();
+    };
+    tick(cx);
+    chat.update(cx, |chat, cx| {
+        assert!(!chat.hosts.take_outbox(0).iter().any(|f| f["command"]["type"] == "get_agent_messages"));
+        chat.apply_rpc(json!({"type":"response","command":"get_agents","success":true,"data":{"agents":[job]}}),cx);
+        let sent = chat.hosts.take_outbox(0);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["command"]["agentId"], "job");
+        chat.apply_rpc(reply(&sent[0]["command"]["id"]), cx);
+    });
+    tick(cx);
+    chat.update(cx, |chat, _| {
+        let sent = chat.hosts.take_outbox(0);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["command"]["type"], "get_agent_messages");
+    });
+}
+
+#[gpui_kit::test]
 fn reselecting_child_during_recovery_still_loads_its_history(cx: &mut gpui_kit::TestAppContext) {
     use crate::transcript::Row;
     use serde_json::json;
