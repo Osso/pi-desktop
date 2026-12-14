@@ -76,7 +76,7 @@ fn head(text: &str, keep: usize) -> String {
         shown.push_str("\n… ");
         shown.push_str(&worklog::plural(hidden, "more line"));
     }
-    shown.replace('\t', "    ")
+    expand_tabs(shown)
 }
 
 /// The last `keep` lines, after a count of the earlier ones.
@@ -85,11 +85,19 @@ fn tail(text: &str, keep: usize) -> String {
     let mut last: Vec<_> = lines.by_ref().rev().take(keep).collect();
     last.reverse();
     let hidden = lines.count();
-    let shown = last.join("\n").replace('\t', "    ");
+    let shown = expand_tabs(last.join("\n"));
     if hidden == 0 {
         shown
     } else {
         format!("… {}\n{shown}", worklog::plural(hidden, "earlier line"))
+    }
+}
+
+fn expand_tabs(text: String) -> String {
+    if text.contains('\t') {
+        text.replace('\t', "    ")
+    } else {
+        text
     }
 }
 
