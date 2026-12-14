@@ -465,13 +465,18 @@ fn stop_targets_only_the_listed_server_worker() {
             on("aso", terminal),
             on("aso", stopped),
             on("aso", session("saved", "/p", None)),
+            on("aso", session("empty", "/p", Some(""))),
+            on("aso", session("blank", "/p", Some(" \t"))),
             on("aso", session("live", "/p", Some("worker-2"))),
         ],
         vec![],
     );
     let aso = ix(&hosts, "aso");
-    for id in ["terminal", "saved", "stopped"] {
-        assert!(hosts.stop_session(aso, id).is_err());
+    for id in ["terminal", "saved", "stopped", "empty", "blank"] {
+        assert!(
+            hosts.stop_session(aso, id).is_err(),
+            "stop accepted for {id}"
+        );
     }
     assert!(sent(&mut hosts).is_empty());
     hosts.stop_session(aso, "live").unwrap();

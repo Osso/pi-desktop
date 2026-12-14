@@ -133,6 +133,9 @@ fn only_an_ordinary_live_main_session_may_be_previewed() {
         machine.sessions.push(managed);
         machine.sessions.push(supervisor);
         machine.sessions.push(stopped);
+        machine
+            .sessions
+            .push(SessionSummary::from_value(&session("blank", "/p", Some("  "))).unwrap());
     }
 
     // The eligibility the row menu asks about.
@@ -150,6 +153,7 @@ fn only_an_ordinary_live_main_session_may_be_previewed() {
         ("managed", "rt-m"),
         ("supervisor", "rt-s"),
         ("stopped", "rt-e"),
+        ("blank", "  "),
     ] {
         let error = hosts
             .project_move(
