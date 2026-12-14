@@ -282,8 +282,8 @@ impl ChatView {
             .into_any_element(),
         )
         .chain(files.iter().map(|file| {
-            let path = file.path.clone();
-            let name = split_path(worklog::relative_path(&file.path, &cwd)).1;
+            let path = file.path.to_owned();
+            let name = split_path(worklog::relative_path(file.path, &cwd)).1;
             chip(
                 SharedString::from(format!("diff-chip:{path}")),
                 name.to_owned(),
@@ -393,7 +393,7 @@ impl ChatView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let collapsed = self.diff.collapsed.contains(&file.path);
+        let collapsed = self.diff.collapsed.contains(file.path);
         v_flex()
             .mt_2()
             .rounded_lg()
@@ -421,7 +421,7 @@ impl ChatView {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let theme = cx.theme();
-        let path = file.path.clone();
+        let path = file.path.to_owned();
         let edits = file.changes.len();
         h_flex()
             .id(SharedString::from(format!("diff-file:{path}")))
@@ -479,7 +479,7 @@ fn diff_collapse_icon(collapsed: bool, cx: &App) -> Icon {
 
 fn diff_file_path(file: &EditedFile, cwd: &std::path::Path, cx: &App) -> Div {
     let theme = cx.theme();
-    let (dir, name) = split_path(worklog::relative_path(&file.path, cwd));
+    let (dir, name) = split_path(worklog::relative_path(file.path, cwd));
     h_flex()
         .flex_1()
         .min_w_0()

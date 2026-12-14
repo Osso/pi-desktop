@@ -368,7 +368,7 @@ pub fn plural(count: usize, noun: &str) -> String {
 /// One file the session changed, with its edits in order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditedFile<'a> {
-    pub path: String,
+    pub path: &'a str,
     /// Each successful edit or write: its row and its diff lines.
     pub changes: Vec<(usize, Vec<DiffLine<'a>>)>,
     pub added: usize,
@@ -399,7 +399,7 @@ pub fn edited_files<'a>(
         let file_ix = *by_path.entry(path).or_insert_with(|| {
             let index = files.len();
             files.push(EditedFile {
-                path: path.to_owned(),
+                path,
                 changes: Vec::new(),
                 added: 0,
                 removed: 0,
@@ -763,7 +763,7 @@ mod tests {
             .iter()
             .map(|f| {
                 (
-                    f.path.as_str(),
+                    f.path,
                     f.changes.iter().map(|c| c.0).collect(),
                     (f.added, f.removed),
                 )
