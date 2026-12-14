@@ -233,7 +233,7 @@ impl ChatView {
                         .as_ref()
                         .is_some_and(|child| child.pending_request.is_none())
                     {
-                        this.request_child_history(false, cx);
+                        this.refresh_child(cx);
                     }
                     running
                 });
