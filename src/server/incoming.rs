@@ -22,14 +22,18 @@ impl Host {
     pub(super) fn on_data(&mut self, pending: Pending, data: &mut Value) -> Vec<HostEvent> {
         match pending {
             Pending::ListSessions => {
-                self.sessions_revision = data["revision"].as_u64();
+                if !accept_snapshot(&mut self.sessions_revision, data) {
+                    return Vec::new();
+                }
                 self.sessions = parse_list(&data["sessions"], SessionSummary::from_value);
                 let mut events = vec![HostEvent::Changed];
                 events.extend(self.check_attachment());
                 events
             }
             Pending::ListQuestions => {
-                self.questions_revision = data["revision"].as_u64();
+                if !accept_snapshot(&mut self.questions_revision, data) {
+                    return Vec::new();
+                }
                 self.questions =
                     parse_questions(data["questions"].as_array().into_iter().flatten());
                 vec![HostEvent::Changed]
@@ -650,6 +654,16 @@ fn list_directory_failure(machine: &str, path: String, code: &str, text: &str) -
         path,
         dirs: Vec::new(),
     }]
+}
+
+/// A resync may fill gaps at the current revision, but must not undo newer events.
+fn accept_snapshot(current: &mut Option<u64>, data: &Value) -> bool {
+    let revision = data["revision"].as_u64();
+    if matches!((*current, revision), (Some(seen), Some(incoming)) if incoming < seen) {
+        return false;
+    }
+    *current = revision;
+    true
 }
 
 /// Apply an event's revision: false when it is not newer than the snapshot.

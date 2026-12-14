@@ -29,6 +29,26 @@ fn a_late_question_resync_keeps_newer_inbox_updates() {
     );
     assert_eq!(hosts.inbox().len(), 1);
     assert_eq!(hosts.inbox()[0].question_id, "q1");
+
+    // A snapshot at the current revision can still fill a gap.
+    hosts.receive(
+        0,
+        on(
+            "aso",
+            json!({"type":"resync_required", "scope":"questions"}),
+        ),
+    );
+    let refresh = sent(&mut hosts).remove(0);
+    let other = question("q2", "s1", "none", "2026-11-26T10:00:01Z");
+    hosts.receive(
+        0,
+        ok(
+            &refresh["id"],
+            "list_questions",
+            json!({"revision":8, "questions":[item, other]}),
+        ),
+    );
+    assert_eq!(hosts.inbox().len(), 2);
 }
 
 #[test]
