@@ -12,7 +12,6 @@
 //! [`Hosts::receive`].
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::time::Instant;
 
 use serde_json::{Map, Value, json};
 
@@ -104,7 +103,7 @@ pub enum HostEvent {
     /// session page or a notice.
     StartFailed(String),
     StopFailed {
-        started: Instant,
+        request_id: u64,
         text: String,
     },
     Answered {
@@ -187,7 +186,7 @@ enum Pending {
         open: bool,
     },
     Stop {
-        started: Instant,
+        request_id: u64,
     },
     /// `delete_session` or `archive_session` (`verb`): the session leaves the list.
     Remove {
@@ -522,18 +521,13 @@ impl Host {
     }
 
     /// Stop a server worker (not a turn abort).
-    fn stop_session(&mut self, session_id: &str) -> Result<Instant, String> {
+    fn stop_command(&self, session_id: &str) -> Result<Value, String> {
         self.require_online()?;
         let runtime = self
             .session(session_id)
             .and_then(SessionSummary::server_runtime_id)
             .ok_or_else(|| "This session has no running server worker".to_owned())?;
-        let started = Instant::now();
-        self.request(
-            json!({"type": "stop_session", "sessionId": session_id, "runtimeInstanceId": runtime}),
-            Pending::Stop { started },
-        );
-        Ok(started)
+        Ok(json!({"type": "stop_session", "sessionId": session_id, "runtimeInstanceId": runtime}))
     }
 
     /// Delete (`delete_session`) or archive (`archive_session`) an ended

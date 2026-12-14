@@ -1,5 +1,5 @@
 use super::{
-    AfterStop, Agent, Host, Instant, RowAction, RowTarget, SessionSummary, StopStep, StopThen,
+    AfterStop, Agent, Host, RowAction, RowTarget, SessionSummary, StopStep, StopThen,
     after_stop_step, agent_actions, session_actions, take_finished_stops,
 };
 use serde_json::json;
@@ -296,15 +296,15 @@ fn a_session_gone_after_its_stop_is_an_error_except_for_delete(cx: &mut gpui_kit
     use crate::app::tests::open_chat;
     let (_window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
-        let pending = |id: &str, then| StopThen {
+        let pending = |request_id, id: &str, then| StopThen {
             host: 0,
             session_id: id.into(),
             then,
-            started: Instant::now(),
+            request_id,
         };
         chat.sidebar.stopping = vec![
-            pending("empty-delete", AfterStop::Delete),
-            pending("empty-archive", AfterStop::Archive),
+            pending(1, "empty-delete", AfterStop::Delete),
+            pending(2, "empty-archive", AfterStop::Archive),
         ];
         chat.continue_after_stop(0, cx);
         assert!(chat.sidebar.stopping.is_empty());
@@ -372,17 +372,17 @@ fn a_second_stop_then_does_not_drop_the_first() {
                 "owner": "server", "runtimeInstanceId": "rt-1"}))
         .unwrap()
     };
-    let pending = |host, id: &str, then| StopThen {
+    let pending = |request_id, host, id: &str, then| StopThen {
         host,
         session_id: id.into(),
         then,
-        started: Instant::now(),
+        request_id,
     };
     // Archive s1, then Delete s2 before s1's worker has stopped.
     let mut stopping = vec![
-        pending(0, "s1", AfterStop::Archive),
-        pending(0, "s2", AfterStop::Delete),
-        pending(1, "s9", AfterStop::Restart),
+        pending(1, 0, "s1", AfterStop::Archive),
+        pending(2, 0, "s2", AfterStop::Delete),
+        pending(3, 1, "s9", AfterStop::Restart),
     ];
     let mut aso = Host::new("aso".into(), false);
     aso.sessions = vec![session("s1", "running"), session("s2", "running")];

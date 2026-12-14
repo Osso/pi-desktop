@@ -275,8 +275,8 @@ impl Host {
         } = failure;
         match pending {
             Pending::ListDirectory { path } => list_directory_failure(machine, path, code, text),
-            Pending::Stop { started } => vec![HostEvent::StopFailed {
-                started,
+            Pending::Stop { request_id } => vec![HostEvent::StopFailed {
+                request_id,
                 text: format!("Could not stop the session on {machine}: {text}"),
             }],
             Pending::Remove { .. }

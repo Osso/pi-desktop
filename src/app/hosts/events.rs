@@ -62,8 +62,8 @@ impl ChatView {
                 self.open_unarchived_session(ix, &session_id, open, cx);
             }
             HostEvent::StartFailed(text) => self.start_failed(ix, text, cx),
-            HostEvent::StopFailed { started, text } => {
-                self.take_pending_stop(started);
+            HostEvent::StopFailed { request_id, text } => {
+                self.take_pending_stop(request_id);
                 self.notice(text, true, cx);
             }
             HostEvent::Failed(text) => self.notice(text, true, cx),

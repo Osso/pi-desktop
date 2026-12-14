@@ -215,23 +215,23 @@ impl Hosts {
         mut command: Value,
         pending: Pending,
     ) {
+        self.address_command(host, &mut command);
+        self.enqueue(account, host, command, pending);
+    }
+
+    fn address_command(&mut self, host: Option<usize>, command: &mut Value) -> u64 {
         self.next_id += 1;
-        let id = format!("c{}", self.next_id);
-        command["id"] = json!(id);
+        command["id"] = json!(format!("c{}", self.next_id));
         if let Some(ix) = host {
             command["hostId"] = json!(self.list[ix].host_id);
         }
-        let acc = &mut self.accounts[account];
-        acc.pending.insert(id, (host, pending));
-        acc.outbox.push(command);
+        self.next_id
     }
 
     /// Assign the final request id and `hostId`, then sign an authsudo
     /// approval's answer. Signing runs last, over the frame as sent.
     fn prepare_answer(&mut self, ix: usize, mut command: Value) -> Result<Value, String> {
-        self.next_id += 1;
-        command["id"] = json!(format!("c{}", self.next_id));
-        command["hostId"] = json!(self.list[ix].host_id.clone());
+        self.address_command(Some(ix), &mut command);
         let question_id = command["questionId"]
             .as_str()
             .unwrap_or_default()
@@ -504,8 +504,13 @@ impl Hosts {
         self.on_host(ix, |host| host.import_session(path))
     }
 
-    pub fn stop_session(&mut self, ix: usize, session_id: &str) -> Result<Instant, String> {
-        self.on_host(ix, |host| host.stop_session(session_id))
+    pub fn stop_session(&mut self, ix: usize, session_id: &str) -> Result<u64, String> {
+        let account = self.list[ix].account;
+        self.require_hub(account)?;
+        let mut command = self.list[ix].stop_command(session_id)?;
+        let request_id = self.address_command(Some(ix), &mut command);
+        self.enqueue(account, Some(ix), command, Pending::Stop { request_id });
+        Ok(request_id)
     }
 
     pub fn delete_session(&mut self, ix: usize, session_id: &str) -> Result<(), String> {

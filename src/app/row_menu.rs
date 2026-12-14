@@ -19,7 +19,7 @@
 mod capabilities;
 
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariant;
@@ -155,8 +155,8 @@ pub(super) struct StopThen {
     host: usize,
     session_id: String,
     then: AfterStop,
-    /// Tells this stop's timeout from a later one's.
-    started: Instant,
+    /// Match failures and timeouts to the original stop, even after a retry.
+    request_id: u64,
 }
 
 /// Where a stop-then stands, from the machine's summary of the session.
@@ -569,8 +569,8 @@ impl ChatView {
         then: AfterStop,
         cx: &mut Context<Self>,
     ) {
-        let started = match self.hosts.stop_session(host, &session_id) {
-            Ok(started) => started,
+        let request_id = match self.hosts.stop_session(host, &session_id) {
+            Ok(id) => id,
             Err(error) => return self.notice(error, true, cx),
         };
         self.flush(cx);
@@ -581,23 +581,23 @@ impl ChatView {
             host,
             session_id,
             then,
-            started,
+            request_id,
         });
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(STOP_TIMEOUT).await;
-            let _ = this.update(cx, |this, cx| this.stop_timed_out(started, cx));
+            let _ = this.update(cx, |this, cx| this.stop_timed_out(request_id, cx));
         })
         .detach();
     }
 
-    pub(super) fn take_pending_stop(&mut self, started: Instant) -> Option<StopThen> {
+    pub(super) fn take_pending_stop(&mut self, request_id: u64) -> Option<StopThen> {
         let stopping = &mut self.sidebar.stopping;
-        let at = stopping.iter().position(|p| p.started == started)?;
+        let at = stopping.iter().position(|p| p.request_id == request_id)?;
         Some(stopping.remove(at))
     }
 
-    fn stop_timed_out(&mut self, started: Instant, cx: &mut Context<Self>) {
-        let Some(pending) = self.take_pending_stop(started) else {
+    fn stop_timed_out(&mut self, request_id: u64, cx: &mut Context<Self>) {
+        let Some(pending) = self.take_pending_stop(request_id) else {
             return;
         };
         let text = format!(
