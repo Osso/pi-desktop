@@ -296,8 +296,14 @@ fn an_inventory_update_before_the_restore_reply_does_not_resume_early(
     check_archived_restore(cx, RestoreAction::EnterWithEarlyUpdate);
 }
 
+#[gpui_kit::test]
+fn a_late_restore_does_not_open_over_a_new_selection(cx: &mut gpui_kit::TestAppContext) {
+    check_archived_restore(cx, RestoreAction::EnterThenSwitch);
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum RestoreAction {
+    EnterThenSwitch,
     Button,
     Enter,
     EnterWithEarlyUpdate,
@@ -327,7 +333,18 @@ fn check_archived_restore(cx: &mut gpui_kit::TestAppContext, action: RestoreActi
     select_archived_restore(cx, window, &mut visual, open);
     chat.update(&mut visual, |chat, cx| {
         reply_to_archived_restore(chat, cx, action, second);
-        assert_archived_restore_result(chat, open);
+        if action == RestoreAction::EnterThenSwitch {
+            assert!(chat.is_open(0, "new"));
+            assert!(chat.hosts.take_outbox(0).is_empty());
+            assert!(
+                chat.hosts.list[0]
+                    .archived
+                    .iter()
+                    .all(|s| s.session_id != "second")
+            );
+        } else {
+            assert_archived_restore_result(chat, open);
+        }
     });
 }
 
@@ -358,6 +375,14 @@ fn reply_to_archived_restore(
     let frame = &frames[0];
     assert_eq!(frame["type"], "unarchive_session");
     assert_eq!(frame["sessionId"], "second");
+    if action == RestoreAction::EnterThenSwitch {
+        let new = json!({"sessionId":"new", "cwd":"/c", "status":"running", "owner":"server", "runtimeInstanceId":"r3"});
+        chat.hosts.list[0]
+            .sessions
+            .push(SessionSummary::from_value(&new).unwrap());
+        chat.open_session(0, "new", cx);
+        chat.hosts.take_outbox(0);
+    }
     let data = if action == RestoreAction::EnterWithEarlyUpdate {
         let update = json!({"type":"session_updated", "hostId":frame["hostId"], "revision":30, "session":second});
         for event in chat.hosts.receive(0, update) {
