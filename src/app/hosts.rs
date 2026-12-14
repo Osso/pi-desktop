@@ -593,11 +593,10 @@ impl ChatView {
         self.composer.focus_after_navigation = self.session.loading;
         self.session.loading = false;
         let received = Instant::now();
-        // A sidebar child click needs the parent's history model, not its Markdown.
-        // History errors and move notices still belong to the main transcript.
-        if history["messages"].is_array() && self.session.moved_notice.is_none() {
-            self.select_snapshot_child(&agents, cx);
-        }
+        // Select a retained child before rendering parent Markdown. Defer a missing
+        // child's notice until the parent history can no longer overwrite it.
+        let snapshots = agents["agents"].as_array();
+        let missing = snapshots.and_then(|list| self.apply_agent_list(list, cx));
         self.load_attach_history(history, cx);
         self.resolve_interrupted_prompt(history["messages"].is_array());
         if let Some(started) = self.session.attach_started.take() {
@@ -607,7 +606,12 @@ impl ChatView {
                 received.elapsed()
             );
         }
-        self.load_attach_agents(agents, cx);
+        if let Some(id) = missing {
+            self.notice_missing_agent(&id, cx);
+        }
+        if snapshots.is_none() {
+            self.send_attach_read(json!({"type": "get_agents"}), cx);
+        }
         // The server reads get_state before the history sequence watermark.
         // State changes in that gap may not be replayed, so refresh it live.
         self.refresh_footer_with(Self::send_attach_read, cx);
@@ -621,30 +625,6 @@ impl ChatView {
         }
         if let Some(command) = self.session.pending_command.take() {
             self.send(command, cx);
-        }
-    }
-
-    fn select_snapshot_child(&mut self, agents: &Value, cx: &mut Context<Self>) {
-        let child = self.session.pending_agent.take_if(|target| {
-            agents["agents"].as_array().is_some_and(|list| {
-                list.iter()
-                    .any(|agent| agent["id"].as_str() == Some(target.as_str()))
-            })
-        });
-        if let Some(target) = child {
-            self.select_pending_child(target, cx);
-        }
-    }
-
-    fn load_attach_agents(&mut self, agents: Value, cx: &mut Context<Self>) {
-        if agents["agents"].is_array() {
-            let mut response =
-                json!({"type": "response", "command": "get_agents", "success": true});
-            // Move the list into the response; json! would serialize the whole list again.
-            response["data"] = agents;
-            self.apply_rpc(response, cx);
-        } else {
-            self.send_attach_read(json!({"type": "get_agents"}), cx);
         }
     }
 

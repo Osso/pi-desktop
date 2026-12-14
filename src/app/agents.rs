@@ -83,29 +83,42 @@ impl ChatView {
 
     /// Load a `get_agents` list, then open the child a click or recovery was waiting for.
     fn on_agent_list(&mut self, event: &Value, cx: &mut Context<Self>) {
-        let pending_agent = self.session.pending_agent.take();
         if let Some(error) = response_error(event) {
-            self.clear_superseded_child_read(pending_agent.as_deref());
+            self.clear_superseded_child_read();
             self.notice(format!("get_agents failed: {error}"), true, cx);
             return;
         }
         let Some(agents) = event["data"]["agents"].as_array() else {
-            self.clear_superseded_child_read(pending_agent.as_deref());
+            self.clear_superseded_child_read();
             self.notice("get_agents returned no agents array".into(), true, cx);
             return;
         };
+        if let Some(id) = self.apply_agent_list(agents, cx) {
+            self.notice_missing_agent(&id, cx);
+        }
+    }
+
+    pub(super) fn notice_missing_agent(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.notice(format!("Agent {id} is no longer listed."), false, cx);
+    }
+
+    /// Apply membership before requesting history so that the request covers this revision.
+    pub(super) fn apply_agent_list(
+        &mut self,
+        agents: &[Value],
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
         let shown_changed = self.load_agent_list(agents);
-        if let Some(target) = pending_agent {
-            match self.agents.get(&target) {
-                Some(_) => self.select_pending_child(target, cx),
-                None => {
-                    self.select_main(cx);
-                    self.notice(format!("Agent {target} is no longer listed."), false, cx);
-                }
+        if let Some(target) = self.session.pending_agent.take() {
+            if self.agents.get(&target).is_none() {
+                self.select_main(cx);
+                return Some(target);
             }
+            self.select_pending_child(target, cx);
         } else if shown_changed {
             self.refresh_child(cx);
         }
+        None
     }
 
     /// Apply older updates before the list replaces membership. Only refresh a retained child.
@@ -123,9 +136,10 @@ impl ChatView {
     }
 
     /// A failed recovery lookup cannot complete a read from the old attachment.
-    fn clear_superseded_child_read(&mut self, target: Option<&str>) {
+    fn clear_superseded_child_read(&mut self) {
+        let target = self.session.pending_agent.take();
         if let Some(child) = &mut self.session.child
-            && Some(child.id.as_str()) == target
+            && Some(child.id.as_str()) == target.as_deref()
         {
             child.pending_request = None;
             child.stale = false;
@@ -282,7 +296,7 @@ impl ChatView {
         }
     }
 
-    pub(super) fn select_pending_child(&mut self, id: String, cx: &mut Context<Self>) {
+    fn select_pending_child(&mut self, id: String, cx: &mut Context<Self>) {
         if let Some(child) = self.session.child.as_mut().filter(|child| child.id == id) {
             let retry = child.pending_request.take().is_some();
             child.stale = false;
