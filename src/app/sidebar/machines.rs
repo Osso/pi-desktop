@@ -220,8 +220,7 @@ impl ChatView {
             rows.extend(self.render_agent_rows(cx));
         }
         // Until the open session's own list loads, its summary's agents stand in.
-        let live = open && self.agents.is_loaded();
-        rows.extend(self.render_summary_agent_rows(ix, session, live, cx));
+        rows.extend(self.render_summary_agent_rows(ix, session, open, cx));
         if !open {
             return rows;
         }

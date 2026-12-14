@@ -215,19 +215,21 @@ impl ChatView {
         &self,
         host: usize,
         session: &SessionSummary,
-        live: bool,
+        open: bool,
         cx: &Context<Self>,
     ) -> impl Iterator<Item = AnyElement> {
-        summary_agent_rows(session, live).map(move |(agent, depth)| {
-            let id = format!("agent:{host}:{}:{}", session.session_id, agent.id);
-            let session_id = session.session_id.clone();
-            let agent_id = agent.id.clone();
-            agent_row(id, agent, depth, RowLook::default(), cx)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_session_agent(host, &session_id, agent_id.clone(), cx)
-                }))
-                .into_any_element()
-        })
+        summary_agent_rows(session, open && self.agents.is_loaded())
+            .filter(move |(agent, _)| !open || self.agents.get(&agent.id).is_none())
+            .map(move |(agent, depth)| {
+                let id = format!("agent:{host}:{}:{}", session.session_id, agent.id);
+                let session_id = session.session_id.clone();
+                let agent_id = agent.id.clone();
+                agent_row(id, agent, depth, RowLook::default(), cx)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_session_agent(host, &session_id, agent_id.clone(), cx)
+                    }))
+                    .into_any_element()
+            })
     }
 }
 
