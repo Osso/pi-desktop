@@ -10,6 +10,7 @@ Wire: the `get_agent_messages` success `data` may include `"backgroundJob": {"to
 - [x] The card shows running while the agent lifecycle is running/active, finished (`Done`) once terminal (`completed`/`aborted`), and error when `failed`.
 - [x] A later reply replaces the card in place with grown output; exactly one background-job card is shown.
 - [x] While the shown agent is a running background job, Desktop re-requests `get_agent_messages` every `AGENT_REFRESH` (3 s) so output grows, even when the snapshot revision does not change. Polling stops when the job is terminal, the view switches, or the session resets.
+- [ ] If a history read fails while the child view already shows a running background-job card, the card keeps its last output and polling continues every 3 s. The failure does not trigger an immediate retry.
 - [x] Without `backgroundJob`, behavior is unchanged: no card is added and no poll starts.
 
 ## How it works
