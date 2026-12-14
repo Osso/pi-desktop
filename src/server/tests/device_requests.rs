@@ -66,6 +66,76 @@ fn device_requests_subscribe_on_each_online_machine_and_ignore_an_older_server()
 }
 
 #[test]
+fn a_disconnect_during_device_discovery_is_not_an_access_error() {
+    let machine = |status| json!({"type":"machine_updated", "machine":{"hostId":"23-10957", "status":status}});
+    for offline_first in [true, false] {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        hosts.receive(0, machine("offline"));
+        assert!(sent(&mut hosts).is_empty());
+        hosts.receive(0, machine("online"));
+        let request = sent(&mut hosts)
+            .into_iter()
+            .find(|frame| frame["type"] == "list_device_requests")
+            .unwrap();
+        assert_eq!(request["hostId"], "23-10957");
+        if offline_first {
+            hosts.receive(0, machine("offline"));
+        }
+        let mut reply = failed(&request["id"], "list_device_requests", "machine_offline");
+        reply["error"]["message"] = json!("Machine 23-10957 disconnected");
+        let events = hosts.receive(0, reply);
+        assert!(events.is_empty(), "{events:?}");
+        if !offline_first {
+            hosts.receive(0, machine("offline"));
+        }
+        assert!(sent(&mut hosts).is_empty());
+    }
+}
+
+#[test]
+fn device_discovery_reports_other_errors_and_offline_decisions_still_fail() {
+    let mut hosts = hub_with_device_discovery(json!({}), vec![], vec![]);
+    let requests = sent(&mut hosts);
+    let events = hosts.receive(
+        0,
+        failed(
+            &requests[0]["id"],
+            "list_device_requests",
+            "permission_denied",
+        ),
+    );
+    assert!(
+        matches!(events.as_slice(), [Event::Host(_, HostEvent::DeviceRequestFailed(text))] if text.contains("permission_denied"))
+    );
+    hosts.receive(
+        0,
+        ok(
+            &requests[1]["id"],
+            "list_device_requests",
+            json!({"requests":[pixel_request()]}),
+        ),
+    );
+    let machine = ix(&hosts, "aso");
+    for decision in [DeviceDecision::Approve, DeviceDecision::Deny] {
+        hosts
+            .send_device_decision(machine, FINGERPRINT, decision)
+            .unwrap();
+        let request = sent(&mut hosts).remove(0);
+        let events = hosts.receive(
+            0,
+            failed(
+                &request["id"],
+                request["type"].as_str().unwrap(),
+                "machine_offline",
+            ),
+        );
+        assert!(
+            matches!(events.as_slice(), [Event::Host(_, HostEvent::DeviceRequestFailed(text))] if text.contains("machine_offline"))
+        );
+    }
+}
+
+#[test]
 fn device_requests_refresh_after_a_machine_reconnects_but_not_on_status_heartbeats() {
     let mut hosts = hub(json!({}), vec![], vec![]);
     let machine =
