@@ -498,6 +498,30 @@ fn terminal_bash_jobs_show_their_final_status_without_polling(cx: &mut gpui_kit:
     }
 }
 
+#[gpui_kit::test]
+fn a_failed_final_read_keeps_output_but_not_a_running_job(cx: &mut gpui_kit::TestAppContext) {
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.agents.load(&[background_snapshot("job", 1, "running")]);
+        chat.select_agent(Some("job".into()), cx);
+        let id = pending_read_id(chat);
+        chat.apply_rpc(background_reply(&id, json!({"toolName":"bash", "output":"last output"})), cx);
+        chat.apply_rpc(json!({"type":"agent_updated", "agent":background_snapshot("job", 2, "failed")}), cx);
+        chat.apply_agent_updates(cx);
+        let id = pending_read_id(chat);
+        chat.apply_rpc(json!({"type":"response", "command":"get_agent_messages", "id":id,
+            "success":false, "error":"read timed out"}), cx);
+        let tool = background_tool(chat);
+        assert_eq!(tool.output.as_str(), "last output");
+        assert_eq!(tool.status, ToolStatus::Error);
+        assert!(!chat.shown().background_job_running());
+        assert!(matches!(chat.shown().rows().last(), Some(Row::Notice {error:true, text}) if text.contains("read timed out")));
+    });
+    tick_poll(cx);
+    chat.update(cx, |chat, _| assert_eq!(read_count(chat), 0));
+}
+
 fn tick_poll(cx: &mut gpui_kit::TestAppContext) {
     cx.run_until_parked();
     cx.background_executor.advance_clock(super::AGENT_REFRESH);
