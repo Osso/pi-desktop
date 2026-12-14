@@ -248,6 +248,32 @@ fn held_agent_click_does_not_open_the_same_child_id_in_another_session(
     });
 }
 
+#[gpui_kit::test]
+fn early_child_updates_replace_only_matching_summary_rows(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    use gpui_kit::VisualTestContext;
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        for id in ["running", "finished", "pending"] {
+            let child = json!({"id":id, "displayName":id, "lifecycle":"running"});
+            chat.hosts.list[0].sessions[0]
+                .agents
+                .push(crate::agents::Agent::from_summary(&child).unwrap());
+        }
+        chat.agents
+            .update(&json!({"id":"running", "lifecycle":"running"}));
+        chat.agents
+            .update(&json!({"id":"finished", "lifecycle":"completed"}));
+        cx.notify();
+    });
+    draw(cx, window);
+    let visual = VisualTestContext::from_window(window, cx);
+    assert!(visual.debug_bounds("live-agent:0:s1:running").is_some());
+    assert!(visual.debug_bounds("agent:0:s1:pending").is_some());
+    assert!(visual.debug_bounds("agent:0:s1:running").is_none());
+    assert!(visual.debug_bounds("agent:0:s1:finished").is_none());
+}
+
 #[test]
 fn agents_show_under_running_sessions_that_are_not_open() {
     let session = |id: &str, status: &str| {
