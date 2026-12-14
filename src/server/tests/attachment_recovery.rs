@@ -343,6 +343,33 @@ fn commands_queued_for_a_session_that_was_left_are_not_sent_when_it_reopens() {
 }
 
 #[test]
+fn an_attach_without_a_worker_id_does_not_flush_waiting_commands() {
+    for data in [
+        json!({}),
+        json!({"runtimeInstanceId":" \t"}),
+        json!({"runtimeInstanceId":7}),
+    ] {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        let machine = ix(&hosts, "aso");
+        hosts.attach(machine, "s1").unwrap();
+        let request = sent(&mut hosts).remove(0);
+        hosts
+            .session_rpc(machine, json!({"type":"get_state"}))
+            .unwrap();
+        let events = hosts.receive(0, ok(&request["id"], "attach_session", data));
+        assert!(hosts.list[machine].attachment().is_none());
+        assert!(sent(&mut hosts).is_empty());
+        assert!(
+            matches!(events.as_slice(), [Event::Host(_, HostEvent::Failed(text))] if text.contains("runtimeInstanceId"))
+        );
+        attach(&mut hosts, machine, "s1", "r2");
+        let frames = sent(&mut hosts);
+        assert_eq!(inner(&frames), ["get_state"]);
+        assert_eq!(frames[0]["runtimeInstanceId"], "r2");
+    }
+}
+
+#[test]
 fn a_late_attach_error_cannot_cancel_or_downgrade_a_reopened_session() {
     for code in ["snapshot_failed", "not_running", "controller_busy"] {
         let mut hosts = hub(
