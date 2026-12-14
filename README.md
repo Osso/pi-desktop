@@ -64,6 +64,7 @@ The [account quota spec](docs/specs/project-quotas.md#account-disk-quota) requir
 
 - Enter sends; Shift+Enter adds a line.
 - In the Ctrl+L session list, Page Up and Page Down move the selection and scroll one page. The keys work while the search field has focus.
+- When you start a rename (Ctrl+R) or press Ctrl+A or Ctrl+D once to start an archive or delete confirmation, a list refresh keeps the same session selected if it is still in the list. This also applies to the first row selected by default, even if a new session appears above it.
 - Up and Down recall earlier prompts in the open session. Sending a prompt or queuing a follow-up ends history browsing. Switching sessions also ends browsing without changing the saved draft.
 - Unsent files stay with their session. If you switch sessions while the file picker is open, the selected files return to the draft that opened it. The composer gets keyboard focus once the selected session loads, unless a dialog or another panel owns the keyboard or a prompt is still pending.
 - Ctrl+G opens `$VISUAL` or `$EDITOR` on an owner-only temporary copy of the composer text. If you switch sessions before you close the editor, the text returns to the original session’s draft.
