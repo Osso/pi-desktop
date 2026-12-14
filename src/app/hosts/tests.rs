@@ -102,10 +102,16 @@ fn reattach_refreshes_the_selected_child_only_while_listed(cx: &mut gpui_kit::Te
     let (_, chat) = crate::app::tests::open_chat(cx);
     chat.update(cx, |chat, cx| {
         chat.links.clear();
+        chat.agents.load(&[json!({"id":"cedar", "revision":1})]);
         chat.select_agent(Some("cedar".into()), cx);
         let first = chat.hosts.take_outbox(0);
         let parent = json!({"messages":[{"role":"user", "content":"new parent history"}]});
-        chat.session_attached(false, &parent, json!({"agents":[{"id":"cedar"}]}), cx);
+        chat.session_attached(
+            false,
+            &parent,
+            json!({"agents":[{"id":"cedar", "revision":2}]}),
+            cx,
+        );
         let sent = chat.hosts.take_outbox(0);
         let mut reads = sent
             .iter()
@@ -120,6 +126,10 @@ fn reattach_refreshes_the_selected_child_only_while_listed(cx: &mut gpui_kit::Te
             cx,
         );
         assert_eq!(chat.shown().rows(), [Row::Text("new child history".into())]);
+        assert!(
+            chat.hosts.take_outbox(0).is_empty(),
+            "the recovered revision already has its history"
+        );
         chat.session_attached(false, &parent, json!({"agents":[]}), cx);
         assert_reattached_parent_only(chat);
     });
