@@ -158,6 +158,8 @@ fn searching_away_from_a_rename_keeps_the_results_navigable(cx: &mut gpui_kit::T
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.selected_entry(cx).unwrap().session_id, "second")
     });
+    cx.simulate_keystrokes(window, "escape");
+    chat.read_with(cx, |chat, _| assert!(chat.sessions_view().is_none()));
     let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
     assert!(!sent.iter().any(|frame| frame["type"] == "rename_session"));
 }
