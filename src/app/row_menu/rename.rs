@@ -41,18 +41,6 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         let input = self.create_rename_input(host, &session_id, window, cx);
-        // Lives as long as the input, which the dialog holds.
-        cx.subscribe_in(&input, window, {
-            let session_id = session_id.clone();
-            move |this, input, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    let name = input.read(cx).value().to_string();
-                    this.rename_session(host, &session_id, &name, cx);
-                    window.close_dialog(cx);
-                }
-            }
-        })
-        .detach();
         self.show_rename_alert(host, session_id, &input, window, cx);
         input.update(cx, |input, cx| input.focus(window, cx));
     }
