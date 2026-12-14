@@ -198,9 +198,10 @@ impl Agents {
     }
 
     /// Replace membership and order, but keep updates newer than the list reply.
-    pub fn load(&mut self, snapshots: &[Value]) {
+    /// Return the old list so callers can compare retained agents without cloning them.
+    pub fn load(&mut self, snapshots: &[Value]) -> Self {
         let previous: HashMap<_, _> = self.list.iter().map(|a| (a.id.as_str(), a)).collect();
-        self.list = snapshots
+        let list = snapshots
             .iter()
             .filter_map(|snapshot| {
                 let id = snapshot["id"].as_str()?;
@@ -210,7 +211,7 @@ impl Agents {
                 }
             })
             .collect();
-        self.loaded = true;
+        std::mem::replace(self, Self { list, loaded: true })
     }
 
     /// Apply an `agent_updated` snapshot; true if the list changed.

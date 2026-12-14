@@ -285,6 +285,35 @@ fn malformed_refreshes_preserve_the_child_list_and_transcript(cx: &mut gpui_kit:
 }
 
 #[gpui_kit::test]
+fn list_refresh_reloads_only_a_changed_retained_child(cx: &mut gpui_kit::TestAppContext) {
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let mut agent = snapshot("helper", 7);
+        chat.agents.load(std::slice::from_ref(&agent));
+        chat.select_agent(Some("helper".into()), cx);
+        let reply = |id| {
+            json!({"type":"response", "command":"get_agent_messages", "id":id,
+            "success":true, "data":{"messages":[]}})
+        };
+        let list = |agents: Value| {
+            json!({"type":"response", "command":"get_agents",
+            "success":true, "data":{"agents":agents}})
+        };
+        let id = pending_read_id(chat);
+        chat.apply_rpc(reply(id), cx);
+        chat.apply_rpc(list(json!([agent])), cx);
+        assert_eq!(read_count(chat), 0);
+        agent["currentActivity"] = json!({"phase":"thinking"});
+        chat.apply_rpc(list(json!([agent])), cx);
+        let id = pending_read_id(chat);
+        chat.apply_rpc(reply(id), cx);
+        chat.apply_rpc(list(json!([])), cx);
+        assert_eq!(read_count(chat), 0);
+    });
+}
+
+#[gpui_kit::test]
 fn a_replayed_agent_snapshot_does_not_reload_the_open_child(cx: &mut gpui_kit::TestAppContext) {
     let (_, chat) = crate::app::tests::open_chat(cx);
     chat.update(cx, |chat, cx| {

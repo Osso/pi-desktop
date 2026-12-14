@@ -112,15 +112,14 @@ impl ChatView {
     fn load_agent_list(&mut self, snapshots: &[Value]) -> bool {
         self.agent_sync.agent_refresh = None;
         let shown = self.session.child.as_ref().map(|child| child.id.as_str());
-        let previous = shown.and_then(|id| self.agents.get(id)).cloned();
         let queued_change =
             apply_queued_updates(&mut self.agents, &mut self.agent_sync.agent_updates, shown);
-        self.agents.load(snapshots);
+        let previous = self.agents.load(snapshots);
         let Some(current) = shown.and_then(|id| self.agents.get(id)) else {
             return false;
         };
         // First discovery on attach already has a child history request.
-        queued_change || previous.as_ref().is_some_and(|old| old != current)
+        queued_change || previous.get(&current.id).is_some_and(|old| old != current)
     }
 
     /// A failed recovery lookup cannot complete a read from the old attachment.
