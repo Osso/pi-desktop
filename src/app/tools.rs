@@ -577,6 +577,14 @@ mod tests {
             (json!({"truncated":true}), Some("Output truncated")),
             (json!({"truncated":false}), None),
             (
+                json!({"truncation":{"truncated":true}}),
+                Some("Output truncated"),
+            ),
+            (
+                json!({"truncation":{"truncated":true,"truncatedBy":"lines","outputLines":1}}),
+                Some("Truncated: 1 line shown"),
+            ),
+            (
                 json!({"truncation":{"truncated":true,"truncatedBy":"lines","outputLines":20,"totalLines":25}}),
                 Some("Truncated: showing 20 of 25 lines"),
             ),
