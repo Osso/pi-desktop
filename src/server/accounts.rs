@@ -504,7 +504,7 @@ impl Hosts {
         self.on_host(ix, |host| host.import_session(path))
     }
 
-    pub fn stop_session(&mut self, ix: usize, session_id: &str) -> Result<(), String> {
+    pub fn stop_session(&mut self, ix: usize, session_id: &str) -> Result<Instant, String> {
         self.on_host(ix, |host| host.stop_session(session_id))
     }
 

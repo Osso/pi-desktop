@@ -36,7 +36,7 @@ impl Host {
             Pending::LoginAction { id, start } => self.login_reply(id, start, data),
             Pending::DecideDeviceRequest { .. } => Vec::new(),
             Pending::Start { open, .. } => self.on_start_reply(data, open),
-            Pending::Stop => self.on_stop_reply(data),
+            Pending::Stop { .. } => self.on_stop_reply(data),
             Pending::Remove { session_id, .. } => {
                 self.sessions.retain(|s| s.session_id != session_id);
                 vec![HostEvent::Changed]
@@ -275,8 +275,11 @@ impl Host {
         } = failure;
         match pending {
             Pending::ListDirectory { path } => list_directory_failure(machine, path, code, text),
-            Pending::Stop
-            | Pending::Remove { .. }
+            Pending::Stop { started } => vec![HostEvent::StopFailed {
+                started,
+                text: format!("Could not stop the session on {machine}: {text}"),
+            }],
+            Pending::Remove { .. }
             | Pending::Rename { .. }
             | Pending::ListArchived { .. }
             | Pending::Unarchive { .. }
@@ -611,7 +614,6 @@ struct Failure<'a> {
 /// The verb phrase of a failed session command, for `on_verb_failure`.
 fn verb_failure(pending: &Pending, machine: &str, text: &str) -> Vec<HostEvent> {
     let message = match pending {
-        Pending::Stop => format!("Could not stop the session on {machine}: {text}"),
         Pending::Remove { verb, .. } => {
             format!("Could not {verb} the session on {machine}: {text}")
         }

@@ -565,7 +565,7 @@ impl ChatView {
     }
 
     pub(super) fn stop_session(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
-        let stopped = self.hosts.stop_session(ix, session_id);
+        let stopped = self.hosts.stop_session(ix, session_id).map(|_| ());
         self.after_request(stopped, cx);
     }
 

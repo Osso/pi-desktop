@@ -12,6 +12,7 @@
 //! [`Hosts::receive`].
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::Instant;
 
 use serde_json::{Map, Value, json};
 
@@ -51,7 +52,9 @@ pub enum HostEvent {
     /// The machine is linked to the hub (again).
     Online,
     /// The machine's link to the hub is gone; `attached` was open there.
-    Offline { attached: Option<String> },
+    Offline {
+        attached: Option<String>,
+    },
     /// An RPC event or response of the attached session, unwrapped.
     Rpc(Value),
     /// The response to a command of a session left before it answered.
@@ -89,7 +92,9 @@ pub enum HostEvent {
         agents: Value,
     },
     /// The attached session's worker stopped or the session went away.
-    AttachmentEnded { session_id: String },
+    AttachmentEnded {
+        session_id: String,
+    },
     /// A new, resumed, forked or cloned session started.
     Started {
         session_id: String,
@@ -98,13 +103,20 @@ pub enum HostEvent {
     /// `start_session` (new or resume) failed; the text is for the New
     /// session page or a notice.
     StartFailed(String),
+    StopFailed {
+        started: Instant,
+        text: String,
+    },
     Answered {
         question_id: String,
         delivery: String,
     },
     /// `list_directory` of `path` answered: its subdirectories' names, none
     /// when it failed (a partly typed path does not exist).
-    Listed { path: String, dirs: Vec<String> },
+    Listed {
+        path: String,
+        dirs: Vec<String>,
+    },
     /// A `move_session` dry run passed every check: the plan to confirm.
     MovePlanned(Box<SessionMove>),
     /// `move_session` moved the session off this machine.
@@ -115,7 +127,10 @@ pub enum HostEvent {
     ProjectMoveFinished(ProjectMoveRequest, Result<(), String>),
     /// `unarchive_session` restored the session: it is listed again;
     /// `open` asks to open it.
-    Unarchived { session_id: String, open: bool },
+    Unarchived {
+        session_id: String,
+        open: bool,
+    },
     /// A command failed; the text is for a notice.
     Failed(String),
 }
@@ -171,7 +186,9 @@ enum Pending {
         resume: Option<String>,
         open: bool,
     },
-    Stop,
+    Stop {
+        started: Instant,
+    },
     /// `delete_session` or `archive_session` (`verb`): the session leaves the list.
     Remove {
         session_id: String,
@@ -505,17 +522,18 @@ impl Host {
     }
 
     /// Stop a server worker (not a turn abort).
-    fn stop_session(&mut self, session_id: &str) -> Result<(), String> {
+    fn stop_session(&mut self, session_id: &str) -> Result<Instant, String> {
         self.require_online()?;
         let runtime = self
             .session(session_id)
             .and_then(SessionSummary::server_runtime_id)
             .ok_or_else(|| "This session has no running server worker".to_owned())?;
+        let started = Instant::now();
         self.request(
             json!({"type": "stop_session", "sessionId": session_id, "runtimeInstanceId": runtime}),
-            Pending::Stop,
+            Pending::Stop { started },
         );
-        Ok(())
+        Ok(started)
     }
 
     /// Delete (`delete_session`) or archive (`archive_session`) an ended

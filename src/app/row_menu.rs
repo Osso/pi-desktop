@@ -569,12 +569,11 @@ impl ChatView {
         then: AfterStop,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) = self.hosts.stop_session(host, &session_id) {
-            self.notice(error, true, cx);
-            return;
-        }
+        let started = match self.hosts.stop_session(host, &session_id) {
+            Ok(started) => started,
+            Err(error) => return self.notice(error, true, cx),
+        };
         self.flush(cx);
-        let started = Instant::now();
         // A later choice for the same session replaces the earlier one.
         let stopping = &mut self.sidebar.stopping;
         stopping.retain(|p| (p.host, p.session_id.as_str()) != (host, session_id.as_str()));
@@ -591,12 +590,16 @@ impl ChatView {
         .detach();
     }
 
-    fn stop_timed_out(&mut self, started: Instant, cx: &mut Context<Self>) {
+    pub(super) fn take_pending_stop(&mut self, started: Instant) -> Option<StopThen> {
         let stopping = &mut self.sidebar.stopping;
-        let Some(at) = stopping.iter().position(|p| p.started == started) else {
+        let at = stopping.iter().position(|p| p.started == started)?;
+        Some(stopping.remove(at))
+    }
+
+    fn stop_timed_out(&mut self, started: Instant, cx: &mut Context<Self>) {
+        let Some(pending) = self.take_pending_stop(started) else {
             return;
         };
-        let pending = stopping.remove(at);
         let text = format!(
             "The worker of {} did not stop within {} s: the session was not {}.",
             pending.session_id,
