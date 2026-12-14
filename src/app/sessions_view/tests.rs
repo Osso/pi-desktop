@@ -165,6 +165,25 @@ fn searching_away_from_a_rename_keeps_the_results_navigable(cx: &mut gpui_kit::T
 }
 
 #[gpui_kit::test]
+fn clicking_the_rename_field_keeps_keyboard_input_in_the_editor(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{click, draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    cx.update(crate::app::picker::bind_keys);
+    cx.update(super::bind_keys);
+    chat.update(cx, |chat, _| chat.links.clear());
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-l ctrl-r");
+    click(cx, window, "session-entry-s1");
+    cx.simulate_keystrokes(window, "x enter");
+    let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert!(
+        sent.iter()
+            .any(|f| f["type"] == "rename_session" && f["sessionId"] == "s1" && f["name"] == "x"),
+        "{sent:?}"
+    );
+}
+
+#[gpui_kit::test]
 fn repeating_rename_keeps_the_name_being_edited(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
     let (window, chat) = open_chat(cx);
