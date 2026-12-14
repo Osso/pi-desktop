@@ -460,6 +460,41 @@ fn clicking_a_running_search_result_opens_that_row_not_the_highlight(
 }
 
 #[gpui_kit::test]
+fn archived_row_click_cannot_open_a_now_active_session(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{click_before_repaint, draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    cx.update(crate::app::picker::bind_keys);
+    cx.update(super::bind_keys);
+    chat.update(cx, |chat, _| chat.links.clear());
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-l ctrl-h");
+    chat.update(cx, |chat, cx| {
+        let old = json!({"sessionId":"other", "cwd":"/p", "status":"ended"});
+        chat.hosts.list[0].archived = host("hub", &[old]).sessions;
+        chat.hosts.take_outbox(0);
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    let point = visual.debug_bounds("session-entry-other").unwrap().center();
+    click_before_repaint(cx, window, &chat, point, |chat, cx| {
+        let live = json!({"sessionId":"other", "cwd":"/p", "status":"running", "owner":"server", "attachment":"rpc", "runtimeInstanceId":"r2"});
+        chat.hosts.list[0]
+            .sessions
+            .extend(host("hub", &[live]).sessions);
+        let view = chat.sessions_view_mut().unwrap();
+        view.archived = false;
+        view.reset_results();
+        cx.notify();
+    });
+    chat.update(cx, |chat, _| {
+        let sent = chat.hosts.take_outbox(0);
+        assert!(sent.is_empty(), "{sent:?}");
+        assert!(!chat.sessions_view().unwrap().archived);
+    });
+}
+
+#[gpui_kit::test]
 fn dismissed_search_rows_cannot_open_or_restore_a_session(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::View;
     use crate::app::tests::{click_before_repaint, draw, open_chat};
