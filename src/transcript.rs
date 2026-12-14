@@ -81,58 +81,38 @@ impl ThinkingTime {
 /// in the child view of a background agent, which has no transcript messages.
 /// `output` is the job output so far (decoded); `command` is the bash command
 /// or Pyrun code when the runtime reports one.
-#[derive(Clone, Debug, PartialEq)]
 pub struct BackgroundJob {
-    pub tool_name: String,
-    pub command: Option<String>,
-    pub output: String,
-    pub status: ToolStatus,
-}
-
-impl Default for BackgroundJob {
-    fn default() -> Self {
-        Self {
-            tool_name: String::new(),
-            command: None,
-            output: String::new(),
-            status: ToolStatus::Pending,
-        }
-    }
+    tool_name: String,
+    command: Option<String>,
+    output: String,
+    status: ToolStatus,
 }
 
 impl BackgroundJob {
     /// The tool-card row for this job: bash shows `command`, pyrun_eval
     /// shows `code`, and `output` is the card's output text.
-    pub fn tool_row(&self) -> ToolRow {
+    fn tool_row(self) -> ToolRow {
+        let mut args = serde_json::json!({});
+        match (self.tool_name.as_str(), self.command) {
+            ("bash", Some(command)) => args["command"] = Value::String(command),
+            ("pyrun_eval", Some(code)) => args["code"] = Value::String(code),
+            _ => {}
+        }
         let mut tool = ToolRow {
             id: "background-job".to_owned(),
-            name: self.tool_name.clone(),
-            summary: tool_summary(&self.tool_name, &self.args()),
-            output: self.output.clone().into(),
+            summary: tool_summary(&self.tool_name, &args),
+            name: self.tool_name,
+            output: self.output.into(),
             status: self.status,
-            args: self.args(),
+            args,
             ..Default::default()
         };
-        if self.tool_name == "bash" {
+        if tool.name == "bash" {
             tool.details = Some(Arc::new(
                 serde_json::json!({"exitCode": null, "truncated": false}),
             ));
         }
         tool
-    }
-
-    fn args(&self) -> Value {
-        match self.tool_name.as_str() {
-            "bash" => match &self.command {
-                Some(command) => serde_json::json!({"command": command}),
-                None => serde_json::json!({}),
-            },
-            "pyrun_eval" => match &self.command {
-                Some(code) => serde_json::json!({"code": code}),
-                None => serde_json::json!({}),
-            },
-            _ => serde_json::json!({}),
-        }
     }
 
     /// Build the job from a `get_agent_messages` reply's `backgroundJob`.
@@ -296,9 +276,8 @@ pub struct Transcript {
     statuses: Vec<Status>,
     /// `get_messages`' `toolCallStarts`: when each history tool call started, Unix ms.
     tool_starts: HashMap<String, u64>,
-    /// The detached background job of a background agent, from the last
-    /// `get_agent_messages` reply; shown as one tool card after the messages.
-    background_job: Option<BackgroundJob>,
+    /// The card owns the output. Polling only needs the last reported running state.
+    background_job_running: bool,
     /// Row positions kept only until the attach's status entries arrive.
     attach_positions: Option<AttachStatusPositions>,
 }
@@ -327,16 +306,14 @@ impl Transcript {
 
     /// Whether the shown background job is still running.
     pub fn background_job_running(&self) -> bool {
-        self.background_job
-            .as_ref()
-            .is_some_and(|job| job.status == ToolStatus::Running)
+        self.background_job_running
     }
 
     /// Append `job` as the last row, replacing any previous background-job
     /// card in place when one is already the last row. Called right after
     /// `load_messages`, whose splice replaces all rows first.
     pub fn set_background_job(&mut self, job: BackgroundJob) -> Vec<Splice> {
-        self.background_job = Some(job.clone());
+        self.background_job_running = job.status == ToolStatus::Running;
         let row = Row::Tool(Arc::new(job.tool_row()));
         if self.rows.last().is_some_and(is_background_job_row) {
             let ix = self.rows.len() - 1;

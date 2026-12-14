@@ -206,7 +206,7 @@ impl Transcript {
         self.open_recorded_at = None;
         self.thinking_times.clear();
         self.user_open = false;
-        self.background_job = None;
+        self.background_job_running = false;
         let first_at = messages.iter().find_map(message_at);
         if let Some(positions) = &mut self.attach_positions {
             *positions = AttachStatusPositions::default();
