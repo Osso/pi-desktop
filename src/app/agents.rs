@@ -150,24 +150,28 @@ impl ChatView {
         let reload = std::mem::take(&mut child.stale);
         if event["success"] != true {
             let error = event["error"].as_str().unwrap_or("unknown error");
-            self.notice(format!("get_agent_messages failed: {error}"), true, cx);
+            self.child_read_error(format!("get_agent_messages failed: {error}"), cx);
         } else if let Some(messages) = event["data"]["messages"].as_array() {
             let splices = Self::load_child_messages(child, &self.agents, &event["data"], messages);
             self.sync_rows(splices, cx);
             self.schedule_background_poll(cx);
         } else {
-            self.notice(
-                "get_agent_messages returned no messages array".into(),
-                true,
-                cx,
-            );
+            self.child_read_error("get_agent_messages returned no messages array".into(), cx);
         }
         if reload {
             self.refresh_child(cx);
         }
-        if event["success"] != true || event["data"]["messages"].as_array().is_none() {
-            self.agent_sync.background_poll = None;
+    }
+
+    fn child_read_error(&mut self, message: String, cx: &mut Context<Self>) {
+        // Keep polling the running job without appending the same notice every tick.
+        if self.agent_sync.background_poll.is_some()
+            && matches!(self.shown().rows().last(), Some(crate::transcript::Row::Notice { text, error: true }) if text == &message)
+        {
+            log::warn!("{message}");
+            return;
         }
+        self.notice(message, true, cx);
     }
 
     fn load_child_messages(
