@@ -28,9 +28,7 @@ pub(super) fn render_work_row(
     let theme = cx.theme();
     let group_key = format!("group:{}", slot.group.start);
     let group_expanded = rcx.expanded.contains(&group_key);
-    // A running call stays visible, so its Background button can be reached.
-    let running = matches!(row, Row::Tool(tool) if matches!(tool.status, ToolStatus::Pending | ToolStatus::Running));
-    let hidden = slot.is_hidden(group_expanded) && !running;
+    let hidden = slot.is_hidden(group_expanded);
     let card = v_flex()
         .px_2()
         .bg(theme.group_box.opacity(0.25))
@@ -76,7 +74,7 @@ fn render_group_header(
 ) -> AnyElement {
     let theme = cx.theme();
     let label_color = tokens::muted_text(cx).opacity(0.75);
-    let hidden = slot.len().saturating_sub(worklog::MAX_VISIBLE_ENTRIES);
+    let hidden = slot.hidden_count;
     h_flex()
         .mb(rpx(6.))
         .px(rpx(2.))
@@ -84,7 +82,7 @@ fn render_group_header(
         .text_size(rems(0.75))
         .text_color(label_color)
         .child(slot.label().to_uppercase())
-        .when(slot.has_overflow(), |el| {
+        .when(hidden > 0, |el| {
             let label = if expanded {
                 "SHOW LESS".to_owned()
             } else {

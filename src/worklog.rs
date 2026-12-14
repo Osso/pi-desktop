@@ -24,8 +24,11 @@ pub const MAX_VISIBLE_ENTRIES: usize = 6;
 pub struct Slot {
     /// Rows of the whole group.
     pub group: Range<usize>,
-    /// Position of this row in the group.
-    pub pos: usize,
+    /// Entries the expand control would reveal, excluding active calls.
+    pub hidden_count: usize,
+    first: bool,
+    last: bool,
+    hidden_when_collapsed: bool,
     /// Every entry is a tool call (T3 labels such groups "Tool calls").
     pub only_tools: bool,
 }
@@ -35,21 +38,17 @@ impl Slot {
         self.group.len()
     }
     pub fn is_first(&self) -> bool {
-        self.pos == 0
+        self.first
     }
     pub fn is_last(&self) -> bool {
-        self.pos + 1 == self.len()
+        self.last
     }
-    pub fn has_overflow(&self) -> bool {
-        self.len() > MAX_VISIBLE_ENTRIES
-    }
-    /// The group's first row shows a label and the expand control.
+    /// Large groups keep their label even when every call is active.
     pub fn shows_header(&self) -> bool {
-        self.has_overflow() || !self.only_tools
+        self.len() > MAX_VISIBLE_ENTRIES || !self.only_tools
     }
-    /// Collapsed groups hide all but their last entries.
     pub fn is_hidden(&self, group_expanded: bool) -> bool {
-        !group_expanded && self.pos + MAX_VISIBLE_ENTRIES < self.len()
+        !group_expanded && self.hidden_when_collapsed
     }
     /// "Tool calls (8)" or "Work log (8)".
     pub fn label(&self) -> String {
@@ -86,11 +85,18 @@ pub fn slots(rows: &[Row]) -> Vec<Option<Slot>> {
             continue;
         }
         let end = ix + rows[ix..].iter().take_while(|r| is_work_entry(r)).count();
-        let only_tools = rows[ix..end].iter().all(|r| matches!(r, Row::Tool(_)));
+        let group = &rows[ix..end];
+        let only_tools = group.iter().all(|r| matches!(r, Row::Tool(_)));
+        let prefix = &group[..group.len().saturating_sub(MAX_VISIBLE_ENTRIES)];
+        let can_hide = |row: &Row| !matches!(row, Row::Tool(t) if matches!(t.status, ToolStatus::Pending | ToolStatus::Running));
+        let hidden_count = prefix.iter().filter(|row| can_hide(row)).count();
         for (pos, slot) in slots[ix..end].iter_mut().enumerate() {
             *slot = Some(Slot {
                 group: ix..end,
-                pos,
+                first: pos == 0,
+                last: pos + 1 == group.len(),
+                hidden_when_collapsed: prefix.get(pos).is_some_and(can_hide),
+                hidden_count,
                 only_tools,
             });
         }
@@ -510,10 +516,8 @@ mod tests {
         let slots = slots(&rows);
         assert_eq!(slots[0], None);
         let read = slots[1].clone().unwrap();
-        assert_eq!(
-            (read.group.clone(), read.pos, read.only_tools),
-            (1..3, 0, true)
-        );
+        assert_eq!(read.group, 1..3);
+        assert!(read.is_first() && read.only_tools);
         assert!(slots[2].as_ref().unwrap().is_last());
         assert_eq!(slots[3], None);
         let mixed = slots[5].clone().unwrap();
@@ -539,6 +543,26 @@ mod tests {
         assert!(slots.iter().all(|s| !s.as_ref().unwrap().is_hidden(true)));
         assert_eq!(slots[0].as_ref().unwrap().label(), "Tool calls (8)");
         assert!(slots[0].as_ref().unwrap().shows_header());
+    }
+
+    #[test]
+    fn expand_count_excludes_active_calls_before_the_last_six() {
+        let active = |status| Row::Tool(Arc::new(tool("read", json!({}), status)));
+        let mut rows = vec![
+            active(ToolStatus::Running),
+            tool_row("edit"),
+            active(ToolStatus::Pending),
+        ];
+        rows.extend((0..6).map(|_| tool_row("read")));
+        let slots = slots(&rows);
+        assert_eq!(slots[0].as_ref().unwrap().hidden_count, 1);
+        let hidden: Vec<_> = slots
+            .iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(ix, slot)| slot.is_hidden(false).then_some(ix))
+            .collect();
+        assert_eq!(hidden, [1]);
     }
 
     #[test]
