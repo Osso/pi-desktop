@@ -544,6 +544,7 @@ fn a_disconnected_poll_does_not_create_a_phantom_history_request(
             background_reply(&id, json!({"toolName":"bash", "output":"starting"})),
             cx,
         );
+        chat.links.push(Default::default());
         chat.hosts.disconnected(0, "connection reset".into());
     });
     tick_poll(cx);
