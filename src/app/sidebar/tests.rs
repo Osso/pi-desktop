@@ -267,7 +267,7 @@ fn early_child_updates_replace_only_matching_summary_rows(cx: &mut gpui_kit::Tes
         cx.notify();
     });
     draw(cx, window);
-    let visual = VisualTestContext::from_window(window, cx);
+    let mut visual = VisualTestContext::from_window(window, cx);
     assert!(visual.debug_bounds("live-agent:0:s1:running").is_some());
     assert!(visual.debug_bounds("agent:0:s1:pending").is_some());
     assert!(visual.debug_bounds("agent:0:s1:running").is_none());
