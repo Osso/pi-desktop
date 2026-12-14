@@ -251,6 +251,14 @@ impl ChatView {
     }
 
     fn request_child_history(&mut self, retry: bool, cx: &mut Context<Self>) {
+        if let Some(child) = &mut self.session.child
+            && child.transcript.background_job_running()
+            && let Some(agent) = self.agents.get(&child.id)
+            && let Some(splice) = child.transcript.finish_background_job(&agent.lifecycle)
+        {
+            self.agent_sync.background_poll = None;
+            self.sync_rows(vec![splice], cx);
+        }
         let Some(child) = self.session.child.as_mut() else {
             return;
         };

@@ -509,6 +509,7 @@ fn a_failed_final_read_keeps_output_but_not_a_running_job(cx: &mut gpui_kit::Tes
         chat.apply_rpc(background_reply(&id, json!({"toolName":"bash", "output":"last output"})), cx);
         chat.apply_rpc(json!({"type":"agent_updated", "agent":background_snapshot("job", 2, "failed")}), cx);
         chat.apply_agent_updates(cx);
+        assert_eq!(background_tool(chat).status, ToolStatus::Error);
         let id = pending_read_id(chat);
         chat.apply_rpc(json!({"type":"response", "command":"get_agent_messages", "id":id,
             "success":false, "error":"read timed out"}), cx);

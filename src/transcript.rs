@@ -312,6 +312,21 @@ impl Transcript {
         self.background_job_running
     }
 
+    /// A terminal snapshot settles the card even if the final output read fails.
+    pub fn finish_background_job(&mut self, lifecycle: &str) -> Option<Splice> {
+        let status = status_for_lifecycle(lifecycle);
+        if !self.background_job_running || status == ToolStatus::Running {
+            return None;
+        }
+        let (ix, tool) = find_tool_row(&mut self.rows, "background-job")?;
+        tool.status = status;
+        self.background_job_running = false;
+        Some(Splice {
+            range: ix..ix + 1,
+            count: 1,
+        })
+    }
+
     /// Append `job` as the last row, replacing any previous background-job
     /// card in place when one is already the last row. Called right after
     /// `load_messages`, whose splice replaces all rows first.
