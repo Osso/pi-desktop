@@ -243,31 +243,36 @@ fn left_rpc_response(pending: Pending, message: Value) -> Value {
 }
 
 impl Pending {
+    /// Inventory reads return a list and belong to the connection that requested it.
+    fn inventory_field(&self) -> Option<&'static str> {
+        match self {
+            Self::ListMachines => Some("machines"),
+            Self::ListSessions | Self::ListArchived => Some("sessions"),
+            Self::ListQuestions => Some("questions"),
+            Self::ListDeviceRequests => Some("requests"),
+            Self::ListLogins => Some("logins"),
+            Self::ListProjectQuotas => Some("projects"),
+            _ => None,
+        }
+    }
+
     /// Reject incomplete replies before dispatching them to the view.
     fn response_data(&self, mut message: Value) -> Result<Value, Value> {
         if message["success"] != true {
             return Err(message["error"].take());
         }
         let data = message["data"].take();
-        let field = match self {
-            Self::Rpc { .. } if !data["response"].is_object() => {
-                return Err(json!("session_rpc returned no response object"));
-            }
-            Self::ListMachines => "machines",
-            Self::ListSessions | Self::ListArchived => "sessions",
-            Self::ListQuestions => "questions",
-            Self::ListDeviceRequests => "requests",
-            Self::ListLogins => "logins",
-            Self::ListProjectQuotas => "projects",
-            _ => return Ok(data),
-        };
-        if data[field].is_array() {
-            Ok(data)
-        } else {
-            Err(Value::String(format!(
-                "Inventory response has no {field} array"
-            )))
+        if matches!(self, Self::Rpc { .. }) && !data["response"].is_object() {
+            return Err(json!("session_rpc returned no response object"));
         }
+        if let Some(field) = self.inventory_field()
+            && !data[field].is_array()
+        {
+            return Err(Value::String(format!(
+                "Inventory response has no {field} array"
+            )));
+        }
+        Ok(data)
     }
 }
 
