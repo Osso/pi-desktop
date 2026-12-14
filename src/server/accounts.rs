@@ -941,7 +941,11 @@ impl Hosts {
             }
             (false, _) => {
                 let attached = host.reset_link();
-                let acc = &self.accounts[account];
+                let acc = &mut self.accounts[account];
+                // A late discovery reply must not replace the next connection's list.
+                acc.pending.retain(|_, (target, pending)| {
+                    *target != Some(ix) || !matches!(pending, Pending::ListDeviceRequests)
+                });
                 let hub = acc.hub_host_id.as_deref().unwrap_or(&acc.hub);
                 host.status = Status::Offline(format!("not linked to the hub {hub}"));
                 vec![Event::Host(ix, HostEvent::Offline { attached })]

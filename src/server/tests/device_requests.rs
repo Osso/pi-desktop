@@ -152,6 +152,22 @@ fn device_requests_refresh_after_a_machine_reconnects_but_not_on_status_heartbea
     hosts.receive(0, snapshot());
     assert_eq!(hosts.list[aso].device_requests.len(), 1);
     hosts.receive(0, machine("offline"));
+    let hub_request = initial
+        .iter()
+        .find(|cmd| cmd["hostId"] == "agent-server")
+        .unwrap();
+    hosts.receive(
+        0,
+        ok(
+            &hub_request["id"],
+            "list_device_requests",
+            json!({"requests":[pixel_request()]}),
+        ),
+    );
+    assert_eq!(
+        hosts.list[ix(&hosts, "agent-server")].device_requests.len(),
+        1
+    );
     hosts.receive(0, snapshot());
     assert!(hosts.list[aso].device_requests.is_empty());
     hosts.receive(0, machine("online"));
