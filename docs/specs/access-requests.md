@@ -5,7 +5,7 @@ The Access requests page lets the desktop user review phones waiting for approva
 ## What it must do
 
 - [x] Subscribe to `list_device_requests` on each online machine through its hub. Use the machine's latest snapshot or `device_requests_updated` event. Ignore `unknown_command` for discovery only.
-- [ ] Skip offline machines during automatic discovery. Do not show a notice if discovery returns `machine_offline`. Refresh the machine's request list when it reconnects.
+- [ ] Skip offline machines during automatic discovery. Do not show a notice if discovery returns `machine_offline`. Refresh the machine's request list when it reconnects. A reply to a discovery request sent before the disconnect must not replace the list after the machine reconnects.
 - [ ] Show the total pending count in the sidebar when nonzero. For each request, show the device name, full selectable monospace fingerprint, source IP, machine, and relative first and last seen times.
 - [x] Send Approve or Deny to that request's machine with its fingerprint. Keep the row until the server updates the list. Report decision failures as notices, including `machine_offline`.
 
