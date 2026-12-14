@@ -108,12 +108,10 @@ impl ChatView {
     ) -> AnyElement {
         let host = &self.hosts.list[ix];
         let header = self.render_machine_header(ix, host, cx);
-        let rows: Vec<AnyElement> = running
-            .iter()
-            .flat_map(|(session, number)| {
-                self.render_machine_session_rows(ix, session, *number, cx)
-            })
-            .collect();
+        let mut rows = Vec::with_capacity(running.len());
+        for &(session, number) in running {
+            self.append_session_rows(&mut rows, ix, session, number, cx);
+        }
         // An offline machine's header already says why nothing runs.
         let hint =
             (rows.is_empty() && host.is_online()).then(|| hint_row("No running sessions", cx));
@@ -202,40 +200,41 @@ impl ChatView {
             }))
     }
 
-    fn render_machine_session_rows(
+    fn append_session_rows(
         &self,
+        rows: &mut Vec<AnyElement>,
         ix: usize,
         session: &SessionSummary,
         number: Option<usize>,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        cx: &Context<Self>,
+    ) {
         let label = match number {
             Some(n) => format!("{n}  {}", session.label()),
             None => session.label(),
         };
         let open = self.is_open(ix, &session.session_id);
-        let mut rows = vec![self.render_session(ix, session, label, cx)];
-        if open {
-            // The open session's agents, nested under it.
-            rows.extend(self.render_agent_rows(cx));
-        }
-        // Until the open session's own list loads, its summary's agents stand in.
-        rows.extend(self.render_summary_agent_rows(ix, session, open, cx));
+        let row = self.render_session(ix, session, label, cx);
+        let summary = self.render_summary_agent_rows(ix, session, open, cx);
         if !open {
-            return rows;
+            rows.push(row);
+            rows.extend(summary);
+            return;
         }
+        let mut agents = self.render_agent_rows(cx);
+        agents.extend(summary);
         // One block, so it can scroll into view whole.
         *self.sidebar.shown_block.borrow_mut() = Some(OpenBlock {
             host: ix,
             session_id: session.session_id.clone(),
-            agents: rows.len() - 1,
+            agents: agents.len(),
         });
-        vec![
+        rows.push(
             v_flex()
                 .id("open-session-block")
                 .track_scroll(&self.sidebar.open_block)
-                .children(rows)
+                .child(row)
+                .children(agents)
                 .into_any_element(),
-        ]
+        );
     }
 }
