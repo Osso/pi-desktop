@@ -545,13 +545,17 @@ impl ChatView {
         view.scroll.scroll_to_item(items[next]);
     }
 
-    /// Keyboard actions use the current selection. A button also has to match its drawn row.
-    fn selected_action_entry(&self, drawn: Option<&(usize, String)>, cx: &App) -> Option<Entry> {
+    /// Pin even the default selection to its session before a refresh can reorder rows.
+    fn pin_action_entry(&mut self, drawn: Option<&(usize, String)>, cx: &App) -> Option<Entry> {
         if self.archived_shown() {
             return None;
         }
-        self.selected_entry(cx)
-            .filter(|entry| drawn.is_none_or(|key| entry.matches_key(key)))
+        let entry = self.selected_entry(cx)?;
+        if drawn.is_some_and(|key| !entry.matches_key(key)) {
+            return None;
+        }
+        self.sessions_view_mut()?.selected.key = Some(entry.key());
+        Some(entry)
     }
 
     fn start_rename(
@@ -560,7 +564,7 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(entry) = self.selected_action_entry(drawn, cx) else {
+        let Some(entry) = self.pin_action_entry(drawn, cx) else {
             return;
         };
         if let Some(editor) = self.sessions_view().and_then(|view| view.rename.as_ref())
@@ -634,7 +638,7 @@ impl ChatView {
         drawn: Option<&(usize, String)>,
         cx: &mut Context<Self>,
     ) {
-        let Some(entry) = self.selected_action_entry(drawn, cx) else {
+        let Some(entry) = self.pin_action_entry(drawn, cx) else {
             return;
         };
         let Some(view) = self.sessions_view_mut() else {
