@@ -196,13 +196,24 @@ fn bash_truncation_note(details: &serde_json::Value) -> Option<String> {
     if truncation["truncated"] != true {
         return (details["truncated"] == true).then(|| "Output truncated".to_owned());
     }
-    Some(match truncation["truncatedBy"].as_str() {
-        Some("lines") => format!(
-            "Truncated: showing {} of {} lines",
-            truncation["outputLines"], truncation["totalLines"]
-        ),
-        _ => format!("Truncated: {} lines shown", truncation["outputLines"]),
-    })
+    let by_lines = truncation["truncatedBy"] == "lines";
+    Some(truncation_note(truncation, by_lines))
+}
+
+fn truncation_note(truncation: &serde_json::Value, show_total: bool) -> String {
+    let Some(shown) = truncation["outputLines"].as_u64() else {
+        return "Output truncated".to_owned();
+    };
+    if show_total && let Some(total) = truncation["totalLines"].as_u64() {
+        return format!(
+            "Truncated: showing {shown} of {}",
+            worklog::plural(total as usize, "line")
+        );
+    }
+    format!(
+        "Truncated: {} shown",
+        worklog::plural(shown as usize, "line")
+    )
 }
 
 fn render_read(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
@@ -237,10 +248,7 @@ fn read_facts(tool: &ToolRow, cx: &App) -> Vec<(String, Hsla)> {
         return Vec::new();
     }
     vec![(
-        format!(
-            "Truncated: showing {} of {} lines",
-            truncation["outputLines"], truncation["totalLines"]
-        ),
+        truncation_note(truncation, true),
         cx.theme().warning_foreground,
     )]
 }
@@ -594,6 +602,27 @@ mod tests {
             ),
         ] {
             assert_eq!(bash_truncation_note(&details).as_deref(), expected);
+        }
+    }
+
+    #[test]
+    fn read_truncation_uses_only_numeric_counts() {
+        for (fields, expected) in [
+            (json!({"truncated":true}), "Output truncated"),
+            (
+                json!({"outputLines":null,"totalLines":3}),
+                "Output truncated",
+            ),
+            (
+                json!({"outputLines":2,"totalLines":"unknown"}),
+                "Truncated: 2 lines shown",
+            ),
+            (
+                json!({"outputLines":2,"totalLines":3}),
+                "Truncated: showing 2 of 3 lines",
+            ),
+        ] {
+            assert_eq!(super::truncation_note(&fields, true), expected);
         }
     }
 
