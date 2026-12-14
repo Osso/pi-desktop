@@ -193,7 +193,6 @@ struct EntryParts {
     meta: Vec<(String, Tone)>,
     /// Expansion key: the tool call ID, or the thinking row's position.
     key: String,
-    error: bool,
 }
 
 fn entry_parts(ix: usize, row: &Row, rcx: &RowContext) -> Option<EntryParts> {
@@ -210,7 +209,6 @@ fn entry_parts(ix: usize, row: &Row, rcx: &RowContext) -> Option<EntryParts> {
                     .into_iter()
                     .collect(),
                 key: format!("thinking:{ix}"),
-                error: false,
             })
         }
         Row::Tool(tool) => Some(EntryParts {
@@ -219,7 +217,6 @@ fn entry_parts(ix: usize, row: &Row, rcx: &RowContext) -> Option<EntryParts> {
             preview: worklog::preview(tool, &rcx.cwd),
             meta: worklog::meta(tool, rcx.now_ms),
             key: tool.id.clone(),
-            error: tool.status == ToolStatus::Error,
         }),
         _ => None,
     }
@@ -258,9 +255,10 @@ fn with_entry_tooltip(
 }
 
 /// "Heading - preview", in red on failure; commands use a larger size.
-fn render_entry_text(row: &Row, parts: &EntryParts, cx: &App) -> Div {
+fn render_entry_text(row: &Row, heading: String, preview: &str, cx: &App) -> Div {
     let is_command = matches!(row, Row::Tool(t) if t.name == "bash");
-    let (heading_color, preview_color) = match parts.error {
+    let error = matches!(row, Row::Tool(t) if t.status == ToolStatus::Error);
+    let (heading_color, preview_color) = match error {
         true => (tokens::error(cx), tokens::error(cx)),
         false => (
             tokens::muted_text(cx).opacity(0.85),
@@ -273,19 +271,14 @@ fn render_entry_text(row: &Row, parts: &EntryParts, cx: &App) -> Div {
         .overflow_hidden()
         .text_size(rpx(if is_command { 13. } else { 12.5 }))
         .line_height(rpx(22.))
-        .child(
-            div()
-                .flex_none()
-                .text_color(heading_color)
-                .child(parts.heading.clone()),
-        )
-        .when(!parts.preview.is_empty(), |el| {
+        .child(div().flex_none().text_color(heading_color).child(heading))
+        .when(!preview.is_empty(), |el| {
             el.child(
                 div()
                     .min_w_0()
                     .truncate()
                     .text_color(preview_color)
-                    .child(format!(" - {}", parts.preview)),
+                    .child(format!(" - {preview}")),
             )
         })
 }
@@ -333,11 +326,11 @@ fn render_entry_meta(
 /// One work log line: icon, "Heading - preview", facts and a chevron; its
 /// details below while expanded (and a running command's output tail).
 fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement {
-    let Some(mut parts) = entry_parts(ix, row, rcx) else {
+    let Some(parts) = entry_parts(ix, row, rcx) else {
         return div().into_any_element();
     };
     let expanded = rcx.expanded.contains(&parts.key);
-    let line = render_entry_line(ix, row, &mut parts, expanded, rcx, cx);
+    let line = render_entry_line(ix, row, parts, expanded, rcx, cx);
     v_flex()
         .child(line)
         .children(entry_details(row, expanded, rcx, cx))
@@ -347,7 +340,7 @@ fn render_entry(ix: usize, row: &Row, rcx: &RowContext, cx: &App) -> AnyElement 
 fn render_entry_line(
     ix: usize,
     row: &Row,
-    parts: &mut EntryParts,
+    parts: EntryParts,
     expanded: bool,
     rcx: &RowContext,
     cx: &App,
@@ -364,19 +357,12 @@ fn render_entry_line(
         .cursor_pointer()
         .hover(|el| el.bg(cx.theme().accent))
         .map(|line| match asking {
-            true => line.on_click(rcx.click_asking(ix..ix + 1, parts.key.clone())),
-            false => line.on_click(rcx.toggle(ix..ix + 1, parts.key.clone())),
+            true => line.on_click(rcx.click_asking(ix..ix + 1, parts.key)),
+            false => line.on_click(rcx.toggle(ix..ix + 1, parts.key)),
         })
         .child(render_entry_icon(parts.icon, row, cx))
-        .child(render_entry_text(row, parts, cx))
-        .child(render_entry_meta(
-            ix,
-            row,
-            std::mem::take(&mut parts.meta),
-            expanded,
-            rcx,
-            cx,
-        ))
+        .child(render_entry_text(row, parts.heading, &parts.preview, cx))
+        .child(render_entry_meta(ix, row, parts.meta, expanded, rcx, cx))
 }
 
 fn render_entry_icon(icon: Lucide, row: &Row, cx: &App) -> Div {
