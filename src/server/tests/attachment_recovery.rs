@@ -173,7 +173,10 @@ fn only_accepted_child_reads_wait_for_replies_during_attach() {
     let attach = sent(&mut hosts).remove(0);
     let read = |id: &str| json!({"type":"get_agent_messages", "id":id, "agentId":"child"});
     assert!(!hosts.attach_read(machine, read("skip")).unwrap());
+    // Leaving and reopening the same child must cancel only the abandoned read.
+    assert!(hosts.retry_child_read(machine, read("left")).unwrap());
     assert!(hosts.retry_child_read(machine, read("retry")).unwrap());
+    hosts.leave_child_read(machine, "left");
     assert!(sent(&mut hosts).is_empty());
     hosts.receive(0, ok(&attach["id"], "attach_session", json!({
         "session":session("s1","/p",Some("r1")), "runtimeInstanceId":"r1", "mode":"control", "firstSequence":0
