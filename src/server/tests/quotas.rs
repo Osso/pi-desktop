@@ -12,7 +12,9 @@ fn quota_data(disk_max: Option<u64>) -> Value {
 }
 
 fn account_quota(user: &str, uid: Value, used: u64, disk_max: Value) -> Value {
-    json!({"user": user, "uid": uid, "diskUsedBytes": used, "diskMaxBytes": disk_max})
+    json!({"user": user, "uid": uid, "diskUsedBytes": used, "diskMaxBytes": disk_max,
+            "memoryCurrentBytes": 37048320u64, "memoryWorkingBytes": 29040640u64,
+            "memoryHighBytes": 6442450944u64, "memoryMaxBytes": 8589934592u64})
 }
 
 fn list_reply(hosts: &mut Hosts, hub_ix: usize, data: Value) {
@@ -412,6 +414,10 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
             uid: "1001".into(),
             disk_used_bytes: 107374182400,
             disk_max_bytes: Some(214748364800),
+            memory_current_bytes: 37048320,
+            memory_working_bytes: 29040640,
+            memory_high_bytes: Some(6442450944),
+            memory_max_bytes: Some(8589934592),
         }]
     );
 
@@ -426,6 +432,10 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
             uid: "1001".into(),
             disk_used_bytes: 1,
             disk_max_bytes: None,
+            memory_current_bytes: 37048320,
+            memory_working_bytes: 29040640,
+            memory_high_bytes: Some(6442450944),
+            memory_max_bytes: Some(8589934592),
         }]
     );
 

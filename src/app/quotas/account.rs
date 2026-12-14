@@ -80,6 +80,7 @@ impl ChatView {
             this.toggle_account_editor(key.clone(), window, cx);
         }));
         let selector = format!("quota-account-{host}-{user}");
+        let ram_selector = format!("quota-account-ram-{host}-{user}");
         let free = account.disk_max_bytes.map_or_else(
             || "Unlimited".to_owned(),
             |limit| {
@@ -101,9 +102,24 @@ impl ChatView {
             .child(usage::account_cell(owner, account, cx))
             .child(muted(free, cx).w(rems(USAGE_WIDTH)))
             .child(action_cell().child(action));
+        let ram_row = quota_row(cx)
+            .h(rems(ROW_HEIGHT))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .debug_selector(move || ram_selector.clone())
+                    .child(format!("{user} · RAM (GiB)")),
+            )
+            .child(usage::account_ram_cell(owner, account, cx))
+            .child(div().w(rems(USAGE_WIDTH)).flex_none())
+            .child(action_cell());
         v_flex()
             .flex_none()
             .child(row)
+            .child(ram_row)
             .children(editor.map(|edit| self.account_editor(owner, account, edit, cx)))
             .into_any_element()
     }

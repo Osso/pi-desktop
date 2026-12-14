@@ -74,23 +74,51 @@ impl Reading {
 }
 
 pub(super) fn ram_cell(host: usize, project: &ProjectQuota, cx: &App) -> AnyElement {
-    let reading = Reading {
-        name: "ram",
-        amount: amount_text(project.memory_current_bytes, project.memory_max_bytes, GIB),
-        status: ram_headline(project),
-        used: project.memory_current_bytes,
-        limit: project.memory_max_bytes,
-    };
-    let (charged, working, limit) = (
+    ram_reading_cell(
+        host,
+        &project.project_id,
         project.memory_current_bytes,
         project.memory_working_bytes,
         project.memory_max_bytes,
-    );
+        cx,
+    )
+}
+
+pub(super) fn account_ram_cell(
+    host: usize,
+    account: &crate::server::AccountQuota,
+    cx: &App,
+) -> AnyElement {
+    ram_reading_cell(
+        host,
+        &account.user,
+        account.memory_current_bytes,
+        account.memory_working_bytes,
+        account.memory_max_bytes,
+        cx,
+    )
+}
+
+fn ram_reading_cell(
+    host: usize,
+    id: &str,
+    current: u64,
+    working: u64,
+    limit: Option<u64>,
+    cx: &App,
+) -> AnyElement {
+    let reading = Reading {
+        name: "ram",
+        amount: amount_text(current, limit, GIB),
+        status: ram_headline(current, limit),
+        used: current,
+        limit,
+    };
     usage_cell(
         host,
-        &project.project_id,
+        id,
         reading,
-        move || ram_detail(charged, working, limit),
+        move || ram_detail(current, working, limit),
         cx,
     )
 }
@@ -171,9 +199,9 @@ fn disk_detail(used: u64, limit: Option<u64>) -> String {
     }
 }
 
-fn ram_headline(project: &ProjectQuota) -> String {
-    match project.memory_max_bytes {
-        Some(max) if max > 0 => percent_text(project.memory_current_bytes, max),
+fn ram_headline(current: u64, max: Option<u64>) -> String {
+    match max {
+        Some(max) if max > 0 => percent_text(current, max),
         _ => "No hard limit".to_owned(),
     }
 }
@@ -315,7 +343,10 @@ mod tests {
     #[test]
     fn ram_detail_names_charged_working_estimate_and_hard_limit() {
         let unlimited = project(Some(200_000_000_000), None);
-        assert_eq!(ram_headline(&unlimited), "No hard limit");
+        assert_eq!(
+            ram_headline(unlimited.memory_current_bytes, unlimited.memory_max_bytes),
+            "No hard limit"
+        );
         assert_eq!(
             ram_detail(
                 unlimited.memory_current_bytes,
@@ -325,7 +356,10 @@ mod tests {
             "1.50 GiB charged · 2.00 GiB working estimate"
         );
         let finite = project(Some(200_000_000_000), Some(8_589_934_592));
-        assert_eq!(ram_headline(&finite), "18.8%");
+        assert_eq!(
+            ram_headline(finite.memory_current_bytes, finite.memory_max_bytes),
+            "18.8%"
+        );
         assert_eq!(
             ram_detail(
                 finite.memory_current_bytes,

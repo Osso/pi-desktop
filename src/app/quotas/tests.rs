@@ -810,7 +810,9 @@ fn account_quota_page(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<ChatV
     let data = json!({
         "projects": quotas_data()["projects"].clone(),
         "accountQuotas": [{"user": "allison", "uid": 1001,
-            "diskUsedBytes": 100_000_000_000u64, "diskMaxBytes": 200_000_000_000u64}]
+            "diskUsedBytes": 100_000_000_000u64, "diskMaxBytes": 200_000_000_000u64,
+            "memoryCurrentBytes": 37048320u64, "memoryWorkingBytes": 29040640u64,
+            "memoryHighBytes": 6442450944u64, "memoryMaxBytes": 8589934592u64}]
     });
     let list = {
         click(cx, window, "quota-refresh-0");
@@ -859,6 +861,17 @@ fn quota_account_row_writes_through_primary_while_secondary_is_down(cx: &mut Tes
     assert_eq!(secondary, 2);
     let row = "quota-account-2-allison";
     assert!(visible(cx, window, row));
+    assert!(
+        visible(cx, window, "quota-account-ram-2-allison"),
+        "account RAM row shows beside the disk row"
+    );
+    chat.read_with(cx, |chat, _| {
+        let account = &chat.hosts.list[0].account_quotas[0];
+        assert_eq!(account.memory_current_bytes, 37048320);
+        assert_eq!(account.memory_working_bytes, 29040640);
+        assert_eq!(account.memory_high_bytes, Some(6442450944));
+        assert_eq!(account.memory_max_bytes, Some(8589934592));
+    });
     assert!(
         !visible(cx, window, "quotas-unavailable-2"),
         "the row replaced the secondary's unavailable placeholder"
@@ -949,7 +962,9 @@ fn quota_account_row_writes_through_primary_while_secondary_is_down(cx: &mut Tes
     let readback = json!({
         "projects": quotas_data()["projects"].clone(),
         "accountQuotas": [{"user": "allison", "uid": 1001,
-            "diskUsedBytes": 100_000_000_000u64, "diskMaxBytes": 220_000_000_000u64}]
+            "diskUsedBytes": 100_000_000_000u64, "diskMaxBytes": 220_000_000_000u64,
+            "memoryCurrentBytes": 37048320u64, "memoryWorkingBytes": 29040640u64,
+            "memoryHighBytes": 6442450944u64, "memoryMaxBytes": 8589934592u64}]
     });
     reply(&chat, cx, &set, readback);
     assert!(
@@ -982,7 +997,9 @@ fn quota_account_failed_refresh_keeps_draft_but_empty_inventory_forgets_it(
     };
     let allison = |disk_max_bytes| {
         json!([{"user": "allison", "uid": 1001,
-            "diskUsedBytes": 100_000_000_000u64, "diskMaxBytes": disk_max_bytes}])
+            "diskUsedBytes": 100_000_000_000u64, "diskMaxBytes": disk_max_bytes,
+            "memoryCurrentBytes": 37048320u64, "memoryWorkingBytes": 29040640u64,
+            "memoryHighBytes": 6442450944u64, "memoryMaxBytes": 8589934592u64}])
     };
     click(cx, window, "quota-account-edit-0-allison");
     set_account_disk(cx, window, &chat, 0, "allison", "220");

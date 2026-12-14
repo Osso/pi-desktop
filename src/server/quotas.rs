@@ -77,7 +77,7 @@ pub enum ProjectQuotaList {
     Unavailable,
 }
 
-/// One account's disk use and hard limit, from the hub's
+/// One account's disk and RAM use and limits, from the hub's
 /// `accountQuotas` (the unit-style quota of a Linux login user).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountQuota {
@@ -86,6 +86,10 @@ pub struct AccountQuota {
     pub disk_used_bytes: u64,
     /// No hard limit when the hub reports null.
     pub disk_max_bytes: Option<u64>,
+    pub memory_current_bytes: u64,
+    pub memory_working_bytes: u64,
+    pub memory_high_bytes: Option<u64>,
+    pub memory_max_bytes: Option<u64>,
 }
 
 impl AccountQuota {
@@ -96,6 +100,10 @@ impl AccountQuota {
             uid: display_uid(&data["uid"])?,
             disk_used_bytes: data["diskUsedBytes"].as_u64()?,
             disk_max_bytes: optional_limit(data.get("diskMaxBytes")?)?,
+            memory_current_bytes: data["memoryCurrentBytes"].as_u64()?,
+            memory_working_bytes: data["memoryWorkingBytes"].as_u64()?,
+            memory_high_bytes: optional_limit(data.get("memoryHighBytes")?)?,
+            memory_max_bytes: optional_limit(data.get("memoryMaxBytes")?)?,
         })
     }
 }
