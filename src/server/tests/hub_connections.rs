@@ -226,6 +226,32 @@ fn old_machine_lists_cannot_overwrite_a_reconnected_machine() {
 }
 
 #[test]
+fn archive_replies_from_a_previous_machine_link_cannot_replace_current_sessions() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let machine = ix(&hosts, "aso");
+    let request = |hosts: &mut Hosts| {
+        hosts.list_archived_sessions().unwrap();
+        sent(hosts)
+            .into_iter()
+            .find(|frame| frame["hostId"] == "aso" && frame["type"] == "list_archived_sessions")
+            .unwrap()
+    };
+    let old = request(&mut hosts);
+    for status in ["offline", "online"] {
+        hosts.receive(
+            0,
+            json!({"type":"machine_updated", "machine":{"hostId":"aso", "status":status}}),
+        );
+    }
+    let fresh = request(&mut hosts);
+    for (frame, id) in [(fresh, "current"), (old, "obsolete")] {
+        let data = json!({"sessions":[{"sessionId":id, "status":"ended"}]});
+        hosts.receive(0, ok(&frame["id"], "list_archived_sessions", data));
+    }
+    assert_eq!(hosts.list[machine].archived[0].session_id, "current");
+}
+
+#[test]
 fn login_replies_from_a_previous_machine_link_cannot_replace_current_status() {
     let mut hosts = hub(json!({}), vec![], vec![]);
     let machine = ix(&hosts, "aso");
