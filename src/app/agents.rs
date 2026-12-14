@@ -206,7 +206,7 @@ impl ChatView {
     /// agent-update reload alone never fires. The loop stops when the
     /// agent is no longer a running background job (completed, failed,
     /// aborted, view switched) or when no job is shown.
-    fn schedule_background_poll(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn schedule_background_poll(&mut self, cx: &mut Context<Self>) {
         if self.agent_sync.background_poll.is_some() || !self.shown_background_job_running() {
             return;
         }

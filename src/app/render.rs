@@ -27,6 +27,8 @@ impl ChatView {
 
     /// Build the scroller only when the transcript is visible.
     pub(super) fn render_timeline(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        // A full-page view can stop the poll without changing the selected child.
+        self.schedule_background_poll(cx);
         let rows = self.shown().rows().to_vec();
         // Collapsed mailbox rows show plain previews. Parse the body on first expansion.
         for key in &self.row_display.expanded {
