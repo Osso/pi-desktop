@@ -10,14 +10,14 @@ Agents may change focus and send input on the user's display only when the user 
 - [x] Remote sessions outside the exception below show a disabled `Computer use (set on <machine>)` item. The check mark still follows `computerUse`.
 - [x] The server refuses `set_computer_use` from the hub link (`not_allowed`). Desktop must not send it through that link.
 - [x] Show a notice on success ("Computer use allowed for <session>") or with the server's error.
-- [ ] Pi gives the tool processes of an allowed session and its sub-agents `PI_COMPUTER_USE=1` (Pi Rust).
+- [x] Pi gives the tool processes of an allowed session and its sub-agents `PI_COMPUTER_USE=1` (Pi Rust).
 - [ ] niri refuses actions, virtual keyboard/pointer and send-keys/send-click to agent processes (`PI_CODING_AGENT=true`) without `PI_COMPUTER_USE=1`, and tells the agent to ask the user for this menu entry (Maintenance, patched niri).
 
 ### Computer use on `aso` from an `agent-server` session
 
 - [x] Desktop on `aso` lets the user turn on Computer use for a main session on the primary `agent-server` only when the session has an explicit [Tools and sub-agents on `aso` grant](remote-execution-grants.md). A policy that permits remote execution for all sessions does not count as an explicit grant.
 - [x] Desktop lets the user turn Computer use off for that session even after the `aso` grant is removed. Both actions send `set_computer_use` through the direct primary SSH `pi server --stdio` connection to `agent-server`, never through the hub link.
-- [ ] **Server enforcement pending:** When starting a tool process on `aso` for an `agent-server` session or one of its sub-agents, allow computer use only if the session's effective Computer use flag is on and its explicit `aso` grant is present. Neither permission alone allows computer use on `aso`. This does not change local computer use.
+- [x] **Server enforcement:** When starting a tool process on `aso` for an `agent-server` session or one of its sub-agents, allow computer use only if the session's effective Computer use flag is on and its explicit `aso` grant is present. Neither permission alone allows computer use on `aso`. This does not change local computer use.
 
 ## How it works
 
