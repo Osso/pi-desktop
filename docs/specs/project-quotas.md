@@ -45,6 +45,7 @@ Manage project limits and Allison’s account disk quota without opening a sessi
 ## Server commands
 
 - `list_project_quotas`, `set_project_quota`, and `create_project` are outer server requests. Send `create_project` only to the local hub.
+- [ ] Ignore successful and failed `list_project_quotas` replies from a previous machine link. Neither can replace the current project or account quota list after the machine reconnects. This rule applies only to inventory reads.
 - `create_project` takes `{projectId, diskMaxBytes, memoryHighBytes, memoryMaxBytes}`. It uses the same limit rules as `set_project_quota`: require `diskMaxBytes` and send JSON null for either unset RAM limit.
 - `create_project` returns the same response as `set_project_quota`. All three quota responses contain `projects` with the effective limits, `uid`, `diskUsedBytes`, `memoryCurrentBytes` and `memoryWorkingBytes`.
 - [ ] Read `accountQuotas` alongside `projects` in the quota response from the primary authorized hub. Send the outer `set_account_quota` request with `{user, diskMaxBytes}` through that hub only. Account quota reads and writes do not require a separate account daemon.
