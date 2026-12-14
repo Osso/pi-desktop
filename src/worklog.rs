@@ -302,7 +302,7 @@ pub enum Tone {
 }
 
 /// The diff of an edit: pi's `details.diff` once applied, else the arguments.
-pub fn edit_lines(tool: &ToolRow) -> Vec<DiffLine> {
+pub fn edit_lines<'a>(tool: &'a ToolRow) -> Vec<DiffLine<'a>> {
     match tool.details()["diff"].as_str() {
         Some(text) => diff::parse_display_diff(text),
         None => diff::diff_from_edit_args(&tool.args),
@@ -357,16 +357,16 @@ pub fn plural(count: usize, noun: &str) -> String {
 
 /// One file the session changed, with its edits in order.
 #[derive(Clone, Debug, PartialEq)]
-pub struct EditedFile {
+pub struct EditedFile<'a> {
     pub path: String,
     /// Each successful edit or write: its row and its diff lines.
-    pub changes: Vec<(usize, Vec<DiffLine>)>,
+    pub changes: Vec<(usize, Vec<DiffLine<'a>>)>,
     pub added: usize,
     pub removed: usize,
 }
 
 /// Files changed by successful `edit` and `write` calls, in order of first change.
-pub fn edited_files(rows: &[Row]) -> Vec<EditedFile> {
+pub fn edited_files<'a>(rows: &'a [Row]) -> Vec<EditedFile<'a>> {
     let mut files = Vec::new();
     let mut by_path = HashMap::new();
     for (ix, row) in rows.iter().enumerate() {
@@ -397,7 +397,7 @@ pub fn edited_files(rows: &[Row]) -> Vec<EditedFile> {
 }
 
 /// An `edit`'s or `write`'s diff lines with their added and removed counts.
-fn changed_lines(tool: &ToolRow) -> Option<(Vec<DiffLine>, (usize, usize))> {
+fn changed_lines<'a>(tool: &'a ToolRow) -> Option<(Vec<DiffLine<'a>>, (usize, usize))> {
     match tool.name.as_str() {
         "edit" => {
             let lines = edit_lines(tool);
