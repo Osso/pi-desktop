@@ -530,6 +530,38 @@ fn tick_poll(cx: &mut gpui_kit::TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_disconnected_poll_does_not_create_a_phantom_history_request(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.agents
+            .load(&[background_snapshot("job", 1, "running")]);
+        chat.select_agent(Some("job".into()), cx);
+        let id = pending_read_id(chat);
+        chat.apply_rpc(
+            background_reply(&id, json!({"toolName":"bash", "output":"starting"})),
+            cx,
+        );
+        chat.hosts.disconnected(0, "connection reset".into());
+    });
+    tick_poll(cx);
+    chat.update(cx, |chat, _| {
+        assert_eq!(read_count(chat), 0);
+        assert!(
+            chat.session
+                .child
+                .as_ref()
+                .unwrap()
+                .pending_request
+                .is_none()
+        );
+        assert!(matches!(chat.shown().rows(), [Row::Tool(tool)] if tool.output == "starting"));
+    });
+}
+
+#[gpui_kit::test]
 fn returning_from_access_requests_resumes_the_visible_job_poll(cx: &mut gpui_kit::TestAppContext) {
     let (window, chat) = crate::app::tests::open_chat(cx);
     chat.update(cx, |chat, cx| {
