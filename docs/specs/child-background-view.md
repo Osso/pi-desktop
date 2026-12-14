@@ -20,15 +20,15 @@ Wire: the `get_agent_messages` success `data` may include `"backgroundJob": {"to
 
 ## Implementation inventory
 
-- `src/transcript.rs`: `BackgroundJob` (parse `backgroundJob` + lifecycle → status; tool-card row), `Transcript::set_background_job`, `background_job_running`.
-- `src/transcript/status.rs`: `load_messages` clears the previous job before reloading.
+- `src/transcript.rs`: `BackgroundJob` parses the reply and uses the lifecycle to set the card status. `Transcript::set_background_job` moves the output into the card and retains only the `background_job_running` flag alongside it.
+- `src/transcript/status.rs`: `load_messages` clears the previous rows and resets `background_job_running`.
 - `src/app/agents.rs`: `load_child_messages` appends the card; `child_loaded` schedules the poll; poll loop and cancellation in `select_agent`.
 - `src/app/agents/state.rs`: `background_poll` task handle.
 - `src/app/hosts.rs`: `reset_session_view` cancels the poll.
 
 ## Tests asserting this spec
 
-- `src/app/agents/tests.rs`: `a_running_pyrun_background_job_shows_a_running_card_with_code_and_output`, `a_later_background_reply_replaces_the_card_output`, `a_completed_bash_background_job_shows_a_finished_card`, `a_running_background_job_poll_sends_reads_until_it_completes`, `returning_from_access_requests_resumes_the_visible_job_poll`.
+- `src/app/agents/tests.rs`: `a_running_pyrun_background_job_shows_a_running_card_with_code_and_output`, `a_later_background_reply_replaces_the_card_output`, `terminal_bash_jobs_show_their_final_status_without_polling`, `a_running_background_job_poll_sends_reads_until_it_completes`, `returning_from_access_requests_resumes_the_visible_job_poll`.
 
 ## Known gaps (current cycle)
 
