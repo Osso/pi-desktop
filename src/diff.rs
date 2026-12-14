@@ -18,20 +18,25 @@ pub enum LineKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DiffLine {
+pub struct DiffLine<'a> {
     pub kind: LineKind,
     pub old: Option<usize>,
     pub new: Option<usize>,
-    pub text: String,
+    pub text: &'a str,
 }
 
-impl DiffLine {
+impl DiffLine<'_> {
+    /// Expand tabs only for lines that the view draws.
+    pub fn display_text(&self) -> String {
+        self.text.replace('\t', "    ")
+    }
+
     fn gap() -> Self {
         Self {
             kind: LineKind::Gap,
             old: None,
             new: None,
-            text: String::new(),
+            text: "",
         }
     }
 }
@@ -66,7 +71,7 @@ pub fn display_stats(diff: &str) -> (usize, usize) {
 }
 
 /// Parse a pi display diff; both line numbers are filled in for context lines.
-pub fn parse_display_diff(diff: &str) -> Vec<DiffLine> {
+pub fn parse_display_diff(diff: &str) -> Vec<DiffLine<'_>> {
     // New line number minus old one, from the changes above the current line.
     let mut delta: isize = 0;
     display_lines(diff)
@@ -87,7 +92,7 @@ pub fn parse_display_diff(diff: &str) -> Vec<DiffLine> {
                 kind,
                 old,
                 new,
-                text: text.replace('\t', "    "),
+                text,
             }
         })
         .collect()
@@ -137,7 +142,7 @@ pub fn edit_arg_stats(args: &Value) -> (usize, usize) {
 
 /// The edit tool's arguments as a diff, before pi has applied them: each
 /// `oldText` removed and `newText` added, edits separated by gaps, no line numbers.
-pub fn diff_from_edit_args(args: &Value) -> Vec<DiffLine> {
+pub fn diff_from_edit_args(args: &Value) -> Vec<DiffLine<'_>> {
     let mut lines = Vec::new();
     for (ix, (old, new)) in edit_replacements(args).enumerate() {
         if ix > 0 {
@@ -148,7 +153,7 @@ pub fn diff_from_edit_args(args: &Value) -> Vec<DiffLine> {
                 kind,
                 old: None,
                 new: None,
-                text: line.replace('\t', "    "),
+                text: line,
             }));
         }
     }
@@ -156,12 +161,12 @@ pub fn diff_from_edit_args(args: &Value) -> Vec<DiffLine> {
 }
 
 /// A written file's content as added lines numbered from 1.
-pub fn added_lines(content: &str) -> Vec<DiffLine> {
+pub fn added_lines(content: &str) -> Vec<DiffLine<'_>> {
     added_preview(content, usize::MAX).0
 }
 
 /// The visible added lines and the number of file lines after them.
-pub fn added_preview(content: &str, limit: usize) -> (Vec<DiffLine>, usize) {
+pub fn added_preview(content: &str, limit: usize) -> (Vec<DiffLine<'_>>, usize) {
     let mut lines = file_lines(content);
     let visible = lines
         .by_ref()
@@ -171,7 +176,7 @@ pub fn added_preview(content: &str, limit: usize) -> (Vec<DiffLine>, usize) {
             kind: LineKind::Added,
             old: None,
             new: Some(ix + 1),
-            text: line.replace('\t', "    "),
+            text: line,
         })
         .collect();
     (visible, lines.count())
@@ -193,13 +198,13 @@ fn count_changes(kinds: impl Iterator<Item = LineKind>) -> (usize, usize) {
 /// One row of a side-by-side diff: the original line left, the new one right.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SplitRow<'a> {
-    pub left: Option<&'a DiffLine>,
-    pub right: Option<&'a DiffLine>,
+    pub left: Option<&'a DiffLine<'a>>,
+    pub right: Option<&'a DiffLine<'a>>,
 }
 
 /// Pair each run of removed lines with the added lines that follow it;
 /// context and gaps show on both sides. Return at most `limit` rows and the count left out.
-pub fn split_rows(mut lines: &[DiffLine], limit: usize) -> (Vec<SplitRow<'_>>, usize) {
+pub fn split_rows<'a>(mut lines: &'a [DiffLine<'a>], limit: usize) -> (Vec<SplitRow<'a>>, usize) {
     let mut rows = Vec::new();
     let mut hidden = 0;
     while let Some((line, rest)) = lines.split_first() {
@@ -231,7 +236,10 @@ pub fn split_rows(mut lines: &[DiffLine], limit: usize) -> (Vec<SplitRow<'_>>, u
     (rows, hidden)
 }
 
-fn split_leading_kind(lines: &[DiffLine], kind: LineKind) -> (&[DiffLine], &[DiffLine]) {
+fn split_leading_kind<'a>(
+    lines: &'a [DiffLine<'a>],
+    kind: LineKind,
+) -> (&'a [DiffLine<'a>], &'a [DiffLine<'a>]) {
     let count = lines.iter().take_while(|line| line.kind == kind).count();
     lines.split_at(count)
 }
@@ -241,12 +249,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn line(kind: LineKind, old: Option<usize>, new: Option<usize>, text: &str) -> DiffLine {
+    fn line(kind: LineKind, old: Option<usize>, new: Option<usize>, text: &str) -> DiffLine<'_> {
         DiffLine {
             kind,
             old,
             new,
-            text: text.into(),
+            text,
         }
     }
 
@@ -267,7 +275,7 @@ mod tests {
                 line(LineKind::Context, Some(10), Some(11), "}"),
                 DiffLine::gap(),
                 line(LineKind::Context, Some(40), Some(41), "// end"),
-                line(LineKind::Removed, Some(41), None, "    gone"),
+                line(LineKind::Removed, Some(41), None, "\tgone"),
             ]
         );
         assert_eq!(stats(&lines), (2, 2));
@@ -314,12 +322,7 @@ mod tests {
         assert_eq!(rows[3].right.and_then(|line| line.new), Some(11));
         let texts: Vec<(Option<&str>, Option<&str>)> = rows
             .iter()
-            .map(|r| {
-                (
-                    r.left.map(|l| l.text.as_str()),
-                    r.right.map(|l| l.text.as_str()),
-                )
-            })
+            .map(|r| (r.left.map(|l| l.text), r.right.map(|l| l.text)))
             .collect();
         assert_eq!(
             texts,
@@ -330,7 +333,7 @@ mod tests {
                 (Some("}"), Some("}")),
                 (Some(""), Some("")),
                 (Some("// end"), Some("// end")),
-                (Some("    gone"), None),
+                (Some("\tgone"), None),
             ]
         );
     }
@@ -348,8 +351,8 @@ mod tests {
             .iter()
             .map(|row| {
                 (
-                    row.left.map(|line| line.text.as_str()),
-                    row.right.map(|line| line.text.as_str()),
+                    row.left.map(|line| line.text),
+                    row.right.map(|line| line.text),
                 )
             })
             .collect();
@@ -406,7 +409,7 @@ mod tests {
         assert_eq!(stats(&lines), (2, 3));
         assert_eq!(edit_arg_stats(&args), (2, 3));
         assert_eq!(
-            lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+            lines.iter().map(|l| l.text).collect::<Vec<_>>(),
             ["first", "", "third", "new", "last"]
         );
     }
@@ -417,7 +420,7 @@ mod tests {
         assert_eq!(edit_arg_stats(&args), (2, 2));
         let lines = diff_from_edit_args(&args);
         assert_eq!(stats(&lines), (2, 2));
-        assert_eq!(lines.last().unwrap().text, "    四");
+        assert_eq!(lines.last().unwrap().display_text(), "    四");
     }
 
     #[test]
@@ -428,7 +431,7 @@ mod tests {
             shown,
             [
                 line(LineKind::Added, None, Some(1), "one"),
-                line(LineKind::Added, None, Some(2), "    two")
+                line(LineKind::Added, None, Some(2), "\ttwo")
             ]
         );
         assert_eq!(hidden, 2);
@@ -436,6 +439,15 @@ mod tests {
             added_lines(content).last(),
             Some(&line(LineKind::Added, None, Some(4), "last"))
         );
+    }
+
+    #[test]
+    fn unified_and_split_rows_expand_each_tab_to_four_spaces() {
+        let lines = parse_display_diff("-1 \told\n+1 文\tnew\t");
+        assert_eq!(lines[1].display_text(), "文    new    ");
+        let (rows, _) = split_rows(&lines, 1);
+        assert_eq!(rows[0].left.unwrap().display_text(), "    old");
+        assert_eq!(rows[0].right.unwrap().display_text(), "文    new    ");
     }
 
     #[test]

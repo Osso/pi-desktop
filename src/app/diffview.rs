@@ -75,7 +75,7 @@ fn code(line: &DiffLine, cx: &App) -> Div {
         } else {
             theme.foreground.opacity(0.92)
         })
-        .child(line.text.clone())
+        .child(line.display_text())
 }
 
 fn unified_line(line: &DiffLine, cx: &App) -> Div {

@@ -102,7 +102,7 @@ fn streamed_edit_result_shows_the_applied_diff() {
     );
     let lines = crate::worklog::edit_lines(tool_rows(&t)[0]);
     assert_eq!(crate::diff::stats(&lines), (1, 1));
-    assert_eq!((&*lines[0].text, &*lines[1].text), ("a", "b"));
+    assert_eq!((lines[0].text, lines[1].text), ("a", "b"));
     assert_eq!(tool_rows(&t)[0].status, ToolStatus::Done);
 }
 
