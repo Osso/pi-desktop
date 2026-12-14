@@ -456,14 +456,41 @@ fn a_completed_bash_background_job_shows_a_finished_card(cx: &mut gpui_kit::Test
     });
 }
 
+fn tick_poll(cx: &mut gpui_kit::TestAppContext) {
+    cx.run_until_parked();
+    cx.background_executor.advance_clock(super::AGENT_REFRESH);
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn returning_from_settings_resumes_the_visible_job_poll(cx: &mut gpui_kit::TestAppContext) {
+    let (window, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.agents
+            .load(&[background_snapshot("job", 1, "running")]);
+        chat.select_agent(Some("job".into()), cx);
+        let id = pending_read_id(chat);
+        chat.apply_rpc(
+            background_reply(&id, json!({"toolName":"bash", "output":"starting"})),
+            cx,
+        );
+        chat.toggle_settings(cx);
+    });
+    crate::app::tests::draw(cx, window);
+    tick_poll(cx);
+    chat.update(cx, |chat, cx| {
+        assert_eq!(read_count(chat), 0);
+        chat.toggle_settings(cx);
+    });
+    crate::app::tests::draw(cx, window);
+    tick_poll(cx);
+    chat.update(cx, |chat, _| assert_eq!(read_count(chat), 1));
+}
+
 #[gpui_kit::test]
 fn a_running_background_job_poll_sends_reads_until_it_completes(cx: &mut gpui_kit::TestAppContext) {
     let (_, chat) = crate::app::tests::open_chat(cx);
-    let tick_poll = |cx: &mut gpui_kit::TestAppContext| {
-        cx.run_until_parked();
-        cx.background_executor.advance_clock(super::AGENT_REFRESH);
-        cx.run_until_parked();
-    };
     chat.update(cx, |chat, cx| {
         chat.links.clear();
         chat.agents
