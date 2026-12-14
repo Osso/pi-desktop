@@ -474,7 +474,7 @@ impl Host {
     }
 
     fn on_session_removed(&mut self, message: &Value) -> Vec<HostEvent> {
-        let Some(session_id) = message["sessionId"].as_str() else {
+        let Some(session_id) = summary::inventory_id(&message["sessionId"]) else {
             log::warn!("{}: session_removed without a session id", self.host_id);
             return Vec::new();
         };

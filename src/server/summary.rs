@@ -6,6 +6,10 @@ use serde_json::Value;
 use crate::agents::Agent;
 use crate::questions::QuestionsRequest;
 
+pub(super) fn inventory_id(value: &Value) -> Option<&str> {
+    value.as_str().filter(|id| !id.trim().is_empty())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Owner {
     /// A worker of `pi server`: attachable while it runs.
@@ -76,7 +80,7 @@ impl SessionSummary {
             text.map(str::to_owned)
         };
         Some(Self {
-            session_id: value["sessionId"].as_str()?.to_owned(),
+            session_id: inventory_id(&value["sessionId"])?.to_owned(),
             name: text("name"),
             first_message_line: value["firstMessage"]
                 .as_str()
@@ -172,7 +176,7 @@ pub struct QuestionSummary {
 impl QuestionSummary {
     pub fn from_value(value: &Value) -> Option<Self> {
         let request = QuestionsRequest::from_fields(
-            value["questionId"].as_str()?,
+            inventory_id(&value["questionId"])?,
             &value["questions"],
             value["toolCallId"].as_str(),
         )?;
