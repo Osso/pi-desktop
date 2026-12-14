@@ -96,7 +96,7 @@ impl SessionSummary {
             runtime_instance_id: text("runtimeInstanceId"),
             last_active_ms: unix_millis_of(&value["lastActiveAt"]),
             turn: SessionTurn::from_value(&value["turn"]),
-            session_path: value["sessionPath"].as_str().map(str::to_owned),
+            session_path: text("sessionPath"),
             model: text("model"),
             agents: value["agents"]
                 .as_array()
