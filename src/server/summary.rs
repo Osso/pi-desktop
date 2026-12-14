@@ -125,9 +125,10 @@ impl SessionSummary {
     }
 
     pub(super) fn server_runtime_id(&self) -> Option<&str> {
-        match self.owner {
-            Owner::Server => self.runtime_instance_id.as_deref(),
-            Owner::External => None,
+        if self.running && self.owner == Owner::Server {
+            self.runtime_instance_id.as_deref()
+        } else {
+            None
         }
     }
 
@@ -137,7 +138,7 @@ impl SessionSummary {
     /// where this is Some; a stopped session keeps its last runtime
     /// id but is not eligible.
     pub fn project_move_runtime(&self) -> Option<&str> {
-        if self.supervisor || self.project_id.is_some() || !self.running {
+        if self.supervisor || self.project_id.is_some() {
             return None;
         }
         self.server_runtime_id()

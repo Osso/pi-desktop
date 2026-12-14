@@ -401,7 +401,9 @@ fn a_stopped_worker_ends_the_attachment_and_a_new_generation_reattaches() {
     );
     // A stale revision changes nothing.
     assert!(hosts.receive(0, updated(6, None)).is_empty());
-    let ended = hosts.receive(0, updated(7, None));
+    let mut stopped = updated(7, Some("r2"));
+    stopped["session"]["status"] = json!("ended");
+    let ended = hosts.receive(0, stopped);
     assert_eq!(
         ended,
         at(
