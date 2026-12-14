@@ -183,6 +183,57 @@ fn repeating_rename_keeps_the_name_being_edited(cx: &mut gpui_kit::TestAppContex
 }
 
 #[gpui_kit::test]
+fn session_actions_keep_their_target_when_a_new_first_row_arrives(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{draw, open_chat};
+    for (start, finish, command) in [
+        ("ctrl-r", "x enter", "rename_session"),
+        ("ctrl-d", "ctrl-d", "delete_session"),
+        ("ctrl-a", "ctrl-a", "archive_session"),
+    ] {
+        let (window, chat) = open_chat(cx);
+        cx.update(crate::app::picker::bind_keys);
+        cx.update(super::bind_keys);
+        chat.update(cx, |chat, _| {
+            chat.links.clear();
+            chat.hosts.list[0].sessions = host(
+                "hub",
+                &[json!({"sessionId":"original", "cwd":"/b", "status":"ended"})],
+            )
+            .sessions;
+        });
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-l");
+        cx.simulate_keystrokes(window, start);
+        chat.update(cx, |chat, cx| {
+            assert!(chat.hosts.take_outbox(0).is_empty());
+            chat.hosts.list[0].sessions.push(
+                SessionSummary::from_value(
+                    &json!({"sessionId":"new", "cwd":"/a", "status":"ended"}),
+                )
+                .unwrap(),
+            );
+            cx.notify();
+        });
+        draw(cx, window);
+        chat.read_with(cx, |chat, cx| {
+            assert_eq!(chat.filtered_entries(cx)[0].session_id, "new");
+            assert_eq!(
+                chat.selected_entry(cx).unwrap().session_id,
+                "original",
+                "{start}"
+            );
+        });
+        cx.simulate_keystrokes(window, finish);
+        let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert_eq!(sent.len(), 1, "{command}: {sent:?}");
+        assert_eq!(sent[0]["type"], command);
+        assert_eq!(sent[0]["sessionId"], "original");
+    }
+}
+
+#[gpui_kit::test]
 fn removal_requires_two_matching_shortcuts_while_the_session_is_ended(
     cx: &mut gpui_kit::TestAppContext,
 ) {
