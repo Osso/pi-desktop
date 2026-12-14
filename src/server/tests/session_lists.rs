@@ -491,6 +491,33 @@ fn stop_targets_only_the_listed_server_worker() {
 }
 
 #[test]
+fn blank_transcript_paths_do_not_merge_distinct_sessions() {
+    for path in ["", "  "] {
+        let mut hosts = hub(json!({}), vec![], vec![]);
+        let machine = ix(&hosts, "aso");
+        for (revision, id, cwd) in [
+            (1, "a", "/first"),
+            (2, "b", "/second"),
+            (3, "a", "/updated"),
+        ] {
+            let mut row = session(id, cwd, Some(id));
+            row["sessionPath"] = json!(path);
+            hosts.receive(
+                0,
+                on(
+                    "aso",
+                    json!({"type":"session_updated", "revision":revision, "session":row}),
+                ),
+            );
+        }
+        let host = &hosts.list[machine];
+        assert_eq!(host.sessions.len(), 2);
+        assert_eq!(host.session("a").unwrap().cwd, "/updated");
+        assert_eq!(host.session("b").unwrap().cwd, "/second");
+    }
+}
+
+#[test]
 fn start_response_and_update_for_the_same_transcript_keep_one_sidebar_session() {
     let summary = |id| {
         let mut row = session(id, "/p", Some("runtime"));
