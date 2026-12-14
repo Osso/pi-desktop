@@ -34,26 +34,35 @@ impl ChatView {
         let view = self.sessions_view()?;
         let muted = tokens::muted_text(cx);
         let entries = self.matching_entries(cx);
-        let shown: Vec<_> = entries
-            .iter()
-            .filter(|entry| !is_folded(&self.toggled_groups, entry))
-            .collect();
+        // Check folding once per project, retaining every match's scroll index.
+        let mut shown: Vec<&Entry> = Vec::new();
+        let mut folded = Vec::with_capacity(entries.len());
+        for project in entries.chunk_by(|a, b| a.host == b.host && a.cwd == b.cwd) {
+            let hidden = is_folded(&self.toggled_groups, &project[0]);
+            folded.extend(std::iter::repeat_n(hidden, project.len()));
+            if !hidden {
+                shown.extend(project.iter());
+            }
+        }
         let selected = shown
             .get(view.selected.index(&shown))
             .map(|entry| entry.key());
-        let rows: Vec<_> = (0..entries.len())
-            .map(|ix| {
+        let rows: Vec<_> = folded
+            .into_iter()
+            .enumerate()
+            .map(|(ix, hidden)| {
                 // Keep one child per match for scroll indexing, even if only its headers show.
                 let group = v_flex().children(self.entry_headers(&entries, ix, cx));
-                match is_folded(&self.toggled_groups, &entries[ix]) {
-                    true => group,
-                    false => group.child(self.render_entry_row(
+                if hidden {
+                    group
+                } else {
+                    group.child(self.render_entry_row(
                         view,
                         ix,
                         &entries[ix],
                         selected.as_ref(),
                         cx,
-                    )),
+                    ))
                 }
             })
             .collect();
@@ -104,14 +113,17 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let entry = &entries[ix];
-        let machine_folded = is_machine_folded(&self.toggled_groups, entry);
-        let folded = machine_folded || is_project_folded(&self.toggled_groups, entry);
         let previous = ix.checked_sub(1).map(|ix| &entries[ix]);
         let new_machine = previous.is_none_or(|p| p.host != entry.host);
         let new_project = new_machine || previous.is_some_and(|p| p.cwd != entry.cwd);
+        if !new_project {
+            return Vec::new();
+        }
+        let machine_folded = is_machine_folded(&self.toggled_groups, entry);
         let machine = new_machine
             .then(|| machine_header(entry, ix == 0, machine_folded, cx).into_any_element());
-        let project = (new_project && !machine_folded).then(|| {
+        let project = (!machine_folded).then(|| {
+            let folded = is_project_folded(&self.toggled_groups, entry);
             let image = self.project_icons.for_cwd(&entry.cwd);
             project_header(entry, image, new_machine, folded, cx).into_any_element()
         });
