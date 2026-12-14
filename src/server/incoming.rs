@@ -42,8 +42,11 @@ impl Host {
                 vec![HostEvent::Changed]
             }
             Pending::Rename { session_id } => self.on_rename_reply(session_id, data),
-            Pending::ListArchived => {
-                self.archived = parse_list(&data["sessions"], SessionSummary::from_value);
+            Pending::ListArchived { restored } => {
+                self.archived = parse_list(&data["sessions"], |row| {
+                    let session = SessionSummary::from_value(row)?;
+                    (!restored.contains(&session.session_id)).then_some(session)
+                });
                 vec![HostEvent::Changed]
             }
             Pending::Unarchive { session_id, open } => {
@@ -275,7 +278,7 @@ impl Host {
             Pending::Stop
             | Pending::Remove { .. }
             | Pending::Rename { .. }
-            | Pending::ListArchived
+            | Pending::ListArchived { .. }
             | Pending::Unarchive { .. }
             | Pending::Move { .. } => verb_failure(&pending, machine, text),
             // Not attached (any more): what the detach was for.
@@ -613,7 +616,7 @@ fn verb_failure(pending: &Pending, machine: &str, text: &str) -> Vec<HostEvent> 
             format!("Could not {verb} the session on {machine}: {text}")
         }
         Pending::Rename { .. } => format!("Could not rename the session on {machine}: {text}"),
-        Pending::ListArchived => {
+        Pending::ListArchived { .. } => {
             format!("Could not list the archived sessions of {machine}: {text}")
         }
         Pending::Unarchive { .. } => {

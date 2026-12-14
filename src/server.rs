@@ -180,7 +180,10 @@ enum Pending {
     Rename {
         session_id: String,
     },
-    ListArchived,
+    ListArchived {
+        /// Successful restores since this machine's archive read began.
+        restored: HashSet<String>,
+    },
     /// `unarchive_session`; `open` opens the session once restored.
     Unarchive {
         session_id: String,
@@ -247,7 +250,7 @@ impl Pending {
     fn inventory_field(&self) -> Option<&'static str> {
         match self {
             Self::ListMachines => Some("machines"),
-            Self::ListSessions | Self::ListArchived => Some("sessions"),
+            Self::ListSessions | Self::ListArchived { .. } => Some("sessions"),
             Self::ListQuestions => Some("questions"),
             Self::ListDeviceRequests => Some("requests"),
             Self::ListLogins => Some("logins"),
@@ -559,7 +562,9 @@ impl Host {
         self.require_online()?;
         self.request(
             json!({"type": "list_archived_sessions"}),
-            Pending::ListArchived,
+            Pending::ListArchived {
+                restored: HashSet::new(),
+            },
         );
         Ok(())
     }

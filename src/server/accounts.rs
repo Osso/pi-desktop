@@ -38,6 +38,16 @@ pub struct Account {
 }
 
 impl Account {
+    fn record_restore(&mut self, machine: usize, session_id: &str) {
+        for (target, pending) in self.pending.values_mut() {
+            if *target == Some(machine)
+                && let Pending::ListArchived { restored } = pending
+            {
+                restored.insert(session_id.to_owned());
+            }
+        }
+    }
+
     fn new(hub: &str, hostname: &str) -> Self {
         Self {
             hub: hub.to_owned(),
@@ -749,6 +759,9 @@ impl Hosts {
         let result = pending.response_data(message);
         match host {
             Some(ix) => {
+                if let (Ok(_), Pending::Unarchive { session_id, .. }) = (&result, &pending) {
+                    self.accounts[account].record_restore(ix, session_id);
+                }
                 let events = match result {
                     Ok(mut data) => self.list[ix].on_data(pending, &mut data),
                     Err(error) => self.list[ix].on_failure(pending, &error),
