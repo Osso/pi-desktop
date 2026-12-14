@@ -942,9 +942,15 @@ impl Hosts {
             (false, _) => {
                 let attached = host.reset_link();
                 let acc = &mut self.accounts[account];
-                // A late discovery reply must not replace the next connection's list.
+                // Reconnect requests these lists again. Revisions from the old link may be higher.
                 acc.pending.retain(|_, (target, pending)| {
-                    *target != Some(ix) || !matches!(pending, Pending::ListDeviceRequests)
+                    *target != Some(ix)
+                        || !matches!(
+                            pending,
+                            Pending::ListSessions
+                                | Pending::ListQuestions
+                                | Pending::ListDeviceRequests
+                        )
                 });
                 let hub = acc.hub_host_id.as_deref().unwrap_or(&acc.hub);
                 host.status = Status::Offline(format!("not linked to the hub {hub}"));
