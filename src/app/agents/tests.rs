@@ -462,27 +462,40 @@ fn a_later_background_reply_replaces_the_card_output(cx: &mut gpui_kit::TestAppC
 }
 
 #[gpui_kit::test]
-fn a_completed_bash_background_job_shows_a_finished_card(cx: &mut gpui_kit::TestAppContext) {
+fn terminal_bash_jobs_show_their_final_status_without_polling(cx: &mut gpui_kit::TestAppContext) {
     let (_, chat) = crate::app::tests::open_chat(cx);
-    chat.update(cx, |chat, cx| {
-        chat.links.clear();
-        chat.agents
-            .load(&[background_snapshot("job-2", 1, "completed")]);
-        chat.select_agent(Some("job-2".into()), cx);
-        let id = pending_read_id(chat);
-        chat.apply_rpc(
-            background_reply(
-                &id,
-                json!({"toolName": "bash", "command": "cargo test", "output": "ok 3 passed\n"}),
-            ),
-            cx,
-        );
-        let tool = background_tool(chat);
-        assert_eq!(tool.name, "bash");
-        assert_eq!(tool.args["command"], "cargo test");
-        assert_eq!(tool.output.as_str(), "ok 3 passed\n");
-        assert_eq!(tool.status, ToolStatus::Done);
-    });
+    for (index, (lifecycle, status)) in [
+        ("completed", ToolStatus::Done),
+        ("failed", ToolStatus::Error),
+        ("aborted", ToolStatus::Done),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let id = format!("job-{index}");
+            chat.agents.load(&[background_snapshot(&id, 1, lifecycle)]);
+            chat.select_agent(Some(id), cx);
+            let request = pending_read_id(chat);
+            chat.apply_rpc(
+                background_reply(
+                    &request,
+                    json!({"toolName": "bash", "command": "cargo test", "output": "ok 3 passed\n"}),
+                ),
+                cx,
+            );
+            let tool = background_tool(chat);
+            assert_eq!(tool.name, "bash");
+            assert_eq!(tool.args["command"], "cargo test");
+            assert_eq!(tool.output.as_str(), "ok 3 passed\n");
+            assert_eq!(tool.status, status, "{lifecycle} must render as {status:?}");
+        });
+        tick_poll(cx);
+        chat.update(cx, |chat, _| {
+            assert_eq!(read_count(chat), 0, "no poll for the {lifecycle} job");
+        });
+    }
 }
 
 fn tick_poll(cx: &mut gpui_kit::TestAppContext) {
