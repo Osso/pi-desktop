@@ -215,10 +215,10 @@ impl ChatView {
     }
 
     /// Show summary agents until the session's live list loads.
-    pub(super) fn render_summary_agent_rows(
-        &self,
+    pub(super) fn render_summary_agent_rows<'a>(
+        &'a self,
         host: usize,
-        session: &SessionSummary,
+        session: &'a SessionSummary,
         open: bool,
         cx: &Context<Self>,
     ) -> impl Iterator<Item = AnyElement> {
