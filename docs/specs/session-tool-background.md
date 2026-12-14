@@ -11,7 +11,7 @@ Wire: `{type:"detach_running_tool", id}` in the session's `session_rpc`. The run
 - [x] A click sends one `detach_running_tool` to that session. A held click on a call that finished, or on another session's call after a switch, sends nothing.
 - [x] The reply shows "Detached tool to background job", or "No running tool could move to the background" when the runtime moved nothing (Ctrl+B shows the same).
 - [x] A child transcript shows only the child's own Background buttons.
-- [x] A collapsed work-log group, which shows its last six entries, also shows its running calls, so their Background buttons stay reachable (user decision 2026-12-05).
+- [x] A collapsed work-log group shows its last six entries and any running calls outside those six, so their Background buttons stay reachable (user decision 2026-12-05). **SHOW N MORE** counts only entries that remain hidden. If no entries are hidden, the group shows no expand button.
 
 ## How it works
 
@@ -25,7 +25,7 @@ Wire: `{type:"detach_running_tool", id}` in the session's `session_rpc`. The run
 
 ## Tests asserting this spec
 
-- `src/app/parent_background/tests.rs`: click on a Pyrun card next to a running `read`, two running calls, a held click on a finished call, a reply that moved nothing, and a running call above a collapsed group's last entries.
+- `src/app/parent_background/tests.rs`: click on a Pyrun card next to a running `read`, two running calls, a held click on a finished call, a reply that moved nothing, and a running call before the last six entries. That call keeps its Background button and the group has no expand button while it runs. When the call ends, **SHOW 1 MORE** appears and clicking it expands the group.
 
 ## Known gaps (current cycle)
 
