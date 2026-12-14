@@ -206,6 +206,21 @@ fn a_running_call_above_a_collapsed_groups_last_entries_keeps_its_button(cx: &mu
         button(cx, window, "cmd").is_some(),
         "the running call is not collapsed away"
     );
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert!(visual.debug_bounds("work-group:SHOW 1 MORE").is_none());
+    chat.update(&mut visual, |chat, cx| {
+        chat.apply_rpc(
+            json!({"type":"tool_execution_end", "toolCallId":"cmd", "toolName":"bash",
+            "result":{"content":[]}, "isError":false}),
+            cx,
+        );
+        cx.notify();
+    });
+    draw(&mut visual, window);
+    let more = visual.debug_bounds("work-group:SHOW 1 MORE").unwrap();
+    visual.simulate_click(more.center(), Default::default());
+    draw(&mut visual, window);
+    assert!(visual.debug_bounds("work-group:SHOW LESS").is_some());
 }
 
 fn build_running_call_history(started: u64) -> Value {

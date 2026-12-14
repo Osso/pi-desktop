@@ -93,6 +93,7 @@ fn render_group_header(
             el.child(
                 div()
                     .id(("group-more", slot.group.start))
+                    .debug_selector(|| format!("work-group:{label}"))
                     .cursor_pointer()
                     .hover(|el| el.text_color(theme.foreground.opacity(0.75)))
                     .on_click(rcx.toggle(slot.group.clone(), key))
