@@ -323,13 +323,7 @@ impl Transcript {
                 count: 1,
             }];
         }
-        let start = self.rows.len();
-        self.row_times.push(None);
-        self.rows.push(row);
-        vec![Splice {
-            range: start..start,
-            count: 1,
-        }]
+        self.push_row(row)
     }
 
     /// From `get_state`'s `isStreaming` when attaching mid-turn, or false
