@@ -361,13 +361,21 @@ impl ChatView {
             self.toggle_inbox_view(window, cx);
             return true;
         }
-        match self.sessions_view() {
-            Some(view) if view.rename.is_none() => {
-                self.close_sessions_view(window, cx);
-                true
-            }
-            _ => false,
+        let Some(view) = self.sessions_view() else {
+            return false;
+        };
+        if let Some(editor) = &view.rename
+            && self
+                .selected_entry(cx)
+                .is_some_and(|entry| entry.matches_key(&editor.key))
+        {
+            self.sessions_view_mut().unwrap().rename = None;
+            self.focus_sessions_filter(window, cx);
+            cx.notify();
+        } else {
+            self.close_sessions_view(window, cx);
         }
+        true
     }
 
     /// Give the keyboard to the shown sessions list's search field. False
@@ -482,7 +490,7 @@ impl ChatView {
 
     /// The sessions list's keys, ahead of every other key handler (the
     /// root's questions form and Esc abort among them): Enter opens the
-    /// selected session, Esc ends a rename, Up/Down move the selection. True
+    /// selected session, Up/Down move the selection. True
     /// when handled.
     pub(super) fn on_sessions_key(
         &mut self,
@@ -506,11 +514,6 @@ impl ChatView {
             "enter" if !editing_name => {
                 self.open_selected_entry(window, cx);
                 return true;
-            }
-            "escape" if view.rename.is_some() => {
-                let view = self.sessions_view_mut().unwrap();
-                view.rename = None;
-                view.filter.update(cx, |input, cx| input.focus(window, cx));
             }
             "up" | "down" | "pageup" | "pagedown" if !editing_name => {
                 self.move_session_selection(&keystroke.key, cx);
