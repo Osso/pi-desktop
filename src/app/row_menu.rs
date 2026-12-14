@@ -520,18 +520,6 @@ impl ChatView {
         }
     }
 
-    fn rename_session(
-        &mut self,
-        host: usize,
-        session_id: &str,
-        name: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let renamed = self.hosts.rename_session(host, session_id, name);
-        self.after_request(renamed, cx);
-        cx.notify();
-    }
-
     /// Archive and Delete ask first; the question says the worker stops.
     fn confirm_stop_then(
         &mut self,

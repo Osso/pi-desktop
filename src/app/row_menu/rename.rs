@@ -1,6 +1,36 @@
 use super::*;
 
 impl ChatView {
+    pub(in crate::app) fn create_rename_input(
+        &self,
+        host: usize,
+        session_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let current = self.hosts.list[host]
+            .session(session_id)
+            .and_then(|s| s.name.clone())
+            .unwrap_or_default();
+        cx.new(|cx| {
+            let mut state = InputState::new(window, cx).placeholder("Session name");
+            state.set_value(current, window, cx);
+            state
+        })
+    }
+
+    pub(in crate::app) fn rename_session(
+        &mut self,
+        host: usize,
+        session_id: &str,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let renamed = self.hosts.rename_session(host, session_id, name);
+        self.after_request(renamed, cx);
+        cx.notify();
+    }
+
     /// A dialog with the session's name; Enter or Rename saves it, as the
     /// sessions list's rename does.
     pub(super) fn open_rename_dialog(
@@ -10,15 +40,7 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = self.hosts.list[host]
-            .session(&session_id)
-            .and_then(|s| s.name.clone())
-            .unwrap_or_default();
-        let input = cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder("Session name");
-            state.set_value(current, window, cx);
-            state
-        });
+        let input = self.create_rename_input(host, &session_id, window, cx);
         // Lives as long as the input, which the dialog holds.
         cx.subscribe_in(&input, window, {
             let session_id = session_id.clone();

@@ -591,7 +591,7 @@ impl ChatView {
             editor.input.update(cx, |input, cx| input.focus(window, cx));
             return;
         }
-        let input = self.create_rename_input(&entry, window, cx);
+        let input = self.create_rename_input(entry.host, &entry.session_id, window, cx);
         let subscription = cx.subscribe_in(
             &input,
             window,
@@ -614,23 +614,6 @@ impl ChatView {
         cx.notify();
     }
 
-    fn create_rename_input(
-        &self,
-        entry: &Entry,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<InputState> {
-        let current = self.hosts.list[entry.host]
-            .session(&entry.session_id)
-            .and_then(|s| s.name.clone())
-            .unwrap_or_default();
-        cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder("Session name");
-            state.set_value(current, window, cx);
-            state
-        })
-    }
-
     fn finish_rename(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.sessions_view_mut() else {
             return;
@@ -643,9 +626,7 @@ impl ChatView {
             return;
         };
         view.filter.update(cx, |input, cx| input.focus(window, cx));
-        let renamed = self.hosts.rename_session(host, &session_id, name);
-        self.after_request(renamed, cx);
-        cx.notify();
+        self.rename_session(host, &session_id, name, cx);
     }
 
     /// The first press arms a delete or archive of the selected entry; the
