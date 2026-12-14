@@ -362,13 +362,18 @@ impl Host {
         mode: AttachMode,
         data: &mut Value,
     ) -> Vec<HostEvent> {
-        let runtime = data["runtimeInstanceId"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
+        let Some(runtime) = summary::inventory_id(&data["runtimeInstanceId"]) else {
+            return self.on_attach_failure(
+                session_id,
+                mode,
+                attempt,
+                "invalid_response",
+                "attach_session returned no valid runtimeInstanceId",
+            );
+        };
         if self.open_session_id() != Some(session_id.as_str()) {
             // The user moved on while this attach was in flight.
-            self.send_detach(&session_id, &runtime);
+            self.send_detach(&session_id, runtime);
             return Vec::new();
         }
         if attempt < self.last_applied_attach {
@@ -387,7 +392,7 @@ impl Host {
         let read_only = data["mode"] == "observe";
         self.attached = Some(Attachment {
             session_id: session_id.clone(),
-            runtime_instance_id: runtime,
+            runtime_instance_id: runtime.to_owned(),
             read_only,
             controller_busy: read_only && mode == AttachMode::BusyObserver,
             next_sequence: Some(data["firstSequence"].as_u64().unwrap_or(0)),
