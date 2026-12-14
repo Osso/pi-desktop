@@ -10,8 +10,8 @@ use gpui_kit::*;
 
 use super::super::rpx;
 use super::{
-    ChatView, Entry, Group, Removal, SessionsView, is_folded, is_machine_folded, is_project_folded,
-    project_name,
+    ChatView, Entry, Group, Removal, SessionsView, folded_flags, is_machine_folded,
+    is_project_folded, project_name,
 };
 use crate::picker::turn_tooltip;
 use crate::theme::tokens;
@@ -34,16 +34,12 @@ impl ChatView {
         let view = self.sessions_view()?;
         let muted = tokens::muted_text(cx);
         let entries = self.matching_entries(cx);
-        // Check folding once per project, retaining every match's scroll index.
-        let mut shown: Vec<&Entry> = Vec::new();
-        let mut folded = Vec::with_capacity(entries.len());
-        for project in entries.chunk_by(|a, b| a.host == b.host && a.cwd == b.cwd) {
-            let hidden = is_folded(&self.toggled_groups, &project[0]);
-            folded.extend(std::iter::repeat_n(hidden, project.len()));
-            if !hidden {
-                shown.extend(project.iter());
-            }
-        }
+        let folded = folded_flags(&entries, &self.toggled_groups);
+        let shown: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, entry)| (!folded[ix]).then_some(entry))
+            .collect();
         let selected = shown
             .get(view.selected.index(&shown))
             .map(|entry| entry.key());

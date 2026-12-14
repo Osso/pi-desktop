@@ -97,6 +97,18 @@ fn is_folded(toggled: &HashSet<Group>, entry: &Entry) -> bool {
     is_machine_folded(toggled, entry) || is_project_folded(toggled, entry)
 }
 
+/// Keep a flag per scroll item, but look up folding only once per project.
+fn folded_flags(entries: &[Entry], toggled: &HashSet<Group>) -> Vec<bool> {
+    let mut folded = Vec::with_capacity(entries.len());
+    for project in entries.chunk_by(|a, b| a.host == b.host && a.cwd == b.cwd) {
+        folded.extend(std::iter::repeat_n(
+            is_folded(toggled, &project[0]),
+            project.len(),
+        ));
+    }
+    folded
+}
+
 /// Scroll one viewport and select the row at the new position. Each
 /// scroll child includes any group headers above its session row.
 fn page_selection(scroll: &ScrollHandle, items: &[usize], current: usize, down: bool) -> usize {
@@ -404,9 +416,17 @@ impl ChatView {
     /// The entries that can be selected: the matching ones outside folded
     /// machines and projects.
     pub(super) fn filtered_entries(&self, cx: &App) -> Vec<Entry> {
-        let mut entries = self.matching_entries(cx);
-        entries.retain(|entry| !is_folded(&self.toggled_groups, entry));
+        self.visible_entries(cx).map(|(_, entry)| entry).collect()
+    }
+
+    /// Retain the original scroll index even when earlier groups are folded.
+    fn visible_entries(&self, cx: &App) -> impl Iterator<Item = (usize, Entry)> {
+        let entries = self.matching_entries(cx);
+        let folded = folded_flags(&entries, &self.toggled_groups);
         entries
+            .into_iter()
+            .enumerate()
+            .filter(move |(ix, _)| !folded[*ix])
     }
 
     /// Fold or unfold a machine or project.
@@ -525,12 +545,7 @@ impl ChatView {
     }
 
     fn move_session_selection(&mut self, key: &str, cx: &App) {
-        let (items, entries): (Vec<_>, Vec<_>) = self
-            .matching_entries(cx)
-            .into_iter()
-            .enumerate()
-            .filter(|(_, entry)| !is_folded(&self.toggled_groups, entry))
-            .unzip();
+        let (items, entries): (Vec<_>, Vec<_>) = self.visible_entries(cx).unzip();
         if entries.is_empty() {
             return;
         }
