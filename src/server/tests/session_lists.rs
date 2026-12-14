@@ -375,6 +375,48 @@ fn archived_sessions_are_listed_per_online_machine_and_restored_into_the_list() 
 }
 
 #[test]
+fn a_late_archive_refresh_keeps_other_entries_without_undoing_a_restore() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let machine = ix(&hosts, "aso");
+    let restored = json!({"sessionId":"restored", "status":"ended"});
+    let other = json!({"sessionId":"other", "status":"ended"});
+    hosts.list[machine]
+        .archived
+        .push(SessionSummary::from_value(&restored).unwrap());
+    hosts.list_archived_sessions().unwrap();
+    let refresh = sent(&mut hosts)
+        .into_iter()
+        .find(|f| f["hostId"] == "aso")
+        .unwrap();
+    hosts.unarchive_session(machine, "restored", false).unwrap();
+    let restore = sent(&mut hosts).remove(0);
+    hosts.receive(
+        0,
+        ok(
+            &restore["id"],
+            "unarchive_session",
+            json!({"session":restored}),
+        ),
+    );
+    hosts.receive(
+        0,
+        ok(
+            &refresh["id"],
+            "list_archived_sessions",
+            json!({"sessions":[restored,other]}),
+        ),
+    );
+    let host = &hosts.list[machine];
+    assert!(host.session("restored").is_some());
+    let ids: Vec<_> = host
+        .archived
+        .iter()
+        .map(|s| s.session_id.as_str())
+        .collect();
+    assert_eq!(ids, ["other"]);
+}
+
+#[test]
 fn a_late_session_resync_does_not_remove_a_newer_live_session() {
     let mut hosts = hub(json!({}), vec![], vec![]);
     let machine = ix(&hosts, "aso");
