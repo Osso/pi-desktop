@@ -330,6 +330,17 @@ fn change_counts(tool: &ToolRow) -> (usize, usize) {
     })
 }
 
+/// Only scan the hidden tail when the work log has not counted it yet.
+pub fn write_preview(tool: &ToolRow, limit: usize) -> (Vec<DiffLine<'_>>, usize) {
+    let mut lines = diff::added_lines(str_field(&tool.args, "content"));
+    let shown: Vec<_> = lines.by_ref().take(limit).collect();
+    let (total, _) = *tool
+        .change_counts
+        .get_or_init(|| (shown.len() + lines.count(), 0));
+    let hidden = total - shown.len();
+    (shown, hidden)
+}
+
 /// Small facts at the end of an entry, as the TUI shows them on tool cards.
 pub fn meta(tool: &ToolRow, now_ms: u64) -> Vec<(String, Tone)> {
     let elapsed = || {
@@ -429,18 +440,13 @@ fn changed_lines(tool: &ToolRow, visible: bool) -> (Vec<DiffLine<'_>>, (usize, u
     if !visible {
         return (Vec::new(), change_counts(tool));
     }
-    let lines = if tool.name == "write" {
-        diff::added_preview(str_field(&tool.args, "content"), usize::MAX).0
-    } else {
-        edit_lines(tool)
-    };
-    let counts = *tool.change_counts.get_or_init(|| {
-        if tool.name == "write" {
-            (lines.len(), 0)
-        } else {
-            diff::stats(&lines)
-        }
-    });
+    if tool.name == "write" {
+        let (lines, _) = write_preview(tool, usize::MAX);
+        let added = lines.len();
+        return (lines, (added, 0));
+    }
+    let lines = edit_lines(tool);
+    let counts = *tool.change_counts.get_or_init(|| diff::stats(&lines));
     (lines, counts)
 }
 
@@ -714,6 +720,22 @@ mod tests {
         assert_eq!(format_elapsed(12_500), "12.5s");
         assert_eq!(format_elapsed(59_999), "59.9s");
         assert_eq!(format_elapsed(60_000), "1m 0s");
+    }
+
+    #[test]
+    fn write_preview_keeps_the_same_total_across_different_limits() {
+        let write = tool(
+            "write",
+            json!({"content":"one\r\ttwo\r\n\nlast\r"}),
+            ToolStatus::Done,
+        );
+        let (shown, hidden) = write_preview(&write, 2);
+        assert_eq!((shown.len(), hidden), (2, 2));
+        assert_eq!(meta(&write, 0), [("+4".into(), Tone::Added)]);
+        assert_eq!(write_preview(&write, 0), (Vec::new(), 4));
+        let (full, hidden) = write_preview(&write, usize::MAX);
+        assert_eq!((full.len(), hidden), (4, 0));
+        assert_eq!(shown, full[..2]);
     }
 
     #[test]

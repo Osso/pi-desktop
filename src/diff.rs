@@ -160,21 +160,14 @@ pub fn diff_from_edit_args(args: &Value) -> Vec<DiffLine<'_>> {
     lines
 }
 
-/// Added lines numbered from 1 and the count after the limit. Use zero for counts only.
-pub fn added_preview(content: &str, limit: usize) -> (Vec<DiffLine<'_>>, usize) {
-    let mut lines = file_lines(content);
-    let visible = lines
-        .by_ref()
-        .take(limit)
-        .enumerate()
-        .map(|(ix, line)| DiffLine {
-            kind: LineKind::Added,
-            old: None,
-            new: Some(ix + 1),
-            text: line,
-        })
-        .collect();
-    (visible, lines.count())
+/// Added lines numbered from 1.
+pub fn added_lines(content: &str) -> impl Iterator<Item = DiffLine<'_>> {
+    file_lines(content).enumerate().map(|(ix, text)| DiffLine {
+        kind: LineKind::Added,
+        old: None,
+        new: Some(ix + 1),
+        text,
+    })
 }
 
 /// Added and removed line counts.
@@ -416,10 +409,9 @@ mod tests {
     }
 
     #[test]
-    fn write_preview_reports_hidden_lines_without_changing_the_full_diff() {
+    fn added_lines_preserve_tabs_and_number_mixed_line_endings() {
         let content = "one\r\ttwo\r\n\nlast\r";
-        assert_eq!(added_preview(content, 0), (Vec::new(), 4));
-        let (shown, hidden) = added_preview(content, 2);
+        let shown: Vec<_> = added_lines(content).take(2).collect();
         assert_eq!(
             shown,
             [
@@ -427,10 +419,9 @@ mod tests {
                 line(LineKind::Added, None, Some(2), "\ttwo")
             ]
         );
-        assert_eq!(hidden, 2);
         assert_eq!(
-            added_preview(content, usize::MAX).0.last(),
-            Some(&line(LineKind::Added, None, Some(4), "last"))
+            added_lines(content).last(),
+            Some(line(LineKind::Added, None, Some(4), "last"))
         );
     }
 
@@ -445,8 +436,7 @@ mod tests {
 
     #[test]
     fn written_content_is_numbered_added_lines() {
-        let (lines, hidden) = added_preview("one\ntwo\n", usize::MAX);
-        assert_eq!(hidden, 0);
+        let lines: Vec<_> = added_lines("one\ntwo\n").collect();
         assert_eq!(lines[1], line(LineKind::Added, None, Some(2), "two"));
         assert_eq!(stats(&lines), (2, 0));
     }

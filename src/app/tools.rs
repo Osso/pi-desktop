@@ -248,7 +248,7 @@ fn read_facts(tool: &ToolRow, cx: &App) -> Vec<(String, Hsla)> {
 
 fn render_edit(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
     let lines = worklog::edit_lines(tool);
-    let (added, removed) = diff::stats(&lines);
+    let (added, removed) = *tool.change_counts.get_or_init(|| diff::stats(&lines));
     let path = worklog::preview(tool, &rcx.cwd);
     let applied = tool.details()["diff"].is_string();
     detail_box(cx)
@@ -304,9 +304,8 @@ fn render_edit_header(path: String, added: usize, removed: usize, cx: &App) -> D
 
 fn render_write(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let content = tool.args["content"].as_str().unwrap_or_default();
     let path = worklog::preview(tool, &rcx.cwd);
-    let (shown, hidden) = diff::added_preview(content, EXPANDED_LINES);
+    let (shown, hidden) = worklog::write_preview(tool, EXPANDED_LINES);
     detail_box(cx)
         .child(
             h_flex()
