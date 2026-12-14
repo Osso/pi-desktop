@@ -286,22 +286,28 @@ fn agents_show_under_running_sessions_that_are_not_open() {
         ]}))
         .unwrap()
     };
-    let rows = |session: &SessionSummary, open| {
-        summary_agent_rows(session, open)
+    let rows = |session: &SessionSummary, live: Option<&crate::agents::Agents>| {
+        summary_agent_rows(session, live)
             .map(|(agent, depth)| (agent.id.clone(), agent.name.clone(), depth))
             .collect::<Vec<_>>()
     };
     let running = session("s-run", "running");
     assert_eq!(
-        rows(&running, false),
+        rows(&running, None),
         [
             ("agent_1".to_owned(), "fix-footer".to_owned(), 0),
             ("agent_2".to_owned(), "Explore".to_owned(), 1),
         ]
     );
-    // The open session shows its live list; ended sessions show none.
-    assert_eq!(rows(&running, true), []);
-    assert_eq!(rows(&session("s-ended", "ended"), false), []);
+    let mut live = crate::agents::Agents::default();
+    live.update(&json!({"id":"agent_1", "lifecycle":"running"}));
+    assert_eq!(
+        rows(&running, Some(&live)),
+        [("agent_2".to_owned(), "Explore".to_owned(), 1)]
+    );
+    live.load(&[]);
+    assert_eq!(rows(&running, Some(&live)), []);
+    assert_eq!(rows(&session("s-ended", "ended"), None), []);
 }
 
 #[test]

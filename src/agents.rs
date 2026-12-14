@@ -166,6 +166,22 @@ pub struct Agents {
     loaded: bool,
 }
 
+/// A full live list replaces the summary. Before then, even a finished
+/// child's live update replaces its summary entry.
+pub fn remaining_summary<'a>(
+    summary: &'a [Agent],
+    live: Option<&'a Agents>,
+) -> impl Iterator<Item = &'a Agent> {
+    let remaining = if live.is_some_and(Agents::is_loaded) {
+        &[]
+    } else {
+        summary
+    };
+    remaining
+        .iter()
+        .filter(move |agent| live.is_none_or(|agents| agents.get(&agent.id).is_none()))
+}
+
 impl Agents {
     pub fn list(&self) -> &[Agent] {
         &self.list
@@ -175,12 +191,11 @@ impl Agents {
         self.loaded
     }
 
-    /// Early updates supersede matching summary rows, including when a child finishes.
     pub fn has_working_child(&self, summary: &[Agent]) -> bool {
-        self.list.iter().any(Agent::is_working)
-            || summary
-                .iter()
-                .any(|agent| agent.is_working() && self.get(&agent.id).is_none())
+        self.list
+            .iter()
+            .chain(remaining_summary(summary, Some(self)))
+            .any(Agent::is_working)
     }
 
     /// The agents a list shows: running ones, as in the TUI, plus `viewed`

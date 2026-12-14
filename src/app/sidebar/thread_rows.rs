@@ -222,36 +222,31 @@ impl ChatView {
         open: bool,
         cx: &Context<Self>,
     ) -> impl Iterator<Item = AnyElement> {
-        summary_agent_rows(session, open && self.agents.is_loaded())
-            .filter(move |(agent, _)| !open || self.agents.get(&agent.id).is_none())
-            .map(move |(agent, depth)| {
-                let id = format!("agent:{host}:{}:{}", session.session_id, agent.id);
-                let session_id = session.session_id.clone();
-                let agent_id = agent.id.clone();
-                agent_row(id, agent, depth, RowLook::default(), cx)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_session_agent(host, &session_id, agent_id.clone(), cx)
-                    }))
-                    .into_any_element()
-            })
+        summary_agent_rows(session, open.then_some(&self.agents)).map(move |(agent, depth)| {
+            let id = format!("agent:{host}:{}:{}", session.session_id, agent.id);
+            let session_id = session.session_id.clone();
+            let agent_id = agent.id.clone();
+            agent_row(id, agent, depth, RowLook::default(), cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_session_agent(host, &session_id, agent_id.clone(), cx)
+                }))
+                .into_any_element()
+        })
     }
 }
 
-/// The agent rows under a running session, with their nesting depth: the
-/// agents its summary lists. A session whose live list is loaded (`live`)
-/// shows that instead.
-pub(super) fn summary_agent_rows(
-    session: &SessionSummary,
-    live: bool,
-) -> impl Iterator<Item = (&Agent, usize)> {
-    let agents = if live || !session.running {
-        &[]
-    } else {
+/// Compute depth against the full summary, even when a parent has a live row.
+pub(super) fn summary_agent_rows<'a>(
+    session: &'a SessionSummary,
+    live: Option<&'a agents::Agents>,
+) -> impl Iterator<Item = (&'a Agent, usize)> {
+    let summary = if session.running {
         session.agents.as_slice()
+    } else {
+        &[]
     };
-    agents
-        .iter()
-        .map(move |agent| (agent, agents::depth(agent, agents)))
+    agents::remaining_summary(summary, live)
+        .map(move |agent| (agent, agents::depth(agent, summary)))
 }
 
 /// An agent row, indented by `depth`: status dot, "name · activity", type.
