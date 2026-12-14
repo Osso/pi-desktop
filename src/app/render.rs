@@ -14,7 +14,7 @@ impl ChatView {
                 .selected
                 .clone()
                 .filter(|_| self.session.child.is_none() && !self.session.worker_stopped),
-            child_tools: self.child_tool_targets(),
+            child_tools: self.child_tool_targets().collect(),
             parent_tool: self.parent_tool_target(),
             slots: crate::worklog::slots(rows),
             cwd: self.session_cwd().into(),

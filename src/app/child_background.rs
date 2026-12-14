@@ -47,30 +47,34 @@ fn is_unfinished_call(transcript: &Transcript, id: &str) -> bool {
 }
 
 impl ChatView {
-    /// Every call of the shown child that a click may detach now.
-    pub(super) fn child_tool_targets(&self) -> Vec<ChildToolTarget> {
-        let (Some(child), Some(owner)) =
-            (self.session.child.as_ref(), self.session.selected.as_ref())
-        else {
-            return Vec::new();
-        };
+    fn detachable_child(&self) -> Option<(&Selected, &super::agents::ChildView)> {
+        let child = self.session.child.as_ref()?;
         if self.body_view()
             || self.session.worker_stopped
             || child.background.pending_request.is_some()
         {
-            return Vec::new();
+            return None;
         }
-        let target = |id: &String| ChildToolTarget {
-            owner: owner.clone(),
-            agent_id: child.id.clone(),
-            tool_call_id: id.clone(),
-        };
-        child.background.call_ids.iter().map(target).collect()
+        Some((self.session.selected.as_ref()?, child))
+    }
+
+    /// Every call of the shown child that a click may detach now, oldest first.
+    pub(super) fn child_tool_targets(&self) -> impl DoubleEndedIterator<Item = ChildToolTarget> {
+        self.detachable_child()
+            .into_iter()
+            .flat_map(|(owner, child)| {
+                let calls = &child.background.call_ids;
+                calls.iter().map(move |id| ChildToolTarget {
+                    owner: owner.clone(),
+                    agent_id: child.id.clone(),
+                    tool_call_id: id.clone(),
+                })
+            })
     }
 
     /// Ctrl+B detaches the newest reported call, as the TUI does.
     pub(super) fn child_tool_target(&self) -> Option<ChildToolTarget> {
-        self.child_tool_targets().pop()
+        self.child_tool_targets().next_back()
     }
 
     pub(super) fn background_child_tool(
@@ -78,7 +82,13 @@ impl ChatView {
         target: &ChildToolTarget,
         cx: &mut Context<Self>,
     ) {
-        if !self.child_tool_targets().contains(target) {
+        let Some((owner, child)) = self.detachable_child() else {
+            return;
+        };
+        if owner != &target.owner
+            || child.id != target.agent_id
+            || !child.background.call_ids.contains(&target.tool_call_id)
+        {
             return;
         }
         self.session.manual_detach_sequence += 1;
