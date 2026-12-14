@@ -658,12 +658,10 @@ fn list_directory_failure(machine: &str, path: String, code: &str, text: &str) -
 
 /// A resync may fill gaps at the current revision, but must not undo newer events.
 fn accept_snapshot(current: &mut Option<u64>, data: &Value) -> bool {
-    let revision = data["revision"].as_u64();
-    if matches!((*current, revision), (Some(seen), Some(incoming)) if incoming < seen) {
-        return false;
+    if data["revision"].as_u64() == *current {
+        return true;
     }
-    *current = revision;
-    true
+    accept_revision(current, data)
 }
 
 /// Apply an event's revision: false when it is not newer than the snapshot.
