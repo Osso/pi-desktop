@@ -439,6 +439,8 @@ fn incomplete_session_events_do_not_hide_valid_updates_at_the_same_revision() {
     for incomplete in [
         json!({"type":"session_updated", "revision":6, "session":{"cwd":"/bad"}}),
         json!({"type":"session_removed", "revision":6}),
+        json!({"type":"session_updated", "revision":6, "session":{"sessionId":"", "cwd":"/bad"}}),
+        json!({"type":"session_removed", "revision":6, "sessionId":"  "}),
     ] {
         let mut hosts = hub(json!({}), vec![], vec![]);
         let aso = ix(&hosts, "aso");

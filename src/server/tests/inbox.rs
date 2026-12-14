@@ -61,6 +61,14 @@ fn an_incomplete_question_does_not_hide_a_valid_question_at_the_same_revision() 
             json!({"type":"question_updated", "revision":4, "question":{"questionId":"q1"}}),
         ),
     );
+    let blank = question("  ", "s1", "none", "2026-11-26T10:00:00Z");
+    hosts.receive(
+        0,
+        on(
+            "aso",
+            json!({"type":"question_updated", "revision":4, "question":blank}),
+        ),
+    );
     let request = question("q1", "s1", "none", "2026-11-26T10:00:00Z");
     hosts.receive(
         0,
