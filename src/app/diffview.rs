@@ -181,11 +181,9 @@ fn more_lines(count: usize, cx: &App) -> Div {
 }
 
 /// Path split into directory (muted) and file name.
-fn split_path(path: &str) -> (String, String) {
-    match path.rfind('/') {
-        Some(at) => (path[..=at].to_owned(), path[at + 1..].to_owned()),
-        None => (String::new(), path.to_owned()),
-    }
+fn split_path(path: &str) -> (&str, &str) {
+    let name_start = path.rfind('/').map_or(0, |at| at + 1);
+    path.split_at(name_start)
 }
 
 impl ChatView {
@@ -284,7 +282,7 @@ impl ChatView {
             let name = split_path(worklog::relative_path(&file.path, &cwd)).1;
             chip(
                 SharedString::from(format!("diff-chip:{path}")),
-                name,
+                name.to_owned(),
                 Some((file.added, file.removed)),
                 selected.is_some_and(|current| current.path == path),
                 cx,
@@ -294,8 +292,7 @@ impl ChatView {
                 cx.notify();
             }))
             .into_any_element()
-        }))
-        .collect::<Vec<_>>();
+        }));
         let split = self.diff.split;
         let header = h_flex()
             .h(rpx(HEADER_HEIGHT))
@@ -489,9 +486,14 @@ fn diff_file_path(file: &EditedFile, cwd: &std::path::Path, cx: &App) -> Div {
                 .min_w_0()
                 .truncate()
                 .text_color(tokens::muted_text(cx))
-                .child(dir),
+                .child(dir.to_owned()),
         )
-        .child(div().flex_none().text_color(theme.foreground).child(name))
+        .child(
+            div()
+                .flex_none()
+                .text_color(theme.foreground)
+                .child(name.to_owned()),
+        )
 }
 
 fn diff_file_stats(file: &EditedFile, cx: &App) -> [Div; 2] {
@@ -567,10 +569,9 @@ mod tests {
 
     #[test]
     fn paths_split_into_directory_and_name() {
-        assert_eq!(
-            split_path("src/app/rows.rs"),
-            ("src/app/".into(), "rows.rs".into())
-        );
-        assert_eq!(split_path("README.md"), (String::new(), "README.md".into()));
+        assert_eq!(split_path("src/app/rows.rs"), ("src/app/", "rows.rs"));
+        assert_eq!(split_path("README.md"), ("", "README.md"));
+        assert_eq!(split_path("/café/文.rs"), ("/café/", "文.rs"));
+        assert_eq!(split_path("src/"), ("src/", ""));
     }
 }
