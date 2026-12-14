@@ -21,23 +21,8 @@ impl Host {
 
     pub(super) fn on_data(&mut self, pending: Pending, data: &mut Value) -> Vec<HostEvent> {
         match pending {
-            Pending::ListSessions => {
-                if !accept_snapshot(&mut self.sessions_revision, data) {
-                    return Vec::new();
-                }
-                self.sessions = parse_list(&data["sessions"], SessionSummary::from_value);
-                let mut events = vec![HostEvent::Changed];
-                events.extend(self.check_attachment());
-                events
-            }
-            Pending::ListQuestions => {
-                if !accept_snapshot(&mut self.questions_revision, data) {
-                    return Vec::new();
-                }
-                self.questions =
-                    parse_questions(data["questions"].as_array().into_iter().flatten());
-                vec![HostEvent::Changed]
-            }
+            Pending::ListSessions => self.replace_sessions(data),
+            Pending::ListQuestions => self.replace_questions(data),
             Pending::ListDeviceRequests => self.replace_device_requests(data),
             Pending::ListLogins => self.replace_logins(data),
             Pending::ListProjectQuotas => self.replace_project_quotas(data),
@@ -87,13 +72,28 @@ impl Host {
         }
     }
 
-    fn on_stop_reply(&mut self, data: &Value) -> Vec<HostEvent> {
-        let mut events = vec![HostEvent::Changed];
-        if let Some(session) = SessionSummary::from_value(&data["session"]) {
-            self.upsert_session(session, SessionIdSource::Listed);
-            events.extend(self.check_attachment());
+    fn replace_sessions(&mut self, data: &Value) -> Vec<HostEvent> {
+        if !accept_snapshot(&mut self.sessions_revision, data) {
+            return Vec::new();
         }
-        events
+        self.sessions = parse_list(&data["sessions"], SessionSummary::from_value);
+        self.sessions_changed()
+    }
+
+    fn replace_questions(&mut self, data: &Value) -> Vec<HostEvent> {
+        if !accept_snapshot(&mut self.questions_revision, data) {
+            return Vec::new();
+        }
+        self.questions = parse_questions(data["questions"].as_array().into_iter().flatten());
+        vec![HostEvent::Changed]
+    }
+
+    fn on_stop_reply(&mut self, data: &Value) -> Vec<HostEvent> {
+        let Some(session) = SessionSummary::from_value(&data["session"]) else {
+            return vec![HostEvent::Changed];
+        };
+        self.upsert_session(session, SessionIdSource::Listed);
+        self.sessions_changed()
     }
 
     fn on_rename_reply(&mut self, session_id: String, data: &Value) -> Vec<HostEvent> {
@@ -470,9 +470,7 @@ impl Host {
             return Vec::new();
         }
         self.upsert_session(session, SessionIdSource::Listed);
-        let mut events = vec![HostEvent::Changed];
-        events.extend(self.check_attachment());
-        events
+        self.sessions_changed()
     }
 
     fn on_session_removed(&mut self, message: &Value) -> Vec<HostEvent> {
@@ -484,6 +482,10 @@ impl Host {
             return Vec::new();
         }
         self.sessions.retain(|s| s.session_id != session_id);
+        self.sessions_changed()
+    }
+
+    fn sessions_changed(&mut self) -> Vec<HostEvent> {
         let mut events = vec![HostEvent::Changed];
         events.extend(self.check_attachment());
         events
@@ -521,23 +523,20 @@ impl Host {
 
     /// After an inventory change: a stopped or removed attached session ends
     /// the attachment; a new worker generation is attached again.
-    pub(super) fn check_attachment(&mut self) -> Vec<HostEvent> {
-        let Some(attached) = self.attached.as_ref() else {
-            return Vec::new();
-        };
+    pub(super) fn check_attachment(&mut self) -> Option<HostEvent> {
+        let attached = self.attached.as_ref()?;
         let runtime = self
             .session(&attached.session_id)
             .and_then(SessionSummary::server_runtime_id);
         match runtime {
-            Some(runtime) if runtime == attached.runtime_instance_id => Vec::new(),
+            Some(runtime) if runtime == attached.runtime_instance_id => None,
             Some(_) => {
                 self.reattach();
-                Vec::new()
+                None
             }
-            None => {
-                let session_id = self.attached.take().expect("checked above").session_id;
-                vec![HostEvent::AttachmentEnded { session_id }]
-            }
+            None => Some(HostEvent::AttachmentEnded {
+                session_id: self.attached.take()?.session_id,
+            }),
         }
     }
 

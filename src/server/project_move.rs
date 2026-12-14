@@ -195,10 +195,13 @@ impl Host {
         for session in updated {
             self.upsert_session(session, SessionIdSource::Listed);
         }
-        let mut events = self.check_attachment();
-        events.push(HostEvent::Changed);
-        events.push(HostEvent::ProjectMoveFinished(request, Ok(())));
-        events
+        self.check_attachment()
+            .into_iter()
+            .chain([
+                HostEvent::Changed,
+                HostEvent::ProjectMoveFinished(request, Ok(())),
+            ])
+            .collect()
     }
 
     pub(super) fn project_move_failure(
