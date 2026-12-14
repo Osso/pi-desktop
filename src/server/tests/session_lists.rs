@@ -375,6 +375,36 @@ fn archived_sessions_are_listed_per_online_machine_and_restored_into_the_list() 
 }
 
 #[test]
+fn a_late_session_resync_does_not_remove_a_newer_live_session() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let machine = ix(&hosts, "aso");
+    hosts.receive(
+        0,
+        on("aso", json!({"type":"resync_required", "scope":"sessions"})),
+    );
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(0, on("aso", json!({"type":"session_updated", "revision":8, "session":session("s1", "/project", Some("r1"))})));
+    attach(&mut hosts, machine, "s1", "r1");
+    hosts.receive(
+        0,
+        ok(
+            &request["id"],
+            "list_sessions",
+            json!({"revision":6, "sessions":[]}),
+        ),
+    );
+    hosts.receive(
+        0,
+        on(
+            "aso",
+            json!({"type":"session_removed", "revision":7, "sessionId":"s1"}),
+        ),
+    );
+    assert!(hosts.list[machine].session("s1").is_some());
+    assert!(hosts.list[machine].attachment().is_some());
+}
+
+#[test]
 fn incomplete_session_events_do_not_hide_valid_updates_at_the_same_revision() {
     for incomplete in [
         json!({"type":"session_updated", "revision":6, "session":{"cwd":"/bad"}}),

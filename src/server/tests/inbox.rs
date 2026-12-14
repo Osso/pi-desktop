@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn a_late_question_resync_keeps_newer_inbox_updates() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    hosts.receive(
+        0,
+        on(
+            "aso",
+            json!({"type":"resync_required", "scope":"questions"}),
+        ),
+    );
+    let request = sent(&mut hosts).remove(0);
+    let item = question("q1", "s1", "none", "2026-11-26T10:00:00Z");
+    hosts.receive(
+        0,
+        on(
+            "aso",
+            json!({"type":"question_updated", "revision":8, "question":item}),
+        ),
+    );
+    hosts.receive(
+        0,
+        ok(
+            &request["id"],
+            "list_questions",
+            json!({"revision":6, "questions":[]}),
+        ),
+    );
+    assert_eq!(hosts.inbox().len(), 1);
+    assert_eq!(hosts.inbox()[0].question_id, "q1");
+}
+
+#[test]
 fn an_incomplete_question_does_not_hide_a_valid_question_at_the_same_revision() {
     let mut hosts = hub(json!({}), vec![], vec![]);
     hosts.receive(
