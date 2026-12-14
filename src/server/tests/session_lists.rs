@@ -405,6 +405,36 @@ fn a_late_session_resync_does_not_remove_a_newer_live_session() {
 }
 
 #[test]
+fn an_unnumbered_resync_does_not_reopen_older_session_events() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let machine = ix(&hosts, "aso");
+    let update = |revision, cwd| {
+        on(
+            "aso",
+            json!({"type":"session_updated", "revision":revision, "session":session("s1", cwd, None)}),
+        )
+    };
+    hosts.receive(0, update(8, "/live"));
+    hosts.receive(
+        0,
+        on("aso", json!({"type":"resync_required", "scope":"sessions"})),
+    );
+    let request = sent(&mut hosts).remove(0);
+    hosts.receive(
+        0,
+        ok(
+            &request["id"],
+            "list_sessions",
+            json!({"sessions":[session("s1", "/snapshot", None)]}),
+        ),
+    );
+    hosts.receive(0, update(7, "/stale"));
+    assert_eq!(hosts.list[machine].session("s1").unwrap().cwd, "/snapshot");
+    hosts.receive(0, update(9, "/fresh"));
+    assert_eq!(hosts.list[machine].session("s1").unwrap().cwd, "/fresh");
+}
+
+#[test]
 fn incomplete_session_events_do_not_hide_valid_updates_at_the_same_revision() {
     for incomplete in [
         json!({"type":"session_updated", "revision":6, "session":{"cwd":"/bad"}}),
