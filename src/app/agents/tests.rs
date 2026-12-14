@@ -530,6 +530,25 @@ fn tick_poll(cx: &mut gpui_kit::TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_rejected_local_read_does_not_block_the_next_refresh(cx: &mut gpui_kit::TestAppContext) {
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.hosts.detach(0);
+        chat.select_agent(Some("helper".into()), cx);
+        assert!(matches!(chat.shown().rows(), [Row::Notice { error:true, text }] if text.contains("No session is open")));
+        chat.hosts.take_outbox(0);
+        chat.hosts.attach(0, "s1").unwrap();
+        let attach = chat.hosts.take_outbox(0).remove(0);
+        chat.hosts.receive(0, build_recovery_reply(&attach["id"]));
+        chat.refresh_child(cx);
+        let id = pending_read_id(chat);
+        chat.apply_rpc(crate::app::tests::build_child_history_reply(&id, "recovered"), cx);
+        assert_eq!(chat.shown().rows(), [Row::Text("recovered".into())]);
+    });
+}
+
+#[gpui_kit::test]
 fn a_disconnected_poll_does_not_create_a_phantom_history_request(
     cx: &mut gpui_kit::TestAppContext,
 ) {

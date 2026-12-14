@@ -247,10 +247,10 @@ impl ChatView {
     }
 
     fn shown_background_job_running(&self) -> bool {
-        let Some(child) = self.session.child.as_ref() else {
+        let (Some(child), Some(selected)) = (&self.session.child, &self.session.selected) else {
             return false;
         };
-        if self.body_view() {
+        if self.body_view() || self.hosts.list[selected.host].attachment().is_none() {
             return false;
         }
         child.transcript.background_job_running()
@@ -279,7 +279,8 @@ impl ChatView {
     }
 
     fn request_child_history(&mut self, retry: bool, cx: &mut Context<Self>) {
-        let Some(child) = self.session.child.as_mut() else {
+        let (Some(child), Some(selected)) = (&mut self.session.child, &self.session.selected)
+        else {
             return;
         };
         if child.pending_request.is_some() {
@@ -288,18 +289,21 @@ impl ChatView {
         }
         self.agent_sync.child_request_sequence += 1;
         let id = format!("agent-messages:{}", self.agent_sync.child_request_sequence);
-        child.pending_request = Some(id.clone());
         let command = json!({
             "type": "get_agent_messages",
             "id": id,
             "agentId": child.id,
         });
-        if retry && let Some(selected) = &self.session.selected {
-            let sent = self.hosts.retry_child_read(selected.host, command);
-            self.after_request(sent, cx);
+        let sent = if retry {
+            self.hosts.retry_child_read(selected.host, command)
         } else {
-            self.send_attach_read(command, cx);
+            self.hosts.attach_read(selected.host, command)
+        };
+        // A retry can queue while attaching, but the new snapshot replaces ordinary reads.
+        if sent.is_ok() && (retry || self.hosts.list[selected.host].attachment().is_some()) {
+            child.pending_request = Some(id);
         }
+        self.after_request(sent, cx);
     }
 
     fn select_pending_child(&mut self, id: String, cx: &mut Context<Self>) {
