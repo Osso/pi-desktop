@@ -19,6 +19,38 @@ fn summary(status: &str) -> SessionSummary {
 use RowAction::*;
 
 #[gpui_kit::test]
+fn sidebar_rename_submits_once_on_enter_and_sends_nothing_on_escape(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{draw, open_chat};
+    use gpui_kit::AppContext as _;
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| chat.links.clear());
+    draw(cx, window);
+    for key in ["escape", "enter"] {
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.run_session_action(0, "s1".into(), Rename, window, cx);
+            });
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_keystrokes(window, &format!("n e w {key}"));
+        cx.run_until_parked();
+        draw(cx, window);
+        let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        if key == "escape" {
+            assert!(sent.is_empty(), "{sent:?}");
+        } else {
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            assert_eq!(sent[0]["type"], "rename_session");
+            assert_eq!(sent[0]["sessionId"], "s1");
+            assert_eq!(sent[0]["name"], "new");
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn agent_menu_opens_project_quotas_without_switching_sessions(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::open_chat;
     use gpui_kit::AppContext as _;
