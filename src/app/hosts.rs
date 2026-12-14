@@ -454,15 +454,15 @@ impl ChatView {
         if self.session.loading || self.hosts.list.get(selected.host)?.attachment().is_none() {
             return None;
         }
-        let children = if self.agents.is_loaded() {
-            self.agents.list()
+        let summary = if self.agents.is_loaded() {
+            &[][..]
         } else {
-            &self.hosts.list[selected.host]
+            self.hosts.list[selected.host]
                 .session(&selected.session_id)?
                 .agents
+                .as_slice()
         };
-        let busy =
-            self.session.main.is_running() || children.iter().any(crate::agents::Agent::is_working);
+        let busy = self.session.main.is_running() || self.agents.has_working_child(summary);
         Some((selected, busy))
     }
 

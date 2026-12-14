@@ -116,7 +116,11 @@ impl ChatView {
             .context_menu(menu)
             .into_any_element();
         }
-        let local_busy = self.attached_turn().filter(|_| open).map(|(_, busy)| busy);
+        let local_busy = if open {
+            self.attached_turn().map(|(_, busy)| busy)
+        } else {
+            None
+        };
         let (trailing, turn_busy) = session_trailing(session, local_busy, unix_now());
         let lead = match (open, session.is_live()) {
             (true, _) => self

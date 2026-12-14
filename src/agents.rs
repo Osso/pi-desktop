@@ -175,6 +175,14 @@ impl Agents {
         self.loaded
     }
 
+    /// Early updates supersede matching summary rows, including when a child finishes.
+    pub fn has_working_child(&self, summary: &[Agent]) -> bool {
+        self.list.iter().any(Agent::is_working)
+            || summary
+                .iter()
+                .any(|agent| agent.is_working() && self.get(&agent.id).is_none())
+    }
+
     /// The agents a list shows: running ones, as in the TUI, plus `viewed`
     /// when it has finished.
     pub fn visible<'a>(&'a self, viewed: Option<&'a str>) -> impl Iterator<Item = &'a Agent> {
