@@ -215,10 +215,15 @@ impl ChatView {
                 cx.background_executor().timer(AGENT_REFRESH).await;
                 let alive = this.update(cx, |this, cx| {
                     let running = this.shown_background_job_running();
-                    if running {
-                        this.request_child_history(false, cx);
-                    } else {
+                    if !running {
                         this.agent_sync.background_poll = None;
+                    } else if this
+                        .session
+                        .child
+                        .as_ref()
+                        .is_some_and(|child| child.pending_request.is_none())
+                    {
+                        this.request_child_history(false, cx);
                     }
                     running
                 });
