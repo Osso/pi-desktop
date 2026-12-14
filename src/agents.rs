@@ -59,7 +59,7 @@ impl Agent {
                 .as_str()
                 .map(str::to_owned),
             slot: snapshot["slot"]["index"].as_u64(),
-            revision: snapshot["revision"].as_u64().unwrap_or(0),
+            revision: snapshot_revision(snapshot),
             ..Self::from_summary(snapshot)?
         })
     }
@@ -114,6 +114,10 @@ impl LiveActivity {
             Self::Thinking { started_ms } | Self::Tool { started_ms, .. } => *started_ms,
         }
     }
+}
+
+fn snapshot_revision(snapshot: &Value) -> u64 {
+    snapshot["revision"].as_u64().unwrap_or(0)
 }
 
 fn activity(snapshot: &Value) -> String {
@@ -198,10 +202,12 @@ impl Agents {
         let previous: HashMap<_, _> = self.list.iter().map(|a| (a.id.as_str(), a)).collect();
         self.list = snapshots
             .iter()
-            .filter_map(Agent::from_snapshot)
-            .map(|agent| match previous.get(agent.id.as_str()) {
-                Some(&old) if old.revision > agent.revision => old.clone(),
-                _ => agent,
+            .filter_map(|snapshot| {
+                let id = snapshot["id"].as_str()?;
+                match previous.get(id) {
+                    Some(&old) if old.revision > snapshot_revision(snapshot) => Some(old.clone()),
+                    _ => Agent::from_snapshot(snapshot),
+                }
             })
             .collect();
         self.loaded = true;
@@ -335,6 +341,13 @@ mod tests {
         assert_eq!(worker.thinking_level.as_deref(), Some("high"));
         assert!(!worker.can_set_effort());
         assert!(agents.get("removed").is_none());
+
+        agents.load(&[
+            json!({"revision": 9}),
+            snapshot("worker", 5, "running", json!({})),
+        ]);
+        assert_eq!(agents.list().len(), 1);
+        assert!(agents.get("worker").unwrap().can_set_effort());
 
         agents.load(&[snapshot(
             "worker",
