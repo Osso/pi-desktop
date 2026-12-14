@@ -155,6 +155,8 @@ pub struct ToolRow {
     pub output: SharedString,
     /// Count read output only when its completed card is displayed.
     pub read_lines: OnceLock<usize>,
+    /// Added and removed line counts shared by work log and diff panel.
+    pub change_counts: OnceLock<(usize, usize)>,
     pub images: Vec<std::sync::Arc<gpui_kit::Image>>,
     pub status: ToolStatus,
     /// The call's arguments, as streamed so far.
@@ -200,6 +202,7 @@ impl ToolRow {
         self.status = result.status;
         self.output.clone_from(&result.output);
         self.read_lines.take();
+        self.change_counts.take();
         self.images.clone_from(&result.images);
         self.details.clone_from(&result.details);
         if let (Some(answers), Some(details)) = (&result.queued_answers, &mut self.details)

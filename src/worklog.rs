@@ -315,11 +315,19 @@ pub fn edit_lines<'a>(tool: &'a ToolRow) -> Vec<DiffLine<'a>> {
     }
 }
 
-fn edit_stats(tool: &ToolRow) -> (usize, usize) {
-    match tool.details()["diff"].as_str() {
-        Some(display) => diff::display_stats(display),
-        None => diff::edit_arg_stats(&tool.args),
-    }
+fn change_counts(tool: &ToolRow) -> (usize, usize) {
+    *tool.change_counts.get_or_init(|| {
+        if tool.name == "write" {
+            return (
+                diff::file_lines(str_field(&tool.args, "content")).count(),
+                0,
+            );
+        }
+        match tool.details()["diff"].as_str() {
+            Some(display) => diff::display_stats(display),
+            None => diff::edit_arg_stats(&tool.args),
+        }
+    })
 }
 
 /// Small facts at the end of an entry, as the TUI shows them on tool cards.
@@ -338,14 +346,14 @@ pub fn meta(tool: &ToolRow, now_ms: u64) -> Vec<(String, Tone)> {
             elapsed().chain(exit).collect()
         }
         "edit" => {
-            let (added, removed) = edit_stats(tool);
+            let (added, removed) = change_counts(tool);
             vec![
                 (format!("+{added}"), Tone::Added),
                 (format!("−{removed}"), Tone::Removed),
             ]
         }
         "write" => {
-            let lines = diff::file_lines(str_field(&tool.args, "content")).count();
+            let (lines, _) = change_counts(tool);
             vec![(format!("+{lines}"), Tone::Added)]
         }
         "read" if tool.status == ToolStatus::Done => {
@@ -418,18 +426,21 @@ pub fn edited_files<'a>(
 
 /// An `edit`'s or `write`'s diff lines with their added and removed counts.
 fn changed_lines(tool: &ToolRow, visible: bool) -> (Vec<DiffLine<'_>>, (usize, usize)) {
-    if tool.name == "write" {
-        let content = str_field(&tool.args, "content");
-        let limit = if visible { usize::MAX } else { 0 };
-        let (lines, hidden) = diff::added_preview(content, limit);
-        let count = lines.len() + hidden;
-        return (lines, (count, 0));
-    }
     if !visible {
-        return (Vec::new(), edit_stats(tool));
+        return (Vec::new(), change_counts(tool));
     }
-    let lines = edit_lines(tool);
-    let counts = diff::stats(&lines);
+    let lines = if tool.name == "write" {
+        diff::added_preview(str_field(&tool.args, "content"), usize::MAX).0
+    } else {
+        edit_lines(tool)
+    };
+    let counts = *tool.change_counts.get_or_init(|| {
+        if tool.name == "write" {
+            (lines.len(), 0)
+        } else {
+            diff::stats(&lines)
+        }
+    });
     (lines, counts)
 }
 

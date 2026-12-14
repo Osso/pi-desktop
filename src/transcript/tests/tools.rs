@@ -122,6 +122,19 @@ fn streamed_edit_result_shows_the_applied_diff() {
     assert_eq!(crate::diff::stats(&lines), (1, 1));
     assert_eq!((lines[0].text, lines[1].text), ("a", "b"));
     assert_eq!(tool_rows(&t)[0].status, ToolStatus::Done);
+
+    let labels = |tool: &ToolRow| {
+        crate::worklog::meta(tool, 0)
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels(tool_rows(&t)[0]), ["+1", "−1"]);
+    let earlier = t.rows().to_vec();
+    t.apply(&json!({"type":"tool_execution_end", "toolCallId":"e1",
+        "result":{"details":{"diff":"+1 first\n+2 second"}}}));
+    assert_eq!(labels(tool_rows(&t)[0]), ["+2", "−0"]);
+    assert!(matches!(&earlier[..], [Row::Tool(tool)] if labels(tool) == ["+1", "−1"]));
 }
 
 #[test]
@@ -380,6 +393,7 @@ fn load_messages_pairs_tool_results_from_history() {
             summary: "/etc/hosts".into(),
             formatted_args: Default::default(),
             read_lines: Default::default(),
+            change_counts: Default::default(),
             output: "no such file".into(),
             images: vec![],
             status: ToolStatus::Error,
