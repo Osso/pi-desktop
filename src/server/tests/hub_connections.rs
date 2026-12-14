@@ -184,6 +184,48 @@ fn a_spoke_going_offline_keeps_its_stale_lists_and_reopens_when_it_is_back() {
 }
 
 #[test]
+fn old_machine_lists_cannot_overwrite_a_reconnected_machine() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let machine = ix(&hosts, "aso");
+    for scope in ["sessions", "questions"] {
+        hosts.receive(
+            0,
+            on("aso", json!({"type":"resync_required", "scope":scope})),
+        );
+    }
+    let old = sent(&mut hosts);
+    for status in ["offline", "online"] {
+        hosts.receive(
+            0,
+            json!({"type":"machine_updated", "machine":{"hostId":"aso", "status":status}}),
+        );
+    }
+    let fresh = sent(&mut hosts);
+    // A restarted machine can have lower revisions than its previous connection.
+    for (requests, revision, id) in [(&fresh, 1, "current"), (&old, 90, "obsolete")] {
+        hosts.receive(
+            0,
+            ok(
+                &requests[0]["id"],
+                "list_sessions",
+                json!({"revision":revision, "sessions":[session(id, "/p", Some("r1"))]}),
+            ),
+        );
+        hosts.receive(0, ok(&requests[1]["id"], "list_questions", json!({"revision":revision, "questions":[question(id, id, "none", "2026-11-26T10:00:00Z")]})));
+    }
+    assert_eq!(hosts.list[machine].sessions[0].session_id, "current");
+    assert_eq!(hosts.inbox()[0].question_id, "current");
+    hosts.receive(
+        0,
+        on(
+            "aso",
+            json!({"type":"session_removed", "sessionId":"current", "revision":2}),
+        ),
+    );
+    assert!(hosts.list[machine].sessions.is_empty());
+}
+
+#[test]
 fn losing_the_hub_makes_every_machine_unreachable_and_keeps_their_lists() {
     let mut hosts = hub(
         json!({"questionStoreHost": "agent-server"}),
