@@ -1,5 +1,5 @@
 #!/bin/sh
-# Exercise the target checkout with real Git, but never build, install or restart.
+# Use disposable Git and Cargo projects. Never install or restart Desktop.
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p "$root/target"
@@ -12,7 +12,11 @@ export target_dir="$sandbox/target" effects="$sandbox/effects"
 origin="$sandbox/origin"
 git init -q -b master "$origin"
 echo base > "$origin/file"
-git -C "$origin" add file
+mkdir "$origin/src"
+printf '[package]\nname="pi-desktop"\nversion="0.1.0"\nedition="2024"\n' > "$origin/Cargo.toml"
+echo 'fn main() { println!("fresh"); }' > "$origin/src/main.rs"
+printf '/target/\n/Cargo.lock\n' > "$origin/.gitignore"
+git -C "$origin" add file Cargo.toml src .gitignore
 git -C "$origin" commit -qm base
 git clone -q "$origin" "$target_dir"
 echo advanced > "$origin/file"
@@ -21,7 +25,9 @@ git -C "$origin" commit -qam advanced
 cat > "$sandbox/ssh" <<'SSH'
 #!/bin/sh
 cd() { command cd "$target_dir"; }
-cargo() { echo "cargo $*" >> "$effects"; return 42; }
+if [ -z "${real_build:-}" ]; then
+    cargo() { echo cargo >> "$effects"; return 42; }
+fi
 . /dev/stdin
 SSH
 printf '%s\n' '#!/bin/sh' 'echo "$0" >> "$effects"' > "$sandbox/record"
@@ -48,9 +54,16 @@ deploy 1 ''
 git -C "$target_dir" restore file
 
 # Only a clean fast-forward reaches Cargo. Its failure prevents installation.
-deploy 42 'cargo build'
+deploy 42 cargo
 [ "$(git -C "$target_dir" rev-parse HEAD)" = "$(git -C "$origin" rev-parse HEAD)" ]
 cmp "$target_dir/file" "$origin/file"
+
+# A custom Cargo output directory must not leave the launcher using an old build.
+real_build=1 CARGO_TARGET_DIR="$sandbox/other" deploy 0 "$sandbox/install
+$sandbox/install
+$sandbox/systemctl
+$sandbox/systemd-run"
+[ "$("$target_dir/target/debug/pi-desktop")" = fresh ]
 
 git -C "$target_dir" commit -qm local --allow-empty
 ahead=$(git -C "$target_dir" rev-parse HEAD)
