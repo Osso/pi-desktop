@@ -457,17 +457,20 @@ fn incomplete_session_events_do_not_hide_valid_updates_at_the_same_revision() {
 fn stop_targets_only_the_listed_server_worker() {
     let mut terminal = session("terminal", "/p", Some("external-runtime"));
     terminal["owner"] = json!("external");
+    let mut stopped = session("stopped", "/p", Some("old-worker"));
+    stopped["status"] = json!("ended");
     let mut hosts = hub(
         json!({}),
         vec![
             on("aso", terminal),
+            on("aso", stopped),
             on("aso", session("saved", "/p", None)),
             on("aso", session("live", "/p", Some("worker-2"))),
         ],
         vec![],
     );
     let aso = ix(&hosts, "aso");
-    for id in ["terminal", "saved"] {
+    for id in ["terminal", "saved", "stopped"] {
         assert!(hosts.stop_session(aso, id).is_err());
     }
     assert!(sent(&mut hosts).is_empty());

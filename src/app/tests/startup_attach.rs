@@ -212,7 +212,7 @@ fn an_ended_session_resumes_once_and_does_not_reopen_after_switching(cx: &mut Te
     let (_, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
             chat.links.clear();
-            let ended = json!({"sessionId":"ended", "cwd":"/p", "status":"ended"});
+            let ended = json!({"sessionId":"ended", "cwd":"/p", "status":"ended", "owner":"server", "runtimeInstanceId":"old-worker"});
             chat.hosts.list[0].sessions.push(crate::server::SessionSummary::from_value(&ended).unwrap());
             chat.open_session(0, "ended", cx);
             chat.open_session(0, "ended", cx);
