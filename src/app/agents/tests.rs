@@ -498,9 +498,10 @@ fn a_running_background_job_poll_sends_reads_until_it_completes(cx: &mut gpui_ki
         });
     }
     tick_poll(cx);
+    let poll_id = chat.update(cx, |chat, _| pending_read_id(chat));
+    tick_poll(cx);
     chat.update(cx, |chat, cx| {
-        // The next scheduled poll recovers without a new agent revision.
-        let poll_id = pending_read_id(chat);
+        // A slow success also needs no catch-up read.
         chat.apply_rpc(
             background_reply(
                 &poll_id,
@@ -512,10 +513,17 @@ fn a_running_background_job_poll_sends_reads_until_it_completes(cx: &mut gpui_ki
             background_tool(chat).output.as_str(),
             "step one\nstep two\n"
         );
-        // The job completes: lifecycle flips, next reply is finished.
-        chat.agents
-            .load(&[background_snapshot("job-1", 2, "completed")]);
-        chat.refresh_child(cx);
+        assert_eq!(read_count(chat), 0, "no catch-up after a slow success");
+    });
+    tick_poll(cx);
+    chat.update(cx, |chat, cx| {
+        // Completion during a read needs a final snapshot even if the poll fails.
+        let id = pending_read_id(chat);
+        chat.apply_rpc(json!({"type":"agent_updated", "agent":background_snapshot("job-1", 2, "completed")}), cx);
+        chat.apply_agent_updates(cx);
+        assert_eq!(read_count(chat), 0, "wait for the pending read");
+        chat.apply_rpc(json!({"type":"response", "command":"get_agent_messages", "id":id,
+            "success":false, "error":"read timed out"}), cx);
         let done_id = pending_read_id(chat);
         chat.apply_rpc(
             background_reply(
