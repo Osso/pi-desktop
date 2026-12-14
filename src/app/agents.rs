@@ -182,19 +182,16 @@ impl ChatView {
     ) -> Vec<Splice> {
         child.context_percent = data["contextUsage"]["percent"].as_f64();
         let mut splices = child.transcript.load_messages(messages);
-        let running = agents.get(&child.id).and_then(|agent| match &agent.live {
-            Some(LiveActivity::Tool {
-                call_id,
-                started_ms,
-                ..
-            }) => child.transcript.resume_call(call_id, *started_ms),
-            _ => None,
-        });
-        splices.extend(running);
-        if let Some(job) = agents
-            .get(&child.id)
-            .and_then(|agent| BackgroundJob::from_data(data, &agent.lifecycle))
+        let agent = agents.get(&child.id);
+        if let Some(LiveActivity::Tool {
+            call_id,
+            started_ms,
+            ..
+        }) = agent.and_then(|a| a.live.as_ref())
         {
+            splices.extend(child.transcript.resume_call(call_id, *started_ms));
+        }
+        if let Some(job) = agent.and_then(|a| BackgroundJob::from_data(data, &a.lifecycle)) {
             splices.extend(child.transcript.set_background_job(job));
         }
         child.background.read_targets(data, &child.transcript);
