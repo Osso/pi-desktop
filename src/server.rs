@@ -640,17 +640,18 @@ impl Host {
     /// Wrap an RPC command for the attached session. Commands without an id
     /// get one, so their response can be matched.
     fn session_rpc(&mut self, command: Value) -> Result<(), String> {
-        self.send_rpc(command, RpcAttempt::Initial)
+        self.send_rpc(command, RpcAttempt::Initial).map(|_| ())
     }
 
-    fn send_rpc(&mut self, mut command: Value, attempt: RpcAttempt) -> Result<(), String> {
+    /// True if sent or queued; false if the next snapshot replaces the read.
+    fn send_rpc(&mut self, mut command: Value, attempt: RpcAttempt) -> Result<bool, String> {
         let Some(attached) = self.attached.as_ref() else {
             return match &self.attaching {
                 // The new snapshot schedules its own reads for the current selection.
-                Some(_) if matches!(attempt, RpcAttempt::AttachRead(_)) => Ok(()),
+                Some(_) if matches!(attempt, RpcAttempt::AttachRead(_)) => Ok(false),
                 Some((session_id, _)) => {
                     self.outbox.push((session_id.clone(), command, attempt));
-                    Ok(())
+                    Ok(true)
                 }
                 None => Err("No session is open".to_owned()),
             };
@@ -672,7 +673,7 @@ impl Host {
             command,
         };
         self.request(envelope, pending);
-        Ok(())
+        Ok(true)
     }
 
     /// Answer an inbox question at its origin machine.

@@ -299,11 +299,10 @@ impl ChatView {
         } else {
             self.hosts.attach_read(selected.host, command)
         };
-        // A retry can queue while attaching, but the new snapshot replaces ordinary reads.
-        if sent.is_ok() && (retry || self.hosts.list[selected.host].attachment().is_some()) {
+        if matches!(sent, Ok(true)) {
             child.pending_request = Some(id);
         }
-        self.after_request(sent, cx);
+        self.after_request(sent.map(|_| ()), cx);
     }
 
     fn select_pending_child(&mut self, id: String, cx: &mut Context<Self>) {

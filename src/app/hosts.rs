@@ -632,7 +632,7 @@ impl ChatView {
         let Some(selected) = &self.session.selected else {
             return;
         };
-        let sent = self.hosts.attach_read(selected.host, command);
+        let sent = self.hosts.attach_read(selected.host, command).map(|_| ());
         self.after_request(sent, cx);
     }
 

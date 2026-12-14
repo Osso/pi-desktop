@@ -568,11 +568,11 @@ impl Hosts {
         }
     }
 
-    pub fn retry_child_read(&mut self, ix: usize, command: Value) -> Result<(), String> {
+    pub fn retry_child_read(&mut self, ix: usize, command: Value) -> Result<bool, String> {
         self.on_host(ix, |host| host.send_rpc(command, RpcAttempt::Retry))
     }
 
-    pub fn attach_read(&mut self, ix: usize, command: Value) -> Result<(), String> {
+    pub fn attach_read(&mut self, ix: usize, command: Value) -> Result<bool, String> {
         self.on_host(ix, |host| {
             host.send_rpc(command, RpcAttempt::AttachRead(host.last_applied_attach))
         })

@@ -166,6 +166,26 @@ fn every_command_the_hub_lost_the_attachment_for_is_resent_after_one_reattach() 
 }
 
 #[test]
+fn only_accepted_child_reads_wait_for_replies_during_attach() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let machine = ix(&hosts, "aso");
+    hosts.attach(machine, "s1").unwrap();
+    let attach = sent(&mut hosts).remove(0);
+    let read = |id: &str| json!({"type":"get_agent_messages", "id":id, "agentId":"child"});
+    assert!(!hosts.attach_read(machine, read("skip")).unwrap());
+    assert!(hosts.retry_child_read(machine, read("retry")).unwrap());
+    assert!(sent(&mut hosts).is_empty());
+    hosts.receive(0, ok(&attach["id"], "attach_session", json!({
+        "session":session("s1","/p",Some("r1")), "runtimeInstanceId":"r1", "mode":"control", "firstSequence":0
+    })));
+    assert!(hosts.attach_read(machine, read("live")).unwrap());
+    let frames = sent(&mut hosts);
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0]["command"], read("retry"));
+    assert_eq!(frames[1]["command"], read("live"));
+}
+
+#[test]
 fn recovery_replaces_attach_reads_but_retries_an_explicit_read() {
     let mut hosts = hub(json!({}), vec![], vec![]);
     let machine = ix(&hosts, "aso");
