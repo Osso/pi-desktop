@@ -479,10 +479,14 @@ fn a_running_background_job_poll_sends_reads_until_it_completes(cx: &mut gpui_ki
         );
         assert_eq!(background_tool(chat).status, ToolStatus::Running);
     });
-    for _ in 0..2 {
+    for slow in [false, true] {
         tick_poll(cx);
+        let id = chat.update(cx, |chat, _| pending_read_id(chat));
+        if slow {
+            tick_poll(cx);
+        }
         chat.update(cx, |chat, cx| {
-            let id = pending_read_id(chat);
+            assert_eq!(read_count(chat), 0, "no overlapping poll");
             chat.apply_rpc(
                 json!({"type":"response", "command":"get_agent_messages", "id":id,
                 "success":false, "error":"read timed out"}),
