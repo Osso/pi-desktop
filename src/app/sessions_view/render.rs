@@ -213,7 +213,13 @@ impl ChatView {
             .filter(|editor| is_selected && editor.key == *clicked_key)
             .map(|editor| editor.input.clone());
         match renaming {
-            Some(input) => Input::new(&input).small().into_any_element(),
+            Some(input) => div()
+                .id("session-rename-field")
+                .debug_selector(|| "session-rename-field".to_owned())
+                .w_full()
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(Input::new(&input).small())
+                .into_any_element(),
             None => div()
                 .truncate()
                 .child(entry.label.clone())
