@@ -226,6 +226,41 @@ fn old_machine_lists_cannot_overwrite_a_reconnected_machine() {
 }
 
 #[test]
+fn login_replies_from_a_previous_machine_link_cannot_replace_current_status() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let machine = ix(&hosts, "aso");
+    hosts.list_logins(machine).unwrap();
+    hosts.list_logins(machine).unwrap();
+    let old = sent(&mut hosts);
+    for status in ["offline", "online"] {
+        hosts.receive(
+            0,
+            json!({"type":"machine_updated", "machine":{"hostId":"aso", "status":status}}),
+        );
+    }
+    sent(&mut hosts);
+    hosts.list_logins(machine).unwrap();
+    let current = sent(&mut hosts).remove(0);
+    let reply = |id: &Value, logged_in: bool| {
+        ok(
+            id,
+            "list_logins",
+            json!({"logins":[{"id":"demo", "name":"Demo", "loggedIn":logged_in}]}),
+        )
+    };
+    hosts.receive(0, reply(&current["id"], true));
+    for stale in [
+        reply(&old[0]["id"], false),
+        failed(&old[1]["id"], "list_logins", "machine_offline"),
+    ] {
+        hosts.receive(0, stale);
+        assert!(
+            matches!(&hosts.list[machine].logins, LoginList::Available(items) if items.len() == 1 && items[0].logged_in)
+        );
+    }
+}
+
+#[test]
 fn losing_the_hub_makes_every_machine_unreachable_and_keeps_their_lists() {
     let mut hosts = hub(
         json!({"questionStoreHost": "agent-server"}),

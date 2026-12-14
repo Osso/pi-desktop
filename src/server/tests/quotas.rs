@@ -664,6 +664,38 @@ fn account_quota_write_gates_and_verifies_the_kib_ceiling_readback() {
 }
 
 #[test]
+fn quota_replies_from_a_previous_machine_link_cannot_replace_current_limits() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let machine = ix(&hosts, "agent-server");
+    hosts.list_project_quotas(machine).unwrap();
+    hosts.list_project_quotas(machine).unwrap();
+    let old = sent(&mut hosts);
+    for status in ["offline", "online"] {
+        hosts.receive(
+            0,
+            json!({"type":"machine_updated", "machine":{"hostId":"agent-server", "status":status}}),
+        );
+    }
+    sent(&mut hosts);
+    list_reply(&mut hosts, machine, account_data(250_000_000_000));
+    for stale in [
+        ok(
+            &old[0]["id"],
+            "list_project_quotas",
+            quota_data(Some(120_000_000_000)),
+        ),
+        failed(&old[1]["id"], "list_project_quotas", "machine_offline"),
+    ] {
+        hosts.receive(0, stale);
+        let host = &hosts.list[machine];
+        assert!(
+            matches!(&host.quotas, ProjectQuotaList::Available(rows) if rows[0].disk_max_bytes == Some(200_000_000_000))
+        );
+        assert_eq!(host.account_quotas[0].disk_max_bytes, Some(250_000_000_000));
+    }
+}
+
+#[test]
 fn account_quotas_clear_on_disconnect_and_refuse_offline() {
     let mut hosts = hub(json!({}), vec![], vec![]);
     let hub_ix = ix(&hosts, "agent-server");
