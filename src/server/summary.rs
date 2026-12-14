@@ -93,7 +93,7 @@ impl SessionSummary {
                 _ => Owner::External,
             },
             running: value["status"].as_str() == Some("running"),
-            runtime_instance_id: value["runtimeInstanceId"].as_str().map(str::to_owned),
+            runtime_instance_id: text("runtimeInstanceId"),
             last_active_ms: unix_millis_of(&value["lastActiveAt"]),
             turn: SessionTurn::from_value(&value["turn"]),
             session_path: value["sessionPath"].as_str().map(str::to_owned),
