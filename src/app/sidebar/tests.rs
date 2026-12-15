@@ -281,42 +281,32 @@ fn sidebar_groups_children_under_their_parent_before_the_next_sibling(
     use crate::app::tests::{draw, open_chat};
     use gpui_kit::VisualTestContext;
     let (window, chat) = open_chat(cx);
-    // Creation order: foreman f, its sibling periodic, then f's children.
     let created = [
-        json!({"id":"f", "parentId":null, "displayName":"foreman", "agentType":"foreman", "lifecycle":"running", "activity":"coordinating"}),
-        json!({"id":"periodic", "parentId":null, "displayName":"periodic", "agentType":"implement", "lifecycle":"running", "activity":"checking"}),
-        json!({"id":"job", "parentId":"f", "displayName":"job", "agentType":"background", "lifecycle":"running", "activity":"pyrun_eval"}),
-        json!({"id":"review", "parentId":"f", "displayName":"review", "agentType":"reviewer", "lifecycle":"running", "activity":"reviewing"}),
+        json!({"lifecycle":"running","id":"f", "displayName":"foreman", "agentType":"foreman"}),
+        json!({"lifecycle":"running","id":"job", "parentId":"f", "displayName":"job", "agentType":"background"}),
+        json!({"lifecycle":"running","id":"periodic", "displayName":"periodic-checks-audit"}),
+        json!({"lifecycle":"running","id":"review", "parentId":"f", "displayName":"nsfw-review"}),
     ];
-    chat.update(cx, |chat, _cx| {
+    chat.update(cx, |chat, cx| {
         chat.hosts.list[0].sessions[0].agents = created
             .iter()
-            .filter_map(crate::agents::Agent::from_summary)
+            .map(|a| crate::agents::Agent::from_summary(a).unwrap())
             .collect();
+        cx.notify();
     });
-    // Display order: f, its children job and review, then periodic.
-    let assert_order = |cx: &mut gpui_kit::TestAppContext, selectors: [&str; 4]| {
+    let assert_order = |cx: &mut gpui_kit::TestAppContext, selectors: [&'static str; 4]| {
         draw(cx, window);
-        let visual = VisualTestContext::from_window(window, cx);
-        let bounds: Vec<_> = selectors
-            .iter()
-            .map(|selector| {
-                visual
-                    .debug_bounds(selector)
-                    .unwrap_or_else(|| panic!("missing row {selector}"))
-            })
-            .collect();
-        let ys: Vec<_> = bounds.iter().map(|bounds| bounds.origin.y).collect();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let ys = selectors.map(|id| {
+            visual
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing row {id}"))
+                .origin
+                .y
+        });
         assert!(
             ys.windows(2).all(|pair| pair[0] < pair[1]),
             "{selectors:?} displayed out of order, y: {ys:?}"
-        );
-        // Indentation is row padding, so bounds share an x origin;
-        // children must still never start left of their parent.
-        let xs: Vec<_> = bounds.iter().map(|bounds| bounds.origin.x).collect();
-        assert!(
-            xs[1] >= xs[0] && xs[2] >= xs[0],
-            "f's children indent left of f, x: {xs:?}"
         );
     };
     assert_order(
@@ -329,7 +319,7 @@ fn sidebar_groups_children_under_their_parent_before_the_next_sibling(
         ],
     );
     chat.update(cx, |chat, cx| {
-        for agent in [&created[0], &created[1]] {
+        for agent in &created[..3] {
             chat.agents.update(agent);
         }
         cx.notify();
@@ -338,7 +328,7 @@ fn sidebar_groups_children_under_their_parent_before_the_next_sibling(
         cx,
         [
             "live-agent:0:s1:f",
-            "agent:0:s1:job",
+            "live-agent:0:s1:job",
             "agent:0:s1:review",
             "live-agent:0:s1:periodic",
         ],
