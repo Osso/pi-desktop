@@ -228,6 +228,115 @@ fn closing_a_secrets_broker_approval_denies_it_and_other_questions_stay_open(
 }
 
 #[gpui_kit::test]
+fn a_rooted_spoke_approval_shows_on_the_root_and_answers_its_storage_host(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{draw, open_chat};
+    use gpui_kit::AppContext as _;
+    use serde_json::json;
+
+    // The worker question's original id, as stored (and answered) on aso.
+    const QUESTION: &str = "worker:approval-7";
+    let show = |cx: &mut gpui_kit::TestAppContext| {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear(); // Inspect commands queued for the hub.
+            chat.hosts.receive(
+                0,
+                json!({"type":"machine_updated","machine":{"hostId":"aso","status":"online"}}),
+            );
+            chat.hosts.receive(0, json!({
+                "type":"question_updated", "hostId":"aso", "revision":10,
+                "question":{"questionId":QUESTION, "sessionId":"worker", "toolCallId":"approval-7",
+                            "rootRef":"agent-server/s1",
+                            "state":"pending", "review":"none",
+                            "questions":[{"question":"Unlock?", "options":[
+                                {"label":"Allow once"}, {"label":"Deny"}]}]}
+            }));
+            chat.hosts.take_outbox(0);
+            cx.notify();
+        });
+        draw(cx, window);
+        let storage = chat.read_with(cx, |chat, _| {
+            chat.hosts
+                .list
+                .iter()
+                .position(|h| h.host_id == "aso")
+                .expect("aso is a known machine")
+        });
+        // One listing, keyed by the storage host and the original id, and
+        // labeled with the root session the approval is shown for.
+        chat.read_with(cx, |chat, _| {
+            let inbox = chat.hosts.inbox();
+            assert_eq!(inbox.len(), 1, "{inbox:?}");
+            assert_eq!(
+                (
+                    inbox[0].host,
+                    inbox[0].question_id.as_str(),
+                    inbox[0].session.as_str()
+                ),
+                (storage, QUESTION, "s1")
+            );
+            assert_eq!(
+                chat.inbox_source(storage, QUESTION),
+                format!("From {} · s1", chat.hosts.list[storage].host_id)
+            );
+            // Without opening the Inbox, the selected root's session view
+            // shows the form automatically, routed to its storage host.
+            let panel = chat.questions.as_ref().expect("automatic form");
+            assert_eq!(
+                (panel.inbox, panel.form.request.id.as_str()),
+                (Some(storage), QUESTION)
+            );
+        });
+        (window, chat)
+    };
+
+    // Answering with the synthetic Deny goes to aso under the original id.
+    let (window, chat) = show(cx);
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    assert!(visual.debug_bounds("question-text-0").is_some());
+    let deny = visual
+        .debug_bounds("question-choice-0-1")
+        .expect("Deny option")
+        .center();
+    visual.simulate_click(deny, Default::default());
+    visual.simulate_keystrokes("ctrl-enter");
+    chat.update(cx, |chat, _| {
+        let frames = chat.hosts.take_outbox(0);
+        let answers: Vec<_> = frames
+            .iter()
+            .filter(|f| f["type"] == "answer_question")
+            .collect();
+        assert_eq!(answers.len(), 1, "{frames:?}");
+        assert_eq!(answers[0]["hostId"], "aso");
+        assert_eq!(answers[0]["questionId"], QUESTION);
+        assert_eq!(answers[0]["answers"], json!({"Unlock?": "Deny"}));
+        assert!(answers[0].get("cancelled").is_none());
+    });
+
+    // Closing the same rooted approval also goes to aso, as a cancellation.
+    let (window, chat) = show(cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| chat.finish_questions(false, window, cx));
+    })
+    .unwrap();
+    chat.update(cx, |chat, _| {
+        let frames = chat.hosts.take_outbox(0);
+        let answers: Vec<_> = frames
+            .iter()
+            .filter(|f| f["type"] == "answer_question")
+            .collect();
+        assert_eq!(answers.len(), 1, "{frames:?}");
+        assert_eq!(answers[0]["hostId"], "aso");
+        assert_eq!(answers[0]["questionId"], QUESTION);
+        assert_eq!(answers[0]["cancelled"], json!(true));
+        assert!(answers[0].get("answers").is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn an_offline_question_keeps_its_draft_until_the_user_retries(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
     use serde_json::json;
