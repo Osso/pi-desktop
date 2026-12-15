@@ -23,7 +23,7 @@ pub fn ensure_running() -> Result<()> {
         runtime_dir.display()
     );
     let socket = runtime_dir.join("pi/server.sock");
-    ensure_at(&socket, || start_user_service(&runtime_dir))
+    ensure_at(&socket, || run_service_helper(&runtime_dir))
         .with_context(|| format!("local Pi server at {}", socket.display()))
 }
 
@@ -79,7 +79,7 @@ fn command_text(cmd: &mut Command) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?.trim_end().to_owned())
 }
 
-fn start_user_service(runtime: &Path) -> Result<()> {
+fn run_service_helper(runtime: &Path) -> Result<()> {
     let mut command = Command::new("/bin/sh");
     command
         .args(["-c", SERVICE_SCRIPT, "pi-desktop"])
@@ -99,26 +99,26 @@ fn start_user_service(runtime: &Path) -> Result<()> {
     let output = command
         .env("PATH", path)
         .output()
-        .context("run local Pi service setup")?;
+        .context("run local Pi service helper")?;
     ensure!(
         output.status.success(),
-        "service setup exited {}: {}",
+        "service helper exited {}: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr).trim()
     );
     Ok(())
 }
 
-fn ensure_at(socket: &Path, start: impl FnOnce() -> Result<()>) -> Result<()> {
+fn ensure_at(socket: &Path, service_helper: impl FnOnce() -> Result<()>) -> Result<()> {
     if answers_hello(socket)? {
         return Ok(());
     }
-    start()?;
+    service_helper()?;
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut delay = Duration::from_millis(50);
     while !answers_hello(socket)? {
         if Instant::now() >= deadline {
-            bail!("service started but its socket did not become ready within 10s");
+            bail!("the Pi server socket did not become ready within 10s");
         }
         std::thread::sleep(delay);
         delay = (delay * 2).min(Duration::from_millis(500));
@@ -126,8 +126,7 @@ fn ensure_at(socket: &Path, start: impl FnOnce() -> Result<()>) -> Result<()> {
     Ok(())
 }
 
-/// A listening but unresponsive/incompatible daemon is an error, not permission
-/// to launch another one. Missing or refused sockets alone allow service startup.
+/// Only missing or refused sockets require the platform service helper.
 fn answers_hello(socket: &Path) -> Result<bool> {
     let mut stream = match UnixStream::connect(socket) {
         Ok(stream) => stream,
