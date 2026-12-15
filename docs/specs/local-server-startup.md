@@ -5,9 +5,9 @@ Pi Desktop checks the local Pi server once on launch. The local daemon and the c
 ## What it must do
 
 - [x] Check the local server without blocking the window or remote sessions. Show a local error separately from the hub status.
-- [ ] On Linux, query only `ActiveState` for `pi-server@$USER.service` in the system systemd manager. Only `active` passes the check. Do not probe the socket or change its path.
+- [ ] On Linux, keep the socket path and handshake unchanged. If the socket is missing or refuses the connection, query only `ActiveState` for `pi-server@$USER.service` in the system systemd manager. Only `active` passes the service check; then wait for the socket to answer.
 - [ ] On Linux, never create, start, restart, or enable the unit. If the unit is inactive or missing, or the query fails, report that the local server is unavailable and direct the user to Maintenance to start it.
-- [x] On macOS, send only a handshake to an answering server. Leave a listening but incompatible server alone.
+- [x] On both platforms, send only a handshake to an answering server. Leave a listening but incompatible server alone.
 - [x] On macOS, if the socket is missing or refuses the connection, start the installed launch agent. If the agent is missing and `~/.local/bin/pi` is executable, create it without overwriting existing configuration. Respect an explicitly disabled agent and verify that the socket answers after startup.
 - [x] Do not download Pi, change hub or SSH settings, require root, or stop workers when Desktop exits.
 
@@ -18,7 +18,8 @@ Pi Desktop checks the local Pi server once on launch. The local daemon and the c
 
 ## Implementation inventory
 
-- `src/local_server.rs`: Local startup check entry point. On macOS, resolve the runtime directory, send protocol v1 `hello`, and wait for readiness.
+- `src/local_server.rs`: Resolve the local runtime directory, send protocol v1 `hello`, and wait for readiness.
+- `scripts/ensure-pi-server-linux.sh`: Read the Linux system unit's `ActiveState` and report when Maintenance must start it.
 - `scripts/ensure-pi-server-macos.sh`: Embedded launchd setup.
 - `src/main.rs`, `src/app.rs`, `src/app/header.rs`: Start the check in the background and show the error reason.
 
