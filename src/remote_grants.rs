@@ -165,9 +165,14 @@ pub(crate) async fn exchange_at(
 ) -> Result<Value> {
     let (mut connection, mut incoming) = HostConnection::spawn(name, argv)?;
     let hello = send_frame(&mut connection, &mut incoming, hello_frame()).await?;
-    if primary_ssh && command["type"] == "set_computer_use" {
+    let toggle = match command["type"].as_str() {
+        Some("set_computer_use") => Some("computer use"),
+        Some("set_local_network") => Some("local network"),
+        _ => None,
+    };
+    if primary_ssh && let Some(name) = toggle {
         if hello["hostId"] != "agent-server" {
-            bail!("Expected agent-server for computer use");
+            bail!("Expected agent-server for {name}");
         }
     } else if primary_ssh {
         let instance = signing_instance(&hello)?;

@@ -108,6 +108,7 @@ fn a_remote_main_session_lists_tools_and_the_capabilities_kept_on_its_machine() 
         [
             ("Tools and sub-agents on aso (checking…)", false, false),
             ("Computer use (set on agent-server)", true, false),
+            ("Local network (set on agent-server)", false, false),
             ("authsudo (set on agent-server)", false, false),
             ("Session grants (only for sessions on aso)", false, false),
         ]
@@ -122,6 +123,7 @@ fn a_remote_main_session_lists_tools_and_the_capabilities_kept_on_its_machine() 
         [
             ("Tools and sub-agents on aso", true, true),
             ("Computer use (set on agent-server)", false, false),
+            ("Local network (set on agent-server)", false, false),
             ("authsudo (set on agent-server)", false, false),
             ("Session grants (only for sessions on aso)", false, false),
         ]
@@ -175,7 +177,7 @@ fn the_tools_item_is_disabled_with_its_reason_or_absent() {
     );
     assert_eq!(first(tools(0, &Lookups::default())), here);
     // A second account's machine has no tools item; its first item is computer use.
-    assert_eq!(tools(2, &Lookups::default()).len(), 3);
+    assert_eq!(tools(2, &Lookups::default()).len(), 4);
     let agent = RowTarget::Agent {
         owner: Selected {
             host: 1,
@@ -209,6 +211,73 @@ fn computer_use_on_this_computer_toggles_the_summarys_state() {
         enable: false,
     };
     assert_eq!(on.action, Some(disable));
+}
+
+#[test]
+fn local_network_uses_the_sessions_own_flag_and_keeps_remote_state_visible() {
+    let mut hosts = machines();
+    let dir = tempfile::tempdir().unwrap();
+    let enabled =
+        SessionSummary::from_value(&json!({"sessionId":"s1", "cwd":"/p", "localNetwork":true}))
+            .unwrap();
+    for host in &mut hosts.list {
+        host.sessions[0] = enabled.clone();
+    }
+    let menu = |host, id| items(&hosts, row(host, id), dir.path(), &Lookups::default());
+    for (id, checked) in [("s1", true), ("s2", false)] {
+        let item = &menu(0, id)[2];
+        assert_eq!(
+            (item.label.as_str(), item.checked),
+            ("Local network", checked)
+        );
+        assert_eq!(
+            item.action.as_ref().unwrap().frames(),
+            [json!({"id":"9", "type":"set_local_network", "sessionId":id, "enabled":!checked})]
+        );
+    }
+    let other = menu(2, "s1");
+    assert_eq!(
+        shown(&other)[1],
+        ("Local network (set on agent-server)", true, false)
+    );
+}
+
+#[test]
+fn local_network_on_primary_uses_direct_stdio_without_a_tools_grant() {
+    use crate::server::Status;
+    let mut hosts = machines();
+    hosts.accounts[0].hub_host_id = Some("agent-server".into());
+    hosts.accounts[0].status = Status::Online;
+    hosts.list[1].status = Status::Online;
+    hosts.list[1].sessions[0].runtime_instance_id = None;
+    let menu = Capabilities::read_for_row(&hosts, &row(1, "s1"), None).unwrap();
+    let action = menu.local_network_item().action.unwrap();
+    assert!(
+        matches!(&action, CapabilityAction::LocalNetwork { hub: Some(hub), .. } if hub == "agent-server")
+    );
+    let send = |host: &str| {
+        let argv = [
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/fake_pi_grants.py"
+            )
+            .into(),
+            "server".into(),
+            "--stdio".into(),
+            host.into(),
+        ];
+        futures::executor::block_on(crate::remote_grants::exchange_at(
+            "primary",
+            &argv,
+            action.frames().remove(0),
+            true,
+        ))
+    };
+    assert_eq!(send("agent-server").unwrap(), json!({}));
+    assert_eq!(
+        send("aso").unwrap_err().to_string(),
+        "Expected agent-server for local network"
+    );
 }
 
 #[test]
@@ -277,7 +346,7 @@ fn signed_hub_grant_toggle_keeps_its_destination_and_session() {
 fn authsudo_on_this_computer_shows_its_state_and_toggles_it() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = machines();
-    let item = |id, lookups: &Lookups| items(&hosts, row(0, id), dir.path(), lookups)[2].clone();
+    let item = |id, lookups: &Lookups| items(&hosts, row(0, id), dir.path(), lookups)[3].clone();
     fn state(item: &CapabilityItem) -> Vec<(&str, bool, bool)> {
         shown(std::slice::from_ref(item))
     }
@@ -316,7 +385,7 @@ fn authsudo_on_this_computer_shows_its_state_and_toggles_it() {
 fn authsudo_of_an_ended_local_session_can_be_revoked_but_not_granted() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = ended_hosts();
-    let item = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[2].clone();
+    let item = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[3].clone();
     let not_granted = item(&with_authsudo(Some(false)));
     assert_eq!(
         shown(std::slice::from_ref(&not_granted)),
@@ -342,7 +411,7 @@ fn session_grants_list_each_grant_with_its_revoke_and_revoke_all() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = machines();
     let grants_item =
-        |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[3].clone();
+        |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[4].clone();
     let scope = grant(
         "Secrets Broker: mysql-gc:prod (Production)",
         Revoke::Scope("mysql-gc:prod".into()),
@@ -392,7 +461,7 @@ fn session_grants_list_each_grant_with_its_revoke_and_revoke_all() {
 fn session_grants_without_grants_are_disabled_with_the_reason() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = machines();
-    let label = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[3].clone();
+    let label = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[4].clone();
     let disabled = |text: &str| (text.to_owned(), false, Vec::new());
     let state = |item: CapabilityItem| (item.label, item.action.is_some(), item.submenu);
     assert_eq!(
@@ -493,6 +562,12 @@ fn each_capability_click_sends_its_local_server_command() {
                     json!({"id":"4", "type":"set_computer_use", "sessionId":"s2", "enabled":false})
                 ]
             ),
+            (
+                "Local network".to_owned(),
+                vec![
+                    json!({"id":"9", "type":"set_local_network", "sessionId":"s2", "enabled":true})
+                ]
+            ),
             ("authsudo".to_owned(), vec![authsudo("grant")]),
             (
                 "Secrets Broker: mysql-gc:prod".to_owned(),
@@ -511,7 +586,7 @@ fn each_capability_click_sends_its_local_server_command() {
     with_grants.authsudo = Some(Ok(Some(true)));
     let actions = clicks(0, "s2", &with_grants);
     assert_eq!(
-        actions[1],
+        actions[2],
         ("authsudo".to_owned(), vec![authsudo("revoke")])
     );
     assert_eq!(
