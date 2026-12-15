@@ -5,8 +5,8 @@ Pi Desktop checks the local Pi server once on launch. The local daemon and the c
 ## What it must do
 
 - [x] Check the local server without blocking the window or remote sessions. Show a local error separately from the hub status.
-- [ ] On Linux, keep the socket path and handshake unchanged. If the socket is missing or refuses the connection, query only `ActiveState` for `pi-server@$USER.service` in the system systemd manager. Only `active` passes the service check; then wait for the socket to answer.
-- [ ] On Linux, never create, start, restart, or enable the unit. If the unit is inactive or missing, or the query fails, report that the local server is unavailable and direct the user to Maintenance to start it.
+- [x] On Linux, keep the socket path and handshake unchanged. If the socket is missing or refuses the connection, query only `ActiveState` for `pi-server@$USER.service` in the system systemd manager. Only `active` passes the service check; then wait for the socket to answer.
+- [x] On Linux, never create, start, restart, or enable the unit. If the unit is inactive or missing, or the query fails, report that the local server is unavailable and direct the user to Maintenance to start it.
 - [x] On both platforms, send only a handshake to an answering server. Leave a listening but incompatible server alone.
 - [x] On macOS, if the socket is missing or refuses the connection, start the installed launch agent. If the agent is missing and `~/.local/bin/pi` is executable, create it without overwriting existing configuration. Respect an explicitly disabled agent and verify that the socket answers after startup.
 - [x] Do not download Pi, change hub or SSH settings, require root, or stop workers when Desktop exits.
@@ -27,6 +27,7 @@ Pi Desktop checks the local Pi server once on launch. The local daemon and the c
 
 - `src/local_server.rs`: Unix-socket tests for existing, incompatible and newly started servers.
 - `src/app.rs`: A local setup failure leaves the remote composer usable.
+- `tests/local-server-linux.sh`: Check the system unit once without writes or starts. Verify the Maintenance message on failure.
 - `tests/local-server-macos.sh`: Disposable launchd and filesystem fixtures for agent setup.
 
 ## Out of scope

@@ -96,8 +96,8 @@ expect_not_running
 expect_calls
 expect_no_writes
 
-# Missing unit: systemctl reports no ActiveState at all.
-setup_case missing ''
+# A missing unit can also return ActiveState=inactive, covered above.
+setup_case empty-reply ''
 run_helper
 expect_not_running
 expect_calls
