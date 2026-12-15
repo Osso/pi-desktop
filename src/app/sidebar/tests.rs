@@ -1,4 +1,4 @@
-use super::thread_rows::{detail_tooltip, session_trailing, summary_agent_rows};
+use super::thread_rows::{agent_rows, detail_tooltip, session_trailing};
 use super::{
     OpenBlock, SidebarState, needs_reveal, reveal_scroll_top, running_sessions, shortcut_numbers,
 };
@@ -361,7 +361,8 @@ fn agents_show_under_running_sessions_that_are_not_open() {
         .unwrap()
     };
     let rows = |session: &SessionSummary, live: Option<&crate::agents::Agents>| {
-        summary_agent_rows(session, live)
+        agent_rows(session, live, None)
+            .into_iter()
             .map(|(agent, depth)| (agent.id.clone(), agent.name.clone(), depth))
             .collect::<Vec<_>>()
     };
@@ -377,7 +378,10 @@ fn agents_show_under_running_sessions_that_are_not_open() {
     live.update(&json!({"id":"agent_1", "lifecycle":"running"}));
     assert_eq!(
         rows(&running, Some(&live)),
-        [("agent_2".to_owned(), "Explore".to_owned(), 1)]
+        [
+            ("agent_1".to_owned(), String::new(), 0),
+            ("agent_2".to_owned(), "Explore".to_owned(), 1)
+        ]
     );
     live.load(&[]);
     assert_eq!(rows(&running, Some(&live)), []);

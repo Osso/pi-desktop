@@ -168,85 +168,90 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The open session's agents, indented under it. Finished ones
-    /// (completed pyrun/bash jobs, done sub-agents) are hidden as in the
-    /// TUI, except the one being viewed.
-    pub(super) fn render_agent_rows(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Some(owner) = self.session.selected.as_ref() else {
-            return Vec::new();
-        };
+    pub(super) fn render_agent_rows(
+        &self,
+        host: usize,
+        session: &SessionSummary,
+        open: bool,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let owner = self.session.selected.as_ref().filter(|_| open);
         let selected = self.session.child.as_ref().map(|c| c.id.as_str());
-        self.agents
-            .visible(selected)
-            .map(|agent| {
-                let id = agent.id.clone();
-                let is_selected = selected == Some(agent.id.as_str());
-                let look = RowLook {
-                    selected: is_selected && !self.body_view(),
-                    active: is_selected,
-                    ..Default::default()
-                };
-                let depth = agents::depth(agent, self.agents.list());
-                let row_id = format!("live-agent:{}:{}:{id}", owner.host, owner.session_id);
-                let row = agent_row(row_id, agent, depth, look, cx);
-                let actions = agent_actions(true, agent);
-                let menu = (!actions.is_empty()).then(|| {
-                    self.row_menu(
-                        RowTarget::Agent {
-                            owner: owner.clone(),
-                            id: id.clone(),
-                        },
-                        actions,
-                        cx,
-                    )
-                });
-                let owner = owner.clone();
-                let row = row.on_click(cx.listener(move |this, _, _, cx| {
-                    if this.session.selected.as_ref() == Some(&owner) {
-                        this.open_agent_transcript(Some(id.clone()), cx);
-                    }
-                }));
-                match menu {
-                    Some(menu) => row.context_menu(menu).into_any_element(),
-                    None => row.into_any_element(),
+        let live = open.then_some(&self.agents);
+        agent_rows(session, live, selected)
+            .into_iter()
+            .map(|(agent, depth)| {
+                if let Some(owner) = owner
+                    && self.agents.get(&agent.id).is_some()
+                {
+                    return self.live_agent_row(owner, agent, depth, cx);
                 }
+                let id = format!("agent:{host}:{}:{}", session.session_id, agent.id);
+                let session_id = session.session_id.clone();
+                let agent_id = agent.id.clone();
+                agent_row(id, agent, depth, RowLook::default(), cx)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_session_agent(host, &session_id, agent_id.clone(), cx)
+                    }))
+                    .into_any_element()
             })
             .collect()
     }
 
-    /// Show summary agents until the session's live list loads.
-    pub(super) fn render_summary_agent_rows<'a>(
-        &'a self,
-        host: usize,
-        session: &'a SessionSummary,
-        open: bool,
+    fn live_agent_row(
+        &self,
+        owner: &super::super::hosts::Selected,
+        agent: &Agent,
+        depth: usize,
         cx: &Context<Self>,
-    ) -> impl Iterator<Item = AnyElement> {
-        summary_agent_rows(session, open.then_some(&self.agents)).map(move |(agent, depth)| {
-            let id = format!("agent:{host}:{}:{}", session.session_id, agent.id);
-            let session_id = session.session_id.clone();
-            let agent_id = agent.id.clone();
-            agent_row(id, agent, depth, RowLook::default(), cx)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_session_agent(host, &session_id, agent_id.clone(), cx)
-                }))
-                .into_any_element()
-        })
+    ) -> AnyElement {
+        let selected = self.session.child.as_ref().map(|c| c.id.as_str());
+        let id = agent.id.clone();
+        let is_selected = selected == Some(agent.id.as_str());
+        let look = RowLook {
+            selected: is_selected && !self.body_view(),
+            active: is_selected,
+            ..Default::default()
+        };
+        let row_id = format!("live-agent:{}:{}:{id}", owner.host, owner.session_id);
+        let row = agent_row(row_id, agent, depth, look, cx);
+        let actions = agent_actions(true, agent);
+        let menu = (!actions.is_empty()).then(|| {
+            self.row_menu(
+                RowTarget::Agent {
+                    owner: owner.clone(),
+                    id: id.clone(),
+                },
+                actions,
+                cx,
+            )
+        });
+        let owner = owner.clone();
+        let row = row.on_click(cx.listener(move |this, _, _, cx| {
+            if this.session.selected.as_ref() == Some(&owner) {
+                this.open_agent_transcript(Some(id.clone()), cx);
+            }
+        }));
+        match menu {
+            Some(menu) => row.context_menu(menu).into_any_element(),
+            None => row.into_any_element(),
+        }
     }
 }
 
-/// Compute depth against the full summary, even when a parent has a live row.
-pub(super) fn summary_agent_rows<'a>(
+/// An early live update and its summary-only relatives belong in the same tree.
+pub(super) fn agent_rows<'a>(
     session: &'a SessionSummary,
     live: Option<&'a agents::Agents>,
-) -> impl Iterator<Item = (&'a Agent, usize)> {
+    selected: Option<&'a str>,
+) -> Vec<(&'a Agent, usize)> {
     let summary = if session.running {
         session.agents.as_slice()
     } else {
         &[]
     };
-    agents::remaining_summary(summary, live)
-        .map(move |agent| (agent, agents::depth(agent, summary)))
+    let active = live.into_iter().flat_map(|agents| agents.visible(selected));
+    agents::tree_rows(active.chain(agents::remaining_summary(summary, live)))
 }
 
 /// An agent row, indented by `depth`: status dot, "name · activity", type.

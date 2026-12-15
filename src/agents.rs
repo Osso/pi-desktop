@@ -1,6 +1,6 @@
 //! Child agents of the pi session, from `get_agents` and `agent_updated`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde_json::Value;
 
@@ -145,17 +145,34 @@ fn activity(snapshot: &Value) -> String {
         .to_owned()
 }
 
-/// Nesting level of `agent` under the other agents of `list`.
-pub fn depth(agent: &Agent, list: &[Agent]) -> usize {
-    let mut ancestors = HashSet::new();
-    let mut parent = agent.parent_id.as_deref();
-    while let Some(found) = parent.and_then(|id| list.iter().find(|a| a.id == id)) {
-        if found.id == agent.id || !ancestors.insert(found.id.as_str()) {
-            break;
+/// Sort by the positions from root to leaf. A parent path precedes all its
+/// extensions, and siblings keep the order supplied by the session.
+pub fn tree_rows<'a>(agents: impl Iterator<Item = &'a Agent>) -> Vec<(&'a Agent, usize)> {
+    let rows: Vec<_> = agents.collect();
+    let positions: HashMap<_, _> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.id.as_str(), i))
+        .collect();
+    let mut paths = Vec::with_capacity(rows.len());
+    for index in 0..rows.len() {
+        let mut path = vec![index];
+        let mut parent = rows[index].parent_id.as_deref();
+        while let Some(&i) = parent.and_then(|id| positions.get(id)) {
+            if path.contains(&i) {
+                break;
+            }
+            path.push(i);
+            parent = rows[i].parent_id.as_deref();
         }
-        parent = found.parent_id.as_deref();
+        path.reverse();
+        paths.push((path, rows[index]));
     }
-    ancestors.len()
+    paths.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    paths
+        .into_iter()
+        .map(|(path, agent)| (agent, path.len() - 1))
+        .collect()
 }
 
 /// Agents in creation order.
@@ -183,6 +200,7 @@ pub fn remaining_summary<'a>(
 }
 
 impl Agents {
+    #[cfg(test)]
     pub fn list(&self) -> &[Agent] {
         &self.list
     }
@@ -280,7 +298,11 @@ mod tests {
             ("grandchild", "child"),
         ]
         .map(|(id, parent)| Agent::from_summary(&json!({"id":id, "parentId":parent})).unwrap());
-        let depths = rows.each_ref().map(|agent| depth(agent, &rows));
+        let by_id: HashMap<_, _> = tree_rows(rows.iter())
+            .into_iter()
+            .map(|(agent, depth)| (agent.id.as_str(), depth))
+            .collect();
+        let depths = rows.each_ref().map(|agent| by_id[agent.id.as_str()]);
         assert_eq!(depths, [0, 1, 1, 2, 1, 0, 2]);
     }
 

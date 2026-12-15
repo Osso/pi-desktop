@@ -214,14 +214,12 @@ impl ChatView {
         };
         let open = self.is_open(ix, &session.session_id);
         let row = self.render_session(ix, session, label, cx);
-        let summary = self.render_summary_agent_rows(ix, session, open, cx);
+        let agents = self.render_agent_rows(ix, session, open, cx);
         if !open {
             rows.push(row);
-            rows.extend(summary);
+            rows.extend(agents);
             return;
         }
-        let mut agents = self.render_agent_rows(cx);
-        agents.extend(summary);
         // One block, so it can scroll into view whole.
         *self.sidebar.shown_block.borrow_mut() = Some(OpenBlock {
             host: ix,
