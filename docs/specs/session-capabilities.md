@@ -4,17 +4,20 @@ The row menu of a main session lists the session's capabilities with their state
 
 ## What it must do
 
-- [x] After a line, a main session row shows the capability items in this order: tools and sub-agents on this computer, computer use, authsudo, session grants. Sub-agent rows have none. A second account's machine has no tools item.
+- [x] After a line, a main session row shows the capability items in this order: tools and sub-agents on this computer, computer use, local network, authsudo, session grants. Sub-agent rows have none. A second account's machine has no tools item.
 - [x] **Tools and sub-agents on `<this host>`** ([remote execution grants](remote-execution-grants.md)): checked when the local server lists a grant for the session; a click grants or revokes it. Disabled with the reason when the session runs on this computer (`(session runs here)`), when local settings do not refuse remote execution (`(allowed for all sessions)`, also when `settings.json` is absent), or when the grant list fails (the error text).
 - [x] **Computer use** ([computer use](computer-use.md)): checked from the summary's `computerUse`. On this computer a click sends `set_computer_use` with the opposite state through the local `pi server --stdio`. Remote items are disabled as `Computer use (set on <machine>)` unless the exception below applies. The check mark still follows `computerUse`.
 - [x] On Desktop on `aso`, enable the Computer use item for a primary `agent-server` main session when it has an explicit **Tools and sub-agents on `aso`** grant or when Computer use is already on, so the user can turn it off after grant removal. Send the change through direct primary SSH stdio, never through the hub link. [Server enforcement is pending](computer-use.md#computer-use-on-aso-from-an-agent-server-session).
+- [ ] **Local network**: Check the item when the session summary's `localNetwork` is true. Treat an absent field as off. A click sends `set_local_network` with `sessionId` and `enabled` set to the opposite Boolean value, without a dialog. Show server errors even if the server saved the setting.
+- [ ] Send the request through local `pi server --stdio` for a local session. From `aso`, use direct SSH stdio, not the hub link, for sessions on the online primary `agent-server`. No Tools grant or running session is required. On other remotes, show the checked state but disable the item.
+- [ ] The setting applies to LAN, private, and link-local addresses only. It does not grant Internet access. Sub-agents inherit it.
 - [x] **authsudo**: Clicking the unchecked item on a running local main session opens a Pi Desktop approval with `Allow for this pi session` and `Deny`. Approval does not run a command. A click on a checked item revokes the grant. A stopped local main session can revoke an existing grant but cannot request one.
 - [x] Authd scopes the grant to the UID and active root session. Archiving the root invalidates session grants from the menu or command prompt. Restoring it requires fresh approval. Policy denials still apply. See authd `docs/specs/pi-session-authsudo.md`.
 - [x] The authsudo item has its own checked state. If its lookup fails or is unavailable, disable only that item. A broker or network lookup failure does not disable authsudo.
 - [x] **Session grants** (pi-rust `docs/specs/session-grants.md`): for a session on this computer, a submenu with one item per Secrets Broker scope (`Secrets Broker: <scope> (<label>)`) and appfw network rule (`Network: <destination> port <port> <protocol>`). A click revokes it without a question; the notice gives the result. `Revoke all` follows when there is more than one broker or network grant and revokes those grants only. Retry an unavailable service's list request twice, never its revoke. Show `Session grants (none)` only when both services confirm empty lists. Keep any grants that the other service returned. If there are no entries to display, disable the item with the unavailable service's name when only one answers, `(not available)` when neither answers, with the error text when the listing fails or is refused, and `(only for sessions on <this host>)` for a session on another machine.
 - [x] The menu opens with `(checking…)` on the items it asks the local server about, then rebuilds with the answers.
 - [ ] The remote authsudo item shows `(checking…)` while it waits for the hub’s answer. A remote session with no pending lookup opens with complete menu state.
-- [x] Local capability requests go through the local `pi server --stdio`. Broker and network grants remain local-only.
+- [x] Local capability requests go through the local `pi server --stdio`. The **Session grants** submenu remains local-only; its network rules are separate from **Local network**.
 - [x] For authsudo, use `session_grants` with `sessionId`, `source: "authsudo"`, and `action: "list"`, `"grant"`, or `"revoke"`. The reply has `status: "ok"` with a Boolean `granted`, or `status: "unavailable"`.
 
 ### Remote authsudo
@@ -34,7 +37,7 @@ The row menu of a main session lists the session's capabilities with their state
 - `src/app/row_menu/capabilities.rs`: the items, their state and clicks, including authsudo.
 - `src/authsudo.rs`: local stdio list, grant, and revoke for authsudo.
 - `src/session_grants.rs`: local stdio list and revoke for broker and network grants.
-- `src/remote_grants.rs`, `src/computer_use.rs`: the other two capabilities' local stdio commands.
+- `src/remote_grants.rs`, `src/computer_use.rs`: stdio commands for tools, Computer use, and Local network.
 
 ## Tests asserting this spec
 
