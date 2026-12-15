@@ -325,4 +325,22 @@ mod tests {
         let error = exchange(Change::Grant.frame("agent-server", "s2")).unwrap_err();
         assert_eq!(error.to_string(), "Session not running (not_managed)");
     }
+
+    #[test]
+    fn local_network_stdio_set_clear_and_server_error() {
+        let program = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/fake_pi_grants.py"
+        );
+        let send = |frame| futures::executor::block_on(exchange(program, frame));
+        let frame = |session_id: &str, enabled: bool| json!({"id": "9", "type": "set_local_network", "sessionId": session_id, "enabled": enabled});
+        for enabled in [true, false] {
+            assert_eq!(send(frame("s1", enabled)).unwrap(), json!({}));
+        }
+        let error = send(frame("s2", true)).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "The managed-project helper failed; the local network flag is still saved (server_error)"
+        );
+    }
 }

@@ -84,14 +84,18 @@ if command == "list_remote_grants":
 elif command == "session_grants":
     session_grants(frame)
 else:
-    ids = {"grant_remote_execution": "1", "revoke_remote_execution": "3", "set_computer_use": "4"}
+    ids = {"grant_remote_execution": "1", "revoke_remote_execution": "3", "set_computer_use": "4",
+           "set_local_network": "9"}
     assert frame["id"] == ids[command]
-    if command == "set_computer_use":
+    if command in ("set_computer_use", "set_local_network"):
         assert isinstance(frame["enabled"], bool)
     else:
         assert frame["hostId"] == "agent-server"
     if frame["sessionId"] == "s1":
         reply(frame, data={})
+    elif command == "set_local_network" and frame["sessionId"] == "s2":
+        reply(frame, error={"code": "server_error", "message":
+                            "The managed-project helper failed; the local network flag is still saved"})
     else:
         reply(frame, error={"code": "not_managed", "message": "Session not running"})
 
