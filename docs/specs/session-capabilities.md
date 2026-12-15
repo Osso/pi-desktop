@@ -8,9 +8,9 @@ The row menu of a main session lists the session's capabilities with their state
 - [x] **Tools and sub-agents on `<this host>`** ([remote execution grants](remote-execution-grants.md)): checked when the local server lists a grant for the session; a click grants or revokes it. Disabled with the reason when the session runs on this computer (`(session runs here)`), when local settings do not refuse remote execution (`(allowed for all sessions)`, also when `settings.json` is absent), or when the grant list fails (the error text).
 - [x] **Computer use** ([computer use](computer-use.md)): checked from the summary's `computerUse`. On this computer a click sends `set_computer_use` with the opposite state through the local `pi server --stdio`. Remote items are disabled as `Computer use (set on <machine>)` unless the exception below applies. The check mark still follows `computerUse`.
 - [x] On Desktop on `aso`, enable the Computer use item for a primary `agent-server` main session when it has an explicit **Tools and sub-agents on `aso`** grant or when Computer use is already on, so the user can turn it off after grant removal. Send the change through direct primary SSH stdio, never through the hub link. [Server enforcement is pending](computer-use.md#computer-use-on-aso-from-an-agent-server-session).
-- [ ] **Local network**: Check the item when the session summary's `localNetwork` is true. Treat an absent field as off. A click sends `set_local_network` with `sessionId` and `enabled` set to the opposite Boolean value, without a dialog. Show server errors even if the server saved the setting.
-- [ ] Send the request through local `pi server --stdio` for a local session. From `aso`, use direct SSH stdio, not the hub link, for sessions on the online primary `agent-server`. No Tools grant or running session is required. On other remotes, show the checked state but disable the item.
-- [ ] The setting applies to LAN, private, and link-local addresses only. It does not grant Internet access. Sub-agents inherit it.
+- [x] **Local network**: Check the item when the session summary's `localNetwork` is true. Treat an absent field as off. A click sends `set_local_network` with `sessionId` and `enabled` set to the opposite Boolean value, without a dialog. Show server errors even if the server saved the setting.
+- [x] Send the request through local `pi server --stdio` for a local session. From `aso`, use direct SSH stdio, not the hub link, for sessions on the online primary `agent-server`. No Tools grant or running session is required. On other remotes, show the checked state but disable the item.
+- [x] Pi applies the setting to LAN, private, and link-local addresses only. Internet access stays unchanged. Sub-agents inherit it.
 - [x] **authsudo**: Clicking the unchecked item on a running local main session opens a Pi Desktop approval with `Allow for this pi session` and `Deny`. Approval does not run a command. A click on a checked item revokes the grant. A stopped local main session can revoke an existing grant but cannot request one.
 - [x] Authd scopes the grant to the UID and active root session. Archiving the root invalidates session grants from the menu or command prompt. Restoring it requires fresh approval. Policy denials still apply. See authd `docs/specs/pi-session-authsudo.md`.
 - [x] The authsudo item has its own checked state. If its lookup fails or is unavailable, disable only that item. A broker or network lookup failure does not disable authsudo.
@@ -40,6 +40,8 @@ The row menu of a main session lists the session's capabilities with their state
 - `src/remote_grants.rs`, `src/computer_use.rs`: stdio commands for tools, Computer use, and Local network.
 
 ## Tests asserting this spec
+
+- `src/app/row_menu/capabilities/tests.rs` and `src/remote_grants.rs`: `local_network_*` covers checked and disabled states, local and direct primary commands, wrong-host refusal and the saved-flag error.
 
 - `src/app/row_menu/capabilities/tests.rs`: authsudo order, local and remote state, stopped-session revoke, independent lookup failures and exclusion from `Revoke all`.
 - `src/authsudo.rs` with `tests/fixtures/fake_pi_grants.py`: local stdio replies and refusal of malformed or mismatched results.
