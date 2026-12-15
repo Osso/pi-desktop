@@ -64,6 +64,8 @@ pub struct SessionSummary {
     pub computer_use: bool,
     /// The session's own LAN permission, not its Internet access.
     pub local_network: bool,
+    pub browser_use: bool,
+    pub warp_access: bool,
     /// The managed project the session runs in; absent for ordinary paths.
     pub project_id: Option<String>,
 }
@@ -107,6 +109,8 @@ impl SessionSummary {
             supervisor: value["supervisor"].as_bool() == Some(true),
             computer_use: value["computerUse"].as_bool() == Some(true),
             local_network: value["localNetwork"].as_bool() == Some(true),
+            browser_use: value["browserUse"].as_bool() == Some(true),
+            warp_access: value["warpAccess"].as_bool() == Some(true),
             project_id: text("projectId"),
         })
     }

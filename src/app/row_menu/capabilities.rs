@@ -1,8 +1,8 @@
 //! A main session row's capabilities, after a line (user request
 //! 2026-12-11): tools and sub-agents on this computer for a session of
-//! another machine, computer use, local network, authsudo, and session grants.
+//! another machine, computer use, session flags, authsudo, and session grants.
 //! Use local stdio, or direct primary SSH stdio for agent-server
-//! computer use, local network and signed authsudo. The menu shows "checking…" for what it
+//! computer use, session flags and signed authsudo. The menu shows "checking…" for what it
 //! asks the server, then rebuilds with the answers.
 
 use std::path::{Path, PathBuf};
@@ -46,6 +46,33 @@ enum RemoteExecution {
     Ineligible(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SessionFlag {
+    label: &'static str,
+    operation: &'static str,
+    command: &'static str,
+    id: &'static str,
+}
+
+const LOCAL_NETWORK: SessionFlag = SessionFlag {
+    label: "Local network",
+    operation: "update local network access",
+    command: "set_local_network",
+    id: "9",
+};
+const BROWSER_USE: SessionFlag = SessionFlag {
+    label: "Browser use",
+    operation: "update browser use",
+    command: "set_browser_use",
+    id: "10",
+};
+const WARP_ACCESS: SessionFlag = SessionFlag {
+    label: "WARP access",
+    operation: "update WARP access",
+    command: "set_warp_access",
+    id: "11",
+};
+
 /// What a capability item does when clicked.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum CapabilityAction {
@@ -56,7 +83,8 @@ pub(super) enum CapabilityAction {
         session_label: String,
         enable: bool,
     },
-    LocalNetwork {
+    SetFlag {
+        flag: SessionFlag,
         hub: Option<String>,
         session_id: String,
         session_label: String,
@@ -116,6 +144,8 @@ pub(super) struct Capabilities {
     remote_execution: Option<RemoteExecution>,
     computer_use: bool,
     local_network: bool,
+    browser_use: bool,
+    warp_access: bool,
     direct_hub: Option<String>,
     live: bool,
     /// The session's machine when it is not this computer.
@@ -143,6 +173,8 @@ impl Capabilities {
             remote_execution: read_remote_execution(machine, local, session_id, agent_dir),
             computer_use: session.is_some_and(|session| session.computer_use),
             local_network: session.is_some_and(|session| session.local_network),
+            browser_use: session.is_some_and(|session| session.browser_use),
+            warp_access: session.is_some_and(|session| session.warp_access),
             direct_hub: (machine.account == 0
                 && machine.host_id == "agent-server"
                 && hosts.is_hub(*host)
@@ -201,7 +233,9 @@ impl Capabilities {
         let remote = self.remote_execution_item(&lookups.remote);
         let rest = [
             self.computer_use_item(&lookups.remote),
-            self.local_network_item(),
+            self.flag_item(LOCAL_NETWORK, self.local_network),
+            self.flag_item(BROWSER_USE, self.browser_use),
+            self.flag_item(WARP_ACCESS, self.warp_access),
             self.authsudo_item(&lookups.authsudo),
             self.grants_item(&lookups.grants),
         ];
@@ -251,22 +285,23 @@ impl Capabilities {
         CapabilityItem::toggle("Computer use".into(), self.computer_use, action)
     }
 
-    fn local_network_item(&self) -> CapabilityItem {
+    fn flag_item(&self, flag: SessionFlag, checked: bool) -> CapabilityItem {
         if let Some(machine) = &self.elsewhere
             && self.direct_hub.is_none()
         {
             return CapabilityItem {
-                checked: self.local_network,
-                ..CapabilityItem::disabled(format!("Local network (set on {machine})"))
+                checked,
+                ..CapabilityItem::disabled(format!("{} (set on {machine})", flag.label))
             };
         }
-        let action = CapabilityAction::LocalNetwork {
+        let action = CapabilityAction::SetFlag {
+            flag,
             hub: self.direct_hub.clone(),
             session_id: self.session_id.clone(),
             session_label: self.session_label.clone(),
-            enable: !self.local_network,
+            enable: !checked,
         };
-        CapabilityItem::toggle("Local network".into(), self.local_network, action)
+        CapabilityItem::toggle(flag.label.into(), checked, action)
     }
 
     fn authsudo_item(&self, lookup: &Lookup<Option<bool>>) -> CapabilityItem {
@@ -441,15 +476,16 @@ impl CapabilityAction {
                 let success = format!("Computer use {state} for {session_label}");
                 (success, "update computer use")
             }
-            Self::LocalNetwork {
+            Self::SetFlag {
+                flag,
                 session_label,
                 enable,
                 ..
             } => {
                 let state = if *enable { "allowed" } else { "disabled" };
                 (
-                    format!("Local network {state} for {session_label}"),
-                    "update local network access",
+                    format!("{} {state} for {session_label}", flag.label),
+                    flag.operation,
                 )
             }
             Self::Authsudo {
@@ -476,10 +512,13 @@ impl CapabilityAction {
             Self::ComputerUse {
                 session_id, enable, ..
             } => vec![crate::computer_use::set_frame(session_id, *enable)],
-            Self::LocalNetwork {
-                session_id, enable, ..
+            Self::SetFlag {
+                flag,
+                session_id,
+                enable,
+                ..
             } => vec![serde_json::json!({
-                "id":"9", "type":"set_local_network", "sessionId":session_id, "enabled":enable
+                "id":flag.id, "type":flag.command, "sessionId":session_id, "enabled":enable
             })],
             Self::Authsudo {
                 session_id, enable, ..
@@ -507,7 +546,7 @@ impl CapabilityAction {
             if let Self::Authsudo { enable, hub, .. } = &self {
                 let reply = remote_grants::request_at(frame, hub.as_deref(), &executor).await?;
                 crate::authsudo::check_change(&reply, *enable)?;
-            } else if let Self::ComputerUse { hub, .. } | Self::LocalNetwork { hub, .. } = &self {
+            } else if let Self::ComputerUse { hub, .. } | Self::SetFlag { hub, .. } = &self {
                 remote_grants::request_at(frame, hub.as_deref(), &executor).await?;
             } else {
                 let reply = remote_grants::request(frame.clone(), &executor).await?;
