@@ -274,6 +274,90 @@ fn early_child_updates_replace_only_matching_summary_rows(cx: &mut gpui_kit::Tes
     assert!(visual.debug_bounds("agent:0:s1:finished").is_none());
 }
 
+#[gpui_kit::test]
+fn sidebar_groups_children_under_their_parent_before_the_next_sibling(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{draw, open_chat};
+    use gpui_kit::VisualTestContext;
+    let (window, chat) = open_chat(cx);
+    // Creation order: foreman f, its sibling periodic, then f's children.
+    let created = [
+        json!({"id":"f", "parentId":null, "displayName":"foreman", "agentType":"foreman", "lifecycle":"running", "activity":"coordinating"}),
+        json!({"id":"periodic", "parentId":null, "displayName":"periodic", "agentType":"implement", "lifecycle":"running", "activity":"checking"}),
+        json!({"id":"job", "parentId":"f", "displayName":"job", "agentType":"background", "lifecycle":"running", "activity":"pyrun_eval"}),
+        json!({"id":"review", "parentId":"f", "displayName":"review", "agentType":"reviewer", "lifecycle":"running", "activity":"reviewing"}),
+    ];
+    chat.update(cx, |chat, _cx| {
+        chat.hosts.list[0].sessions[0].agents = created
+            .iter()
+            .filter_map(crate::agents::Agent::from_summary)
+            .collect();
+    });
+    // Display order: f, its children job and review, then periodic.
+    let assert_order = |cx: &mut gpui_kit::TestAppContext, selectors: [&str; 4]| {
+        draw(cx, window);
+        let visual = VisualTestContext::from_window(window, cx);
+        let bounds: Vec<_> = selectors
+            .iter()
+            .map(|selector| {
+                visual
+                    .debug_bounds(selector)
+                    .unwrap_or_else(|| panic!("missing row {selector}"))
+            })
+            .collect();
+        let ys: Vec<_> = bounds.iter().map(|bounds| bounds.origin.y).collect();
+        assert!(
+            ys.windows(2).all(|pair| pair[0] < pair[1]),
+            "{selectors:?} displayed out of order, y: {ys:?}"
+        );
+        // Indentation is row padding, so bounds share an x origin;
+        // children must still never start left of their parent.
+        let xs: Vec<_> = bounds.iter().map(|bounds| bounds.origin.x).collect();
+        assert!(
+            xs[1] >= xs[0] && xs[2] >= xs[0],
+            "f's children indent left of f, x: {xs:?}"
+        );
+    };
+    assert_order(
+        cx,
+        [
+            "agent:0:s1:f",
+            "agent:0:s1:job",
+            "agent:0:s1:review",
+            "agent:0:s1:periodic",
+        ],
+    );
+    chat.update(cx, |chat, cx| {
+        for agent in [&created[0], &created[1]] {
+            chat.agents.update(agent);
+        }
+        cx.notify();
+    });
+    assert_order(
+        cx,
+        [
+            "live-agent:0:s1:f",
+            "agent:0:s1:job",
+            "agent:0:s1:review",
+            "live-agent:0:s1:periodic",
+        ],
+    );
+    chat.update(cx, |chat, cx| {
+        chat.agents.load(&created);
+        cx.notify();
+    });
+    assert_order(
+        cx,
+        [
+            "live-agent:0:s1:f",
+            "live-agent:0:s1:job",
+            "live-agent:0:s1:review",
+            "live-agent:0:s1:periodic",
+        ],
+    );
+}
+
 #[test]
 fn agents_show_under_running_sessions_that_are_not_open() {
     let session = |id: &str, status: &str| {
