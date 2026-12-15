@@ -168,6 +168,8 @@ pub(crate) async fn exchange_at(
     let toggle = match command["type"].as_str() {
         Some("set_computer_use") => Some("computer use"),
         Some("set_local_network") => Some("local network"),
+        Some("set_browser_use") => Some("browser use"),
+        Some("set_warp_access") => Some("WARP access"),
         _ => None,
     };
     if primary_ssh && let Some(name) = toggle {
@@ -347,5 +349,21 @@ mod tests {
             error.to_string(),
             "The managed-project helper failed; the local network flag is still saved (server_error)"
         );
+        for (id, command, label) in [
+            ("10", "set_browser_use", "browser use"),
+            ("11", "set_warp_access", "WARP access"),
+        ] {
+            let frame = |session_id: &str, enabled: bool| json!({"id": id, "type": command, "sessionId": session_id, "enabled": enabled});
+            for enabled in [true, false] {
+                assert_eq!(send(frame("s1", enabled)).unwrap(), json!({}));
+            }
+            let error = send(frame("s2", true)).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "The managed-project helper failed; the {label} flag is still saved (server_error)"
+                )
+            );
+        }
     }
 }
