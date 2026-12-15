@@ -16,7 +16,10 @@ cargo run --release --no-default-features             # upstream GPUI instead of
 
 ## Local server startup
 
-On launch, Desktop checks the local Pi server without delaying the window. It leaves an answering server and its workers alone. If the socket is absent or refuses the connection, Desktop starts the per-user service: `pi-server.service` on Linux or `works.earendil.pi-server` on macOS. If no service exists, Desktop creates one for the Pi installed at `~/.local/bin/pi`. It does not download Pi or require administrator access.
+On launch, Desktop checks the local Pi server without delaying the window.
+
+- **Linux:** Desktop reads `ActiveState` for `pi-server@$USER.service` from the system systemd manager. It does not probe the socket or create, start, or restart the unit. If the unit is not active, start the Pi server through **Maintenance**. The server socket path is unchanged: `$XDG_RUNTIME_DIR/pi/server.sock` (`/run/user/<uid>/pi/server.sock` if `XDG_RUNTIME_DIR` is unset).
+- **macOS:** Desktop leaves an answering server and its workers alone. If the socket is absent or refuses the connection, Desktop starts the `works.earendil.pi-server` launch agent. If the agent is missing, Desktop creates it for the Pi installed at `~/.local/bin/pi`. Desktop does not download Pi or require administrator access.
 
 If the header says **Local server unavailable**, hover for the reason. You can still use sessions on a reachable remote hub. Closing Desktop does not stop the local server. A laptop can still show **Offline** if its server cannot connect to the hub; Desktop does not change the hub or SSH settings. See the [startup contract](docs/specs/local-server-startup.md).
 
