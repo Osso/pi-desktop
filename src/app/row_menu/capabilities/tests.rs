@@ -370,18 +370,22 @@ fn authsudo_on_this_computer_shows_its_state_and_toggles_it() {
         state(&item("s1", &Lookups::default())),
         [("authsudo (checking…)", false, false)]
     );
-    let refused = Lookups {
-        authsudo: Some(Err("The local Pi server did not respond in time".into())),
-        ..Lookups::default()
-    };
-    assert_eq!(
-        state(&item("s1", &refused)),
-        [(
-            "authsudo (The local Pi server did not respond in time)",
-            false,
-            false
-        )]
-    );
+    for (error, label) in [
+        (
+            "Authsudo needs an active local main session (not_allowed)",
+            "authsudo (needs active local session)",
+        ),
+        (
+            "The local Pi server did not respond in time",
+            "authsudo (check failed)",
+        ),
+    ] {
+        let refused = Lookups {
+            authsudo: Some(Err(error.into())),
+            ..Lookups::default()
+        };
+        assert_eq!(state(&item("s1", &refused)), [(label, false, false)]);
+    }
     assert_eq!(
         state(&item("s1", &with_authsudo(None))),
         [("authsudo (not available)", false, false)]

@@ -312,7 +312,12 @@ impl Capabilities {
         let reason = match (unsupported, lookup) {
             (Some(machine), _) => format!("set on {machine}"),
             (None, None) => CHECKING.into(),
-            (None, Some(Err(error))) => error.clone(),
+            (None, Some(Err(error)))
+                if error.starts_with("Authsudo needs an active local main session") =>
+            {
+                "needs active local session".into()
+            }
+            (None, Some(Err(_))) => "check failed".into(),
             (None, Some(Ok(None))) => "not available".into(),
             (None, Some(Ok(Some(false)))) if !self.live => "session not running".into(),
             (None, Some(Ok(Some(granted)))) => {
