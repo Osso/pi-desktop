@@ -172,6 +172,8 @@ pub struct QuestionSummary {
     /// `id` is the question id.
     pub request: QuestionsRequest,
     pub session_id: String,
+    /// Display owner of a broker approval, not its answer destination.
+    pub approval_root: Option<(String, String)>,
     pub agent_id: Option<String>,
     /// Unix milliseconds.
     pub created_at_ms: Option<i64>,
@@ -188,8 +190,15 @@ impl QuestionSummary {
             &value["questions"],
             value["toolCallId"].as_str(),
         )?;
+        let approval_root = value["rootRef"]
+            .as_str()
+            .filter(|_| request.is_approval())
+            .and_then(|root| root.split_once('/'))
+            .filter(|(host, session)| !host.is_empty() && !session.is_empty())
+            .map(|(host, session)| (host.to_owned(), session.to_owned()));
         Some(Self {
             request,
+            approval_root,
             session_id: value["sessionId"].as_str().unwrap_or_default().to_owned(),
             agent_id: value["agentId"].as_str().map(str::to_owned),
             created_at_ms: unix_millis_of(&value["createdAt"]),

@@ -200,11 +200,46 @@ fn inbox_and_session_questions_keep_creation_order_within_one_second() {
     );
     assert_eq!(
         hosts
-            .session_question(items[0].host, "s1", None)
+            .session_question(items[0].host, "s1", &HashMap::new())
             .unwrap()
+            .1
             .id(),
         "z-earlier"
     );
+}
+
+#[test]
+fn a_spoke_approval_belongs_only_to_its_root_in_the_same_account() {
+    let mut approval = question("worker:q", "worker", "none", "2026-12-15T10:00:00Z");
+    approval["toolCallId"] = json!("approval-7");
+    approval["rootRef"] = json!("agent-server/root");
+    let mut hosts = hub(json!({}), vec![], vec![on("aso", approval)]);
+    let root = ix(&hosts, "agent-server");
+    let spoke = ix(&hosts, "aso");
+    let other = hosts.add_account("other@agent-server");
+    link_account(
+        &mut hosts,
+        other,
+        "agent-server",
+        json!([{"hostId":"agent-server","status":"online"}]),
+        json!([on("agent-server", session("root", "/other", None))]),
+    );
+    let other_root = hosts
+        .list
+        .iter()
+        .position(|h| h.account == other && h.host_id == "agent-server")
+        .unwrap();
+    let find = |host, id| {
+        hosts
+            .session_question_of_call(host, id, "approval-7")
+            .map(|(store, q)| (store, q.id()))
+    };
+    assert_eq!(find(root, "root"), Some((spoke, "worker:q")));
+    assert_eq!(find(root, "other"), None);
+    assert_eq!(find(other_root, "root"), None);
+    assert_eq!(find(spoke, "worker"), None);
+    let dismissed = HashMap::from([(spoke, HashSet::from(["worker:q".into()]))]);
+    assert!(hosts.session_question(root, "root", &dismissed).is_none());
 }
 
 #[test]
@@ -248,24 +283,28 @@ fn a_session_shows_its_own_pending_question_asked_before_the_client_attached() {
     );
     let aso = hosts.list.iter().position(|h| h.host_id == "aso").unwrap();
     assert_eq!(
-        hosts.session_question(aso, "s1", None).map(|q| q.id()),
+        hosts
+            .session_question(aso, "s1", &HashMap::new())
+            .map(|(_, q)| q.id()),
         Some("s1:first")
     );
     assert_eq!(
-        hosts.session_question(aso, "s3", None).map(|q| q.id()),
+        hosts
+            .session_question(aso, "s3", &HashMap::new())
+            .map(|(_, q)| q.id()),
         None
     );
     // The transcript's "Asking" row finds its call's question.
     assert_eq!(
         hosts
             .session_question_of_call(aso, "s1", "call-late")
-            .map(|q| q.id()),
+            .map(|(_, q)| q.id()),
         Some("s1:late")
     );
     assert_eq!(
         hosts
             .session_question_of_call(aso, "s1", "call-gone")
-            .map(|q| q.id()),
+            .map(|(_, q)| q.id()),
         None
     );
     // The inbox still leaves out the one the Supervisor reviews.
@@ -469,7 +508,7 @@ fn answers_go_to_the_origin_machine_without_attaching() {
     // twice. It leaves the inbox, its badge and the session at once.
     assert!(hosts.inbox().is_empty());
     assert_eq!(hosts.inbox_count(), 0);
-    assert!(hosts.session_question(aso, "s1", None).is_none());
+    assert!(hosts.session_question(aso, "s1", &HashMap::new()).is_none());
     assert!(hosts.answer(aso, "q7", Map::new()).is_err());
     let mut answered = question("q7", "s1", "none", "2026-11-26T10:00:00Z");
     answered["state"] = json!("answered");

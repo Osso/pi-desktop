@@ -26,8 +26,8 @@ impl ChatView {
                 // Asked before this client attached: answer it through the server.
                 None => self.session.selected.as_ref().and_then(|s| {
                     self.hosts
-                        .session_question(s.host, &s.session_id, self.closed_questions.get(&s.host))
-                        .map(|q| (Some(s.host), &q.request))
+                        .session_question(s.host, &s.session_id, &self.closed_questions)
+                        .map(|(storage, q)| (Some(storage), &q.request))
                 }),
             },
         }
@@ -45,10 +45,10 @@ impl ChatView {
         let listed =
             self.hosts
                 .session_question_of_call(selected.host, &selected.session_id, tool_call_id);
-        let Some(question) = listed else {
+        let Some((storage, question)) = listed else {
             return false;
         };
-        if let Some(closed) = self.closed_questions.get_mut(&selected.host) {
+        if let Some(closed) = self.closed_questions.get_mut(&storage) {
             closed.remove(question.id());
         }
         true

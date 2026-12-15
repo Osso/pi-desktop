@@ -146,9 +146,7 @@ impl Hosts {
     fn inbox_item(&self, ix: usize, q: &QuestionSummary, store_offline: bool) -> InboxItem {
         let host = &self.list[ix];
         let escalated = q.review == "escalated";
-        // An escalated question lives on the Supervisor's machine; its
-        // session runs elsewhere, so look on every machine.
-        let origin = self.find_session(ix, &q.session_id, escalated);
+        let (host_id, session) = self.question_source(ix, q);
         let state = if escalated && store_offline {
             InboxState::Unavailable
         } else if !host.is_online() {
@@ -160,9 +158,9 @@ impl Hosts {
         };
         InboxItem {
             host: ix,
-            host_id: origin.map_or(&host.host_id, |(h, _)| &h.host_id).clone(),
+            host_id,
             question_id: q.id().to_owned(),
-            session: origin.map_or_else(|| short_id(&q.session_id), |(_, s)| s.label()),
+            session,
             agent_id: q.agent_id.clone(),
             title: q
                 .request
@@ -175,20 +173,32 @@ impl Hosts {
         }
     }
 
-    /// `session_id`'s machine and summary: machine `first`, else (for an
-    /// escalated question, stored away from its session) any machine.
-    fn find_session(
-        &self,
-        first: usize,
-        session_id: &str,
-        anywhere: bool,
-    ) -> Option<(&Host, &SessionSummary)> {
-        let account = self.list[first].account;
-        let others = if anywhere { &self.list[..] } else { &[] };
-        let others = others.iter().filter(|host| host.account == account);
-        std::iter::once(&self.list[first])
-            .chain(others)
-            .find_map(|host| Some((host, host.session(session_id)?)))
+    fn question_source(&self, storage: usize, q: &QuestionSummary) -> (String, String) {
+        let host = &self.list[storage];
+        let mut account = self.list.iter().filter(|h| h.account == host.account);
+        if let Some((machine, id)) = &q.approval_root {
+            let root = account
+                .find(|h| h.host_id == *machine)
+                .and_then(|h| h.session(id));
+            return (
+                machine.clone(),
+                root.map_or_else(|| short_id(id), SessionSummary::label),
+            );
+        }
+        // The Supervisor can store an escalated question away from its session.
+        let source = |h: &Host| {
+            h.session(&q.session_id)
+                .map(|s| (h.host_id.clone(), s.label()))
+        };
+        if let Some(local) = source(host) {
+            return local;
+        }
+        if q.review == "escalated"
+            && let Some(remote) = account.find_map(source)
+        {
+            return remote;
+        }
+        (host.host_id.clone(), short_id(&q.session_id))
     }
 
     /// Whether, in some account, the machine that owns the
@@ -236,35 +246,52 @@ impl Hosts {
         &self,
         host: usize,
         session_id: &str,
-        dismissed: Option<&HashSet<String>>,
-    ) -> Option<&QuestionSummary> {
+        dismissed: &HashMap<usize, HashSet<String>>,
+    ) -> Option<(usize, &QuestionSummary)> {
         self.session_questions(host, session_id)
-            .filter(|q| !dismissed.is_some_and(|ids| ids.contains(q.id())))
-            .min_by_key(|q| q.created_at_ms)
+            .filter(|(storage, q)| {
+                !dismissed
+                    .get(storage)
+                    .is_some_and(|ids| ids.contains(q.id()))
+            })
+            .min_by_key(|(_, q)| q.created_at_ms)
     }
 
-    /// The pending question of session `session_id`'s main agent asked by
-    /// the `ask_questions` call `tool_call_id`.
     pub fn session_question_of_call(
         &self,
         host: usize,
         session_id: &str,
         tool_call_id: &str,
-    ) -> Option<&QuestionSummary> {
+    ) -> Option<(usize, &QuestionSummary)> {
         self.session_questions(host, session_id)
-            .find(|q| q.request.tool_call_id.as_deref() == Some(tool_call_id))
+            .find(|(_, q)| q.request.tool_call_id.as_deref() == Some(tool_call_id))
     }
 
+    /// A broker worker stores its own question even when the root shows the form.
     fn session_questions(
         &self,
         host: usize,
         session_id: &str,
-    ) -> impl Iterator<Item = &QuestionSummary> {
-        let host = self.list.get(host);
-        let questions = host.map(|h| h.questions.values());
-        questions.into_iter().flatten().filter(move |q| {
-            q.pending_from_main_session(session_id)
-                && !host.is_some_and(|h| h.answering.contains(q.id()))
-        })
+    ) -> impl Iterator<Item = (usize, &QuestionSummary)> {
+        let selected = self.list.get(host);
+        self.list
+            .iter()
+            .enumerate()
+            .filter(move |(_, store)| selected.is_some_and(|s| s.account == store.account))
+            .flat_map(move |(ix, store)| {
+                store
+                    .questions
+                    .values()
+                    .filter(move |q| !store.answering.contains(q.id()))
+                    .map(move |q| (ix, q))
+            })
+            .filter(move |(ix, q)| match &q.approval_root {
+                Some((machine, root)) => {
+                    q.state == "pending"
+                        && self.list[host].host_id == *machine
+                        && root == session_id
+                }
+                None => *ix == host && q.pending_from_main_session(session_id),
+            })
     }
 }
