@@ -10,6 +10,8 @@ pub struct Agent {
     pub parent_id: Option<String>,
     pub name: String,
     pub agent_type: String,
+    /// Originating tool call in the parent transcript for a detached job.
+    pub background_call: Option<String>,
     pub lifecycle: String,
     /// What the agent is doing now, else what it did last.
     pub activity: String,
@@ -35,6 +37,7 @@ impl Agent {
             parent_id: summary["parentId"].as_str().map(str::to_owned),
             name: text("displayName"),
             agent_type: text("agentType"),
+            background_call: None,
             lifecycle: text("lifecycle"),
             activity: text("activity"),
             live: None,
@@ -48,6 +51,10 @@ impl Agent {
     fn from_snapshot(snapshot: &Value) -> Option<Self> {
         Some(Self {
             activity: activity(snapshot),
+            background_call: match snapshot["agentType"].as_str() {
+                Some("background") => snapshot["worker"]["toolCallId"].as_str().map(str::to_owned),
+                _ => None,
+            },
             live: LiveActivity::from_snapshot(snapshot),
             model: snapshot["model"]["modelId"].as_str().map(|model_id| {
                 match snapshot["model"]["providerId"].as_str() {

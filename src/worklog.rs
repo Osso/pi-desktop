@@ -26,6 +26,7 @@ pub struct Slot {
     pub group: Range<usize>,
     /// Entries the expand control would reveal, excluding active calls.
     pub hidden_count: usize,
+    pub running_in_background: bool,
     first: bool,
     last: bool,
     hidden_when_collapsed: bool,
@@ -76,7 +77,9 @@ fn is_hidden_tool(tool: &ToolRow) -> bool {
 }
 
 /// The work-group slot of every row; `None` for rows outside the work log.
-pub fn slots(rows: &[Row]) -> Vec<Option<Slot>> {
+pub fn slots(rows: &[Row], running_calls: &HashSet<&str>) -> Vec<Option<Slot>> {
+    let background =
+        |row: &Row| matches!(row, Row::Tool(t) if running_calls.contains(t.id.as_str()));
     let mut slots = vec![None; rows.len()];
     let mut ix = 0;
     while ix < rows.len() {
@@ -88,7 +91,10 @@ pub fn slots(rows: &[Row]) -> Vec<Option<Slot>> {
         let group = &rows[ix..end];
         let only_tools = group.iter().all(|r| matches!(r, Row::Tool(_)));
         let prefix = &group[..group.len().saturating_sub(MAX_VISIBLE_ENTRIES)];
-        let can_hide = |row: &Row| !matches!(row, Row::Tool(t) if matches!(t.status, ToolStatus::Pending | ToolStatus::Running));
+        let can_hide = |row: &Row| {
+            !background(row)
+                && !matches!(row, Row::Tool(t) if matches!(t.status, ToolStatus::Pending | ToolStatus::Running))
+        };
         let hidden_count = prefix.iter().filter(|row| can_hide(row)).count();
         for (pos, slot) in slots[ix..end].iter_mut().enumerate() {
             *slot = Some(Slot {
@@ -96,6 +102,7 @@ pub fn slots(rows: &[Row]) -> Vec<Option<Slot>> {
                 first: pos == 0,
                 last: pos + 1 == group.len(),
                 hidden_when_collapsed: prefix.get(pos).is_some_and(can_hide),
+                running_in_background: background(&group[pos]),
                 hidden_count,
                 only_tools,
             });
@@ -530,7 +537,7 @@ mod tests {
             tool_row("edit"),
             tool_row("end_turn"),
         ];
-        let slots = slots(&rows);
+        let slots = slots(&rows, &HashSet::new());
         assert_eq!(slots[0], None);
         let read = slots[1].clone().unwrap();
         assert_eq!(read.group, 1..3);
@@ -548,7 +555,7 @@ mod tests {
     #[test]
     fn collapsed_groups_show_their_last_six_entries() {
         let rows: Vec<Row> = (0..8).map(|_| tool_row("read")).collect();
-        let slots = slots(&rows);
+        let slots = slots(&rows, &HashSet::new());
         let hidden: Vec<bool> = slots
             .iter()
             .map(|s| s.as_ref().unwrap().is_hidden(false))
@@ -570,8 +577,11 @@ mod tests {
             tool_row("edit"),
             active(ToolStatus::Pending),
         ];
+        let mut detached = tool("pyrun_eval", json!({}), ToolStatus::Done);
+        detached.id = "deploy".into();
+        rows.push(Row::Tool(Arc::new(detached)));
         rows.extend((0..6).map(|_| tool_row("read")));
-        let slots = slots(&rows);
+        let slots = slots(&rows, &HashSet::from(["deploy"]));
         assert_eq!(slots[0].as_ref().unwrap().hidden_count, 1);
         let hidden: Vec<_> = slots
             .iter()

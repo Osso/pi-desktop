@@ -5,6 +5,13 @@ use super::*;
 impl ChatView {
     /// What the transcript's rows need to render, for `rows`.
     pub(super) fn row_context(&self, rows: &[Row], cx: &mut Context<Self>) -> rows::RowContext {
+        let parent = self.session.child.as_ref().map(|child| child.id.as_str());
+        let running_calls = self
+            .agents
+            .visible(None)
+            .filter(|job| job.parent_id.as_deref() == parent)
+            .filter_map(|job| job.background_call.as_deref())
+            .collect();
         rows::RowContext {
             row_times: self.shown().row_times().to_vec(),
             view: cx.entity().downgrade(),
@@ -16,7 +23,7 @@ impl ChatView {
                 .filter(|_| self.session.child.is_none() && !self.session.worker_stopped),
             child_tools: self.child_tool_targets().collect(),
             parent_tool: self.parent_tool_target(),
-            slots: crate::worklog::slots(rows),
+            slots: crate::worklog::slots(rows, &running_calls),
             cwd: self.session_cwd().into(),
             now_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

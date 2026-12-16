@@ -352,6 +352,23 @@ fn render_entry_line(
     cx: &App,
 ) -> Stateful<Div> {
     let asking = matches!(row, Row::Tool(t) if t.name == "ask_questions");
+    let background = rcx.slots[ix]
+        .as_ref()
+        .is_some_and(|slot| slot.running_in_background);
+    let (heading, color, meta) = if background {
+        let heading = if matches!(row, Row::Tool(t) if t.name == "bash") {
+            "Command".into()
+        } else {
+            parts.heading
+        };
+        (
+            heading,
+            tokens::muted_text(cx),
+            vec![("running in background".into(), Tone::Muted)],
+        )
+    } else {
+        (parts.heading, entry_icon_color(row, cx), parts.meta)
+    };
     let line = h_flex()
         .id(("work-entry", ix))
         .debug_selector(move || format!("work-entry-{ix}"));
@@ -366,23 +383,19 @@ fn render_entry_line(
             true => line.on_click(rcx.click_asking(ix..ix + 1, parts.key)),
             false => line.on_click(rcx.toggle(ix..ix + 1, parts.key)),
         })
-        .child(render_entry_icon(parts.icon, row, cx))
-        .child(render_entry_text(row, parts.heading, &parts.preview, cx))
-        .child(render_entry_meta(ix, row, parts.meta, expanded, rcx, cx))
+        .child(render_entry_icon(parts.icon, color))
+        .child(render_entry_text(row, heading, &parts.preview, cx))
+        .child(render_entry_meta(ix, row, meta, expanded, rcx, cx))
 }
 
-fn render_entry_icon(icon: Lucide, row: &Row, cx: &App) -> Div {
+fn render_entry_icon(icon: Lucide, color: Hsla) -> Div {
     div()
         .size(rpx(20.))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            Icon::new(icon)
-                .size(rpx(13.))
-                .text_color(entry_icon_color(row, cx)),
-        )
+        .child(Icon::new(icon).size(rpx(13.)).text_color(color))
 }
 
 /// An expanded entry's details, or a running command's output tail.

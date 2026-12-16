@@ -6,6 +6,9 @@ Wire: the `get_agent_messages` success `data` may include `"backgroundJob": {"to
 
 ## What it must do
 
+- [x] Identify the selected job as a background job, not an agent with a missing model. Show the job lifecycle. While a direct child job runs, show that work on its parent instead of a stale tool result.
+- [x] Use the job’s `parentId` and `worker.toolCallId` to open and expand its original call. Keep that call visible and marked `running in background` while the job runs, even after the detach result. Do not mark a later call or another agent’s call.
+
 - [x] When `data.backgroundJob` is present, the child view shows one tool card built with the existing tool-card rendering: bash `command` / pyrun_eval `code` as the call arguments, `output` as the card output text (`src/transcript.rs` `BackgroundJob::tool_row`, `src/app/tools.rs`).
 - [x] The card shows running while the agent lifecycle is running/active, finished (`Done`) when `completed` or `aborted`, and error when `failed`. A terminal agent state update changes the status of the visible card without waiting for the final history read.
 - [x] A later reply replaces the card in place with grown output; exactly one background-job card is shown.

@@ -1,7 +1,8 @@
 //! Child agents: pick the main session or a child agent (sidebar, Alt+0-9),
 //! read its transcript, and steer it. The sidebar lists them (`app/sidebar.rs`).
 
-use gpui_kit::component::h_flex;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -22,6 +23,8 @@ pub(super) struct ChildView {
     pub background: super::child_background::ChildBackground,
     /// The `get_agent_messages` request whose response this view can accept.
     pending_request: Option<String>,
+    /// A job link targets this call once the parent history arrives.
+    reveal_call: Option<String>,
     /// The agent changed while loading; reload when the response arrives.
     stale: bool,
 }
@@ -168,7 +171,11 @@ impl ChatView {
             self.child_read_error(format!("get_agent_messages failed: {error}"), cx);
         } else if let Some(messages) = event["data"]["messages"].as_array() {
             let splices = Self::load_child_messages(child, &self.agents, &event["data"], messages);
+            let reveal = child.reveal_call.take();
             self.sync_rows(splices, cx);
+            if let Some(call) = reveal {
+                self.reveal_job_call(call, cx);
+            }
             self.schedule_background_poll(cx);
         } else {
             self.child_read_error("get_agent_messages returned no messages array".into(), cx);
@@ -343,6 +350,7 @@ impl ChatView {
             context_percent: None,
             background: Default::default(),
             pending_request: None,
+            reveal_call: None,
             stale: false,
         });
         let shown = Splice {
@@ -404,15 +412,69 @@ impl ChatView {
         self.agents.get(&self.session.child.as_ref()?.id)
     }
 
-    /// Compact details for the selected agent, including its model when known.
-    pub(super) fn render_agent_details(&self, cx: &App) -> Option<AnyElement> {
-        let agent = self.shown_agent()?;
-        let model = agent.model.as_deref().unwrap_or("model unavailable");
-        let activity = if agent.activity.is_empty() {
-            agent.lifecycle.as_str()
-        } else {
-            agent.activity.as_str()
+    fn open_job_call(&mut self, job_id: &str, cx: &mut Context<Self>) {
+        let Some(job) = self.shown_agent().filter(|job| job.id == job_id) else {
+            return;
         };
+        let Some(call) = job.background_call.clone() else {
+            return;
+        };
+        let parent = job.parent_id.clone();
+        self.open_agent_transcript(parent, cx);
+        if let Some(child) = &mut self.session.child {
+            child.reveal_call = Some(call);
+        } else {
+            self.reveal_job_call(call, cx);
+        }
+    }
+
+    fn reveal_job_call(&mut self, call: String, cx: &mut Context<Self>) {
+        let rows = self.shown().rows();
+        let Some(ix) = rows
+            .iter()
+            .position(|row| matches!(row, crate::transcript::Row::Tool(t) if t.id == call))
+        else {
+            self.notice(
+                "The original call is not in this transcript.".into(),
+                false,
+                cx,
+            );
+            return;
+        };
+        let group = crate::worklog::affected_range(rows, ix + 1..ix + 1);
+        self.row_display
+            .expanded
+            .insert(format!("group:{}", group.start));
+        self.row_display.expanded.insert(call);
+        self.refresh_row_layout(group.clone(), group.len(), cx);
+        self.scroller.update(cx, |s, cx| s.scroll_to_item(ix, cx));
+    }
+
+    fn job_link(&self, agent: &Agent, cx: &mut Context<Self>) -> Option<AnyElement> {
+        agent.background_call.as_ref()?;
+        let name = match agent.parent_id.as_deref() {
+            Some(parent) => &self.agents.get(parent)?.name,
+            None => "main session",
+        };
+        let id = agent.id.clone();
+        Some(
+            div()
+                .debug_selector(|| "job-source".to_owned())
+                .child(
+                    Button::new("job-source")
+                        .ghost()
+                        .xsmall()
+                        .label(format!("Show call in {name}"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_job_call(&id, cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Compact details for the selected agent, including its model when known.
+    pub(super) fn render_agent_details(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let agent = self.shown_agent()?;
+        let details = self.agent_details(agent);
         Some(
             h_flex()
                 .gap_3()
@@ -420,11 +482,37 @@ impl ChatView {
                 .py_1()
                 .text_xs()
                 .text_color(tokens::muted_text(cx))
-                .child(format!(
-                    "{} · {} · {} · {activity}",
-                    agent.name, agent.agent_type, model
-                ))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .debug_selector(|| format!("agent-detail-{details}"))
+                        .child(details),
+                )
+                .children(self.job_link(agent, cx))
                 .into_any_element(),
+        )
+    }
+
+    fn agent_details(&self, agent: &Agent) -> String {
+        if agent.agent_type == "background" {
+            return format!("{} · background job · {}", agent.name, agent.lifecycle);
+        }
+        let model = agent.model.as_deref().unwrap_or("model unavailable");
+        let activity = if let Some(job) = self
+            .agents
+            .visible(None)
+            .find(|a| a.agent_type == "background" && a.parent_id.as_ref() == Some(&agent.id))
+        {
+            format!("running: {}", job.name)
+        } else if agent.activity.is_empty() {
+            agent.lifecycle.clone()
+        } else {
+            agent.activity.clone()
+        };
+        format!(
+            "{} · {} · {model} · {activity}",
+            agent.name, agent.agent_type
         )
     }
 
