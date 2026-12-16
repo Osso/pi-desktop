@@ -61,20 +61,20 @@ fn a_session_action_click_cannot_target_a_replacement_search_row(
         let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
         let at = visual.debug_bounds(button).expect(button).center();
         visual.simulate_click(at, Default::default());
-        assert!(
-            chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0))
-                .is_empty()
-        );
-        if command == "rename_session" {
-            cx.simulate_keystrokes(window, "secondary-a");
-            cx.simulate_input(window, "Revised name");
-            cx.simulate_keystrokes(window, "enter");
-        } else {
-            draw(&mut visual, window);
-            let confirm = visual.debug_bounds(button).expect(button).center();
-            visual.simulate_click(confirm, Default::default());
+        let mut frames = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
+        if command != "archive_session" {
+            assert!(frames.is_empty(), "{command}: {frames:?}");
+            if command == "rename_session" {
+                cx.simulate_keystrokes(window, "secondary-a");
+                cx.simulate_input(window, "Revised name");
+                cx.simulate_keystrokes(window, "enter");
+            } else {
+                draw(&mut visual, window);
+                let confirm = visual.debug_bounds(button).expect(button).center();
+                visual.simulate_click(confirm, Default::default());
+            }
+            frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
         }
-        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
         assert_eq!(frames.len(), 1, "{command}: {frames:?}");
         let frame = &frames[0];
         assert_eq!(frame["type"], command);
@@ -185,6 +185,39 @@ fn clicking_the_rename_field_keeps_keyboard_input_in_the_editor(cx: &mut gpui_ki
 }
 
 #[gpui_kit::test]
+fn ctrl_a_in_the_filter_selects_all_text_instead_of_archiving(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    cx.update(crate::app::picker::bind_keys);
+    cx.update(super::bind_keys);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].sessions = host(
+            "hub",
+            &[
+                json!({"sessionId":"mconc", "name":"mconc", "cwd":"/work", "status":"ended"}),
+                json!({"sessionId":"x", "name":"x", "cwd":"/work", "status":"ended"}),
+            ],
+        )
+        .sessions;
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-l m c o n c");
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-a x");
+    chat.read_with(cx, |chat, cx| {
+        let view = chat.sessions_view().unwrap();
+        assert_eq!(view.filter.read(cx).value(), "x");
+        assert!(view.armed.is_none());
+        let entries = chat.filtered_entries(cx);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].session_id, "x");
+    });
+    let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert!(sent.is_empty(), "Ctrl+A sent {sent:?}");
+}
+
+#[gpui_kit::test]
 fn repeating_rename_keeps_the_name_being_edited(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
     let (window, chat) = open_chat(cx);
@@ -212,7 +245,7 @@ fn session_actions_keep_their_target_when_a_new_first_row_arrives(
     for (start, finish, command) in [
         ("ctrl-r", "x enter", "rename_session"),
         ("ctrl-d", "ctrl-d", "delete_session"),
-        ("ctrl-a", "ctrl-a", "archive_session"),
+        ("", "ctrl-shift-a", "archive_session"),
     ] {
         let (window, chat) = open_chat(cx);
         cx.update(crate::app::picker::bind_keys);
@@ -227,9 +260,14 @@ fn session_actions_keep_their_target_when_a_new_first_row_arrives(
         });
         draw(cx, window);
         cx.simulate_keystrokes(window, "ctrl-l");
-        cx.simulate_keystrokes(window, start);
+        if !start.is_empty() {
+            cx.simulate_keystrokes(window, start);
+        }
         chat.update(cx, |chat, cx| {
-            assert!(chat.hosts.take_outbox(0).is_empty());
+            assert!(
+                chat.hosts.take_outbox(0).is_empty(),
+                "{command} sent a frame before the refresh"
+            );
             chat.hosts.list[0].sessions.push(
                 SessionSummary::from_value(
                     &json!({"sessionId":"new", "cwd":"/a", "status":"ended"}),
@@ -256,27 +294,38 @@ fn session_actions_keep_their_target_when_a_new_first_row_arrives(
 }
 
 #[gpui_kit::test]
-fn removal_requires_two_matching_shortcuts_while_the_session_is_ended(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn delete_requires_two_presses_while_archive_is_immediate(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
-    for (key, other_key, command) in [
-        ("ctrl-d", "ctrl-a", "delete_session"),
-        ("ctrl-a", "ctrl-d", "archive_session"),
+    for (key, finish, command) in [
+        ("ctrl-d", &["ctrl-d", "ctrl-d"][..], "delete_session"),
+        ("ctrl-shift-a", &["ctrl-shift-a"][..], "archive_session"),
     ] {
         let (window, chat) = open_chat(cx);
         cx.update(crate::app::picker::bind_keys);
         cx.update(super::bind_keys);
         chat.update(cx, |chat, _| {
             chat.links.clear();
-            chat.hosts.list[0].sessions = host("hub", &[json!({"sessionId":"job", "cwd":"/work", "status":"running", "owner":"server", "runtimeInstanceId":"r2"})]).sessions;
+            chat.hosts.list[0].sessions = host(
+                "hub",
+                &[json!({"sessionId":"job", "cwd":"/work", "status":"running", "owner":"server", "runtimeInstanceId":"r2"})],
+            )
+            .sessions;
         });
         draw(cx, window);
         cx.simulate_keystrokes(window, "ctrl-l");
         chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        // A running session is refused without arming a later removal.
         cx.simulate_keystrokes(window, key);
         chat.update(cx, |chat, cx| {
-            assert!(chat.hosts.take_outbox(0).is_empty());
+            assert!(
+                chat.hosts.take_outbox(0).is_empty(),
+                "{command} on running session"
+            );
+            assert!(chat.hosts.list[0].session("job").is_some());
+            assert!(
+                chat.sessions_view().unwrap().armed.is_none(),
+                "{command} armed on running session"
+            );
             chat.hosts.list[0].sessions = host(
                 "hub",
                 &[json!({"sessionId":"job", "cwd":"/work", "status":"ended"})],
@@ -285,17 +334,24 @@ fn removal_requires_two_matching_shortcuts_while_the_session_is_ended(
             cx.notify();
         });
         draw(cx, window);
-        // Switching to the other operation replaces the pending confirmation.
-        for shortcut in [key, other_key, key] {
+        for (ix, shortcut) in finish.iter().enumerate() {
             cx.simulate_keystrokes(window, shortcut);
+            let last = ix + 1 == finish.len();
             let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
-            assert!(sent.is_empty(), "unconfirmed {shortcut} sent {sent:?}");
+            if last {
+                assert_eq!(sent.len(), 1, "{command}: {sent:?}");
+                assert_eq!(sent[0]["type"], command);
+                assert_eq!(sent[0]["sessionId"], "job");
+                chat.read_with(cx, |chat, _| {
+                    assert!(chat.sessions_view().unwrap().armed.is_none());
+                });
+            } else {
+                assert!(sent.is_empty(), "unconfirmed {shortcut} sent {sent:?}");
+                chat.read_with(cx, |chat, _| {
+                    assert!(chat.sessions_view().unwrap().armed.is_some());
+                });
+            }
         }
-        cx.simulate_keystrokes(window, key);
-        let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0]["type"], command);
-        assert_eq!(sent[0]["sessionId"], "job");
     }
 }
 
