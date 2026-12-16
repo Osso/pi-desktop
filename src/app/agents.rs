@@ -419,7 +419,7 @@ impl ChatView {
         let Some(call) = job.background_call.clone() else {
             return;
         };
-        let parent = job.parent_id.clone();
+        let parent = job.parent_id.clone().filter(|id| id != "main");
         self.open_agent_transcript(parent, cx);
         if let Some(child) = &mut self.session.child {
             child.reveal_call = Some(call);
@@ -452,9 +452,9 @@ impl ChatView {
 
     fn job_link(&self, agent: &Agent, cx: &mut Context<Self>) -> Option<AnyElement> {
         agent.background_call.as_ref()?;
-        let name = match agent.parent_id.as_deref() {
-            Some(parent) => &self.agents.get(parent)?.name,
-            None => "main session",
+        let name = match agent.parent_id.as_deref()? {
+            "main" => "main session",
+            parent => &self.agents.get(parent)?.name,
         };
         let id = agent.id.clone();
         Some(

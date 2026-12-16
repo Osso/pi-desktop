@@ -396,11 +396,16 @@ fn background_link_opens_the_parent_call_and_tracks_job_completion(
 ) {
     use crate::app::tests::{draw, open_chat};
     let (window, chat) = open_chat(cx);
-    let job = |revision, lifecycle| json!({"id":"job", "displayName":"Pyrun evaluation", "agentType":"background", "parentId":"foreman", "worker":{"toolCallId":"deploy"}, "revision":revision, "lifecycle":lifecycle});
+    let job = |revision, lifecycle, source: &str| {
+        let mut job = background_snapshot("job", revision, lifecycle);
+        job["parentId"] = json!("foreman");
+        job[source] = json!({"toolCallId":"deploy"});
+        job
+    };
     chat.update(cx, |chat, cx| {
         chat.links.clear();
         chat.agents
-            .load(&[snapshot("foreman", 1), job(1, "running")]);
+            .load(&[snapshot("foreman", 1), job(1, "running", "worker")]);
         chat.select_agent(Some("job".into()), cx);
         let id = pending_read_id(chat);
         chat.apply_rpc(
@@ -446,10 +451,14 @@ fn background_link_opens_the_parent_call_and_tracks_job_completion(
     );
     chat.update(&mut visual, |chat, cx| {
         chat.apply_rpc(
-            json!({"type":"agent_updated","agent":job(2,"completed")}),
+            json!({"type":"agent_updated","agent":job(2,"completed","result")}),
             cx,
         );
         chat.apply_agent_updates(cx);
+        assert_eq!(
+            chat.agents.get("job").unwrap().background_call.as_deref(),
+            Some("deploy")
+        );
     });
     draw(&mut visual, window);
     assert!(visual.debug_bounds("work-entry-0").is_some());
@@ -457,6 +466,43 @@ fn background_link_opens_the_parent_call_and_tracks_job_completion(
         visual
             .debug_bounds("work-meta-0-running in background")
             .is_none()
+    );
+}
+
+#[gpui_kit::test]
+fn background_link_to_main_uses_the_loaded_session_without_a_child_read(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let mut job = background_snapshot("job", 1, "running");
+        job["parentId"] = json!("main");
+        job["worker"] = json!({"toolCallId":"deploy"});
+        chat.agents.load(&[job]);
+        chat.apply_rpc(json!({"type":"message_end", "message":{"role":"assistant", "content":[
+            {"type":"toolCall","id":"deploy","name":"bash","arguments":{"command":"build"}}
+        ]}}),cx);
+        chat.apply_rpc(json!({"type":"tool_execution_end","toolCallId":"deploy","toolName":"bash","result":{"content":[]}}),cx);
+        chat.select_agent(Some("job".into()), cx);
+        pending_read_id(chat);
+    });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    let source = visual.debug_bounds("job-source").unwrap();
+    visual.simulate_click(source.center(), Default::default());
+    visual.run_until_parked();
+    draw(&mut visual, window);
+    chat.update(&mut visual, |chat, _| {
+        assert!(chat.session.child.is_none());
+        assert_eq!(read_count(chat), 0);
+        assert!(chat.row_display.expanded.contains("deploy"));
+    });
+    assert!(
+        visual
+            .debug_bounds("work-meta-0-running in background")
+            .is_some()
     );
 }
 

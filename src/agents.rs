@@ -49,12 +49,17 @@ impl Agent {
     }
 
     fn from_snapshot(snapshot: &Value) -> Option<Self> {
+        let mut agent = Self::from_summary(snapshot)?;
+        if agent.agent_type == "background" {
+            let source = if agent.is_active() {
+                "worker"
+            } else {
+                "result"
+            };
+            agent.background_call = snapshot[source]["toolCallId"].as_str().map(str::to_owned);
+        }
         Some(Self {
             activity: activity(snapshot),
-            background_call: match snapshot["agentType"].as_str() {
-                Some("background") => snapshot["worker"]["toolCallId"].as_str().map(str::to_owned),
-                _ => None,
-            },
             live: LiveActivity::from_snapshot(snapshot),
             model: snapshot["model"]["modelId"].as_str().map(|model_id| {
                 match snapshot["model"]["providerId"].as_str() {
@@ -67,7 +72,7 @@ impl Agent {
                 .map(str::to_owned),
             slot: snapshot["slot"]["index"].as_u64(),
             revision: snapshot_revision(snapshot),
-            ..Self::from_summary(snapshot)?
+            ..agent
         })
     }
 

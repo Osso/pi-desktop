@@ -5,11 +5,15 @@ use super::*;
 impl ChatView {
     /// What the transcript's rows need to render, for `rows`.
     pub(super) fn row_context(&self, rows: &[Row], cx: &mut Context<Self>) -> rows::RowContext {
-        let parent = self.session.child.as_ref().map(|child| child.id.as_str());
+        let parent = self
+            .session
+            .child
+            .as_ref()
+            .map_or("main", |child| child.id.as_str());
         let running_calls = self
             .agents
             .visible(None)
-            .filter(|job| job.parent_id.as_deref() == parent)
+            .filter(|job| job.parent_id.as_deref() == Some(parent))
             .filter_map(|job| job.background_call.as_deref())
             .collect();
         rows::RowContext {
