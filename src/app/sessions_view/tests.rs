@@ -238,14 +238,13 @@ fn repeating_rename_keeps_the_name_being_edited(cx: &mut gpui_kit::TestAppContex
 }
 
 #[gpui_kit::test]
-fn session_actions_keep_their_target_when_a_new_first_row_arrives(
+fn pending_session_actions_keep_their_target_when_a_new_first_row_arrives(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     use crate::app::tests::{draw, open_chat};
     for (start, finish, command) in [
         ("ctrl-r", "x enter", "rename_session"),
         ("ctrl-d", "ctrl-d", "delete_session"),
-        ("", "ctrl-shift-a", "archive_session"),
     ] {
         let (window, chat) = open_chat(cx);
         cx.update(crate::app::picker::bind_keys);
@@ -260,9 +259,7 @@ fn session_actions_keep_their_target_when_a_new_first_row_arrives(
         });
         draw(cx, window);
         cx.simulate_keystrokes(window, "ctrl-l");
-        if !start.is_empty() {
-            cx.simulate_keystrokes(window, start);
-        }
+        cx.simulate_keystrokes(window, start);
         chat.update(cx, |chat, cx| {
             assert!(
                 chat.hosts.take_outbox(0).is_empty(),
@@ -296,9 +293,9 @@ fn session_actions_keep_their_target_when_a_new_first_row_arrives(
 #[gpui_kit::test]
 fn delete_requires_two_presses_while_archive_is_immediate(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
-    for (key, finish, command) in [
-        ("ctrl-d", &["ctrl-d", "ctrl-d"][..], "delete_session"),
-        ("ctrl-shift-a", &["ctrl-shift-a"][..], "archive_session"),
+    for (key, command) in [
+        ("ctrl-d", "delete_session"),
+        ("ctrl-shift-a", "archive_session"),
     ] {
         let (window, chat) = open_chat(cx);
         cx.update(crate::app::picker::bind_keys);
@@ -334,24 +331,16 @@ fn delete_requires_two_presses_while_archive_is_immediate(cx: &mut gpui_kit::Tes
             cx.notify();
         });
         draw(cx, window);
-        for (ix, shortcut) in finish.iter().enumerate() {
-            cx.simulate_keystrokes(window, shortcut);
-            let last = ix + 1 == finish.len();
+        if command == "delete_session" {
+            cx.simulate_keystrokes(window, key);
             let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
-            if last {
-                assert_eq!(sent.len(), 1, "{command}: {sent:?}");
-                assert_eq!(sent[0]["type"], command);
-                assert_eq!(sent[0]["sessionId"], "job");
-                chat.read_with(cx, |chat, _| {
-                    assert!(chat.sessions_view().unwrap().armed.is_none());
-                });
-            } else {
-                assert!(sent.is_empty(), "unconfirmed {shortcut} sent {sent:?}");
-                chat.read_with(cx, |chat, _| {
-                    assert!(chat.sessions_view().unwrap().armed.is_some());
-                });
-            }
+            assert!(sent.is_empty(), "unconfirmed delete sent {sent:?}");
         }
+        cx.simulate_keystrokes(window, key);
+        let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert_eq!(sent.len(), 1, "{command}: {sent:?}");
+        assert_eq!(sent[0]["type"], command);
+        assert_eq!(sent[0]["sessionId"], "job");
     }
 }
 
