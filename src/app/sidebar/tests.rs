@@ -3,7 +3,7 @@ use super::{
     OpenBlock, SidebarState, needs_reveal, reveal_scroll_top, running_sessions, shortcut_numbers,
 };
 use crate::server::{Host, SessionSummary};
-use gpui_kit::px;
+use gpui_kit::{VisualTestContext, px};
 use serde_json::json;
 
 #[test]
@@ -396,4 +396,263 @@ fn running_shortcuts_pick_the_nth_row_or_step_with_wrap() {
     assert_eq!(running_index(1, None, 3), Some(0));
     assert_eq!(running_index(-1, None, 3), Some(2));
     assert_eq!(running_index(1, None, 0), None);
+}
+
+fn assert_selector(visual: &mut VisualTestContext, selector: String, shown: bool) {
+    let debug = selector.clone();
+    let bounds = visual.debug_bounds(selector.leak() as &'static str);
+    assert_eq!(bounds.is_some(), shown, "selector {debug}: {bounds:?}");
+}
+
+fn assert_rows_in_order<const N: usize>(visual: &mut VisualTestContext, rows: [&'static str; N]) {
+    let ys = rows.map(|id| {
+        visual
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing row {id}"))
+            .origin
+            .y
+    });
+    assert!(
+        ys.windows(2).all(|pair| pair[0] < pair[1]),
+        "{rows:?} displayed out of order, y: {ys:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn parent_rows_show_a_running_background_job_in_summary_mixed_and_live_rows(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    let parent = json!({"id":"q", "displayName":"quarry-gap", "agentType":"implement",
+        "lifecycle":"running", "activity":"Contacted parent"});
+    let job = json!({"id":"pyrun", "parentId":"q", "displayName":"Pyrun evaluation",
+        "agentType":"background", "lifecycle":"running", "revision":1});
+    let sibling = json!({"id":"other", "displayName":"other", "agentType":"implement",
+        "lifecycle":"running", "activity":"Reading files"});
+    let parent_live = json!({"id":"q", "displayName":"quarry-gap", "agentType":"implement",
+        "lifecycle":"running", "revision":1, "lastActivity":{"description":"Contacted parent"}});
+    let job_live = json!({"id":"pyrun", "parentId":"q", "displayName":"Pyrun evaluation",
+        "agentType":"background", "lifecycle":"running", "revision":1});
+    let sibling_live = json!({"id":"other", "displayName":"other", "agentType":"implement",
+        "lifecycle":"running", "revision":1, "lastActivity":{"description":"Reading files"}});
+    chat.update(cx, |chat, cx| {
+        chat.hosts.list[0].sessions[0].agents = [parent, job, sibling]
+            .iter()
+            .map(|agent| crate::agents::Agent::from_summary(agent).unwrap())
+            .collect();
+        cx.notify();
+    });
+
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert_selector(
+        &mut visual,
+        "thread-label:agent:0:s1:q:quarry-gap".into(),
+        true,
+    );
+    assert_selector(
+        &mut visual,
+        "thread-label:agent:0:s1:q:quarry-gap · Contacted parent".into(),
+        false,
+    );
+    assert_selector(
+        &mut visual,
+        "thread-detail:agent:0:s1:q:running: Pyrun evaluation".into(),
+        true,
+    );
+    assert_selector(
+        &mut visual,
+        "thread-detail:agent:0:s1:pyrun:background".into(),
+        true,
+    );
+    assert_selector(
+        &mut visual,
+        "thread-label:agent:0:s1:other:other · Reading files".into(),
+        true,
+    );
+    assert_rows_in_order(
+        &mut visual,
+        ["agent:0:s1:q", "agent:0:s1:pyrun", "agent:0:s1:other"],
+    );
+
+    chat.update(cx, |chat, cx| {
+        chat.agents.update(&job_live);
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert_selector(
+        &mut visual,
+        "thread-detail:agent:0:s1:q:running: Pyrun evaluation".into(),
+        true,
+    );
+    assert_selector(
+        &mut visual,
+        "thread-label:live-agent:0:s1:pyrun:Pyrun evaluation".into(),
+        true,
+    );
+    assert_rows_in_order(
+        &mut visual,
+        ["agent:0:s1:q", "live-agent:0:s1:pyrun", "agent:0:s1:other"],
+    );
+
+    chat.update(cx, |chat, cx| {
+        chat.agents.load(&[parent_live, job_live, sibling_live]);
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert_selector(
+        &mut visual,
+        "thread-label:live-agent:0:s1:q:quarry-gap".into(),
+        true,
+    );
+    assert_selector(
+        &mut visual,
+        "thread-label:live-agent:0:s1:q:quarry-gap · Contacted parent".into(),
+        false,
+    );
+    assert_selector(
+        &mut visual,
+        "thread-detail:live-agent:0:s1:q:running: Pyrun evaluation".into(),
+        true,
+    );
+    assert_selector(
+        &mut visual,
+        "thread-detail:live-agent:0:s1:other:implement".into(),
+        true,
+    );
+    assert_rows_in_order(
+        &mut visual,
+        [
+            "live-agent:0:s1:q",
+            "live-agent:0:s1:pyrun",
+            "live-agent:0:s1:other",
+        ],
+    );
+}
+
+#[gpui_kit::test]
+fn running_background_job_stays_visible_beside_a_long_parent_name(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    let job = json!({"id":"pyrun", "parentId":"q", "displayName":"Pyrun evaluation",
+        "agentType":"background", "lifecycle":"running"});
+    let set_parent = |chat: &mut crate::app::ChatView, name: String| {
+        let parent = json!({"id":"q", "displayName":name, "agentType":"implement",
+            "lifecycle":"running", "activity":"Contacted parent"});
+        chat.hosts.list[0].sessions[0].agents = [parent, job.clone()]
+            .iter()
+            .map(|agent| crate::agents::Agent::from_summary(agent).unwrap())
+            .collect();
+    };
+    chat.update(cx, |chat, cx| {
+        set_parent(chat, "q".into());
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let short = visual
+        .debug_bounds("thread-detail:agent:0:s1:q:running: Pyrun evaluation")
+        .expect("short parent running status");
+
+    let long_name = "quarry-gap-".repeat(20);
+    chat.update(cx, |chat, cx| {
+        set_parent(chat, long_name.clone());
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let row = visual.debug_bounds("agent:0:s1:q").expect("parent row");
+    let label_selector = format!("thread-label:agent:0:s1:q:{long_name}");
+    let label = visual
+        .debug_bounds(label_selector.leak() as &'static str)
+        .expect("long parent label");
+    let long = visual
+        .debug_bounds("thread-detail:agent:0:s1:q:running: Pyrun evaluation")
+        .expect("long parent running status");
+
+    assert_eq!(long.size.width, short.size.width);
+    assert!(label.size.width > px(0.));
+    assert!(long.origin.x + long.size.width <= row.origin.x + row.size.width);
+}
+
+#[gpui_kit::test]
+fn parent_running_background_job_ends_when_the_child_completes(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    let parent = json!({"id":"q", "displayName":"quarry-gap", "agentType":"implement",
+        "lifecycle":"running", "activity":"Contacted parent"});
+    let running = json!({"id":"pyrun", "parentId":"q", "displayName":"Pyrun evaluation",
+        "agentType":"background", "lifecycle":"running", "revision":1});
+    let completed = json!({"id":"pyrun", "parentId":"q", "displayName":"Pyrun evaluation",
+        "agentType":"background", "lifecycle":"completed", "revision":2});
+    let set_summary = |chat: &mut crate::app::ChatView, job: &serde_json::Value| {
+        chat.hosts.list[0].sessions[0].agents = [parent.clone(), job.clone()]
+            .iter()
+            .map(|agent| crate::agents::Agent::from_summary(agent).unwrap())
+            .collect();
+    };
+    chat.update(cx, |chat, cx| {
+        set_summary(chat, &running);
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert_selector(
+        &mut visual,
+        "thread-detail:agent:0:s1:q:running: Pyrun evaluation".into(),
+        true,
+    );
+
+    chat.update(cx, |chat, cx| {
+        set_summary(chat, &completed);
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert_selector(
+        &mut visual,
+        "thread-detail:agent:0:s1:q:running: Pyrun evaluation".into(),
+        false,
+    );
+    assert_selector(
+        &mut visual,
+        "thread-label:agent:0:s1:q:quarry-gap · Contacted parent".into(),
+        true,
+    );
+
+    let parent_live = json!({"id":"q", "displayName":"quarry-gap", "agentType":"implement",
+        "lifecycle":"running", "revision":1, "lastActivity":{"description":"Contacted parent"}});
+    chat.update(cx, |chat, cx| {
+        chat.agents.load(&[parent_live, running]);
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert_selector(
+        &mut visual,
+        "thread-detail:live-agent:0:s1:q:running: Pyrun evaluation".into(),
+        true,
+    );
+
+    chat.update(cx, |chat, cx| {
+        chat.agents.update(&completed);
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert_selector(
+        &mut visual,
+        "thread-detail:live-agent:0:s1:q:running: Pyrun evaluation".into(),
+        false,
+    );
+    assert_selector(
+        &mut visual,
+        "thread-label:live-agent:0:s1:q:quarry-gap · Contacted parent".into(),
+        true,
+    );
 }

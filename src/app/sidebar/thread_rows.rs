@@ -1,5 +1,7 @@
 //! Rendering of session and agent thread rows.
 
+use std::collections::HashMap;
+
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::tooltip::Tooltip;
@@ -178,18 +180,28 @@ impl ChatView {
         let owner = self.session.selected.as_ref().filter(|_| open);
         let selected = self.session.child.as_ref().map(|c| c.id.as_str());
         let live = open.then_some(&self.agents);
-        agent_rows(session, live, selected)
-            .into_iter()
+        let rows = agent_rows(session, live, selected);
+        let mut jobs: HashMap<&str, &str> = HashMap::new();
+        for &(child, _) in &rows {
+            if child.agent_type == "background"
+                && child.is_active()
+                && let Some(parent) = child.parent_id.as_deref()
+            {
+                jobs.entry(parent).or_insert(child.name.as_str());
+            }
+        }
+        rows.into_iter()
             .map(|(agent, depth)| {
+                let job = jobs.get(agent.id.as_str()).copied();
                 if let Some(owner) = owner
                     && self.agents.get(&agent.id).is_some()
                 {
-                    return self.live_agent_row(owner, agent, depth, cx);
+                    return self.live_agent_row(owner, agent, depth, job, cx);
                 }
                 let id = format!("agent:{host}:{}:{}", session.session_id, agent.id);
                 let session_id = session.session_id.clone();
                 let agent_id = agent.id.clone();
-                agent_row(id, agent, depth, RowLook::default(), cx)
+                agent_row(id, agent, depth, RowLook::default(), job, cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_session_agent(host, &session_id, agent_id.clone(), cx)
                     }))
@@ -203,6 +215,7 @@ impl ChatView {
         owner: &super::super::hosts::Selected,
         agent: &Agent,
         depth: usize,
+        job: Option<&str>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let selected = self.session.child.as_ref().map(|c| c.id.as_str());
@@ -214,7 +227,7 @@ impl ChatView {
             ..Default::default()
         };
         let row_id = format!("live-agent:{}:{}:{id}", owner.host, owner.session_id);
-        let row = agent_row(row_id, agent, depth, look, cx);
+        let row = agent_row(row_id, agent, depth, look, job, cx);
         let actions = agent_actions(true, agent);
         let menu = (!actions.is_empty()).then(|| {
             self.row_menu(
@@ -255,19 +268,29 @@ pub(super) fn agent_rows<'a>(
 }
 
 /// An agent row, indented by `depth`: status dot, "name · activity", type.
-fn agent_row(id: String, agent: &Agent, depth: usize, look: RowLook, cx: &App) -> Stateful<Div> {
-    let label = if agent.activity.is_empty() {
-        agent.name.clone()
-    } else {
-        format!("{} · {}", agent.name, agent.activity)
+fn agent_row(
+    id: String,
+    agent: &Agent,
+    depth: usize,
+    look: RowLook,
+    job: Option<&str>,
+    cx: &App,
+) -> Stateful<Div> {
+    let label = match job {
+        Some(_) => agent.name.clone(),
+        None if agent.activity.is_empty() => agent.name.clone(),
+        None => format!("{} · {}", agent.name, agent.activity),
     };
     let look = RowLook {
         lead: agent_status(agent, cx).map_or(Lead::None, Lead::Status),
         ..look
     };
-    let trailing = match agent.model.as_deref() {
-        Some(model) => format!("{} · {}", agent.agent_type, model_name(model)),
-        None => agent.agent_type.clone(),
+    let trailing = match job {
+        Some(job) => format!("running: {job}"),
+        None => match agent.model.as_deref() {
+            Some(model) => format!("{} · {}", agent.agent_type, model_name(model)),
+            None => agent.agent_type.clone(),
+        },
     };
     thread_row(id.clone().into(), look, label, trailing, cx)
         .debug_selector(move || id.clone())
@@ -329,7 +352,13 @@ fn thread_row(
     cx: &App,
 ) -> Stateful<Div> {
     let lead = render_thread_lead(&look.lead, cx);
-    let detail = render_thread_detail(&look, trailing, cx);
+    let detail = render_thread_detail(&id, &look, trailing, cx);
+    let label = div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .debug_selector(|| format!("thread-label:{id}:{label}"))
+        .child(label);
     h_flex()
         .id(id)
         .h(rpx(28.))
@@ -341,7 +370,7 @@ fn thread_row(
         .map(|el| style_thread_row(el, &look, cx))
         .children(look.project)
         .children(lead)
-        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(label)
         .child(detail)
 }
 
@@ -383,10 +412,11 @@ fn style_thread_row(el: Stateful<Div>, look: &RowLook, cx: &App) -> Stateful<Div
     }
 }
 
-fn render_thread_detail(look: &RowLook, trailing: String, cx: &App) -> Stateful<Div> {
+fn render_thread_detail(id: &str, look: &RowLook, trailing: String, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     div()
         .id("thread-detail")
+        .debug_selector(|| format!("thread-detail:{id}:{trailing}"))
         .flex_none()
         .text_size(rems(0.75))
         .text_color(match (look.selected, look.active, look.turn_busy) {
