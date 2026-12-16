@@ -147,7 +147,7 @@ fn timer_row_updates(rows: &[Row]) -> Vec<Splice> {
         .enumerate()
         .filter(|(_, row)| match row {
             Row::Tool(tool) => tool.status == ToolStatus::Running,
-            Row::Thinking(_, ThinkingTime::Running { .. }) => true,
+            Row::Thinking(_, ThinkingTime::Running { .. }, _) => true,
             Row::Supervisor { review_at, .. } => review_at.is_some(),
             _ => false,
         })

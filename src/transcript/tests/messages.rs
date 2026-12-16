@@ -38,12 +38,20 @@ fn streamed_thinking_stops_at_the_next_block_and_never_times_history() {
     t.apply_at(&update(1, "thinking_start"), 1000);
     t.apply_at(&update(1, "thinking_delta"), 1200);
     t.apply_at(&update(2, "thinking_start"), 3500);
-    let first = Row::Thinking("First".into(), ThinkingTime::Finished { elapsed_ms: 2500 });
+    let first = Row::Thinking(
+        "First".into(),
+        ThinkingTime::Finished { elapsed_ms: 2500 },
+        None,
+    );
     assert_eq!(
         t.rows(),
         &[
             first.clone(),
-            Row::Thinking("Second".into(), ThinkingTime::Running { started_ms: 3500 }),
+            Row::Thinking(
+                "Second".into(),
+                ThinkingTime::Running { started_ms: 3500 },
+                None
+            ),
         ]
     );
     t.apply_at(&json!({"type":"message_end", "message":message}), 4300);
@@ -51,17 +59,47 @@ fn streamed_thinking_stops_at_the_next_block_and_never_times_history() {
         t.rows(),
         &[
             first,
-            Row::Thinking("Second".into(), ThinkingTime::Finished { elapsed_ms: 800 }),
+            Row::Thinking(
+                "Second".into(),
+                ThinkingTime::Finished { elapsed_ms: 800 },
+                None
+            ),
         ]
     );
     t.load_messages(&[message]);
     assert_eq!(
         t.rows(),
         &[
-            Row::Thinking("First".into(), ThinkingTime::Unknown),
-            Row::Thinking("Second".into(), ThinkingTime::Unknown),
+            Row::Thinking("First".into(), ThinkingTime::Unknown, None),
+            Row::Thinking("Second".into(), ThinkingTime::Unknown, None),
         ]
     );
+}
+
+#[test]
+fn thinking_speed_tracks_the_current_block_not_the_reply() {
+    let mut t = Transcript::default();
+    let update = |speed: Value| {
+        json!({"type":"message_update", "message":{
+        "role":"assistant", "content":[{"type":"thinking", "thinking":"Checking", "tokensPerSecond":speed, "tokensPerSecondEstimated":true}]
+    }, "assistantMessageEvent":{"type":"thinking_delta", "contentIndex":0}})
+    };
+    t.apply_at(&update(json!(17)), 1000);
+    assert!(matches!(
+        &t.rows()[0],
+        Row::Thinking(
+            _,
+            _,
+            Some(ThinkingSpeed {
+                tokens_per_second: 17,
+                estimated: true
+            })
+        )
+    ));
+    for invalid in [json!(null), json!(-1), json!("17")] {
+        t.load_messages(&[update(invalid)["message"].clone()]);
+        assert!(matches!(&t.rows()[0], Row::Thinking(_, _, None)));
+    }
 }
 
 #[test]
@@ -76,7 +114,7 @@ fn narration_thinking_loads_as_assistant_text() {
     assert_eq!(
         t.rows(),
         &[
-            Row::Thinking("Check the tests.".into(), Default::default()),
+            Row::Thinking("Check the tests.".into(), Default::default(), None),
             Row::Text("Both bugs are fixed.".into())
         ]
     );

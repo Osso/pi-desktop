@@ -21,6 +21,7 @@ The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to
 - [x] Show the main session's last measured output speed next to the timer, for example `Thinking... 9s · 85 tok/s` or `Worked for 1m 23s · 85 tok/s`. Use the full model request duration, including the wait for the first token. Never show the parent's rate in a child view.
 - [x] Retain the last measured speed for each account, machine and session across switches, restarts and updates on this computer. Reopening an idle session shows `Last reply: 85 tok/s` without restoring a turn duration. Do not infer a rate when Desktop missed the start of a request or when the reply failed.
 - [x] Use live stream timing for each Thinking row. Show its elapsed time next to the chevron while the block streams. When it ends, keep the measured duration there, as for tool rows. Show no duration for untimed history. Do not change the turn total.
+- [x] Show Pi’s rate for each Thinking block beside its chevron, collapsed or expanded, including after reopening the session. Mark estimated rates with `≈`. Leave the rate blank if the block has none. Never substitute the whole reply’s speed.
 
 ## How it works
 
@@ -38,7 +39,7 @@ The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to
 
 - `src/app/composer_card/tests/working_line.rs`: `the_working_line_keeps_the_turn_time_once_the_turn_settles` and `switching_back_to_a_running_tool_keeps_the_whole_turn_time` cover totals. `thinking_counts_from_the_latest_tool_finish_even_after_reattach` covers the main thinking timer.
 - `src/app/composer_card/tests/working_line.rs`: `reply_speed_appears_beside_the_live_and_settled_timers` and `measured_speed_follows_its_session_across_switches_and_restarts`. `src/app/tests/child_activity.rs` checks that a child does not inherit the parent's reading.
-- `src/app/tests/transcript.rs`: Thinking row duration.
+- `src/app/tests/transcript.rs`: Thinking row duration and block speeds in live and restored headers.
 - `src/app/inbox/tests.rs`: `early_child_updates_drive_idle_status_before_the_full_list` covers early live updates, unmatched summary children, and the switch to the full list.
 - `src/server/tests.rs`, and `src/app/sidebar/tests.rs`, `src/app/sessions_view/tests.rs` and the tests in `src/picker.rs`.
 - Installed aso build `4be39b6`, private display: both views showed the idle and working tooltips. The Ctrl+L list rendered an unselected idle label dimmer than an unselected working label; the sidebar used its existing muted detail color for both unselected rows.

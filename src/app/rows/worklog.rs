@@ -196,17 +196,24 @@ struct EntryParts {
 
 fn entry_parts(ix: usize, row: &Row, rcx: &RowContext) -> Option<EntryParts> {
     match row {
-        Row::Thinking(text, time) => {
+        Row::Thinking(text, time, speed) => {
+            let mut meta = Vec::new();
+            if let Some(ms) = time.elapsed_ms(rcx.now_ms) {
+                meta.push((worklog::format_elapsed(ms), Tone::Muted));
+            }
+            if let Some(speed) = speed {
+                let prefix = if speed.estimated { "≈" } else { "" };
+                meta.push((
+                    format!("{prefix}{} tok/s", speed.tokens_per_second),
+                    Tone::Muted,
+                ));
+            }
             let first = text.lines().map(str::trim).find(|l| !l.is_empty());
             Some(EntryParts {
                 icon: Lucide::Bot,
                 heading: "Thinking".to_owned(),
                 preview: first.unwrap_or_default().to_owned(),
-                meta: time
-                    .elapsed_ms(rcx.now_ms)
-                    .map(|ms| (worklog::format_elapsed(ms), Tone::Muted))
-                    .into_iter()
-                    .collect(),
+                meta,
                 key: format!("thinking:{ix}"),
             })
         }
@@ -381,7 +388,7 @@ fn render_entry_icon(icon: Lucide, row: &Row, cx: &App) -> Div {
 /// An expanded entry's details, or a running command's output tail.
 fn entry_details(row: &Row, expanded: bool, rcx: &RowContext, cx: &App) -> Option<Div> {
     let details = match row {
-        Row::Thinking(text, _) if expanded => tools::render_thinking(text, cx),
+        Row::Thinking(text, ..) if expanded => tools::render_thinking(text, cx),
         Row::Tool(tool)
             if expanded || (tool.status == ToolStatus::Running && tool.name == "bash") =>
         {

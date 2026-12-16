@@ -20,9 +20,17 @@ fn timer_refreshes_only_rows_with_changing_times() {
         Row::Text("Ready".into()),
         tool(ToolStatus::Running),
         review(None),
-        Row::Thinking("Past".into(), ThinkingTime::Finished { elapsed_ms: 830 }),
-        Row::Thinking("Now".into(), ThinkingTime::Running { started_ms: 1000 }),
-        Row::Thinking("History".into(), ThinkingTime::Unknown),
+        Row::Thinking(
+            "Past".into(),
+            ThinkingTime::Finished { elapsed_ms: 830 },
+            None,
+        ),
+        Row::Thinking(
+            "Now".into(),
+            ThinkingTime::Running { started_ms: 1000 },
+            None,
+        ),
+        Row::Thinking("History".into(), ThinkingTime::Unknown, None),
     ];
     assert_eq!(
         super::super::timer_row_updates(&rows),
@@ -259,18 +267,20 @@ fn an_extension_notification_is_a_transcript_line(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_finished_thinking_row_shows_its_elapsed_time(cx: &mut TestAppContext) {
+fn a_finished_thinking_row_shows_its_elapsed_time_and_speed(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     let message = json!({"role": "assistant", "content": [
-        {"type": "thinking", "thinking": "**Preparing parallel verifier calls**"}
+        {"type": "thinking", "thinking": "**Preparing parallel verifier calls**", "tokensPerSecond": 38}
     ]});
     let update = |kind: &str| {
         json!({"type": "message_update", "message": message,
             "assistantMessageEvent": {"type": kind, "contentIndex": 0}})
     };
     chat.update(cx, |chat, cx| {
+        let mut start = update("thinking_start");
+        start["message"]["content"][0] = json!({"type":"thinking", "thinking":""});
         for (event, now_ms) in [
-            (update("thinking_start"), 1_000),
+            (start, 1_000),
             (update("thinking_end"), 13_500),
             (json!({"type": "message_end", "message": message}), 14_000),
             (json!({"type": "agent_settled"}), 14_000),
@@ -290,4 +300,33 @@ fn a_finished_thinking_row_shows_its_elapsed_time(cx: &mut TestAppContext) {
         visual.debug_bounds("work-meta-0-12.5s").is_some(),
         "thinking row meta shows 12.5s elapsed"
     );
+    assert!(visual.debug_bounds("work-meta-0-38 tok/s").is_some());
+}
+
+#[gpui_kit::test]
+fn restored_thinking_headers_keep_separate_block_rates_when_expanded(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        let history = json!({"messages":[{"role":"assistant", "usage":{"output":900}, "content":[
+            {"type":"thinking", "thinking":"**Checking snapshot revision**", "tokensPerSecond":42, "tokensPerSecondEstimated":true},
+            {"type":"thinking", "thinking":"Check status", "tokensPerSecond":19},
+            {"type":"thinking", "thinking":"No measurement"}
+        ]}]});
+        let splices = chat.session.main.load_attach_history(&history);
+        chat.show_loaded_history(splices, cx);
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    let row = visual.debug_bounds("work-entry-0").unwrap();
+    assert!(visual.debug_bounds("work-meta-0-≈42 tok/s").is_some());
+    visual.simulate_click(row.center(), Default::default());
+    visual.run_until_parked();
+    draw(&mut visual, window);
+    chat.read_with(&visual, |chat, _| {
+        assert!(chat.row_display.expanded.contains("thinking:0"))
+    });
+    assert!(visual.debug_bounds("work-meta-0-≈42 tok/s").is_some());
+    assert!(visual.debug_bounds("work-meta-1-19 tok/s").is_some());
+    assert!(visual.debug_bounds("work-meta-2-19 tok/s").is_none());
 }

@@ -526,7 +526,7 @@ mod tests {
             tool_row("read"),
             tool_row("bash"),
             Row::Text("ok".into()),
-            Row::Thinking("hmm".into(), Default::default()),
+            Row::Thinking("hmm".into(), Default::default(), None),
             tool_row("edit"),
             tool_row("end_turn"),
         ];

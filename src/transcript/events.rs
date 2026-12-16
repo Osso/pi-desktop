@@ -1,5 +1,13 @@
 use super::*;
 
+fn thinking_speed(block: &Value) -> Option<ThinkingSpeed> {
+    let rate = block["tokensPerSecond"].as_f64()?;
+    (rate > 0.0).then(|| ThinkingSpeed {
+        tokens_per_second: rate.round() as u64,
+        estimated: block["tokensPerSecondEstimated"] == true,
+    })
+}
+
 impl Transcript {
     /// Measure live blocks at receipt. Replaying a message supplies no block timing.
     pub fn apply_at(&mut self, event: &Value, now_ms: u64) -> Vec<Splice> {
@@ -279,7 +287,8 @@ impl Transcript {
             "thinking" => {
                 let thinking = str_field(block, "thinking").trim();
                 let time = self.thinking_times.get(&index).copied().unwrap_or_default();
-                (!thinking.is_empty()).then(|| Row::Thinking(thinking.into(), time))
+                (!thinking.is_empty())
+                    .then(|| Row::Thinking(thinking.into(), time, thinking_speed(block)))
             }
             "toolCall" => Some(Row::Tool(Arc::new(self.tool_row(block)))),
             _ => None,

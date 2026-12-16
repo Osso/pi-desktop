@@ -29,7 +29,7 @@ pub enum Row {
         Option<crate::tree::PromptKey>,
     ),
     Text(SharedString),
-    Thinking(SharedString, ThinkingTime),
+    Thinking(SharedString, ThinkingTime, Option<ThinkingSpeed>),
     /// Render snapshots share the card until a live update changes it.
     Tool(Arc<ToolRow>),
     Notice {
@@ -46,6 +46,12 @@ pub enum Row {
     /// A displayed custom message (Supervisor requests and instructions, loop
     /// prompts): a labelled card whose body expands on click.
     Custom(Box<CustomMessage>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThinkingSpeed {
+    pub tokens_per_second: u64,
+    pub estimated: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
