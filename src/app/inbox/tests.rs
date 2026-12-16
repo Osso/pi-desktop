@@ -198,6 +198,10 @@ fn closing_a_secrets_broker_approval_denies_it_and_other_questions_stay_open(
             chat.open_next_question(cx);
         });
         draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        for id in ["quick-restriction-0", "quick-decide-0"] {
+            assert_eq!(visual.debug_bounds(id).is_some(), call != "approval-7");
+        }
         cx.update_window(window, |_, window, cx| {
             chat.update(cx, |chat, cx| chat.finish_questions(false, window, cx));
         })

@@ -3,6 +3,7 @@
 
 use super::*;
 use base64::Engine as _;
+use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Enter, MoveDown, MoveUp, Paste};
 use std::sync::Arc;
 
