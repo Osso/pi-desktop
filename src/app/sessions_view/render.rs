@@ -21,8 +21,7 @@ const PROJECT_INDENT: f32 = 34.;
 /// Left margin of a session row: its dot is under the project name.
 const SESSION_INDENT: f32 = 40.;
 
-/// Around the search field: Ctrl+A there archives (as in `pi -r`) instead
-/// of the text field's own Ctrl+A. The rename field keeps its Ctrl+A.
+/// Scope filter shortcuts separately from the inline rename field.
 const FILTER_CONTEXT: &str = "PiSessionsFilter";
 
 impl ChatView {
@@ -65,7 +64,7 @@ impl ChatView {
         let keys = match view.archived {
             true => "Enter restore and open · Ctrl+H active · Esc close",
             false => {
-                "Enter open · Ctrl+R rename · Ctrl+D delete · Ctrl+A archive · Ctrl+H archived · Esc close"
+                "Enter open · Ctrl+R rename · Ctrl+D delete · Ctrl+Shift+A archive · Ctrl+H archived · Esc close"
             }
         };
         Some((
@@ -233,21 +232,12 @@ impl ChatView {
         is_selected: bool,
         cx: &App,
     ) -> Option<Div> {
-        let armed = view
-            .armed
-            .as_ref()
-            .filter(|(key, _)| is_selected && key == clicked_key)
-            .map(|(_, removal)| *removal);
-        let note = armed.map(|removal| match removal {
-            Removal::Delete => "Ctrl+D again deletes this session",
-            Removal::Archive => "Ctrl+A again archives this session",
-        });
-        note.map(|note| {
+        (is_selected && view.armed.as_ref() == Some(clicked_key)).then(|| {
             div()
                 .flex_none()
                 .text_xs()
                 .text_color(tokens::error(cx))
-                .child(note)
+                .child("Ctrl+D again deletes this session")
         })
     }
 
@@ -347,7 +337,7 @@ impl ChatView {
                 let archive = entry.key();
                 let delete = entry.key();
                 el.child(
-                    button("entry-archive", Lucide::Archive, "Archive (Ctrl+A, twice)").on_click(
+                    button("entry-archive", Lucide::Archive, "Archive (Ctrl+Shift+A)").on_click(
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.remove_selected(Removal::Archive, Some(&archive), cx);

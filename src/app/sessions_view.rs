@@ -2,8 +2,8 @@
 //! lists them, grouped by machine, then by project under each machine.
 //! Type to filter; Page Up/Down move by one viewport; Up/Down or a click
 //! select; Enter opens; Ctrl+R renames (Enter saves, Esc cancels); Ctrl+D
-//! deletes and Ctrl+A archives an ended session (each asks for the same
-//! key again); Esc or Ctrl+L closes. The Archived button or Ctrl+H switches
+//! twice deletes and Ctrl+Shift+A archives an ended session. Esc or Ctrl+L
+//! closes. The Archived button or Ctrl+H switches
 //! to every machine's archived sessions (`list_archived_sessions`), with
 //! the same filter, grouping and keys: Restore restores one
 //! (`unarchive_session`), Enter restores and opens it.
@@ -39,7 +39,11 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-r", RenameSelected, Some(SESSIONS_CONTEXT)),
         KeyBinding::new("ctrl-d", DeleteSelected, Some(SESSIONS_CONTEXT)),
-        KeyBinding::new("ctrl-a", ArchiveSelected, Some("PiSessionsFilter > Input")),
+        KeyBinding::new(
+            "ctrl-shift-a",
+            ArchiveSelected,
+            Some("PiSessionsFilter > Input"),
+        ),
         // The text field's own Ctrl+H (Replace) works only in a searchable editor.
         KeyBinding::new("ctrl-h", ToggleArchived, Some(SESSIONS_CONTEXT)),
         KeyBinding::new("ctrl-h", ToggleArchived, Some("PiSessionsFilter > Input")),
@@ -140,7 +144,6 @@ fn page_selection(scroll: &ScrollHandle, items: &[usize], current: usize, down: 
     }
 }
 
-/// What the next press of a destructive key confirms.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Removal {
     Delete,
@@ -184,8 +187,8 @@ pub(super) struct SessionsView {
     pub(super) filter: Entity<InputState>,
     selected: Selection,
     rename: Option<RenameEditor>,
-    /// A delete or archive asked for once on a session.
-    armed: Option<((usize, String), Removal)>,
+    /// Session awaiting a second delete action.
+    armed: Option<(usize, String)>,
     /// The archived sessions are listed instead of the active ones.
     archived: bool,
     /// Keeps the selected entry in view.
@@ -629,8 +632,6 @@ impl ChatView {
         self.rename_session(host, &session_id, name, cx);
     }
 
-    /// The first press arms a delete or archive of the selected entry; the
-    /// same key again does it.
     fn remove_selected(
         &mut self,
         removal: Removal,
@@ -643,10 +644,15 @@ impl ChatView {
         let Some(view) = self.sessions_view_mut() else {
             return;
         };
-        let target = (entry.key(), removal);
-        // For a running session, report the host's refusal without arming a later removal.
-        if !entry.running && view.armed.as_ref() != Some(&target) {
-            view.armed = Some(target);
+        // Let the host report running-session refusals without arming a future delete.
+        if removal == Removal::Delete
+            && !entry.running
+            && !view
+                .armed
+                .as_ref()
+                .is_some_and(|key| entry.matches_key(key))
+        {
+            view.armed = Some(entry.key());
             cx.notify();
             return;
         }
