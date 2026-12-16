@@ -222,12 +222,7 @@ impl ChatView {
         let Some(panel) = self.questions.as_mut() else {
             return;
         };
-        if panel.form.request.is_approval()
-            || panel
-                .inbox
-                .and_then(|host| self.hosts.question(host, &panel.form.request.id))
-                .is_some_and(|question| question.authsudo)
-        {
+        if panel.is_approval(&self.hosts) {
             panel.image_error = Some("Approval questions do not accept images.");
             cx.notify();
             return;
@@ -412,7 +407,7 @@ impl ChatView {
                             .child(source),
                     )
                 })
-                .child(panel.render_scroll(max_height, cx))
+                .child(panel.render_scroll(max_height, &self.hosts, cx))
                 .children(
                     panel
                         .image_error
@@ -471,7 +466,59 @@ impl QuestionsPanel {
         images
     }
 
-    fn render_scroll(&self, max_height: Pixels, cx: &Context<ChatView>) -> Stateful<Div> {
+    fn is_approval(&self, hosts: &Hosts) -> bool {
+        self.form.request.is_approval()
+            || self
+                .inbox
+                .and_then(|host| hosts.question(host, &self.form.request.id))
+                .is_some_and(|question| question.authsudo)
+    }
+
+    fn quick_replies(&self, qi: usize) -> Div {
+        let replies = [
+            (
+                "restriction",
+                "Why this restriction?",
+                "Where does this restriction come from? It shouldn’t exist.",
+            ),
+            (
+                "decide",
+                "You decide",
+                "Choose the best answer based on the available evidence and proceed.",
+            ),
+        ];
+        h_flex()
+            .flex_wrap()
+            .gap_1()
+            .children(replies.map(|(id, label, text)| {
+                let input = self.inputs[qi].clone();
+                Button::new((id, qi))
+                    .small()
+                    .ghost()
+                    .label(label)
+                    .debug_selector(move || format!("quick-{id}-{qi}"))
+                    .on_click(move |_, window, cx| {
+                        input.update(cx, |input, cx| {
+                            let draft = input.value();
+                            let answer = if draft.is_empty() {
+                                text.to_owned()
+                            } else {
+                                format!("{draft}\n{text}")
+                            };
+                            input.set_value(answer, window, cx);
+                            input.focus(window, cx);
+                        });
+                    })
+            }))
+    }
+
+    fn render_scroll(
+        &self,
+        max_height: Pixels,
+        hosts: &Hosts,
+        cx: &Context<ChatView>,
+    ) -> Stateful<Div> {
+        let show_replies = !self.is_approval(hosts);
         let origin = self.inbox.map_or(image_view::LinkOrigin::Session, |host| {
             image_view::LinkOrigin::Inbox {
                 host,
@@ -485,7 +532,10 @@ impl QuestionsPanel {
             .questions
             .iter()
             .enumerate()
-            .map(|(qi, q)| self.render_question(qi, q, &view, &origin, cx));
+            .map(|(qi, q)| {
+                self.render_question(qi, q, &view, &origin, cx)
+                    .when(show_replies, |row| row.child(self.quick_replies(qi)))
+            });
         div()
             .id("questions-scroll")
             .max_h(max_height)

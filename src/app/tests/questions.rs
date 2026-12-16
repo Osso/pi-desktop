@@ -750,6 +750,50 @@ fn other_image_limits_apply_to_the_whole_form(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn quick_replies_fill_editable_answers_without_submitting(cx: &mut TestAppContext) {
+    for inbox in [false, true] {
+        let (window, chat) = open_chat(cx);
+        let questions =
+            json!([{"question":"Why?","options":[{"label":"A"}]},{"question":"Which?"}]);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.hosts.take_outbox(0);
+            if inbox {
+                let question = json!({"questionId":"s1:q1","sessionId":"s1","createdAt":10,"state":"pending","review":"none","answerable":true,"questions":questions});
+                chat.hosts.receive(0, build_listed_question_update(10, question));
+            } else {
+                chat.session.main.apply(&build_question_request("q1", questions));
+            }
+            cx.notify();
+        });
+        draw(cx, window);
+        click(cx, window, "quick-restriction-0");
+        cx.simulate_keystrokes(window, "space x");
+        click(cx, window, "quick-decide-1");
+        draw(cx, window);
+        assert!(
+            chat.update(cx, |chat, _| chat.hosts.take_outbox(0))
+                .is_empty()
+        );
+        cx.simulate_keystrokes(window, "ctrl-enter");
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert_eq!(frames.len(), 1, "{frames:?}");
+        let response = if inbox {
+            &frames[0]
+        } else {
+            &frames[0]["command"]
+        };
+        assert_eq!(
+            response["answers"],
+            json!({
+                "Why?":"Where does this restriction come from? It shouldn’t exist. x",
+                "Which?":"Choose the best answer based on the available evidence and proceed."
+            })
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn image_answers_follow_the_question_on_live_and_inbox_routes(cx: &mut TestAppContext) {
     use base64::Engine as _;
     use gpui_kit::{ClipboardItem, Image, ImageFormat};
