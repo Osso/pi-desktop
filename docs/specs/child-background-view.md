@@ -7,7 +7,7 @@ Wire: the `get_agent_messages` success `data` may include `"backgroundJob": {"to
 ## What it must do
 
 - [x] Identify the selected job as a background job, not an agent with a missing model. Show the job lifecycle.
-- [ ] While a direct child background job runs, show the job name in the parent agent’s sidebar row instead of the parent’s last activity. When the job ends, stop showing it as running.
+- [x] While a direct child background job runs, show the job name in the parent agent’s sidebar row instead of the parent’s last activity. When the job ends, stop showing it as running.
 - [x] Use the job’s `parentId` (`main` for the session) and `worker.toolCallId` (`result.toolCallId` after completion) to open and expand its original call. Keep that call visible and marked `running in background` while the job runs, even after the detach result. Do not mark a later call or another agent’s call.
 
 - [x] When `data.backgroundJob` is present, the child view shows one tool card built with the existing tool-card rendering: bash `command` / pyrun_eval `code` as the call arguments, `output` as the card output text (`src/transcript.rs` `BackgroundJob::tool_row`, `src/app/tools.rs`).
@@ -32,6 +32,8 @@ Wire: the `get_agent_messages` success `data` may include `"backgroundJob": {"to
 - `src/app/hosts.rs`: `reset_session_view` cancels the poll.
 
 ## Tests asserting this spec
+
+- `src/app/sidebar/tests.rs`: `parent_rows_show_a_running_background_job_in_summary_mixed_and_live_rows`, `running_background_job_stays_visible_beside_a_long_parent_name`, and `parent_running_background_job_ends_when_the_child_completes`.
 
 - `src/app/agents/tests.rs`: `background_link_to_main_uses_the_loaded_session_without_a_child_read` checks navigation to the main session. `background_link_opens_the_parent_call_and_tracks_job_completion` checks the job header, opens and expands the original call, and verifies that only that call is marked `running in background` and that the label clears on completion.
 - `src/app/agents/tests.rs`: `a_running_pyrun_background_job_shows_a_running_card_with_code_and_output`, `a_later_background_reply_replaces_the_card_output`, `terminal_bash_jobs_show_their_final_status_without_polling`, `a_failed_final_read_keeps_output_but_not_a_running_job`, `a_running_background_job_poll_sends_reads_until_it_completes`, `returning_from_access_requests_resumes_the_visible_job_poll`.
