@@ -500,14 +500,8 @@ impl QuestionsPanel {
                     .debug_selector(move || format!("quick-{id}-{qi}"))
                     .on_click(move |_, window, cx| {
                         input.update(cx, |input, cx| {
-                            let draft = input.value();
-                            let answer = if draft.is_empty() {
-                                text.to_owned()
-                            } else {
-                                format!("{draft}\n{text}")
-                            };
-                            input.set_value(answer, window, cx);
                             input.focus(window, cx);
+                            input.insert(text.to_owned(), window, cx);
                         });
                     })
             }))

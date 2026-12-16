@@ -768,7 +768,7 @@ fn quick_replies_fill_editable_answers_without_submitting(cx: &mut TestAppContex
         });
         draw(cx, window);
         click(cx, window, "quick-restriction-0");
-        cx.simulate_keystrokes(window, "space x");
+        cx.simulate_input(window, " x");
         click(cx, window, "quick-decide-1");
         draw(cx, window);
         assert!(
