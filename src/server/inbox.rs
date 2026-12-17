@@ -85,6 +85,16 @@ impl Hosts {
     /// Idle server workers on every online machine, idle longest first. The
     /// Supervisor, terminal sessions and dismissed ones are left out.
     pub fn idle_sessions(&self, attached: Option<(usize, &str, bool)>) -> Vec<IdleSession> {
+        let waiting: HashSet<_> = self
+            .list
+            .iter()
+            .flat_map(|host| {
+                host.inbox_questions().map(|q| {
+                    let (machine, id) = self.question_source(host, q);
+                    (host.account, machine, id)
+                })
+            })
+            .collect();
         let mut items: Vec<IdleSession> = self
             .list
             .iter()
@@ -113,6 +123,13 @@ impl Hosts {
                             turn,
                         })
                     })
+            })
+            .filter(|item| {
+                !waiting.contains(&(
+                    self.list[item.host].account,
+                    item.host_id.as_str(),
+                    item.session_id.as_str(),
+                ))
             })
             .filter(|item| !self.dismissed.hides(item))
             .collect();
@@ -146,7 +163,13 @@ impl Hosts {
     fn inbox_item(&self, ix: usize, q: &QuestionSummary, store_offline: bool) -> InboxItem {
         let host = &self.list[ix];
         let escalated = q.review == "escalated";
-        let (host_id, session) = self.question_source(ix, q);
+        let (machine, id) = self.question_source(host, q);
+        let session = self
+            .list
+            .iter()
+            .find(|h| h.account == host.account && h.host_id == machine)
+            .and_then(|h| h.session(id))
+            .map_or_else(|| short_id(id), SessionSummary::label);
         let state = if escalated && store_offline {
             InboxState::Unavailable
         } else if !host.is_online() {
@@ -158,7 +181,7 @@ impl Hosts {
         };
         InboxItem {
             host: ix,
-            host_id,
+            host_id: machine.to_owned(),
             question_id: q.id().to_owned(),
             session,
             agent_id: q.agent_id.clone(),
@@ -173,32 +196,21 @@ impl Hosts {
         }
     }
 
-    fn question_source(&self, storage: usize, q: &QuestionSummary) -> (String, String) {
-        let host = &self.list[storage];
-        let mut account = self.list.iter().filter(|h| h.account == host.account);
+    fn question_source<'a>(&'a self, host: &'a Host, q: &'a QuestionSummary) -> (&'a str, &'a str) {
         if let Some((machine, id)) = &q.approval_root {
-            let root = account
-                .find(|h| h.host_id == *machine)
-                .and_then(|h| h.session(id));
-            return (
-                machine.clone(),
-                root.map_or_else(|| short_id(id), SessionSummary::label),
-            );
+            return (machine, id);
         }
         // The Supervisor can store an escalated question away from its session.
-        let source = |h: &Host| {
-            h.session(&q.session_id)
-                .map(|s| (h.host_id.clone(), s.label()))
-        };
-        if let Some(local) = source(host) {
-            return local;
-        }
         if q.review == "escalated"
-            && let Some(remote) = account.find_map(source)
+            && host.session(&q.session_id).is_none()
+            && let Some(remote) = self
+                .list
+                .iter()
+                .find(|h| h.account == host.account && h.session(&q.session_id).is_some())
         {
-            return remote;
+            return (&remote.host_id, &q.session_id);
         }
-        (host.host_id.clone(), short_id(&q.session_id))
+        (&host.host_id, &q.session_id)
     }
 
     /// Whether, in some account, the machine that owns the

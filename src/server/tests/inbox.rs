@@ -315,12 +315,12 @@ fn a_session_shows_its_own_pending_question_asked_before_the_client_attached() {
 
 #[test]
 fn an_escalated_question_names_its_session_and_machine_from_another_machine() {
+    let mut source = session("s1", "/p", Some("r1"));
+    source["name"] = json!("Sidebar work");
+    source["turn"] = json!({"busy":false,"since":"2026-11-26T10:00:00Z"});
     let hosts = hub(
         json!({"questionStoreHost": "agent-server"}),
-        vec![on(
-            "aso",
-            json!({"sessionId": "s1", "name": "Sidebar work", "cwd": "/p", "owner": "server", "runtimeInstanceId": "r1"}),
-        )],
+        vec![on("aso", source)],
         // Stored on the hub (agent-server), asked by aso's session.
         vec![question("q1", "s1", "escalated", "2026-11-26T10:00:00Z")],
     );
@@ -329,6 +329,7 @@ fn an_escalated_question_names_its_session_and_machine_from_another_machine() {
         (item.host_id.as_str(), item.session.as_str()),
         ("aso", "Sidebar work")
     );
+    assert!(hosts.idle_sessions(None).is_empty());
     // The answer still goes to the machine that stores the question.
     assert_eq!(hosts.list[item.host].host_id, "agent-server");
     assert_eq!(hosts.inbox_question(item.host, "q1").as_ref(), Some(item));
