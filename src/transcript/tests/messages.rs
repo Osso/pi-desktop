@@ -232,3 +232,297 @@ fn displayed_custom_messages_show_as_labelled_cards() {
         ))]
     );
 }
+
+fn prompt_cache_reply(text: &str, provider: &str, model: &str, usage: Value) -> Value {
+    json!({
+        "role": "assistant",
+        "provider": provider,
+        "model": model,
+        "content": [{"type": "text", "text": text}],
+        "usage": usage,
+    })
+}
+
+fn prompt_cache_notice(from: &str, to: &str) -> Row {
+    Row::Notice {
+        text: format!("Warning: Prompt cache reuse dropped from {from} to {to} tokens."),
+        error: false,
+    }
+}
+
+fn prompt_cache_warnings(transcript: &Transcript) -> Vec<&str> {
+    transcript
+        .rows()
+        .iter()
+        .filter_map(|row| match row {
+            Row::Notice { text, error: false }
+                if text.starts_with("Warning: Prompt cache reuse dropped") =>
+            {
+                Some(text.as_str())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn prompt_cache_rows(previous: Value, current: Value) -> Vec<Row> {
+    let mut transcript = Transcript::default();
+    for (text, usage) in [("before", previous), ("after", current)] {
+        transcript.apply(&json!({
+            "type": "message_end",
+            "message": prompt_cache_reply(text, "proxy", "model", usage),
+        }));
+    }
+    transcript.rows().to_vec()
+}
+
+#[test]
+fn prompt_cache_warns_in_live_and_replayed_history_only_at_message_end() {
+    let first = prompt_cache_reply(
+        "first",
+        "proxy",
+        "model",
+        json!({"cacheRead": 86_000.0, "input": 12.5, "cacheWrite": 4.0}),
+    );
+    let second = prompt_cache_reply(
+        "second",
+        "proxy",
+        "model",
+        json!({"cacheRead": 0.0, "input": 512.0, "cacheWrite": 0.0}),
+    );
+    let expected = [
+        Row::Text("first".into()),
+        Row::Text("second".into()),
+        prompt_cache_notice("86.0k", "0"),
+    ];
+
+    let mut live = Transcript::default();
+    live.apply(&json!({"type": "message_end", "message": first.clone()}));
+    live.apply(&json!({"type": "message_update", "message": second.clone()}));
+    assert_eq!(
+        live.rows(),
+        &[Row::Text("first".into()), Row::Text("second".into())]
+    );
+    live.apply(&json!({"type": "message_end", "message": second.clone()}));
+    assert_eq!(live.rows(), expected.as_slice());
+
+    let mut replay = Transcript::default();
+    replay.load_messages(&[first, second]);
+    assert_eq!(replay.rows(), expected.as_slice());
+}
+
+#[test]
+fn prompt_cache_thresholds_cover_complete_and_large_partial_drops() {
+    let usage = |read: u64| json!({"cacheRead": read, "input": 1.0});
+    let cases = [
+        (86_000, 0, Some(("86.0k", "0"))),
+        (100, 0, Some(("100", "0"))),
+        (86_000, 43_000, Some(("86.0k", "43.0k"))),
+        (86_000, 43_001, None),
+        (8_192, 4_096, Some(("8.2k", "4.1k"))),
+        (8_000, 4_000, None),
+        (10_000, 5_904, None),
+        (10_000, 20_000, None),
+    ];
+    for (previous, current, expected) in cases {
+        let expected_rows: Vec<_> = [Row::Text("before".into()), Row::Text("after".into())]
+            .into_iter()
+            .chain(expected.map(|(from, to)| prompt_cache_notice(from, to)))
+            .collect();
+        assert_eq!(
+            prompt_cache_rows(usage(previous), usage(current)),
+            expected_rows,
+            "previous {previous}, current {current}"
+        );
+    }
+    assert_eq!(
+        prompt_cache_rows(
+            json!({"cacheRead": 10_000.0}),
+            json!({"cacheRead": 0.0, "cacheWrite": 4_096.0})
+        ),
+        vec![
+            Row::Text("before".into()),
+            Row::Text("after".into()),
+            prompt_cache_notice("10.0k", "0"),
+        ]
+    );
+}
+
+#[test]
+fn prompt_cache_ignores_provider_model_and_missing_usage_changes() {
+    let baseline = prompt_cache_reply(
+        "before",
+        "proxy",
+        "model",
+        json!({"cacheRead": 86_000, "input": 1}),
+    );
+    let dropped = || {
+        prompt_cache_reply(
+            "after",
+            "proxy",
+            "model",
+            json!({"cacheRead": 0, "input": 1}),
+        )
+    };
+    let without = |key: &str| {
+        let mut message = dropped();
+        message.as_object_mut().unwrap().remove(key);
+        message
+    };
+    let changed = [
+        prompt_cache_reply(
+            "after",
+            "other",
+            "model",
+            json!({"cacheRead": 0, "input": 1}),
+        ),
+        prompt_cache_reply(
+            "after",
+            "proxy",
+            "other",
+            json!({"cacheRead": 0, "input": 1}),
+        ),
+        without("provider"),
+        without("model"),
+    ];
+    for after in changed {
+        let mut transcript = Transcript::default();
+        transcript.apply(&json!({"type": "message_end", "message": baseline.clone()}));
+        transcript.apply(&json!({"type": "message_end", "message": after}));
+        assert_eq!(
+            transcript.rows(),
+            &[Row::Text("before".into()), Row::Text("after".into())]
+        );
+    }
+
+    let mut missing_baseline = baseline.clone();
+    missing_baseline.as_object_mut().unwrap().remove("provider");
+    let mut transcript = Transcript::default();
+    transcript.apply(&json!({"type": "message_end", "message": missing_baseline}));
+    transcript.apply(&json!({"type": "message_end", "message": dropped()}));
+    assert_eq!(
+        transcript.rows(),
+        &[Row::Text("before".into()), Row::Text("after".into())]
+    );
+
+    for usage in [
+        Value::Null,
+        json!({}),
+        json!({"input": 512.0, "cacheWrite": 64.0}),
+        json!({"cacheRead": 0.0, "input": 0.0, "cacheWrite": 0.0}),
+    ] {
+        assert_eq!(
+            prompt_cache_rows(json!({"cacheRead": 86_000, "input": 1}), usage),
+            vec![Row::Text("before".into()), Row::Text("after".into())]
+        );
+    }
+
+    let mut transcript = Transcript::default();
+    for (text, usage) in [
+        ("before", json!({"cacheRead": 86_000, "input": 1})),
+        ("missing", Value::Null),
+        ("after", json!({"cacheRead": 0.0, "input": 1})),
+    ] {
+        transcript.apply(&json!({
+            "type": "message_end",
+            "message": prompt_cache_reply(text, "proxy", "model", usage),
+        }));
+    }
+    assert!(prompt_cache_warnings(&transcript).is_empty());
+    assert_eq!(transcript.rows().len(), 3);
+}
+
+#[test]
+fn prompt_cache_ignores_failed_requests() {
+    for stop in ["error", "aborted"] {
+        let mut transcript = Transcript::default();
+        transcript.apply(&json!({
+            "type": "message_end",
+            "message": prompt_cache_reply(
+                "before",
+                "proxy",
+                "model",
+                json!({"cacheRead": 86_000, "input": 1}),
+            ),
+        }));
+        let mut failed = prompt_cache_reply(
+            "failed",
+            "proxy",
+            "model",
+            json!({"cacheRead": 0.0, "input": 128.0}),
+        );
+        failed["stopReason"] = json!(stop);
+        failed["errorMessage"] = json!("provider unavailable");
+        transcript.apply(&json!({"type": "message_end", "message": failed}));
+        transcript.apply(&json!({
+            "type": "message_end",
+            "message": prompt_cache_reply(
+                "after",
+                "proxy",
+                "model",
+                json!({"cacheRead": 0.0, "input": 1}),
+            ),
+        }));
+        assert!(prompt_cache_warnings(&transcript).is_empty(), "{stop}");
+        assert_eq!(
+            transcript
+                .rows()
+                .iter()
+                .filter(|row| matches!(row, Row::Text(_)))
+                .count(),
+            3
+        );
+    }
+}
+
+#[test]
+fn prompt_cache_clears_across_compaction_and_history_reloads() {
+    let baseline = prompt_cache_reply(
+        "before",
+        "proxy",
+        "model",
+        json!({"cacheRead": 86_000, "input": 1}),
+    );
+    let dropped = prompt_cache_reply(
+        "after",
+        "proxy",
+        "model",
+        json!({"cacheRead": 0.0, "input": 1}),
+    );
+
+    let mut compacted_summary = Transcript::default();
+    compacted_summary.load_messages(&[
+        baseline.clone(),
+        json!({"role": "compactionSummary", "summary": "Earlier work", "tokensBefore": 9_000}),
+        dropped.clone(),
+    ]);
+    assert!(prompt_cache_warnings(&compacted_summary).is_empty());
+    assert_eq!(
+        compacted_summary
+            .rows()
+            .iter()
+            .filter(|row| matches!(row, Row::Text(_)))
+            .count(),
+        2
+    );
+
+    let mut compacted_live = Transcript::default();
+    compacted_live.apply(&json!({"type": "message_end", "message": baseline.clone()}));
+    compacted_live.apply(&json!({"type": "compaction_end", "reason": "manual", "aborted": false}));
+    compacted_live.apply(&json!({"type": "message_end", "message": dropped.clone()}));
+    assert!(prompt_cache_warnings(&compacted_live).is_empty());
+    assert_eq!(
+        compacted_live
+            .rows()
+            .iter()
+            .filter(|row| matches!(row, Row::Text(_)))
+            .count(),
+        2
+    );
+
+    let mut reloaded = Transcript::default();
+    reloaded.apply(&json!({"type": "message_end", "message": baseline}));
+    reloaded.load_messages(&[dropped]);
+    assert!(prompt_cache_warnings(&reloaded).is_empty());
+    assert_eq!(reloaded.rows(), &[Row::Text("after".into())]);
+}
