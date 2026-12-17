@@ -112,6 +112,11 @@ fn build_hub(name: &str, hostname: &str, pi: &str) -> Hub {
             "BatchMode=yes",
             "-o",
             "ConnectTimeout=10",
+            // A route change can silence the TCP flow without an error; end it so the app reconnects.
+            "-o",
+            "ServerAliveInterval=5",
+            "-o",
+            "ServerAliveCountMax=3",
             "-o",
             "ControlMaster=auto",
             "-o",
@@ -142,7 +147,7 @@ mod tests {
         assert_eq!(hubs[0].name, "agent-server");
         assert_eq!(
             hubs[0].argv.join(" "),
-            "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=auto -o ControlPath=~/.ssh/pi-desktop-%C -o ControlPersist=10m agent-server ~/.local/bin/pi server --stdio"
+            "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o ControlMaster=auto -o ControlPath=~/.ssh/pi-desktop-%C -o ControlPersist=10m agent-server ~/.local/bin/pi server --stdio"
         );
     }
 
@@ -168,7 +173,7 @@ mod tests {
         assert_eq!(hubs[1].name, "allison@agent-server");
         assert_eq!(
             hubs[1].argv.join(" "),
-            "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=auto -o ControlPath=~/.ssh/pi-desktop-%C -o ControlPersist=10m allison@agent-server ~/.local/bin/pi server --stdio"
+            "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o ControlMaster=auto -o ControlPath=~/.ssh/pi-desktop-%C -o ControlPersist=10m allison@agent-server ~/.local/bin/pi server --stdio"
         );
     }
 
