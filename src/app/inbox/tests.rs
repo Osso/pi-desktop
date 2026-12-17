@@ -538,9 +538,16 @@ fn the_inbox_badge_and_ctrl_i_take_questions_then_sessions_idle_longest(
         ];
         chat.hosts.receive(0, json!({"type":"question_updated", "hostId":"agent-server", "revision":10,
             "question":{"questionId":"q", "sessionId":"s1", "state":"pending", "questions":[{"question":"Target?"}]}}));
-        assert_eq!(chat.inbox_badge_count(), 3);
+        assert_eq!(chat.inbox_badge_count(), 2);
+        assert_eq!(
+            chat.idle_sessions()
+                .iter()
+                .map(|item| item.session_id.as_str())
+                .collect::<Vec<_>>(),
+            ["s2"]
+        );
         let mut seen = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..3 {
             chat.open_next_question(cx);
             seen.push(chat.inbox_entry().cloned().unwrap());
         }
@@ -549,7 +556,6 @@ fn the_inbox_badge_and_ctrl_i_take_questions_then_sessions_idle_longest(
             [
                 InboxOpen::Question(0, "q".into()),
                 InboxOpen::Session(0, "s2".into()),
-                InboxOpen::Session(0, "s1".into()),
                 InboxOpen::Question(0, "q".into()),
             ]
         );
@@ -560,7 +566,38 @@ fn the_inbox_badge_and_ctrl_i_take_questions_then_sessions_idle_longest(
             .filter(|f| f["type"] == "attach_session")
             .map(|f| f["sessionId"].clone())
             .collect();
-        assert_eq!(attaches, [json!("s2"), json!("s1")]);
+        assert_eq!(attaches, [json!("s2")]);
+        chat.hosts.receive(0, json!({"type":"question_updated", "hostId":"agent-server", "revision":11,
+            "question":{"questionId":"q", "sessionId":"s1", "state":"answered", "questions":[{"question":"Target?"}]}}));
+        assert_eq!(chat.inbox_badge_count(), 2);
+        assert_eq!(
+            chat.idle_sessions()
+                .iter()
+                .map(|item| item.session_id.as_str())
+                .collect::<Vec<_>>(),
+            ["s2", "s1"]
+        );
+        let mut restored = Vec::new();
+        for _ in 0..3 {
+            chat.open_next_question(cx);
+            restored.push(chat.inbox_entry().cloned().unwrap());
+        }
+        assert_eq!(
+            restored,
+            [
+                InboxOpen::Session(0, "s2".into()),
+                InboxOpen::Session(0, "s1".into()),
+                InboxOpen::Session(0, "s2".into()),
+            ]
+        );
+        let attaches: Vec<_> = chat
+            .hosts
+            .take_outbox(0)
+            .into_iter()
+            .filter(|f| f["type"] == "attach_session")
+            .map(|f| f["sessionId"].clone())
+            .collect();
+        assert_eq!(attaches, [json!("s1"), json!("s2")]);
     });
 }
 
@@ -760,14 +797,8 @@ fn always_ignore_hides_only_the_idle_row_across_turns(cx: &mut gpui_kit::TestApp
             listed("s1", Some((false, "2026-11-28T10:00:00Z")), json!({})),
             listed("s2", Some((false, "2026-11-28T10:05:00Z")), json!({})),
         ];
-        chat.hosts.receive(
-            0,
-            json!({"type":"question_updated", "revision":10,
-            "question":{"questionId":"q", "sessionId":"s2", "state":"pending",
-            "review":"none", "questions":[{"question":"Which build?"}]}}),
-        );
         open_inbox(chat, cx);
-        assert_eq!(chat.inbox_badge_count(), 3);
+        assert_eq!(chat.inbox_badge_count(), 2);
     });
     draw(cx, window);
     let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
@@ -781,8 +812,15 @@ fn always_ignore_hides_only_the_idle_row_across_turns(cx: &mut gpui_kit::TestApp
     let at = visual.update(|window, _| window.find_by_label("Always ignore").bounds().center());
     visual.simulate_click(at, Default::default());
     chat.update(&mut visual, |chat, cx| {
-        assert_eq!(chat.inbox_badge_count(), 2);
+        assert_eq!(chat.inbox_badge_count(), 1);
         assert!(chat.hosts.take_outbox(0).is_empty());
+        chat.hosts.receive(
+            0,
+            json!({"type":"question_updated", "revision":10,
+            "question":{"questionId":"q", "sessionId":"s2", "state":"pending",
+            "review":"none", "questions":[{"question":"Which build?"}]}}),
+        );
+        assert_eq!(chat.inbox_badge_count(), 2);
         chat.hosts.list[0].sessions[1] =
             listed("s2", Some((true, "2026-11-28T10:06:00Z")), json!({}));
         assert_eq!(chat.inbox_badge_count(), 2);
