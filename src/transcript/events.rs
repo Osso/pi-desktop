@@ -1,5 +1,58 @@
 use super::*;
 
+#[derive(Debug)]
+pub(super) struct PromptCache {
+    provider: String,
+    model: String,
+    read: u64,
+}
+
+impl PromptCache {
+    fn from_message(message: &Value) -> Option<Self> {
+        if matches!(str_field(message, "stopReason"), "error" | "aborted") {
+            return None;
+        }
+        let usage = &message["usage"];
+        let read = usage["cacheRead"].as_f64()?;
+        if read < 0.0 || read.fract() != 0.0 {
+            return None;
+        }
+        // An all-zero usage record does not establish a cache miss.
+        let has_uncached_input = ["input", "cacheWrite"]
+            .iter()
+            .any(|key| usage[*key].as_f64().is_some_and(|n| n > 0.0));
+        if read == 0.0 && !has_uncached_input {
+            return None;
+        }
+        Some(Self {
+            provider: message["provider"].as_str()?.to_owned(),
+            model: message["model"].as_str()?.to_owned(),
+            read: read as u64,
+        })
+    }
+
+    fn warning_after(&self, previous: &Self) -> Option<Row> {
+        if self.provider != previous.provider || self.model != previous.model || previous.read == 0
+        {
+            return None;
+        }
+        const MIN_PARTIAL_DROP: u64 = 4096;
+        let drop = previous.read.saturating_sub(self.read);
+        let large_drop = drop >= MIN_PARTIAL_DROP && self.read <= previous.read / 2;
+        if self.read != 0 && !large_drop {
+            return None;
+        }
+        Some(Row::Notice {
+            text: format!(
+                "Warning: Prompt cache reuse dropped from {} to {} tokens.",
+                token_count(previous.read),
+                token_count(self.read)
+            ),
+            error: false,
+        })
+    }
+}
+
 fn thinking_speed(block: &Value) -> Option<ThinkingSpeed> {
     let rate = block["tokensPerSecond"].as_f64()?;
     (rate > 0.0).then(|| ThinkingSpeed {
@@ -126,6 +179,12 @@ impl Transcript {
             return self.on_assistant(message, end);
         }
         let start = self.rows.len();
+        if matches!(
+            str_field(message, "role"),
+            "compactionSummary" | "branchSummary"
+        ) {
+            self.prompt_cache = None;
+        }
         let edits = self.non_assistant_message(message, end);
         let at = crate::server::unix_millis_of(&message["timestamp"]);
         self.row_times.resize(self.rows.len(), None);
@@ -241,9 +300,14 @@ impl Transcript {
 
     fn on_assistant(&mut self, message: &Value, end: bool) -> Vec<Splice> {
         let (start, old_len) = self.open.unwrap_or((self.rows.len(), 0));
-        let new_rows = self.assistant_rows(message);
+        let mut new_rows = self.assistant_rows(message);
         if end {
             self.thinking_times.clear();
+            let previous =
+                std::mem::replace(&mut self.prompt_cache, PromptCache::from_message(message));
+            if let (Some(current), Some(previous)) = (&self.prompt_cache, previous) {
+                new_rows.extend(current.warning_after(&previous));
+            }
         }
         let count = new_rows.len();
         let at = crate::server::unix_millis_of(&message["timestamp"]).or(self.open_recorded_at);
@@ -415,6 +479,7 @@ impl Transcript {
         if event["aborted"].as_bool() == Some(true) {
             return self.push_notice("Compaction aborted", true);
         }
+        self.prompt_cache = None;
         self.push_notice("Context compacted", false)
     }
 

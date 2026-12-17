@@ -274,6 +274,7 @@ pub struct Transcript {
     open_recorded_at: Option<i64>,
     /// RPC content indices, not row positions: some blocks have no visible row.
     thinking_times: HashMap<usize, ThinkingTime>,
+    prompt_cache: Option<events::PromptCache>,
     /// A user message_start was seen and its message_end is pending.
     user_open: bool,
     running: bool,
