@@ -5,47 +5,59 @@ use super::*;
 /// a pick sends `navigate_tree` to that message.
 #[gpui_kit::test]
 fn a_double_escape_opens_the_rollback_picker_of_user_messages(cx: &mut TestAppContext) {
-    let (window, chat) = open_chat(cx);
-    chat.update(cx, |chat, _| chat.links.clear());
-    draw(cx, window);
-    cx.simulate_keystrokes(window, "escape escape");
-    let request = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
-    let request = request
-        .iter()
-        .find(|m| m["command"]["type"] == "get_tree")
-        .unwrap_or_else(|| panic!("get_tree sent: {request:?}"))
-        .clone();
-    let user = |id: &str, text: &str, children: Value| {
-        json!({"entry": {"type": "message", "id": id,
-                "message": {"role": "user", "content": text}}, "children": children})
-    };
-    let reply = json!({"entry": {"type": "message", "id": "a1", "message": {"role": "assistant",
-            "content": [{"type": "text", "text": "Done."}], "stopReason": "stop"}},
-            "children": [user("u2", "now the tests", json!([]))]});
-    let tree = json!([user("u1", "fix the bug", json!([reply]))]);
-    let response = json!({"type": "session_event", "sessionId": "s1", "runtimeInstanceId": "r1",
-            "sequence": 1, "event": {"type": "response", "id": request["command"]["id"], "command": "get_tree",
-            "success": true, "data": {"tree": tree, "leafId": "u2"}}});
-    let Some(crate::host::Incoming::Event(response)) =
-        crate::host::decode_line(&serde_json::to_vec(&response).unwrap())
-    else {
-        panic!("expected a decoded tree response");
-    };
-    cx.update_window(window, |_, _, cx| {
-        chat.update(cx, |chat, cx| {
-            for event in chat.hosts.receive(0, response) {
-                chat.on_hub_event(0, event, cx);
-            }
+    for skip_prompt in [Some(false), None] {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, _| chat.links.clear());
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "escape escape");
+        let request = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let request = request
+            .iter()
+            .find(|m| m["command"]["type"] == "get_tree")
+            .unwrap_or_else(|| panic!("get_tree sent: {request:?}"))
+            .clone();
+        let user = |id: &str, text: &str, children: Value| {
+            json!({"entry": {"type": "message", "id": id,
+                    "message": {"role": "user", "content": text}}, "children": children})
+        };
+        let reply = json!({"entry": {"type": "message", "id": "a1", "message": {"role": "assistant",
+                "content": [{"type": "text", "text": "Done."}], "stopReason": "stop"}},
+                "children": [user("u2", "now the tests", json!([]))]});
+        let tree = json!([user("u1", "fix the bug", json!([reply]))]);
+        let mut data = json!({"tree": tree, "leafId": "u2"});
+        if let Some(skip_prompt) = skip_prompt {
+            data["branchSummarySkipPrompt"] = json!(skip_prompt);
+        }
+        let response = json!({"type": "session_event", "sessionId": "s1", "runtimeInstanceId": "r1",
+                "sequence": 1, "event": {"type": "response", "id": request["command"]["id"], "command": "get_tree",
+                "success": true, "data": data}});
+        let Some(crate::host::Incoming::Event(response)) =
+            crate::host::decode_line(&serde_json::to_vec(&response).unwrap())
+        else {
+            panic!("expected a decoded tree response");
+        };
+        cx.update_window(window, |_, _, cx| {
+            chat.update(cx, |chat, cx| {
+                for event in chat.hosts.receive(0, response) {
+                    chat.on_hub_event(0, event, cx);
+                }
+            })
         })
-    })
-    .unwrap();
-    draw(cx, window);
-    chat.read_with(cx, |chat, _| {
-        assert_eq!(
-            chat.picker_labels(),
-            ["user: fix the bug", "user: now the tests"]
-        );
-    });
+        .unwrap();
+        draw(cx, window);
+        chat.read_with(cx, |chat, _| {
+            assert_eq!(
+                chat.picker_labels(),
+                ["user: fix the bug", "user: now the tests"]
+            );
+        });
+        cx.simulate_keystrokes(window, "enter");
+        let out = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0]["command"]["type"], "navigate_tree");
+        assert_eq!(out[0]["command"]["entryId"], "u2");
+        assert_eq!(out[0]["command"]["summarize"], false);
+    }
 }
 
 /// Type `text` in the composer of a session whose hub link just dropped

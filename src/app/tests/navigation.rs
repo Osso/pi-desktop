@@ -143,8 +143,9 @@ fn a_background_dialog_does_not_take_focus_from_session_search(cx: &mut TestAppC
 fn clicked_prompt_ignores_superseded_failure_and_navigates_to_newer_selection(
     cx: &mut TestAppContext,
 ) {
-    let (_, chat) = open_chat(cx);
-    chat.update(cx, |chat, cx| {
+    for skip_prompt in [Some(false), None] {
+        let (_, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
             chat.links.clear();
             let session = chat.session.selected.clone().unwrap();
             let message = |at: u64| json!({"role":"user","timestamp":at,"content":"again"});
@@ -158,12 +159,18 @@ fn clicked_prompt_ignores_superseded_failure_and_navigates_to_newer_selection(
             chat.on_picker_event(&json!({"id":first,"type":"response","command":"get_tree","success":false,"error":"old response"}), cx);
             assert_eq!(chat.session.main.rows(),before);
             let tree = json!([{"entry":{"type":"message","id":"first","message":message(1)},"children":[{"entry":{"type":"message","id":"second","message":message(2)},"children":[]}]}]);
-            chat.on_picker_event(&json!({"id":second,"type":"response","command":"get_tree","success":true,"data":{"tree":tree.to_string(),"leafId":"second","branchSummarySkipPrompt":true}}), cx);
+            let mut data = json!({"tree":tree.to_string(),"leafId":"second"});
+            if let Some(skip_prompt) = skip_prompt {
+                data["branchSummarySkipPrompt"] = json!(skip_prompt);
+            }
+            chat.on_picker_event(&json!({"id":second,"type":"response","command":"get_tree","success":true,"data":data}), cx);
             let out = chat.hosts.take_outbox(0);
-            assert_eq!(out.len(),1);
+            assert_eq!(out.len(),1,"{out:?}");
             assert_eq!(out[0]["command"]["type"],"navigate_tree");
             assert_eq!(out[0]["command"]["entryId"],"second");
+            assert_eq!(out[0]["command"]["summarize"],false);
         });
+    }
 }
 
 /// The report: a machine or project in the sessions list could not be
