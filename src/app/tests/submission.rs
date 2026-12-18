@@ -41,6 +41,7 @@ fn a_double_escape_opens_the_rollback_picker_of_user_messages(cx: &mut TestAppCo
                 for event in chat.hosts.receive(0, response) {
                     chat.on_hub_event(0, event, cx);
                 }
+                cx.notify();
             })
         })
         .unwrap();
@@ -52,7 +53,14 @@ fn a_double_escape_opens_the_rollback_picker_of_user_messages(cx: &mut TestAppCo
             );
         });
         cx.simulate_keystrokes(window, "enter");
-        let out = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let out = chat.update(cx, |chat, _| {
+            assert!(
+                chat.picker_labels().is_empty(),
+                "{:?}",
+                chat.picker_labels()
+            );
+            chat.hosts.take_outbox(0)
+        });
         assert_eq!(out.len(), 1, "{out:?}");
         assert_eq!(out[0]["command"]["type"], "navigate_tree");
         assert_eq!(out[0]["command"]["entryId"], "u2");
