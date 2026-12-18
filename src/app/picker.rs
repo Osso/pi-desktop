@@ -415,7 +415,7 @@ impl ChatView {
             self.notice("No entries in session".into(), false, cx);
             return;
         }
-        let summary_prompt = data["branchSummarySkipPrompt"] != true;
+        let summary_prompt = !user_only && data["branchSummarySkipPrompt"] != true;
         let picker = Picker::new(PickerKind::Tree { summary_prompt }, items, current);
         self.view = super::View::Transcript;
         self.picker = Some(PickerState::Pending(picker));
@@ -522,7 +522,10 @@ impl ChatView {
             )));
             cx.notify();
         } else {
-            self.navigate_tree(json!({"type": "navigate_tree", "entryId": entry_id}), cx);
+            self.navigate_tree(
+                json!({"type": "navigate_tree", "entryId": entry_id, "summarize": false}),
+                cx,
+            );
         }
     }
 

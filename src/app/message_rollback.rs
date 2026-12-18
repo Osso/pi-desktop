@@ -63,9 +63,7 @@ impl ChatView {
             prompt_entry(tree, data["leafId"].as_str(), &key)
         });
         match found {
-            Ok(Some(id)) => {
-                self.choose_tree_target(&id, data["branchSummarySkipPrompt"] != true, cx)
-            }
+            Ok(Some(id)) => self.choose_tree_target(&id, false, cx),
             Ok(None) => self.notice(
                 "Cannot identify this prompt on the current branch. No rollback was made.".into(),
                 true,
