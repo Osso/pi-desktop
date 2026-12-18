@@ -61,6 +61,9 @@ impl ChatView {
                 self.notice("Compaction summary updated".into(), false, cx);
             }
         } else if self.session.child.is_none() {
+            if event["type"] == "entry_appended" {
+                self.shift_expanded_rows(&splices);
+            }
             self.sync_rows(splices, cx);
         }
     }
@@ -103,15 +106,7 @@ impl ChatView {
         }
     }
 
-    fn apply_status_entries(&mut self, mut event: Value, cx: &mut Context<Self>) {
-        let Some((prefix, _)) = event["id"].as_str().and_then(|id| id.rsplit_once(':')) else {
-            return;
-        };
-        let current = self.session.attach_status_request;
-        let attach = prefix == format!("{}{current}", hosts::ATTACH_STATUS_PREFIX);
-        if !attach && prefix != format!("reload-status:{current}") {
-            return;
-        }
+    fn merge_status_replies(&mut self, mut event: Value, cx: &mut Context<Self>) -> Option<Value> {
         let entries = match event
             .get_mut("data")
             .and_then(|d| d.get_mut("entries"))
@@ -125,10 +120,26 @@ impl ChatView {
         };
         let Some(mut combined) = self.session.pending_entries.take() else {
             self.session.pending_entries = Some(entries);
-            return;
+            return None;
         };
         combined.extend(entries);
-        let response = json!({"type":"response", "command":"get_entries", "success":true, "data":{"entries":combined}});
+        let mut response = json!({"type":"response", "command":"get_entries", "success":true});
+        response["data"]["entries"] = Value::Array(combined);
+        Some(response)
+    }
+
+    fn apply_status_entries(&mut self, event: Value, cx: &mut Context<Self>) {
+        let Some((prefix, _)) = event["id"].as_str().and_then(|id| id.rsplit_once(':')) else {
+            return;
+        };
+        let current = self.session.attach_status_request;
+        let attach = prefix == format!("{}{current}", hosts::ATTACH_STATUS_PREFIX);
+        if !attach && prefix != format!("reload-status:{current}") {
+            return;
+        }
+        let Some(response) = self.merge_status_replies(event, cx) else {
+            return;
+        };
         let splices = if attach {
             let changes = self.session.main.apply_attach_statuses(&response);
             if self.session.child.is_none() {

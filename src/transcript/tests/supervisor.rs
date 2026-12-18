@@ -298,10 +298,10 @@ fn server_restart_notices_follow_history_and_live_entries() {
         {"role":"user","content":"second","timestamp":3000}
     ]}));
     let entry = |id, reason, at| json!({"type":"custom","customType":"server_restart","id":id,"timestamp":at,"data":{"reason":reason}});
-    let crash = entry("b", "crash", 4000);
+    let crash = entry("b", "crash", 2500);
     t.apply(&json!({"type":"entry_appended","entry":crash}));
     assert!(matches!(
-        t.rows().last(),
+        t.rows().get(1),
         Some(Row::Restart(
             "Pi server restarted this session after a worker crash"
         ))
@@ -315,8 +315,8 @@ fn server_restart_notices_follow_history_and_live_entries() {
             [
                 Row::User(..),
                 Row::Restart("Pi server restarted this session"),
-                Row::User(..),
-                Row::Restart("Pi server restarted this session after a worker crash")
+                Row::Restart("Pi server restarted this session after a worker crash"),
+                Row::User(..)
             ]
         ),
         "{:?}",
