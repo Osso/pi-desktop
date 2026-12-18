@@ -156,9 +156,12 @@ fn late_status_keeps_the_clicked_mailbox_message_expanded(cx: &mut TestAppContex
         let entry = json!({"type":"custom", "customType":"supervisor-status", "id":"s", "timestamp":2000,
             "data":{"message":"Checking"}});
         let reply = json!({"type":"response", "command":"get_entries", "success":true,
-            "id": format!("{}{}", super::hosts::ATTACH_STATUS_PREFIX, chat.session.attach_status_request),
+            "id": format!("{}{}:supervisor-status", super::hosts::ATTACH_STATUS_PREFIX, chat.session.attach_status_request),
             "data":{"entries":[entry]}});
         chat.apply_rpc(reply, cx);
+        chat.apply_rpc(json!({"type":"response", "command":"get_entries", "success":true,
+            "id": format!("{}{}:server_restart", super::hosts::ATTACH_STATUS_PREFIX, chat.session.attach_status_request),
+            "data":{"entries":[]}}), cx);
         cx.notify();
     });
     draw(&mut cx, window);

@@ -321,6 +321,7 @@ pub(super) fn render_row(
             .child(markdown_or_plain(text, markdown, rcx))
             .into_any_element(),
         Row::Notice { text, error } => render_notice(text, *error, cx),
+        Row::Restart(text) => render_notice(text, false, cx),
         Row::Supervisor {
             message, review_at, ..
         } => render_supervisor(message, *review_at, rcx.now_ms / 1000, cx),

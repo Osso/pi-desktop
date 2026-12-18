@@ -289,3 +289,37 @@ fn attach_keeps_statuses_on_both_sides_of_a_hidden_final_message() {
         }]
     );
 }
+
+#[test]
+fn server_restart_notices_follow_history_and_live_entries() {
+    let mut t = Transcript::default();
+    t.load_attach_history(&json!({"messages":[
+        {"role":"user","content":"first","timestamp":1000},
+        {"role":"user","content":"second","timestamp":3000}
+    ]}));
+    let entry = |id, reason, at| json!({"type":"custom","customType":"server_restart","id":id,"timestamp":at,"data":{"reason":reason}});
+    let crash = entry("b", "crash", 4000);
+    t.apply(&json!({"type":"entry_appended","entry":crash}));
+    assert!(matches!(
+        t.rows().last(),
+        Some(Row::Restart(
+            "Pi server restarted this session after a worker crash"
+        ))
+    ));
+    t.apply_attach_statuses(
+        &json!({"success":true,"data":{"entries":[entry("a", "server", 2000), crash]}}),
+    );
+    assert!(
+        matches!(
+            t.rows(),
+            [
+                Row::User(..),
+                Row::Restart("Pi server restarted this session"),
+                Row::User(..),
+                Row::Restart("Pi server restarted this session after a worker crash")
+            ]
+        ),
+        "{:?}",
+        t.rows()
+    );
+}

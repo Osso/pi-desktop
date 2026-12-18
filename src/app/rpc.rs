@@ -38,7 +38,7 @@ impl ChatView {
             return;
         }
         if event["type"] == "response" && event["command"] == "get_entries" {
-            self.apply_status_entries(&event, cx);
+            self.apply_status_entries(event, cx);
             return;
         }
         self.apply_transcript_event(&event, cx);
@@ -103,25 +103,42 @@ impl ChatView {
         }
     }
 
-    fn apply_status_entries(&mut self, event: &Value, cx: &mut Context<Self>) {
-        let attach_request = event["id"]
-            .as_str()
-            .and_then(|id| id.strip_prefix(hosts::ATTACH_STATUS_PREFIX));
-        let splices = match attach_request {
-            Some(id) if id.parse::<u64>() == Ok(self.session.attach_status_request) => {
-                let splices = self.session.main.apply_attach_statuses(event);
-                if self.session.child.is_none() {
-                    self.shift_expanded_rows(&splices);
-                }
-                splices
-            }
-            Some(_) => return,
-            // A tree reload needs new history after it gets the status entries.
+    fn apply_status_entries(&mut self, mut event: Value, cx: &mut Context<Self>) {
+        let Some((prefix, _)) = event["id"].as_str().and_then(|id| id.rsplit_once(':')) else {
+            return;
+        };
+        let current = self.session.attach_status_request;
+        let attach = prefix == format!("{}{current}", hosts::ATTACH_STATUS_PREFIX);
+        if !attach && prefix != format!("reload-status:{current}") {
+            return;
+        }
+        let entries = match event
+            .get_mut("data")
+            .and_then(|d| d.get_mut("entries"))
+            .and_then(Value::as_array_mut)
+        {
+            Some(rows) => std::mem::take(rows),
             None => {
-                let splices = self.session.main.apply(event);
-                self.send(json!({"type": "get_messages"}), cx);
-                splices
+                self.notice(format!("get_entries failed: {}", event["error"]), true, cx);
+                Vec::new()
             }
+        };
+        let Some(mut combined) = self.session.pending_entries.take() else {
+            self.session.pending_entries = Some(entries);
+            return;
+        };
+        combined.extend(entries);
+        let response = json!({"type":"response", "command":"get_entries", "success":true, "data":{"entries":combined}});
+        let splices = if attach {
+            let changes = self.session.main.apply_attach_statuses(&response);
+            if self.session.child.is_none() {
+                self.shift_expanded_rows(&changes);
+            }
+            changes
+        } else {
+            let changes = self.session.main.apply(&response);
+            self.send(json!({"type": "get_messages"}), cx);
+            changes
         };
         if self.session.child.is_none() {
             self.sync_rows(splices, cx);

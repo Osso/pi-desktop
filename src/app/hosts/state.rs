@@ -27,6 +27,8 @@ pub(in crate::app) struct OpenSessionState {
     pub(in crate::app) attach_started: Option<std::time::Instant>,
     /// Distinguishes status requests from successive attachments of a session.
     pub(in crate::app) attach_status_request: u64,
+    /// First of the two filtered get_entries replies for the current history load.
+    pub(in crate::app) pending_entries: Option<Vec<Value>>,
     /// The open session's worker stopped: a Resume button replaces the composer.
     pub(in crate::app) worker_stopped: bool,
     pub(in crate::app) footer: crate::footer::Footer,

@@ -326,7 +326,7 @@ fn opening_a_session_paints_snapshot_history_before_status_entries(cx: &mut Test
         cx,
     );
     draw(cx, window);
-    let entries = chat.update(cx, |chat, _| {
+    let (entries, restarts) = chat.update(cx, |chat, _| {
         assert!(!chat.session.loading);
         assert_eq!(
             chat.shown().rows(),
@@ -345,15 +345,16 @@ fn opening_a_session_paints_snapshot_history_before_status_entries(cx: &mut Test
             commands,
             [
                 "get_entries",
+                "get_entries",
                 "get_agents",
                 "get_state",
                 "get_session_stats",
                 "get_commands"
             ]
         );
-        sent.into_iter()
-            .find(|frame| frame["command"]["type"] == "get_entries")
-            .unwrap()
+        assert_eq!(sent[0]["command"]["customType"], "supervisor-status");
+        assert_eq!(sent[1]["command"]["customType"], "server_restart");
+        (sent[0].clone(), sent[1].clone())
     });
 
     let status = |id, at, message| {
@@ -366,6 +367,17 @@ fn opening_a_session_paints_snapshot_history_before_status_entries(cx: &mut Test
             json!({"type": "entry_appended", "entry":
             status("e2", "2026-11-27T05:02:00.000Z", "Live status") }),
         ),
+        cx,
+    );
+    let notices = ok(
+        &restarts["command"]["id"],
+        "get_entries",
+        json!({"entries":[{
+            "type":"custom", "customType":"server_restart", "id":"restart", "timestamp":1_795_755_690_000_i64, "data":{"reason":"server"}
+        }]}),
+    );
+    receive(
+        ok(&restarts["id"], "session_rpc", json!({"response": notices})),
         cx,
     );
     let response = ok(
@@ -397,6 +409,7 @@ fn opening_a_session_paints_snapshot_history_before_status_entries(cx: &mut Test
                     review_at: None,
                 },
                 snapshot_row("second"),
+                Row::Restart("Pi server restarted this session"),
                 Row::Text("live final".into())
             ]
         );
@@ -482,6 +495,7 @@ fn attach_loads_agents_before_buffered_updates_and_refreshes_state(cx: &mut Test
         assert_eq!(
             commands,
             [
+                "get_entries",
                 "get_entries",
                 "get_state",
                 "get_session_stats",

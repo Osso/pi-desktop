@@ -437,17 +437,27 @@ impl ChatView {
     fn reload_session(&mut self, cx: &mut Context<Self>) {
         self.select_main(cx);
         self.collapse_thinking();
-        self.request_status_entries(None, cx);
+        self.request_status_entries(false, cx);
         self.refresh_session_metadata(cx);
     }
 
-    pub(super) fn request_status_entries(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        let mut command = json!({"type": "get_entries", "customType": "supervisor-status"});
-        if let Some(id) = id {
-            command["id"] = json!(id);
-            self.send_attach_read(command, cx);
+    pub(super) fn request_status_entries(&mut self, attach: bool, cx: &mut Context<Self>) {
+        self.session.attach_status_request += 1;
+        self.session.pending_entries = None;
+        let kind = if attach {
+            super::hosts::ATTACH_STATUS_PREFIX
         } else {
-            self.send(command, cx);
+            "reload-status:"
+        };
+        let prefix = format!("{kind}{}", self.session.attach_status_request);
+        for kind in ["supervisor-status", "server_restart"] {
+            let command =
+                json!({"id":format!("{prefix}:{kind}"), "type":"get_entries", "customType":kind});
+            if attach {
+                self.send_attach_read(command, cx);
+            } else {
+                self.send(command, cx);
+            }
         }
     }
 

@@ -1,4 +1,4 @@
-//! Supervisor status rows and their placement among history and live messages.
+//! Supervisor and server restart rows and their placement among history and live messages.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -22,67 +22,70 @@ pub(super) struct AttachStatusPositions {
     streaming_boundary: Option<usize>,
 }
 
-/// One `supervisor-status` entry: the TUI's `[Supervisor]` line. Entries
-/// with the same `displayId` are one line that shows the latest message.
+/// Supervisor updates with the same display ID share one line. Each restart stands alone.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Status {
     id: String,
-    key: String,
-    message: String,
-    /// Unix milliseconds for transcript ordering.
+    row: Row,
+    /// First entry in the group, in Unix milliseconds.
     at: Option<i64>,
-    /// Timestamp of the entry whose text is displayed (not the group position).
+    /// Timestamp of the displayed update.
     displayed_at: Option<i64>,
-    /// Unix seconds for the displayed countdown.
-    review_at: Option<i64>,
 }
-
-const STATUS_TYPE: &str = "supervisor-status";
 
 impl Status {
     pub(super) fn from_entry(entry: &Value) -> Option<Self> {
-        if str_field(entry, "type") != "custom" || str_field(entry, "customType") != STATUS_TYPE {
+        if str_field(entry, "type") != "custom" {
             return None;
         }
         let data = &entry["data"];
         let id = str_field(entry, "id");
         let at = crate::server::unix_millis_of(&entry["timestamp"]);
-        let key = data["displayId"].as_str().unwrap_or(id).to_owned();
+        let row = match str_field(entry, "customType") {
+            "supervisor-status" => Row::Supervisor {
+                key: data["displayId"].as_str().unwrap_or(id).to_owned(),
+                message: str_field(data, "message").to_owned(),
+                review_at: crate::server::unix_seconds_of(&data["reviewAt"]),
+            },
+            "server_restart" => Row::Restart(match str_field(data, "reason") {
+                "server" => "Pi server restarted this session",
+                "crash" => "Pi server restarted this session after a worker crash",
+                _ => return None,
+            }),
+            _ => return None,
+        };
         Some(Self {
             id: id.to_owned(),
-            key,
-            message: str_field(data, "message").to_owned(),
+            row,
             at,
             displayed_at: at,
-            review_at: crate::server::unix_seconds_of(&data["reviewAt"]),
         })
     }
 
-    fn row(&self) -> Row {
-        Row::Supervisor {
-            key: self.key.clone(),
-            message: self.message.clone(),
-            review_at: self.review_at,
+    fn supervisor_key(&self) -> Option<&str> {
+        match &self.row {
+            Row::Supervisor { key, .. } => Some(key),
+            _ => None,
         }
     }
 }
 
-/// One row per display group, at its first entry's time, with the group's
-/// latest message.
 fn status_groups(statuses: &[Status]) -> Vec<Status> {
     let mut groups: Vec<Status> = Vec::new();
     let mut positions = HashMap::<&str, usize>::new();
     for status in statuses {
-        if let Some(&index) = positions.get(status.key.as_str()) {
-            let group = &mut groups[index];
-            group.displayed_at = status.displayed_at;
-            group.message.clone_from(&status.message);
-            group.review_at = status.review_at;
-        } else {
-            positions.insert(&status.key, groups.len());
-            groups.push(status.clone());
+        if let Some(key) = status.supervisor_key() {
+            if let Some(&index) = positions.get(key) {
+                let group = &mut groups[index];
+                group.displayed_at = status.displayed_at;
+                group.row.clone_from(&status.row);
+                continue;
+            }
+            positions.insert(key, groups.len());
         }
+        groups.push(status.clone());
     }
+    groups.sort_by_key(|group| group.at);
     groups
 }
 
@@ -96,21 +99,24 @@ fn message_at(message: &Value) -> Option<i64> {
 }
 
 fn visible_statuses(statuses: &[Status], first_at: Option<i64>) -> Vec<Status> {
-    let Some(latest) = statuses.last() else {
-        return Vec::new();
-    };
+    let latest = statuses.iter().rev().find_map(Status::supervisor_key);
     let mut groups = status_groups(statuses);
     // Position follows the first entry, but the countdown follows the last update.
-    groups.retain(|group| match first_at {
-        Some(first) => group.at >= Some(first),
-        None => group.key == latest.key,
+    groups.retain(|group| {
+        group.supervisor_key().is_none()
+            || match first_at {
+                Some(first) => group.at >= Some(first),
+                None => group.supervisor_key() == latest,
+            }
     });
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     for group in &mut groups {
-        if group.key != latest.key || group.review_at.is_some_and(|at| at <= now) {
-            group.review_at = None;
+        if let Row::Supervisor { key, review_at, .. } = &mut group.row
+            && (Some(key.as_str()) != latest || review_at.is_some_and(|at| at <= now))
+        {
+            *review_at = None;
         }
     }
     groups
@@ -130,7 +136,7 @@ impl Transcript {
     /// a new status replaces the TUI's.
     fn push_status(&mut self, status: &Status) -> Vec<Splice> {
         let mut splices = self.clear_countdowns(None);
-        splices.extend(self.push_dated_row(status.row(), status.displayed_at));
+        splices.extend(self.push_dated_row(status.row.clone(), status.displayed_at));
         splices
     }
 
@@ -154,22 +160,55 @@ impl Transcript {
 
     /// A live status entry: a new line, or the new message of its group's line.
     pub(super) fn update_status(&mut self, status: &Status) -> Vec<Splice> {
+        let Some(group) = status.supervisor_key() else {
+            if self.statuses.iter().any(|old| old.id == status.id) {
+                return Vec::new();
+            }
+            self.statuses.push(status.clone());
+            return self.insert_restart(status);
+        };
         self.statuses.push(status.clone());
         let old = self
             .rows
             .iter()
-            .rposition(|row| matches!(row, Row::Supervisor { key, .. } if *key == status.key));
+            .rposition(|row| matches!(row, Row::Supervisor { key, .. } if key == group));
         let Some(ix) = old else {
             return self.push_status(status);
         };
-        let mut splices = self.clear_countdowns(Some(&status.key));
+        let mut splices = self.clear_countdowns(Some(group));
         self.row_times[ix] = status.displayed_at;
-        self.rows[ix] = status.row();
+        self.rows[ix] = status.row.clone();
         splices.push(Splice {
             range: ix..ix + 1,
             count: 1,
         });
         splices
+    }
+
+    fn insert_restart(&mut self, status: &Status) -> Vec<Splice> {
+        let index = self
+            .row_times
+            .iter()
+            .position(|at| *at > status.at)
+            .unwrap_or(self.rows.len());
+        self.rows.insert(index, status.row.clone());
+        self.row_times.insert(index, status.at);
+        if let Some((open, _)) = &mut self.open
+            && *open >= index
+        {
+            *open += 1;
+        }
+        if let Some(positions) = &mut self.attach_positions {
+            for (_, row) in &mut positions.before_messages {
+                if *row >= index {
+                    *row += 1;
+                }
+            }
+        }
+        vec![Splice {
+            range: index..index,
+            count: 1,
+        }]
     }
 
     /// Load attach history now. The status entries will arrive separately.
@@ -220,7 +259,7 @@ impl Transcript {
             if let Some(at) = message_at(message) {
                 while let Some(status) = statuses.next_if(|s| s.at < Some(at)) {
                     self.row_times.push(status.displayed_at);
-                    self.rows.push(status.row());
+                    self.rows.push(status.row.clone());
                 }
                 self.record_message_position(at);
             }
@@ -228,7 +267,7 @@ impl Transcript {
         }
         for status in statuses {
             self.row_times.push(status.displayed_at);
-            self.rows.push(status.row());
+            self.rows.push(status.row.clone());
         }
         vec![Splice {
             range: 0..old,
@@ -278,7 +317,7 @@ impl Transcript {
             inserts.entry(self.rows.len()).or_default().extend(statuses);
         }
         for (index, row) in self.rows.iter().enumerate() {
-            if matches!(row, Row::Supervisor { .. }) {
+            if matches!(row, Row::Supervisor { .. } | Row::Restart(_)) {
                 inserts.entry(index).or_default();
             }
         }
@@ -297,14 +336,16 @@ impl Transcript {
             .into_iter()
             .map(|(index, rows)| {
                 let start = new_cursor + (index - old_cursor);
-                let remove =
-                    usize::from(matches!(self.rows.get(start), Some(Row::Supervisor { .. })));
+                let remove = usize::from(matches!(
+                    self.rows.get(start),
+                    Some(Row::Supervisor { .. } | Row::Restart(_))
+                ));
                 let count = rows.len();
                 let range = start..start + remove;
                 self.row_times
                     .splice(range.clone(), rows.iter().map(|s| s.displayed_at));
                 self.rows
-                    .splice(range.clone(), rows.iter().map(Status::row));
+                    .splice(range.clone(), rows.into_iter().map(|s| s.row));
                 if let (Some(original), Some((open, _))) = (original_open, &mut self.open) {
                     if index < original {
                         *open = *open + count - remove;

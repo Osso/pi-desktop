@@ -36,6 +36,7 @@ pub enum Row {
         text: String,
         error: bool,
     },
+    Restart(&'static str),
     /// A `[Supervisor]` status line; `key` is its display group. Only the
     /// latest line keeps `review_at` (Unix s), for its countdown.
     Supervisor {
@@ -286,7 +287,7 @@ pub struct Transcript {
     questions: VecDeque<QuestionsRequest>,
     /// `!` commands run so far, for their row ids.
     shells: usize,
-    /// The session's `supervisor-status` entries (`get_entries`, then live
+    /// The session's Supervisor and restart entries (`get_entries`, then live
     /// `entry_appended`), placed among the messages at every history load.
     statuses: Vec<Status>,
     /// `get_messages`' `toolCallStarts`: when each history tool call started, Unix ms.

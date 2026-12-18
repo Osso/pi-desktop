@@ -637,7 +637,6 @@ impl ChatView {
     }
 
     fn load_attach_history(&mut self, history: &Value, cx: &mut Context<Self>) {
-        self.session.attach_status_request += 1;
         if !history["messages"].is_array() {
             self.notice(
                 "The attach snapshot did not contain session messages.".into(),
@@ -648,13 +647,7 @@ impl ChatView {
         }
         let splices = self.session.main.load_attach_history(history);
         self.show_loaded_history(splices, cx);
-        self.request_status_entries(
-            Some(format!(
-                "{ATTACH_STATUS_PREFIX}{}",
-                self.session.attach_status_request
-            )),
-            cx,
-        );
+        self.request_status_entries(true, cx);
     }
 
     /// Clear what belonged to the previous session before the next one loads.
