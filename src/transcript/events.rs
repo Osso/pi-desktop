@@ -5,6 +5,7 @@ pub(super) struct PromptCache {
     provider: String,
     model: String,
     read: u64,
+    at: Option<i64>,
 }
 
 impl PromptCache {
@@ -28,11 +29,20 @@ impl PromptCache {
             provider: message["provider"].as_str()?.to_owned(),
             model: message["model"].as_str()?.to_owned(),
             read: read as u64,
+            at: crate::server::unix_millis_of(&message["timestamp"]),
         })
     }
 
-    fn warning_after(&self, previous: &Self) -> Option<Row> {
+    /// `summary_at` is the latest compaction or branch summary. History lists the messages it
+    /// kept after it, so a kept message is no baseline for the first request after the summary.
+    fn warning_after(&self, previous: &Self, summary_at: Option<i64>) -> Option<Row> {
         if self.provider != previous.provider || self.model != previous.model || previous.read == 0
+        {
+            return None;
+        }
+        if let (Some(summary), Some(before), Some(after)) = (summary_at, previous.at, self.at)
+            && before < summary
+            && summary <= after
         {
             return None;
         }
@@ -184,6 +194,7 @@ impl Transcript {
             "compactionSummary" | "branchSummary"
         ) {
             self.prompt_cache = None;
+            self.summary_at = crate::server::unix_millis_of(&message["timestamp"]);
         }
         let edits = self.non_assistant_message(message, end);
         let at = crate::server::unix_millis_of(&message["timestamp"]);
@@ -306,7 +317,7 @@ impl Transcript {
             let previous =
                 std::mem::replace(&mut self.prompt_cache, PromptCache::from_message(message));
             if let (Some(current), Some(previous)) = (&self.prompt_cache, previous) {
-                new_rows.extend(current.warning_after(&previous));
+                new_rows.extend(current.warning_after(&previous, self.summary_at));
             }
         }
         let count = new_rows.len();

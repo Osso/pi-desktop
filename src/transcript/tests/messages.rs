@@ -526,3 +526,31 @@ fn prompt_cache_clears_across_compaction_and_history_reloads() {
     assert!(prompt_cache_warnings(&reloaded).is_empty());
     assert_eq!(reloaded.rows(), &[Row::Text("after".into())]);
 }
+
+/// Pi's history lists a compaction summary before the messages the compaction kept.
+#[test]
+fn prompt_cache_ignores_the_first_request_after_a_replayed_compaction() {
+    let reply = |text: &str, read: u64, at: i64| {
+        let mut message = prompt_cache_reply(
+            text,
+            "proxy",
+            "model",
+            json!({"cacheRead": read, "input": 1}),
+        );
+        message["timestamp"] = json!(at);
+        message
+    };
+    let mut transcript = Transcript::default();
+    transcript.load_messages(&[
+        json!({"role": "compactionSummary", "summary": "Earlier work", "tokensBefore": 9_000, "timestamp": 3_000}),
+        reply("kept", 200_000, 1_000),
+        reply("kept dropped", 0, 1_500),
+        reply("kept last", 236_977, 2_000),
+        reply("after", 16_291, 4_000),
+    ]);
+    assert_eq!(
+        prompt_cache_warnings(&transcript),
+        ["Warning: Prompt cache reuse dropped from 200.0k to 0 tokens."],
+        "kept messages still compare among themselves"
+    );
+}

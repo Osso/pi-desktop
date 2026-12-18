@@ -275,6 +275,8 @@ pub struct Transcript {
     /// RPC content indices, not row positions: some blocks have no visible row.
     thinking_times: HashMap<usize, ThinkingTime>,
     prompt_cache: Option<events::PromptCache>,
+    /// When the latest compaction or branch summary in the loaded history was made, Unix ms.
+    summary_at: Option<i64>,
     /// A user message_start was seen and its message_end is pending.
     user_open: bool,
     running: bool,
