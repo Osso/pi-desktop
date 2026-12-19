@@ -93,6 +93,8 @@ pub struct SessionSummary {
     pub keep_open: bool,
     /// Pi server unloaded the idle session; a resume wakes it.
     pub unloaded: bool,
+    /// Pi server is restoring the saved session; its worker is not ready yet.
+    pub loading: bool,
     /// The managed project the session runs in; absent for ordinary paths.
     pub project_id: Option<String>,
 }
@@ -141,6 +143,7 @@ impl SessionSummary {
             server_control: value["serverControl"].as_bool() == Some(true),
             keep_open: value["keepOpen"].as_bool() == Some(true),
             unloaded: value["unloaded"].as_bool() == Some(true),
+            loading: value["loading"].as_bool() == Some(true),
             project_id: text("projectId"),
         })
     }
@@ -156,9 +159,9 @@ impl SessionSummary {
         Some(turn)
     }
 
-    /// Running, or unloaded only because it was idle: the sidebar lists it.
+    /// Running, loading, or unloaded only because it was idle: the sidebar lists it.
     pub fn is_open(&self) -> bool {
-        self.running || self.unloaded
+        self.running || self.loading || self.unloaded
     }
 
     /// A server worker runs it: it can be attached and stopped.
