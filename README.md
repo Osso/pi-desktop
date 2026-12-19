@@ -110,7 +110,11 @@ The [account quota spec](docs/specs/project-quotas.md#account-disk-quota) requir
   - For normal live and inbox questions, press Ctrl+V in the **Other** or free-text field to paste an image. Each image shows a thumbnail and a **Remove** button. You can send images alone or with text, up to four PNG, JPEG, GIF, or WebP images per dialog (4 MiB total). Approval dialogs do not accept images.
   - `extension_ui_response` and `answer_question` carry an optional `images` array alongside `answers`. Each image has `question`, `mimeType`, and base64-encoded `data`. The text in `answers` uses markers such as `[image 1]` to refer to the attachments.
 
-In chat messages, absolute PDF paths and `~/` PDF paths are clickable, including paths shown as inline code. Local sessions open PDFs directly. For a remote session, Desktop uses SSH to fetch a private temporary copy from that session's host before opening the system viewer. A failed transfer does not open a local file with the same name. Desktop removes the copies on normal exit. Use inline code for paths that contain spaces. In image and PDF file paths, `#` and `?` are filename characters. For local files, `~//` resolves under the home directory just like `~/`. Code blocks are not changed. If the remote read tool reports an error when opening an image, the viewer shows its error text.
+In chat messages, absolute image paths with a Windows drive letter are clickable, for example `C:\Pictures\shot.png` or `C:/Pictures/shot.png`. Desktop reads image files on the session's host. If a path points to a file on another host, Desktop does not route the read there. If the remote `read` tool reports an error, the viewer shows its error text.
+
+Absolute PDF paths and `~/` PDF paths are also clickable. Local sessions open PDFs directly. For a remote session, Desktop uses SSH to fetch a private temporary copy from that session's host before opening the system viewer. A failed transfer does not open a local file with the same name. Desktop removes the copies on normal exit.
+
+Use inline code (single backticks) around the full path if it contains spaces, for example `C:\My Pictures\shot.png`. In image and PDF file paths, `#` and `?` are filename characters. For local files, `~//` resolves under the home directory just like `~/`. Code blocks are not changed.
 
 ## Status
 
