@@ -257,6 +257,29 @@ fn the_supervisor_is_always_number_zero() {
 }
 
 #[gpui_kit::test]
+fn unloaded_session_shows_its_status_and_opens_on_click(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    let saved = json!({"sessionId":"s2", "cwd":"/p", "owner":"external",
+        "status":"ended", "unloaded":true, "sessionPath":"/sessions/s2.jsonl"});
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.hosts.list[0]
+            .sessions
+            .push(SessionSummary::from_value(&saved).unwrap());
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let at = visual
+        .debug_bounds("thread-detail:session:0:s2:Unloaded")
+        .unwrap()
+        .center();
+    visual.simulate_click(at, Default::default());
+    chat.read_with(&visual, |chat, _| assert!(chat.is_open(0, "s2")));
+}
+
+#[gpui_kit::test]
 fn held_agent_click_does_not_open_the_same_child_id_in_another_session(
     cx: &mut gpui_kit::TestAppContext,
 ) {

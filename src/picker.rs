@@ -189,6 +189,8 @@ pub fn relative_age(then: i64, now: i64) -> String {
     }
 }
 
+pub const UNLOADED_LABEL: &str = "Unloaded";
+
 /// A session row's turn detail. The attached client can see an event before the summary.
 /// `busy` comes from [`crate::server::session_busy`].
 pub fn turn_label(turn: SessionTurn, busy: bool, now: i64) -> (String, bool) {
