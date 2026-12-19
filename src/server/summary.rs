@@ -36,6 +36,28 @@ impl SessionTurn {
     }
 }
 
+/// The open session's turn as this client sees it, ahead of the hub's summary.
+#[derive(Clone, Copy, Debug)]
+pub struct AttachedTurn<'a> {
+    pub host: usize,
+    pub session_id: &'a str,
+    pub busy: bool,
+}
+
+/// Whether `session` on machine `host` is working: the open session's own
+/// state, else the summary's turn and working agents. None: no turn known.
+/// The sidebar, the inbox and the session list all use this.
+pub fn session_busy(
+    attached: Option<AttachedTurn>,
+    host: usize,
+    session: &SessionSummary,
+) -> Option<bool> {
+    attached
+        .filter(|open| open.host == host && open.session_id == session.session_id)
+        .map(|open| open.busy)
+        .or_else(|| session.display_turn().map(|turn| turn.busy))
+}
+
 /// `SessionSummary` (§4), the fields pi-desktop uses.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionSummary {

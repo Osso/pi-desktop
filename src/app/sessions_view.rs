@@ -14,7 +14,6 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
-use super::hosts::Selected;
 use super::{ChatView, sidebar};
 use crate::picker::{age, turn_label};
 use crate::server::{Host, SessionSummary};
@@ -216,7 +215,7 @@ fn session_entries(
     query: &str,
     now: i64,
     archived: bool,
-    attached_turn: Option<(&Selected, bool)>,
+    attached_turn: Option<crate::server::AttachedTurn>,
 ) -> Vec<Entry> {
     let query = query.to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
@@ -229,10 +228,8 @@ fn session_entries(
             &host.sessions
         };
         for (session, label) in sorted_matches(sessions, &host.label, &words) {
-            let local_busy = attached_turn
-                .filter(|(open, _)| open.host == ix && open.session_id == session.session_id)
-                .map(|(_, busy)| busy);
-            let (detail, turn_busy) = session_detail(session, archived, local_busy, now);
+            let busy = crate::server::session_busy(attached_turn, ix, session);
+            let (detail, turn_busy) = session_detail(session, archived, busy, now);
             entries.push(Entry {
                 host: ix,
                 session_id: session.session_id.clone(),
@@ -284,17 +281,17 @@ fn sorted_matches<'a>(
 fn session_detail(
     session: &SessionSummary,
     archived: bool,
-    local_busy: Option<bool>,
+    busy: Option<bool>,
     now: i64,
 ) -> (String, Option<bool>) {
     let state = match (
         archived,
         session.running,
         session.in_terminal(),
-        session.display_turn(),
+        session.display_turn().zip(busy),
     ) {
-        (false, true, false, Some(turn)) => {
-            let (label, busy) = turn_label(turn, local_busy, now);
+        (false, true, false, Some((turn, busy))) => {
+            let (label, busy) = turn_label(turn, busy, now);
             return (label, Some(busy));
         }
         (true, _, _, _) => "archived",

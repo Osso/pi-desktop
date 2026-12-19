@@ -118,20 +118,11 @@ impl ChatView {
             .context_menu(menu)
             .into_any_element();
         }
-        let local_busy = if open {
-            self.attached_turn().map(|(_, busy)| busy)
-        } else {
-            None
-        };
-        let (trailing, turn_busy) = session_trailing(session, local_busy, unix_now());
+        let busy = crate::server::session_busy(self.attached_turn(), host, session);
+        let (trailing, turn_busy) = session_trailing(session, busy, unix_now());
         let lead = match (open, session.is_live()) {
             (true, _) => self
-                .session_status(
-                    turn_busy
-                        .or(local_busy)
-                        .unwrap_or_else(|| self.session.main.is_running()),
-                    cx,
-                )
+                .session_status(busy.unwrap_or_else(|| self.session.main.is_running()), cx)
                 .map_or(Lead::None, Lead::Status),
             (false, true) => Lead::Live,
             (false, false) => Lead::None,
@@ -328,17 +319,18 @@ fn after_model(model: Option<&str>, text: String) -> String {
     }
 }
 
+/// `busy` comes from [`crate::server::session_busy`].
 pub(super) fn session_trailing(
     session: &SessionSummary,
-    local_busy: Option<bool>,
+    busy: Option<bool>,
     now: i64,
 ) -> (String, Option<bool>) {
-    let (text, busy) = match session.display_turn() {
-        Some(turn) => {
-            let (label, busy) = turn_label(turn, local_busy, now);
+    let (text, busy) = match (session.display_turn(), busy) {
+        (Some(turn), Some(busy)) => {
+            let (label, busy) = turn_label(turn, busy, now);
             (label, Some(busy))
         }
-        None => (age(session.last_active_seconds(), now), None),
+        _ => (age(session.last_active_seconds(), now), None),
     };
     (after_model(session.model.as_deref(), text), busy)
 }

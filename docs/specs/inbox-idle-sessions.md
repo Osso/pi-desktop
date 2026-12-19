@@ -14,7 +14,8 @@ An idle session is a server worker on an online machine whose summary reports `t
 - [x] A click on an idle row opens that session (it attaches) and shows, in the inbox, the machine and session, its last assistant reply and the prompt box, which takes the keyboard. A held click on a row whose session started working, or is gone, opens nothing.
 - [x] A prompt sent there goes to that session and the inbox returns to its list.
 - [x] A `/command` or `!shell` command sent there shows the session transcript, where its output appears.
-- [x] The open session stops being listed as soon as its own turn starts, before the hub's summary says so.
+- [x] For the open session, Desktop's own turn and child-agent state replaces the hub's summary, which can lag. The session stops being listed as soon as its own turn starts, and it is listed as soon as that turn ends.
+- [x] The inbox, the sidebar and the sessions list take the working or idle state from one function (`server::session_busy`), so a session never shows as idle in one and working in another (user report 2026-12-19).
 - [x] Each idle row has Stop: it ends that session's worker (as the sidebar Stop does) without opening the session.
 - [x] An opened idle session whose worker is gone closes its panel.
 - [x] Each idle row has Dismiss (user-approved 2026-12-11): the session leaves the list, the badge and Ctrl+I without stopping or opening it, and comes back once it works and goes idle again (a new `turn.since`). An open panel of that session returns to the list. Dismissing removes only temporary dismissals for sessions no machine lists any more.

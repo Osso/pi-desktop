@@ -190,8 +190,8 @@ pub fn relative_age(then: i64, now: i64) -> String {
 }
 
 /// A session row's turn detail. The attached client can see an event before the summary.
-pub fn turn_label(turn: SessionTurn, local_busy: Option<bool>, now: i64) -> (String, bool) {
-    let busy = local_busy.unwrap_or(turn.busy);
+/// `busy` comes from [`crate::server::session_busy`].
+pub fn turn_label(turn: SessionTurn, busy: bool, now: i64) -> (String, bool) {
     if busy {
         return ("working".into(), true);
     }
@@ -344,12 +344,12 @@ mod tests {
             busy: true,
             since_ms: 600_000,
         };
-        assert_eq!(turn_label(busy, None, 900), ("working".into(), true));
-        assert_eq!(turn_label(idle, None, 900), ("idle 5m".into(), false));
-        assert_eq!(turn_label(idle, None, 659), ("idle".into(), false));
-        assert_eq!(turn_label(idle, None, 660), ("idle 1m".into(), false));
-        assert_eq!(turn_label(idle, Some(true), 900), ("working".into(), true));
-        assert_eq!(turn_label(busy, Some(false), 900), ("idle".into(), false));
+        assert_eq!(turn_label(busy, true, 900), ("working".into(), true));
+        assert_eq!(turn_label(idle, false, 900), ("idle 5m".into(), false));
+        assert_eq!(turn_label(idle, false, 659), ("idle".into(), false));
+        assert_eq!(turn_label(idle, false, 660), ("idle 1m".into(), false));
+        assert_eq!(turn_label(idle, true, 900), ("working".into(), true));
+        assert_eq!(turn_label(busy, false, 900), ("idle".into(), false));
     }
 
     #[test]

@@ -63,14 +63,24 @@ fn sidebar_session_turn_detail_keeps_the_model_and_replaces_heartbeat_age() {
             "lastActiveAt": "1970-01-01T00:10:00Z"});
     let session = SessionSummary::from_value(&summary).unwrap();
     assert_eq!(
-        session_trailing(&session, None, 600).0,
+        session_trailing(
+            &session,
+            crate::server::session_busy(None, 0, &session),
+            600
+        )
+        .0,
         "claude-opus-5-5 · now"
     );
 
     summary["turn"] = json!({"busy": false, "since": "1970-01-01T00:05:00Z"});
     let session = SessionSummary::from_value(&summary).unwrap();
     assert_eq!(
-        session_trailing(&session, None, 600).0,
+        session_trailing(
+            &session,
+            crate::server::session_busy(None, 0, &session),
+            600
+        )
+        .0,
         "claude-opus-5-5 · idle 5m"
     );
     assert_eq!(
@@ -79,11 +89,23 @@ fn sidebar_session_turn_detail_keeps_the_model_and_replaces_heartbeat_age() {
     );
     summary["model"] = serde_json::Value::Null;
     let session = SessionSummary::from_value(&summary).unwrap();
-    assert_eq!(session_trailing(&session, None, 600).0, "idle 5m");
+    assert_eq!(
+        session_trailing(
+            &session,
+            crate::server::session_busy(None, 0, &session),
+            600
+        )
+        .0,
+        "idle 5m"
+    );
     summary["agents"] = json!([{"id":"quarry-gap","lifecycle":"running","agentType":"implement","activity":"pyrun_eval"}]);
     let session = SessionSummary::from_value(&summary).unwrap();
     assert_eq!(
-        session_trailing(&session, None, 600),
+        session_trailing(
+            &session,
+            crate::server::session_busy(None, 0, &session),
+            600
+        ),
         ("working".into(), Some(true))
     );
     assert!(!session.turn.unwrap().busy);

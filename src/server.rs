@@ -821,7 +821,10 @@ pub use project_move::{ProjectMovePlan, ProjectMoveRequest};
 pub use quotas::{AccountQuota, ProjectQuota, ProjectQuotaList, QuotaLimits};
 #[cfg(test)]
 pub use summary::FolderAction;
-pub use summary::{DiskSpace, Load, QuestionSummary, SessionMove, SessionSummary, SessionTurn};
+pub use summary::{
+    AttachedTurn, DiskSpace, Load, QuestionSummary, SessionMove, SessionSummary, SessionTurn,
+    session_busy,
+};
 use summary::{SessionIdSource, short_id};
 pub(crate) use summary::{unix_millis_of, unix_seconds_of};
 

@@ -634,3 +634,46 @@ fn idle_sessions_leave_out_machines_that_are_offline() {
     );
     assert_eq!(listed(&hosts), Vec::<String>::new());
 }
+
+/// The sidebar and the inbox read one decision: a session the inbox lists as
+/// idle is never "working" in the sidebar, and the other way round.
+#[test]
+fn the_inbox_lists_exactly_the_sessions_session_busy_calls_idle() {
+    let with = |id: &str, busy: bool, agents: serde_json::Value| {
+        let mut value = on("aso", session(id, "/p", Some(&format!("r-{id}"))));
+        value["turn"] = json!({"busy": busy, "since": "2026-11-26T10:00:00.000Z"});
+        value["agents"] = agents;
+        value
+    };
+    let working_child = json!([{"id": "a1", "lifecycle": "running"}]);
+    let hosts = hub(
+        json!({}),
+        vec![
+            with("idle", false, json!([])),
+            with("busy", true, json!([])),
+            with("child-working", false, working_child),
+            // The summary lags: this client already saw the open turn end.
+            with("open", true, json!([])),
+        ],
+        vec![],
+    );
+    let aso = hosts.list.iter().position(|h| h.host_id == "aso").unwrap();
+    let attached = Some(AttachedTurn {
+        host: aso,
+        session_id: "open",
+        busy: false,
+    });
+    let listed: Vec<String> = hosts
+        .idle_sessions(attached)
+        .into_iter()
+        .map(|item| item.session_id)
+        .collect();
+    assert_eq!(listed, ["idle", "open"]);
+    let idle: Vec<&str> = hosts.list[aso]
+        .sessions
+        .iter()
+        .filter(|s| session_busy(attached, aso, s) == Some(false))
+        .map(|s| s.session_id.as_str())
+        .collect();
+    assert_eq!(idle, ["idle", "open"]);
+}

@@ -192,10 +192,7 @@ impl ChatView {
     /// Idle sessions for the inbox and its badge. The open session counts as
     /// busy as soon as its own turn starts, before the hub's summary says so.
     pub(in crate::app) fn idle_sessions(&self) -> Vec<IdleSession> {
-        let attached = self
-            .attached_turn()
-            .map(|(selected, busy)| (selected.host, selected.session_id.as_str(), busy));
-        self.hosts.idle_sessions(attached)
+        self.hosts.idle_sessions(self.attached_turn())
     }
 
     /// The sidebar badge: open questions and idle sessions.
@@ -260,7 +257,7 @@ impl ChatView {
 
     fn render_idle_row(&self, item: &IdleSession, now: i64, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (idle, _) = crate::picker::turn_label(item.turn, None, now);
+        let (idle, _) = crate::picker::turn_label(item.turn, false, now);
         let (host, session_id) = (item.host, item.session_id.clone());
         let key = format!("inbox-session-{host}-{session_id}");
         h_flex()

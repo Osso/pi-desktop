@@ -449,7 +449,7 @@ impl ChatView {
     }
 
     /// The live turn state is local only while the open session is attached.
-    pub(super) fn attached_turn(&self) -> Option<(&Selected, bool)> {
+    pub(super) fn attached_turn(&self) -> Option<crate::server::AttachedTurn<'_>> {
         let selected = self.session.selected.as_ref()?;
         if self.session.loading || self.hosts.list.get(selected.host)?.attachment().is_none() {
             return None;
@@ -462,8 +462,11 @@ impl ChatView {
                 .agents
                 .as_slice()
         };
-        let busy = self.session.main.is_running() || self.agents.has_working_child(summary);
-        Some((selected, busy))
+        Some(crate::server::AttachedTurn {
+            host: selected.host,
+            session_id: &selected.session_id,
+            busy: self.session.main.is_running() || self.agents.has_working_child(summary),
+        })
     }
 
     fn attach(&mut self, selected: &Selected, cx: &mut Context<Self>) {

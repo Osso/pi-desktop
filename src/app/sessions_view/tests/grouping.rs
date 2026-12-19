@@ -14,16 +14,17 @@ fn sessions_list_turn_detail_uses_worker_state_and_keeps_legacy_rows() {
     let terminal = json!({"sessionId": "terminal", "status": "running", "owner": "external",
         "lastActiveAt": "1970-01-01T00:10:00Z"});
     let hosts = [host("aso", &[running, legacy, terminal])];
-    let open = crate::app::sessions_view::Selected {
+    let open = crate::server::AttachedTurn {
         host: 0,
-        session_id: "idle".into(),
+        session_id: "idle",
+        busy: true,
     };
     let entries = session_entries(&hosts, "", 600, false, None);
     assert_eq!(entries[0].detail, "idle 5m");
     assert_eq!(entries[1].detail, "now  ·  running");
     assert_eq!(entries[2].detail, "now  ·  running in a terminal");
 
-    let entries = session_entries(&hosts, "", 600, false, Some((&open, true)));
+    let entries = session_entries(&hosts, "", 600, false, Some(open));
     assert_eq!(entries[0].detail, "working");
     assert_eq!(entries[1].detail, "now  ·  running");
 }

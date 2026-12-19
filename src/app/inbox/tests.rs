@@ -450,7 +450,7 @@ fn working_children_keep_idle_main_out_of_inbox(cx: &mut gpui_kit::TestAppContex
         assert_eq!(chat.idle_sessions()[0].session_id,"s1");
         chat.agents.load(&[child,job.clone()]);
         assert_eq!(chat.inbox_badge_count(),0);
-        assert!(chat.attached_turn().unwrap().1);
+        assert!(chat.attached_turn().unwrap().busy);
         chat.agents.load(&[job]);
         assert!(chat.idle_sessions().is_empty());
         chat.agents.load(&[json!({"id":"pyrun","lifecycle":"completed"}),json!({"id":"quarry-gap","lifecycle":"waiting_for_input"})]);
@@ -743,6 +743,8 @@ fn an_idle_session_opened_from_the_inbox_attaches_and_takes_the_prompt(
             listed("s1", Some((true, "2026-11-28T10:00:00Z")), json!({})),
             listed("s2", Some((false, "2026-11-28T10:05:00Z")), json!({})),
         ];
+        // s1 is open here; its own running turn keeps it out of the inbox.
+        chat.session.main.set_running(true);
         open_inbox(chat, cx);
         chat.open_next_question(cx);
         assert_eq!(chat.session.selected.as_ref().unwrap().session_id, "s2");
