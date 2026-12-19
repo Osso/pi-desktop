@@ -33,7 +33,10 @@ enum ImageRef<'a> {
 
 impl<'a> ImageRef<'a> {
     fn parse(reference: &'a str) -> Option<Self> {
-        if let Ok(url) = Url::parse(reference) {
+        // A URL parser treats the drive letter in C:\Pictures\shot.png as a scheme.
+        if !is_windows_drive_path(reference)
+            && let Ok(url) = Url::parse(reference)
+        {
             if !matches!(url.scheme(), "http" | "https") {
                 return None;
             }
@@ -157,7 +160,14 @@ fn is_file_path(text: &str) -> bool {
         && !text.contains(['\n', '\r'])
 }
 
+fn is_windows_drive_path(text: &str) -> bool {
+    matches!(text.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
+}
+
 fn is_bare_file_link(text: &str) -> bool {
+    if is_windows_drive_path(text) {
+        return !text.contains(['\n', '\r']) && is_image_ref(text);
+    }
     is_file_path(text) && (is_image_ref(text) || is_pdf_path(text))
 }
 
