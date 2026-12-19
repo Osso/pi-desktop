@@ -69,6 +69,8 @@ pub struct SessionSummary {
     pub server_control: bool,
     /// Pi server does not unload the session when it is idle.
     pub keep_open: bool,
+    /// Pi server unloaded the idle session; a resume wakes it.
+    pub unloaded: bool,
     /// The managed project the session runs in; absent for ordinary paths.
     pub project_id: Option<String>,
 }
@@ -116,6 +118,7 @@ impl SessionSummary {
             warp_access: value["warpAccess"].as_bool() == Some(true),
             server_control: value["serverControl"].as_bool() == Some(true),
             keep_open: value["keepOpen"].as_bool() == Some(true),
+            unloaded: value["unloaded"].as_bool() == Some(true),
             project_id: text("projectId"),
         })
     }
@@ -129,6 +132,11 @@ impl SessionSummary {
         let mut turn = self.turn?;
         turn.busy |= self.running && self.agents.iter().any(Agent::is_working);
         Some(turn)
+    }
+
+    /// Running, or unloaded only because it was idle: the sidebar lists it.
+    pub fn is_open(&self) -> bool {
+        self.running || self.unloaded
     }
 
     /// A server worker runs it: it can be attached and stopped.

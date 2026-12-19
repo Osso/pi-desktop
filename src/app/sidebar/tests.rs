@@ -161,11 +161,21 @@ fn running_sessions_keep_start_order_whatever_their_activity() {
     ];
     hosts[0].sessions = laptop;
     hosts[1].sessions = aso;
+    // Pi server unloaded an idle session: it keeps its place by start time.
+    let unloaded = json!({"sessionId": "a-unloaded", "cwd": "/p", "owner": "external",
+        "status": "ended", "unloaded": true,
+        "sessionPath": "/s/--p--/2026-11-26T08-30-00-000Z_a-unloaded.jsonl"});
+    hosts[1]
+        .sessions
+        .push(SessionSummary::from_value(&unloaded).unwrap());
     let running: Vec<(usize, &str)> = running_sessions(&hosts)
         .into_iter()
         .map(|(ix, s)| (ix, s.session_id.as_str()))
         .collect();
-    assert_eq!(running, [(1, "a-new"), (1, "a-old"), (0, "l-new")]);
+    assert_eq!(
+        running,
+        [(1, "a-new"), (1, "a-unloaded"), (1, "a-old"), (0, "l-new")]
+    );
     let rows = super::numbered_machine_rows(&hosts);
     let labels = |ix: usize| {
         rows[ix]
@@ -173,8 +183,15 @@ fn running_sessions_keep_start_order_whatever_their_activity() {
             .map(|(s, n)| (s.session_id.as_str(), *n))
             .collect::<Vec<_>>()
     };
-    assert_eq!(labels(1), [("a-new", Some(1)), ("a-old", Some(2))]);
-    assert_eq!(labels(0), [("l-new", Some(3))]);
+    assert_eq!(
+        labels(1),
+        [
+            ("a-new", Some(1)),
+            ("a-unloaded", Some(2)),
+            ("a-old", Some(3))
+        ]
+    );
+    assert_eq!(labels(0), [("l-new", Some(4))]);
 }
 
 #[test]

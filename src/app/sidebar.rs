@@ -149,15 +149,15 @@ fn is_narrow(window_width: Pixels) -> bool {
     window_width < px(NARROW_WINDOW)
 }
 
-/// The running sessions of every machine (one session list per machine,
-/// in machine order), by machine, then newest started first. Start order
+/// The open sessions of every machine (running or idle-unloaded; one session
+/// list per machine, in machine order), by machine, then newest started first. Start order
 /// never changes while they run, unlike the last activity time, so rows keep their place.
 fn running_sessions(hosts: &[Host]) -> Vec<(usize, &SessionSummary)> {
     let order = crate::server::shown_order(hosts);
     order
         .into_iter()
         .flat_map(|ix| {
-            let mut running: Vec<_> = hosts[ix].sessions.iter().filter(|s| s.running).collect();
+            let mut running: Vec<_> = hosts[ix].sessions.iter().filter(|s| s.is_open()).collect();
             running.sort_by(|a, b| started_at(b).cmp(started_at(a)));
             running.into_iter().map(move |s| (ix, s))
         })
