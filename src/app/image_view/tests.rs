@@ -494,8 +494,8 @@ fn clicking_inline_windows_image_reads_exact_remote_path_and_decodes_png(cx: &mu
     let content = json!({"type":"text", "text":format!("`{WINDOWS_SCREENSHOT}`")});
     let message = json!({"role":"assistant", "content":[content]});
     chat.update(cx, |chat, cx| {
-        chat.links.clear();
         chat.apply_rpc(json!({"type":"message_end", "message":message}), cx);
+        chat.links.clear();
         cx.notify();
     });
     draw(cx, window);
