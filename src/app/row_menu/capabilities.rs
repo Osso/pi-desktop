@@ -199,13 +199,7 @@ impl Capabilities {
             server_control: session.is_some_and(|session| session.server_control),
             allow_deployments: session.and_then(|session| session.allow_deployments),
             keep_open: session.is_some_and(|session| session.keep_open),
-            direct_hub: (machine.account == 0
-                && machine.host_id == "agent-server"
-                && hosts.is_hub(*host)
-                && machine.is_online()
-                && hosts.account_of(*host).is_online()
-                && local.is_some_and(|local| local.host_id == "aso"))
-            .then(|| hosts.account_of(*host).hub.clone()),
+            direct_hub: direct_flag_hub(hosts, *host, local),
             live: session.is_some_and(SessionSummary::is_live),
             elsewhere: (!machine.local).then(|| machine.label.clone()),
             authsudo_hub: hosts.authsudo_hub(*host),
@@ -448,6 +442,17 @@ fn revoke_all(grants: &SessionGrants) -> Vec<Revoke> {
         }
     }
     sources.into_iter().map(Revoke::All).collect()
+}
+
+fn direct_flag_hub(hosts: &Hosts, host: usize, local: Option<&Host>) -> Option<String> {
+    let machine = &hosts.list[host];
+    (machine.account == 0
+        && machine.host_id == "agent-server"
+        && hosts.is_hub(host)
+        && machine.is_online()
+        && hosts.account_of(host).is_online()
+        && local.is_some_and(|local| local.host_id == "aso"))
+    .then(|| hosts.account_of(host).hub.clone())
 }
 
 /// The tools item of a row on `machine`: none for a second account's
