@@ -4,6 +4,7 @@ use super::*;
 pub(super) struct PromptCache {
     provider: String,
     model: String,
+    upstream: Option<String>,
     read: u64,
     at: Option<i64>,
 }
@@ -28,6 +29,10 @@ impl PromptCache {
         Some(Self {
             provider: message["provider"].as_str()?.to_owned(),
             model: message["model"].as_str()?.to_owned(),
+            upstream: message["upstreamProvider"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned),
             read: read as u64,
             at: crate::server::unix_millis_of(&message["timestamp"]),
         })
@@ -52,9 +57,13 @@ impl PromptCache {
         if self.read != 0 && !large_drop {
             return None;
         }
+        let host_change = match (&previous.upstream, &self.upstream) {
+            (Some(from), Some(to)) if from != to => format!(" (host changed: {from} → {to})"),
+            _ => String::new(),
+        };
         Some(Row::Notice {
             text: format!(
-                "Warning: Prompt cache reuse dropped from {} to {} tokens.",
+                "Warning: Prompt cache reuse dropped from {} to {} tokens{host_change}.",
                 token_count(previous.read),
                 token_count(self.read)
             ),

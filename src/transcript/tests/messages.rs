@@ -312,6 +312,48 @@ fn prompt_cache_warns_in_live_and_replayed_history_only_at_message_end() {
 }
 
 #[test]
+fn prompt_cache_warning_names_upstream_host_change_in_live_and_history() {
+    let reply = |text: &str, read: u64, upstream: Option<&str>| {
+        let mut message = prompt_cache_reply(
+            text,
+            "proxy",
+            "model",
+            json!({"cacheRead": read, "input": 1}),
+        );
+        if let Some(upstream) = upstream {
+            message["upstreamProvider"] = json!(upstream);
+        }
+        message
+    };
+    let messages = [
+        reply("a", 224_300, Some("Wafer")),
+        reply("b", 0, Some("DeepInfra")),
+        reply("c", 90_000, Some("DeepInfra")),
+        reply("d", 0, Some("DeepInfra")),
+        reply("e", 90_000, None),
+        reply("f", 0, Some("Wafer")),
+        reply("g", 90_000, Some("")),
+        reply("h", 0, Some("Wafer")),
+    ];
+    let expected = [
+        "Warning: Prompt cache reuse dropped from 224.3k to 0 tokens (host changed: Wafer → DeepInfra).",
+        "Warning: Prompt cache reuse dropped from 90.0k to 0 tokens.",
+        "Warning: Prompt cache reuse dropped from 90.0k to 0 tokens.",
+        "Warning: Prompt cache reuse dropped from 90.0k to 0 tokens.",
+    ];
+
+    let mut live = Transcript::default();
+    for message in &messages {
+        live.apply(&json!({"type": "message_end", "message": message}));
+    }
+    assert_eq!(prompt_cache_warnings(&live), expected);
+
+    let mut replay = Transcript::default();
+    replay.load_messages(&messages);
+    assert_eq!(prompt_cache_warnings(&replay), expected);
+}
+
+#[test]
 fn prompt_cache_thresholds_cover_complete_and_large_partial_drops() {
     let usage = |read: u64| json!({"cacheRead": read, "input": 1.0});
     let cases = [
