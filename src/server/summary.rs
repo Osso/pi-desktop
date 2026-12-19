@@ -67,6 +67,8 @@ pub struct SessionSummary {
     pub browser_use: bool,
     pub warp_access: bool,
     pub server_control: bool,
+    /// Pi server does not unload the session when it is idle.
+    pub keep_open: bool,
     /// The managed project the session runs in; absent for ordinary paths.
     pub project_id: Option<String>,
 }
@@ -113,6 +115,7 @@ impl SessionSummary {
             browser_use: value["browserUse"].as_bool() == Some(true),
             warp_access: value["warpAccess"].as_bool() == Some(true),
             server_control: value["serverControl"].as_bool() == Some(true),
+            keep_open: value["keepOpen"].as_bool() == Some(true),
             project_id: text("projectId"),
         })
     }

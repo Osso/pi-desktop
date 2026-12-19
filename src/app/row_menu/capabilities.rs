@@ -78,6 +78,12 @@ const SERVER_CONTROL: SessionFlag = SessionFlag {
     command: "set_server_control",
     id: "12",
 };
+const KEEP_OPEN: SessionFlag = SessionFlag {
+    label: "Keep open",
+    operation: "update Keep open",
+    command: "set_keep_open",
+    id: "13",
+};
 
 /// What a capability item does when clicked.
 #[derive(Clone, Debug, PartialEq)]
@@ -153,6 +159,7 @@ pub(super) struct Capabilities {
     browser_use: bool,
     warp_access: bool,
     server_control: bool,
+    keep_open: bool,
     direct_hub: Option<String>,
     live: bool,
     /// The session's machine when it is not this computer.
@@ -183,6 +190,7 @@ impl Capabilities {
             browser_use: session.is_some_and(|session| session.browser_use),
             warp_access: session.is_some_and(|session| session.warp_access),
             server_control: session.is_some_and(|session| session.server_control),
+            keep_open: session.is_some_and(|session| session.keep_open),
             direct_hub: (machine.account == 0
                 && machine.host_id == "agent-server"
                 && hosts.is_hub(*host)
@@ -245,6 +253,7 @@ impl Capabilities {
             self.flag_item(BROWSER_USE, self.browser_use),
             self.flag_item(WARP_ACCESS, self.warp_access),
             self.flag_item(SERVER_CONTROL, self.server_control),
+            self.flag_item(KEEP_OPEN, self.keep_open),
             self.authsudo_item(&lookups.authsudo),
             self.grants_item(&lookups.grants),
         ];

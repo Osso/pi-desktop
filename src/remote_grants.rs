@@ -171,6 +171,7 @@ pub(crate) async fn exchange_at(
         Some("set_browser_use") => Some("browser use"),
         Some("set_warp_access") => Some("WARP access"),
         Some("set_server_control") => Some("Pi server control"),
+        Some("set_keep_open") => Some("Keep open"),
         _ => None,
     };
     if primary_ssh && let Some(name) = toggle {
@@ -346,6 +347,7 @@ mod tests {
             ("10", "set_browser_use", "browser use"),
             ("11", "set_warp_access", "WARP access"),
             ("12", "set_server_control", "Pi server control"),
+            ("13", "set_keep_open", "Keep open"),
         ] {
             let frame = |session_id: &str, enabled: bool| json!({"id": id, "type": command, "sessionId": session_id, "enabled": enabled});
             for enabled in [true, false] {
