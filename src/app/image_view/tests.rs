@@ -353,6 +353,43 @@ fn a_local_message_image_opens_and_escape_or_the_backdrop_closes_it(cx: &mut Tes
     assert!(!chat.read_with(&visual, |chat, _| chat.image_viewer.is_open()));
 }
 
+#[gpui_kit::test]
+fn clicking_a_prompt_or_read_result_image_enlarges_it(cx: &mut TestAppContext) {
+    let image = json!({"type": "image", "mimeType": "image/png", "data": PNG});
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(
+            json!({"type": "message_end", "message": {"role": "user", "content": [image]}}),
+            cx,
+        );
+        let call = json!({"type": "toolCall", "id": "read-1", "name": "read",
+            "arguments": {"path": "/tmp/shot.png"}});
+        chat.apply_rpc(
+            json!({"type": "message_end", "message": {"role": "assistant", "content": [call]}}),
+            cx,
+        );
+        chat.apply_rpc(
+            json!({"type": "tool_execution_end", "toolCallId": "read-1", "toolName": "read",
+                "isError": false, "result": {"content": [image]}}),
+            cx,
+        );
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_keystrokes("ctrl-o");
+    visual.run_until_parked();
+    for selector in ["user-image-0", "read-result-image-0"] {
+        draw(&mut visual, window);
+        let center = visual.debug_bounds(selector).unwrap().center();
+        visual.simulate_click(center, Default::default());
+        visual.run_until_parked();
+        assert_decoded(&chat, &mut visual);
+        visual.simulate_keystrokes("escape");
+        assert!(!chat.read_with(&visual, |chat, _| chat.image_viewer.is_open()));
+    }
+}
+
 fn click_first_text(visual: &mut VisualTestContext, selector: &'static str) {
     let bounds = visual.debug_bounds(selector).unwrap();
     // Click past both the row padding and the inline-code chip's leading padding.

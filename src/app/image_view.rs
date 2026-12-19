@@ -344,6 +344,8 @@ enum ImageSource {
     Web(Url, ImageFormat),
     Local(PathBuf, ImageFormat),
     Remote(oneshot::Receiver<Value>, ImageFormat),
+    /// An image the transcript already holds.
+    Shown(Arc<Image>),
 }
 
 impl ImageSource {
@@ -352,22 +354,24 @@ impl ImageSource {
         renderer: SvgRenderer,
         executor: BackgroundExecutor,
     ) -> Result<Arc<RenderImage>> {
-        let (bytes, format) = match self {
-            Self::Web(url, format) => (fetch_image(url)?, format),
-            Self::Local(path, format) => {
-                let bytes =
-                    std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-                (bytes, format)
-            }
+        let bytes = |format, bytes| Arc::new(Image::from_bytes(format, bytes));
+        let image = match self {
+            Self::Shown(image) => image,
+            Self::Web(url, format) => bytes(format, fetch_image(url)?),
+            Self::Local(path, format) => bytes(
+                format,
+                std::fs::read(&path).with_context(|| format!("read {}", path.display()))?,
+            ),
             Self::Remote(response, format) => {
                 let timeout = executor.timer(LOAD_TIMEOUT);
-                match select(response, timeout).await {
+                let (data, format) = match select(response, timeout).await {
                     Either::Left((response, _)) => decode_read_response(&response?, format)?,
                     Either::Right(_) => bail!("the session did not finish reading the image"),
-                }
+                };
+                bytes(format, data)
             }
         };
-        let image = Image::from_bytes(format, bytes).to_image_data(renderer)?;
+        let image = image.to_image_data(renderer)?;
         if image.frame_count() == 0 {
             bail!("the image has no frames");
         }
@@ -512,6 +516,26 @@ impl ChatView {
                 return;
             }
         };
+        self.load_image(source, read, window, cx);
+    }
+
+    /// Enlarge an image the transcript already shows.
+    pub(super) fn show_image(
+        &mut self,
+        image: Arc<Image>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_image(ImageSource::Shown(image), None, window, cx);
+    }
+
+    fn load_image(
+        &mut self,
+        source: ImageSource,
+        read: Option<PendingRead>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_image(window, cx);
         let previous_focus = window.focused(cx);
         let renderer = cx.svg_renderer();

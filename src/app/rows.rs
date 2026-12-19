@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -219,6 +220,22 @@ impl RowContext {
         }
     }
 
+    /// Click handler enlarging `image` in the image viewer.
+    pub(super) fn click_image(
+        &self,
+        image: &Arc<Image>,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let view = self.view.clone();
+        let image = image.clone();
+        move |_, window, cx| {
+            cx.stop_propagation();
+            if let Err(err) = view.update(cx, |chat, cx| chat.show_image(image.clone(), window, cx))
+            {
+                log::warn!("show image: {err}");
+            }
+        }
+    }
+
     /// Click handler toggling `key` and re-measuring `rows`.
     fn toggle(
         &self,
@@ -303,6 +320,10 @@ pub(super) fn render_row(
             rcx.prompt_menu(
                 div().child(
                     img(image.clone())
+                        .id(("user-image", ix))
+                        .debug_selector(move || format!("user-image-{ix}"))
+                        .cursor_pointer()
+                        .on_click(rcx.click_image(image))
                         .max_w(rpx(360.))
                         .max_h(rpx(280.))
                         .rounded(px(12.))

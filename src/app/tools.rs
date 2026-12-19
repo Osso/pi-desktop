@@ -233,10 +233,13 @@ fn render_read(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
         })
         .children(tool.images.iter().enumerate().map(|(ix, image)| {
             img(image.clone())
+                .id(("read-result-image", ix))
                 .debug_selector(move || format!("read-result-image-{ix}"))
                 .max_w_full()
                 .max_h(rpx(360.))
                 .object_fit(ObjectFit::Contain)
+                .cursor_pointer()
+                .on_click(rcx.click_image(image))
         }))
         .children(footer(facts, cx))
         .into_any_element()
