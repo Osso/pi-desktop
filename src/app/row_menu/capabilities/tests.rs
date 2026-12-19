@@ -111,6 +111,7 @@ fn a_remote_main_session_lists_tools_and_the_capabilities_kept_on_its_machine() 
             ("Local network (set on agent-server)", false, false),
             ("Browser use (set on agent-server)", false, false),
             ("WARP access (set on agent-server)", false, false),
+            ("Pi server control (set on agent-server)", false, false),
             ("authsudo (set on agent-server)", false, false),
             ("Session grants (only for sessions on aso)", false, false),
         ]
@@ -128,6 +129,7 @@ fn a_remote_main_session_lists_tools_and_the_capabilities_kept_on_its_machine() 
             ("Local network (set on agent-server)", false, false),
             ("Browser use (set on agent-server)", false, false),
             ("WARP access (set on agent-server)", false, false),
+            ("Pi server control (set on agent-server)", false, false),
             ("authsudo (set on agent-server)", false, false),
             ("Session grants (only for sessions on aso)", false, false),
         ]
@@ -181,7 +183,7 @@ fn the_tools_item_is_disabled_with_its_reason_or_absent() {
     );
     assert_eq!(first(tools(0, &Lookups::default())), here);
     // A second account's machine has no tools item; its first item is computer use.
-    assert_eq!(tools(2, &Lookups::default()).len(), 6);
+    assert_eq!(tools(2, &Lookups::default()).len(), 7);
     let agent = RowTarget::Agent {
         owner: Selected {
             host: 1,
@@ -225,6 +227,12 @@ fn session_flags_toggle_independently_and_keep_remote_state_visible() {
         ("localNetwork", "Local network", "9", "set_local_network"),
         ("browserUse", "Browser use", "10", "set_browser_use"),
         ("warpAccess", "WARP access", "11", "set_warp_access"),
+        (
+            "serverControl",
+            "Pi server control",
+            "12",
+            "set_server_control",
+        ),
     ];
     for (enabled, ..) in flags {
         let session =
@@ -262,10 +270,12 @@ fn session_flags_on_primary_use_direct_stdio_without_a_tools_grant() {
     hosts.list[1].sessions[0].runtime_instance_id = None;
     let menu = Capabilities::read_for_row(&hosts, &row(1, "s1"), None).unwrap();
     let entries = menu.items(&Lookups::default());
-    for (item, name) in entries[2..5]
-        .iter()
-        .zip(["local network", "browser use", "WARP access"])
-    {
+    for (item, name) in entries[2..6].iter().zip([
+        "local network",
+        "browser use",
+        "WARP access",
+        "Pi server control",
+    ]) {
         let action = item.action.as_ref().unwrap();
         assert!(
             matches!(action, CapabilityAction::SetFlag { hub: Some(hub), .. } if hub == "agent-server")
@@ -362,7 +372,7 @@ fn signed_hub_grant_toggle_keeps_its_destination_and_session() {
 fn authsudo_on_this_computer_shows_its_state_and_toggles_it() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = machines();
-    let item = |id, lookups: &Lookups| items(&hosts, row(0, id), dir.path(), lookups)[5].clone();
+    let item = |id, lookups: &Lookups| items(&hosts, row(0, id), dir.path(), lookups)[6].clone();
     fn state(item: &CapabilityItem) -> Vec<(&str, bool, bool)> {
         shown(std::slice::from_ref(item))
     }
@@ -405,7 +415,7 @@ fn authsudo_on_this_computer_shows_its_state_and_toggles_it() {
 fn authsudo_of_an_ended_local_session_can_be_revoked_but_not_granted() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = ended_hosts();
-    let item = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[5].clone();
+    let item = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[6].clone();
     let not_granted = item(&with_authsudo(Some(false)));
     assert_eq!(
         shown(std::slice::from_ref(&not_granted)),
@@ -431,7 +441,7 @@ fn session_grants_list_each_grant_with_its_revoke_and_revoke_all() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = machines();
     let grants_item =
-        |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[6].clone();
+        |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[7].clone();
     let scope = grant(
         "Secrets Broker: mysql-gc:prod (Production)",
         Revoke::Scope("mysql-gc:prod".into()),
@@ -481,7 +491,7 @@ fn session_grants_list_each_grant_with_its_revoke_and_revoke_all() {
 fn session_grants_without_grants_are_disabled_with_the_reason() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = machines();
-    let label = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[6].clone();
+    let label = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[7].clone();
     let disabled = |text: &str| (text.to_owned(), false, Vec::new());
     let state = |item: CapabilityItem| (item.label, item.action.is_some(), item.submenu);
     assert_eq!(
@@ -600,6 +610,12 @@ fn each_capability_click_sends_its_local_server_command() {
                     json!({"id":"11", "type":"set_warp_access", "sessionId":"s2", "enabled":true})
                 ]
             ),
+            (
+                "Pi server control".to_owned(),
+                vec![
+                    json!({"id":"12", "type":"set_server_control", "sessionId":"s2", "enabled":true})
+                ]
+            ),
             ("authsudo".to_owned(), vec![authsudo("grant")]),
             (
                 "Secrets Broker: mysql-gc:prod".to_owned(),
@@ -618,7 +634,7 @@ fn each_capability_click_sends_its_local_server_command() {
     with_grants.authsudo = Some(Ok(Some(true)));
     let actions = clicks(0, "s2", &with_grants);
     assert_eq!(
-        actions[4],
+        actions[5],
         ("authsudo".to_owned(), vec![authsudo("revoke")])
     );
     assert_eq!(

@@ -72,6 +72,12 @@ const WARP_ACCESS: SessionFlag = SessionFlag {
     command: "set_warp_access",
     id: "11",
 };
+const SERVER_CONTROL: SessionFlag = SessionFlag {
+    label: "Pi server control",
+    operation: "update Pi server control",
+    command: "set_server_control",
+    id: "12",
+};
 
 /// What a capability item does when clicked.
 #[derive(Clone, Debug, PartialEq)]
@@ -146,6 +152,7 @@ pub(super) struct Capabilities {
     local_network: bool,
     browser_use: bool,
     warp_access: bool,
+    server_control: bool,
     direct_hub: Option<String>,
     live: bool,
     /// The session's machine when it is not this computer.
@@ -175,6 +182,7 @@ impl Capabilities {
             local_network: session.is_some_and(|session| session.local_network),
             browser_use: session.is_some_and(|session| session.browser_use),
             warp_access: session.is_some_and(|session| session.warp_access),
+            server_control: session.is_some_and(|session| session.server_control),
             direct_hub: (machine.account == 0
                 && machine.host_id == "agent-server"
                 && hosts.is_hub(*host)
@@ -236,6 +244,7 @@ impl Capabilities {
             self.flag_item(LOCAL_NETWORK, self.local_network),
             self.flag_item(BROWSER_USE, self.browser_use),
             self.flag_item(WARP_ACCESS, self.warp_access),
+            self.flag_item(SERVER_CONTROL, self.server_control),
             self.authsudo_item(&lookups.authsudo),
             self.grants_item(&lookups.grants),
         ];

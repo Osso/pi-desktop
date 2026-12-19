@@ -85,9 +85,10 @@ elif command == "session_grants":
     session_grants(frame)
 else:
     ids = {"grant_remote_execution": "1", "revoke_remote_execution": "3", "set_computer_use": "4",
-           "set_local_network": "9", "set_browser_use": "10", "set_warp_access": "11"}
+           "set_local_network": "9", "set_browser_use": "10", "set_warp_access": "11",
+           "set_server_control": "12"}
     labels = {"set_local_network": "local network", "set_browser_use": "browser use",
-              "set_warp_access": "WARP access"}
+              "set_warp_access": "WARP access", "set_server_control": "Pi server control"}
     assert frame["id"] == ids[command]
     if command in ("set_computer_use", *labels):
         assert isinstance(frame["enabled"], bool)

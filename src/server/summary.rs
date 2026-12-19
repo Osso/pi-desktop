@@ -66,6 +66,7 @@ pub struct SessionSummary {
     pub local_network: bool,
     pub browser_use: bool,
     pub warp_access: bool,
+    pub server_control: bool,
     /// The managed project the session runs in; absent for ordinary paths.
     pub project_id: Option<String>,
 }
@@ -111,6 +112,7 @@ impl SessionSummary {
             local_network: value["localNetwork"].as_bool() == Some(true),
             browser_use: value["browserUse"].as_bool() == Some(true),
             warp_access: value["warpAccess"].as_bool() == Some(true),
+            server_control: value["serverControl"].as_bool() == Some(true),
             project_id: text("projectId"),
         })
     }
