@@ -276,7 +276,12 @@ fn unloaded_session_shows_its_status_and_opens_on_click(cx: &mut gpui_kit::TestA
         .unwrap()
         .center();
     visual.simulate_click(at, Default::default());
-    chat.read_with(&visual, |chat, _| assert!(chat.is_open(0, "s2")));
+    chat.update(cx, |chat, _| {
+        let sent = chat.hosts.take_outbox(0);
+        let mut starts = sent.iter().filter(|frame| frame["type"] == "start_session");
+        assert_eq!(starts.next().unwrap()["resumeSessionId"], "s2");
+        assert!(starts.next().is_none());
+    });
 }
 
 #[gpui_kit::test]
