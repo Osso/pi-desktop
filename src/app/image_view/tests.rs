@@ -70,10 +70,14 @@ fn markdown_links(source: &str) -> Vec<(String, String)> {
 #[test]
 fn windows_image_paths_link_in_prose_and_inline_code() {
     let spaced_path = r"C:\Users\adeia\Pictures\Review copy.png";
-    let source = format!("See {WINDOWS_SCREENSHOT} and `{spaced_path}`.");
+    let slash_path = "d:/Pictures/shot.PNG";
+    let source = format!(
+        "See {WINDOWS_SCREENSHOT}, `{spaced_path}` and {slash_path}. Skip `C:relative.png`."
+    );
     assert_eq!(
         markdown_links(&source),
-        [WINDOWS_SCREENSHOT, spaced_path].map(|path| (path.to_owned(), path.to_owned()))
+        [WINDOWS_SCREENSHOT, spaced_path, slash_path]
+            .map(|path| (path.to_owned(), path.to_owned()))
     );
 }
 
@@ -490,6 +494,7 @@ fn clicking_inline_windows_image_reads_exact_remote_path_and_decodes_png(cx: &mu
     let content = json!({"type":"text", "text":format!("`{WINDOWS_SCREENSHOT}`")});
     let message = json!({"role":"assistant", "content":[content]});
     chat.update(cx, |chat, cx| {
+        chat.links.clear();
         chat.apply_rpc(json!({"type":"message_end", "message":message}), cx);
         cx.notify();
     });
