@@ -273,7 +273,7 @@ fn session_flags_toggle_independently_and_keep_remote_state_visible() {
 fn session_flags_only_show_ineligible_deployments_for_revocation() {
     let mut hosts = machines();
     let mut summary = json!({"sessionId":"s1", "projectId":"beta", "localNetwork":true});
-    let mut menu = |value| {
+    let mut menu = |value: &serde_json::Value| {
         hosts.list[0].sessions[0] = SessionSummary::from_value(value).unwrap();
         Capabilities::read_for_row(&hosts, &row(0, "s1"), None)
             .unwrap()

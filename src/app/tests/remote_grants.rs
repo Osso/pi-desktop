@@ -1,6 +1,31 @@
 use super::*;
 
 #[gpui_kit::test]
+fn session_flags_show_deployments_in_primary_row_popup(cx: &mut TestAppContext) {
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.hosts = live_grant_hosts("s1");
+        chat.hosts.accounts[0].hub_host_id = Some("agent-server".into());
+        chat.hosts.accounts[0].status = crate::server::Status::Online;
+        chat.hosts.list[1].sessions[0].allow_deployments = Some(false);
+        chat.session.selected = None;
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1000.)));
+    visual.update(|window, cx| window.right_click("session:1:s1".to_owned(), cx));
+    visual.run_until_parked();
+    visual.update(|window, _| {
+        let item = window.find_by_label("Allow deployments").bounds();
+        assert!(item.size.height > gpui_kit::px(0.));
+        assert!(item.bottom() <= window.viewport_size().height);
+    });
+}
+
+#[gpui_kit::test]
 #[ignore = "requires a disposable running agent-server session and the local Pi server"]
 async fn live_session_menu_grants_and_revokes_remote_execution(cx: &mut TestAppContext) {
     use crate::remote_grants::{self, Change};
