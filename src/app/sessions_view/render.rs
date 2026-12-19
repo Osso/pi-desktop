@@ -180,7 +180,9 @@ impl ChatView {
                     .bg(primary)
                     .text_color(primary_foreground)
                     .hover(|el| el.bg(primary_hover)),
-                false => el.hover(|el| el.bg(accent)),
+                false => el
+                    .when(entry.muted, |el| el.text_color(tokens::muted_text(cx)))
+                    .hover(|el| el.bg(accent)),
             })
             .on_click(cx.listener(move |this, _, window, cx| {
                 if this

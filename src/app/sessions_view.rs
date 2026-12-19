@@ -15,7 +15,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use super::{ChatView, sidebar};
-use crate::picker::{age, turn_label};
+use crate::picker::{UNLOADED_LABEL, age, turn_label};
 use crate::server::{Host, SessionSummary};
 
 mod render;
@@ -56,6 +56,7 @@ pub(super) struct Entry {
     pub session_id: String,
     pub label: String,
     pub running: bool,
+    muted: bool,
     /// The machine's host id: the first grouping level.
     pub machine: String,
     /// The session's directory: the second grouping level, under the machine.
@@ -235,6 +236,7 @@ fn session_entries(
                 session_id: session.session_id.clone(),
                 label,
                 running: session.running,
+                muted: !archived && session.unloaded,
                 machine: host.label.clone(),
                 cwd: session.cwd.clone(),
                 offline: !host.is_online(),
@@ -290,11 +292,12 @@ fn session_detail(
         session.in_terminal(),
         session.display_turn().zip(busy),
     ) {
+        (true, _, _, _) => "archived",
+        _ if session.unloaded => UNLOADED_LABEL,
         (false, true, false, Some((turn, busy))) => {
             let (label, busy) = turn_label(turn, busy, now);
             return (label, Some(busy));
         }
-        (true, _, _, _) => "archived",
         (false, true, true, _) => "running in a terminal",
         (false, true, false, _) => "running",
         (false, false, _, _) => "ended",

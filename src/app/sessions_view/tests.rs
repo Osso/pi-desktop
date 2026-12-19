@@ -490,6 +490,37 @@ fn assert_archived_restore_result(chat: &mut super::ChatView, open: bool) {
 }
 
 #[gpui_kit::test]
+fn unloaded_session_shows_its_status_and_remains_selectable_in_sessions_view(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{click, draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    cx.update(crate::app::picker::bind_keys);
+    let sessions = [
+        json!({"sessionId":"ended", "cwd":"/p", "status":"ended"}),
+        json!({"sessionId":"saved", "cwd":"/p", "status":"ended", "unloaded":true}),
+    ];
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.hosts.list[0].sessions = host("hub", &sessions).sessions;
+        cx.notify();
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-l");
+    chat.read_with(cx, |chat, cx| {
+        let selected = chat.selected_entry(cx).unwrap();
+        assert_eq!(selected.session_id, "ended");
+        assert!(selected.detail.ends_with("  ·  ended"));
+    });
+    click(cx, window, "session-entry-saved");
+    chat.read_with(cx, |chat, cx| {
+        let selected = chat.selected_entry(cx).unwrap();
+        assert_eq!(selected.session_id, "saved");
+        assert!(selected.detail.ends_with("  ·  Unloaded"));
+    });
+}
+
+#[gpui_kit::test]
 fn clicking_a_running_search_result_opens_that_row_not_the_highlight(
     cx: &mut gpui_kit::TestAppContext,
 ) {
