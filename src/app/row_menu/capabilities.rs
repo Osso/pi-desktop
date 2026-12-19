@@ -78,6 +78,12 @@ const SERVER_CONTROL: SessionFlag = SessionFlag {
     command: "set_server_control",
     id: "12",
 };
+const DEPLOYMENTS: SessionFlag = SessionFlag {
+    label: "Allow deployments",
+    operation: "update deployment access",
+    command: "set_allow_deployments",
+    id: "14",
+};
 const KEEP_OPEN: SessionFlag = SessionFlag {
     label: "Keep open",
     operation: "update Keep open",
@@ -159,6 +165,7 @@ pub(super) struct Capabilities {
     browser_use: bool,
     warp_access: bool,
     server_control: bool,
+    allow_deployments: Option<bool>,
     keep_open: bool,
     direct_hub: Option<String>,
     live: bool,
@@ -190,6 +197,7 @@ impl Capabilities {
             browser_use: session.is_some_and(|session| session.browser_use),
             warp_access: session.is_some_and(|session| session.warp_access),
             server_control: session.is_some_and(|session| session.server_control),
+            allow_deployments: session.and_then(|session| session.allow_deployments),
             keep_open: session.is_some_and(|session| session.keep_open),
             direct_hub: (machine.account == 0
                 && machine.host_id == "agent-server"
@@ -246,18 +254,24 @@ impl Capabilities {
     }
 
     pub(super) fn items(&self, lookups: &Lookups) -> Vec<CapabilityItem> {
-        let remote = self.remote_execution_item(&lookups.remote);
-        let rest = [
+        let mut items = Vec::new();
+        items.extend(self.remote_execution_item(&lookups.remote));
+        items.extend([
             self.computer_use_item(&lookups.remote),
             self.flag_item(LOCAL_NETWORK, self.local_network),
             self.flag_item(BROWSER_USE, self.browser_use),
             self.flag_item(WARP_ACCESS, self.warp_access),
             self.flag_item(SERVER_CONTROL, self.server_control),
+        ]);
+        if let Some(allowed) = self.allow_deployments {
+            items.push(self.flag_item(DEPLOYMENTS, allowed));
+        }
+        items.extend([
             self.flag_item(KEEP_OPEN, self.keep_open),
             self.authsudo_item(&lookups.authsudo),
             self.grants_item(&lookups.grants),
-        ];
-        remote.into_iter().chain(rest).collect()
+        ]);
+        items
     }
 
     fn remote_execution_item(&self, lookup: &Lookup<Change>) -> Option<CapabilityItem> {
@@ -506,8 +520,13 @@ impl CapabilityAction {
                 ..
             } => {
                 let state = if *enable { "allowed" } else { "disabled" };
+                let label = if *flag == DEPLOYMENTS {
+                    "Deployments"
+                } else {
+                    flag.label
+                };
                 (
-                    format!("{} {state} for {session_label}", flag.label),
+                    format!("{label} {state} for {session_label}"),
                     flag.operation,
                 )
             }

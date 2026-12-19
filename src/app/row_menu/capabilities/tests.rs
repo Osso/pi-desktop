@@ -235,11 +235,17 @@ fn session_flags_toggle_independently_and_keep_remote_state_visible() {
             "12",
             "set_server_control",
         ),
+        (
+            "allowDeployments",
+            "Allow deployments",
+            "14",
+            "set_allow_deployments",
+        ),
         ("keepOpen", "Keep open", "13", "set_keep_open"),
     ];
     for (enabled, ..) in flags {
         let session =
-            SessionSummary::from_value(&json!({"sessionId":"s1", "cwd":"/p", (enabled):true}))
+            SessionSummary::from_value(&json!({"sessionId":"s1", "cwd":"/p", "projectId":"beta", "deployEligible":true, (enabled):true}))
                 .unwrap();
         for host in &mut hosts.list {
             host.sessions[0] = session.clone();
@@ -264,20 +270,52 @@ fn session_flags_toggle_independently_and_keep_remote_state_visible() {
 }
 
 #[test]
+fn session_flags_only_show_ineligible_deployments_for_revocation() {
+    let mut hosts = machines();
+    let mut summary = json!({"sessionId":"s1", "projectId":"beta", "localNetwork":true});
+    let mut menu = |value| {
+        hosts.list[0].sessions[0] = SessionSummary::from_value(value).unwrap();
+        Capabilities::read_for_row(&hosts, &row(0, "s1"), None)
+            .unwrap()
+            .items(&Lookups::default())
+    };
+    assert!(
+        !menu(&summary)
+            .iter()
+            .any(|item| item.label == "Allow deployments")
+    );
+    summary["allowDeployments"] = json!(true);
+    let entries = menu(&summary);
+    let item = entries
+        .iter()
+        .find(|item| item.label == "Allow deployments")
+        .unwrap();
+    assert!(item.checked);
+    assert_eq!(
+        item.action.as_ref().unwrap().frames(),
+        [json!({"id":"14", "type":"set_allow_deployments", "sessionId":"s1", "enabled":false})]
+    );
+}
+
+#[test]
 fn session_flags_on_primary_use_direct_stdio_without_a_tools_grant() {
     use crate::server::Status;
     let mut hosts = machines();
     hosts.accounts[0].hub_host_id = Some("agent-server".into());
     hosts.accounts[0].status = Status::Online;
     hosts.list[1].status = Status::Online;
-    hosts.list[1].sessions[0].runtime_instance_id = None;
+    hosts.list[1].sessions[0] = SessionSummary::from_value(&json!({
+        "sessionId":"s1", "projectId":"beta", "deployEligible":true
+    }))
+    .unwrap();
     let menu = Capabilities::read_for_row(&hosts, &row(1, "s1"), None).unwrap();
     let entries = menu.items(&Lookups::default());
-    for (item, name) in entries[2..7].iter().zip([
+    for (item, name) in entries[2..8].iter().zip([
         "local network",
         "browser use",
         "WARP access",
         "Pi server control",
+        "deployment access",
         "Keep open",
     ]) {
         let action = item.action.as_ref().unwrap();

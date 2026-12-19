@@ -89,6 +89,8 @@ pub struct SessionSummary {
     pub browser_use: bool,
     pub warp_access: bool,
     pub server_control: bool,
+    /// None hides the toggle. A prior grant remains revocable after eligibility ends.
+    pub allow_deployments: Option<bool>,
     /// Pi server does not unload the session when it is idle.
     pub keep_open: bool,
     /// Pi server unloaded the idle session; a resume wakes it.
@@ -112,7 +114,10 @@ impl SessionSummary {
             let text = value[key].as_str().filter(|text| !text.trim().is_empty());
             text.map(str::to_owned)
         };
+        let deployments = value["allowDeployments"].as_bool() == Some(true);
+        let eligible = value["deployEligible"].as_bool() == Some(true);
         Some(Self {
+            allow_deployments: (eligible || deployments).then_some(deployments),
             session_id: inventory_id(&value["sessionId"])?.to_owned(),
             name: text("name"),
             first_message_line: value["firstMessage"]
