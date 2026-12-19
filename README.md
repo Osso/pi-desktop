@@ -114,7 +114,7 @@ In chat messages, absolute PDF paths and `~/` PDF paths are clickable, including
 
 ## Status
 
-Milestone 1: transcript (user, streamed markdown, thinking, tool calls with output tail), prompt, steer, abort, history load via `get_messages`.
+Milestone 1: transcript (user, streamed markdown, thinking, tool calls with output tail; a running command opens its tail after 2 s, so quick commands do not shift the transcript), prompt, steer, abort, history load via `get_messages`.
 Milestone 2 and TUI gaps, need the pi fork's RPC additions (`clear_queue` for Alt+Up, `navigate_tree` for `/tree`):
 - The `ask_questions` panel ignores Ctrl+Enter and Esc on a live question the server has already withdrawn. Neither key answers or cancels its replacement, and Esc does not stop the turn.
 - Agents sidebar: The sidebar shows each agent's children directly below that agent, before the next sibling, even while loading. The list and lifecycle come from `get_agents`/`agent_updated`, a child agent's transcript from `get_agent_messages` (updates are applied, and the shown agent reloaded, at most every 3 s); while the shown child works, its snapshot's `currentActivity` shows "Thinking..." or "Running <tool>..." with the time since its `startedAt`, and its running call counts its duration, steering with `steer_agent`. A detached background job (`bash`/`pyrun_eval`, see [child background view](docs/specs/child-background-view.md)) shows one tool card with its command/code and growing output, polled every 3 s while it runs. Without a Supervisor (`--no-supervisor`) the sidebar stays hidden and a notice explains why.

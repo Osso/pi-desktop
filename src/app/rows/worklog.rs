@@ -398,13 +398,23 @@ fn render_entry_icon(icon: Lucide, color: Hsla) -> Div {
         .child(Icon::new(icon).size(rpx(13.)).text_color(color))
 }
 
+/// How long a command runs before its output tail opens. Most commands end
+/// sooner; opening and closing their tail at once shifts the transcript.
+const RUNNING_TAIL_DELAY_MS: u64 = 2000;
+
+/// A running command shows its output tail once it has run a while. An
+/// unknown start (a call already running on attach) shows it at once.
+pub(in crate::app) fn shows_running_tail(tool: &ToolRow, now_ms: u64) -> bool {
+    tool.status == ToolStatus::Running
+        && tool.name == "bash"
+        && crate::worklog::elapsed_ms(tool, now_ms).is_none_or(|ms| ms >= RUNNING_TAIL_DELAY_MS)
+}
+
 /// An expanded entry's details, or a running command's output tail.
 fn entry_details(row: &Row, expanded: bool, rcx: &RowContext, cx: &App) -> Option<Div> {
     let details = match row {
         Row::Thinking(text, ..) if expanded => tools::render_thinking(text, cx),
-        Row::Tool(tool)
-            if expanded || (tool.status == ToolStatus::Running && tool.name == "bash") =>
-        {
+        Row::Tool(tool) if expanded || shows_running_tail(tool, rcx.now_ms) => {
             tools::render_details(tool, expanded, rcx, cx)
         }
         _ => return None,

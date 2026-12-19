@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn a_running_command_opens_its_output_tail_only_after_two_seconds() {
+    use crate::app::rows::shows_running_tail;
+    use crate::transcript::{ToolRow, ToolStatus};
+    let tool = |name: &str, status, started_at| ToolRow {
+        name: name.into(),
+        status,
+        started_at,
+        ..Default::default()
+    };
+    let now = 10_000;
+    // A quick command ends before its tail opens, so the transcript does not jump.
+    assert!(!shows_running_tail(
+        &tool("bash", ToolStatus::Running, Some(now - 1_999)),
+        now
+    ));
+    assert!(shows_running_tail(
+        &tool("bash", ToolStatus::Running, Some(now - 2_000)),
+        now
+    ));
+    // Attached mid-run: the start is unknown, so the tail shows at once.
+    assert!(shows_running_tail(
+        &tool("bash", ToolStatus::Running, None),
+        now
+    ));
+    assert!(!shows_running_tail(
+        &tool("bash", ToolStatus::Done, Some(0)),
+        now
+    ));
+    assert!(!shows_running_tail(
+        &tool("read", ToolStatus::Running, Some(0)),
+        now
+    ));
+}
+
+#[test]
 fn timer_refreshes_only_rows_with_changing_times() {
     use crate::transcript::{Row, Splice, ThinkingTime, ToolRow, ToolStatus};
     let tool = |status| {

@@ -27,6 +27,8 @@ use gpui_kit::component::tooltip::Tooltip;
 mod worklog;
 
 use worklog::render_work_row;
+#[cfg(test)]
+pub(in crate::app) use worklog::shows_running_tail;
 
 /// Max width of the transcript column (T3 Code's `max-w-3xl`).
 pub(super) const COLUMN_WIDTH: f32 = 768.;
