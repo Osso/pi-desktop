@@ -109,10 +109,15 @@ fn linkify_node(node: &Node, source: &str, output: &mut String, copied: &mut usi
     let raw = &source[start..end];
     match node {
         Node::Text(_) => linkify_text(raw, source, start, output, copied),
-        Node::InlineCode(code) if is_bare_file_link(&code.value) => {
-            output.push_str(&source[*copied..start]);
-            append_link(output, raw, &code.value);
-            *copied = end;
+        Node::InlineCode(code) => {
+            if let Some(paths) = file_link_paths(&code.value) {
+                output.push_str(&source[*copied..start]);
+                match paths.as_slice() {
+                    [path] => append_link(output, raw, path),
+                    _ => append_links(output, &paths, |path| format!("`{path}`")),
+                }
+                *copied = end;
+            }
         }
         // GFM already handles HTTP(S), but gives bare www links an HTTP destination.
         Node::Link(link) if link.url.strip_prefix("http://") == Some(raw) => {
@@ -156,6 +161,34 @@ fn is_bare_file_link(text: &str) -> bool {
     is_file_path(text) && (is_image_ref(text) || is_pdf_path(text))
 }
 
+/// Agents often name several files with a shell brace pattern such as
+/// `/proof/{before,after}/shot.png`. No file has that literal name, so link
+/// each expanded path instead.
+fn file_link_paths(text: &str) -> Option<Vec<String>> {
+    let paths = expand_braces(text);
+    paths
+        .iter()
+        .all(|path| is_bare_file_link(path))
+        .then_some(paths)
+}
+
+fn expand_braces(text: &str) -> Vec<String> {
+    let group = text.find('{').and_then(|open| {
+        let close = open + text[open..].find('}')?;
+        let alternatives = &text[open + 1..close];
+        alternatives
+            .contains(',')
+            .then(|| (&text[..open], alternatives, &text[close + 1..]))
+    });
+    let Some((head, alternatives, tail)) = group else {
+        return vec![text.to_owned()];
+    };
+    alternatives
+        .split(',')
+        .flat_map(|alternative| expand_braces(&format!("{head}{alternative}{tail}")))
+        .collect()
+}
+
 fn link_delimiter(ch: char) -> bool {
     ch.is_whitespace()
         || matches!(
@@ -170,19 +203,23 @@ fn linkify_text(text: &str, source: &str, start: usize, output: &mut String, cop
         let label = token
             .trim_end_matches(link_delimiter)
             .trim_end_matches(['.', ',', ';', ':', '!', '?']);
-        if let Some(destination) = bare_link_destination(label) {
+        let links = match file_link_paths(label) {
+            Some(paths) => Some(paths),
+            None => web_link_destination(label).map(|url| vec![url]),
+        };
+        if let Some(links) = links {
             output.push_str(&source[*copied..offset]);
-            append_link(output, &escape_link_label(label), &destination);
+            match links.as_slice() {
+                [link] => append_link(output, &escape_link_label(label), link),
+                _ => append_links(output, &links, |path| escape_link_label(path)),
+            }
             *copied = offset + label.len();
         }
         offset += token.len();
     }
 }
 
-fn bare_link_destination(text: &str) -> Option<Cow<'_, str>> {
-    if is_bare_file_link(text) {
-        return Some(Cow::Borrowed(text));
-    }
+fn web_link_destination(text: &str) -> Option<String> {
     let host = text.split(['/', '?', '#']).next()?;
     let (_, suffix) = host.rsplit_once('.')?;
     let has_domain_labels = host.split('.').all(is_domain_label);
@@ -191,7 +228,7 @@ fn bare_link_destination(text: &str) -> Option<Cow<'_, str>> {
         return None;
     }
     let has_path = text[host.len()..].starts_with('/');
-    (has_path || is_common_web_suffix(suffix)).then(|| Cow::Owned(format!("https://{text}")))
+    (has_path || is_common_web_suffix(suffix)).then(|| format!("https://{text}"))
 }
 
 fn is_domain_label(label: &str) -> bool {
@@ -225,6 +262,15 @@ fn escape_link_label(path: &str) -> String {
         label.push(ch);
     }
     label
+}
+
+fn append_links(output: &mut String, paths: &[String], label: impl Fn(&str) -> String) {
+    for (index, path) in paths.iter().enumerate() {
+        if index > 0 {
+            output.push_str(", ");
+        }
+        append_link(output, &label(path), path);
+    }
 }
 
 fn append_link(output: &mut String, label: &str, path: &str) {

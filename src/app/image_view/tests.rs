@@ -82,6 +82,31 @@ fn pdf_paths_in_prose_and_inline_code_are_links_not_images() {
 }
 
 #[test]
+fn brace_patterns_link_each_expanded_file() {
+    let source = "Screenshots: `/proof/{before,after}/out/01-wait.png`. Also ~/r/{a,b}.pdf and /tmp/{x}.png.";
+    let expected = [
+        (
+            "/proof/before/out/01-wait.png",
+            "/proof/before/out/01-wait.png",
+        ),
+        (
+            "/proof/after/out/01-wait.png",
+            "/proof/after/out/01-wait.png",
+        ),
+        ("~/r/a.pdf", "~/r/a.pdf"),
+        ("~/r/b.pdf", "~/r/b.pdf"),
+        ("/tmp/{x}.png", "/tmp/{x}.png"),
+    ];
+    assert_eq!(
+        markdown_links(source),
+        expected.map(|(label, url)| (label.to_owned(), url.to_owned()))
+    );
+    assert!(linkify_markdown(source).starts_with(
+        "Screenshots: [`/proof/before/out/01-wait.png`](</proof/before/out/01-wait.png>), [`/proof/after/out/01-wait.png`](</proof/after/out/01-wait.png>)."
+    ));
+}
+
+#[test]
 fn sentence_endings_do_not_hide_a_later_link() {
     let prose = "First sentence. Second sentence.\nA new paragraph.\tDone.";
     assert_eq!(linkify_markdown(prose), prose);
