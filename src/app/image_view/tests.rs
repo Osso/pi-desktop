@@ -13,6 +13,7 @@ use gpui_kit::{
 use serde_json::json;
 
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=";
+const WINDOWS_SCREENSHOT: &str = r"C:\Users\adeia\Pictures\screenshot-2026-12-19_02-36-58.png";
 
 #[test]
 fn image_references_use_the_path_suffix_not_the_query_or_fragment() {
@@ -64,6 +65,16 @@ fn markdown_links(source: &str) -> Vec<(String, String)> {
     let mut links = Vec::new();
     collect_links(&tree, &mut links);
     links
+}
+
+#[test]
+fn windows_image_paths_link_in_prose_and_inline_code() {
+    let spaced_path = r"C:\Users\adeia\Pictures\Review copy.png";
+    let source = format!("See {WINDOWS_SCREENSHOT} and `{spaced_path}`.");
+    assert_eq!(
+        markdown_links(&source),
+        [WINDOWS_SCREENSHOT, spaced_path].map(|path| (path.to_owned(), path.to_owned()))
+    );
 }
 
 #[test]
@@ -471,6 +482,39 @@ fn deliver_remote_read(
         }
     });
     cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn clicking_inline_windows_image_reads_exact_remote_path_and_decodes_png(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let content = json!({"type":"text", "text":format!("`{WINDOWS_SCREENSHOT}`")});
+    let message = json!({"role":"assistant", "content":[content]});
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(json!({"type":"message_end", "message":message}), cx);
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    click_first_text(&mut visual, "message-text-0");
+
+    let [request]: [serde_json::Value; 1] = chat
+        .update(&mut visual, |chat, _| chat.hosts.take_outbox(0))
+        .try_into()
+        .expect("one remote request after clicking the screenshot");
+    assert_eq!(request["type"], "session_rpc");
+    assert_eq!(request["sessionId"], "s1");
+    let command = &request["command"];
+    assert_eq!(command["type"], "call_tool");
+    assert_eq!(command["toolName"], "read");
+    assert_eq!(command["params"]["path"], WINDOWS_SCREENSHOT);
+
+    deliver_remote_read(
+        &mut visual,
+        &chat,
+        &request,
+        json!({"content":[{"type":"image", "mimeType":"image/png", "data":PNG}]}),
+    );
+    assert_decoded(&chat, &mut visual);
 }
 
 #[gpui_kit::test]
