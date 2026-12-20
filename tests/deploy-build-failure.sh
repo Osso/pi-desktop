@@ -88,7 +88,9 @@ def emit_job(action, fail):
     if fail in payload:
         payload[fail] = "wrong"
     state = "failed" if fail in ("state", "nonzero") else "succeeded"
-    output = {"ok": 1 if fail == "not-bool" else True, "output": payload}
+    output = {"ok": 1 if fail == "not-bool" else True}
+    if fail != "no-payload":
+        output["output"] = payload
     print(json.dumps({"id": action + "-1", "state": state, "output": output}))
     if fail == "nonzero":
         sys.exit("terminal job failed")
@@ -220,6 +222,10 @@ class Deploy(unittest.TestCase):
                     action, DIGEST, calls=f"{action} status", fail=field, reject=True
                 )
         self.deploy("status", calls="status", fail="health")
+        self.deploy("status", calls="status", fail="no-payload")
+        self.deploy(
+            "activate", DIGEST, calls="activate status", fail="no-payload", reject=True
+        )
 
     def test_cli_and_launcher(self):
         for args in (

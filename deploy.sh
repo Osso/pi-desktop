@@ -93,7 +93,7 @@ def job(action, digest=None):
         record = json.loads(result.stdout)
         if record["state"] != "succeeded" or record["output"]["ok"] is not True:
             sys.exit(failure)
-        return record["output"]["output"]
+        return record["output"].get("output")
     except (ValueError, KeyError, TypeError):
         sys.exit(failure)
 
