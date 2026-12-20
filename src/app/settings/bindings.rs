@@ -236,8 +236,9 @@ fn shortcut_row(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Value, View, shortcuts};
     use crate::app::tests::{draw, open_chat};
+    use gpui_kit::{AppContext as _, TestAppContext, VisualTestContext};
 
     #[gpui_kit::test]
     fn search_and_rebind_without_dispatching_the_captured_key(cx: &mut TestAppContext) {
