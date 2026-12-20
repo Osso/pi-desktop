@@ -342,6 +342,28 @@ fn an_escalated_question_names_its_session_and_machine_from_another_machine() {
 }
 
 #[test]
+fn an_unlisted_child_names_its_cross_host_owner_without_moving_the_question() {
+    let mut child = question("q1", "01a2951f-child", "none", "2026-12-20T10:00:00Z");
+    child["sessionName"] = json!("implement");
+    child["rootRef"] = json!("aso/root");
+    let root = on(
+        "aso",
+        json!({"sessionId":"root", "name":"NAS Release Manager"}),
+    );
+    let hosts = hub(json!({}), vec![root], vec![child]);
+    let store = ix(&hosts, "agent-server");
+    let item = hosts.inbox_question(store, "q1").unwrap();
+    assert_eq!(item.host_id, "agent-server");
+    assert_eq!(item.session, "implement (aso · NAS Release Manager)");
+    assert_eq!(hosts.inbox(), [item]);
+    assert!(
+        hosts
+            .session_question_of_call(ix(&hosts, "aso"), "root", "t")
+            .is_none()
+    );
+}
+
+#[test]
 fn the_inbox_uses_the_question_session_name_until_its_own_inventory_name_is_known() {
     let mut pending = question("q1", "worker", "none", "2026-11-26T10:00:00Z");
     pending["sessionName"] = json!("Listed worker name");

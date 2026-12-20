@@ -226,8 +226,8 @@ pub struct QuestionSummary {
     pub request: QuestionsRequest,
     pub session_id: String,
     pub session_name: Option<String>,
-    /// Display owner of a broker approval, not its answer destination.
-    pub approval_root: Option<(String, String)>,
+    /// Owning session, not the question's answer destination.
+    pub root_ref: Option<(String, String)>,
     pub agent_id: Option<String>,
     /// Unix milliseconds.
     pub created_at_ms: Option<i64>,
@@ -244,15 +244,14 @@ impl QuestionSummary {
             &value["questions"],
             value["toolCallId"].as_str(),
         )?;
-        let approval_root = value["rootRef"]
+        let root_ref = value["rootRef"]
             .as_str()
-            .filter(|_| request.is_approval())
             .and_then(|root| root.split_once('/'))
             .filter(|(host, session)| !host.is_empty() && !session.is_empty())
             .map(|(host, session)| (host.to_owned(), session.to_owned()));
         Some(Self {
             request,
-            approval_root,
+            root_ref,
             session_name: inventory_id(&value["sessionName"])
                 .map(label_line)
                 .map(str::to_owned),
@@ -267,6 +266,12 @@ impl QuestionSummary {
 
     pub fn id(&self) -> &str {
         &self.request.id
+    }
+
+    pub(super) fn approval_root(&self) -> Option<&(String, String)> {
+        self.root_ref
+            .as_ref()
+            .filter(|_| self.request.is_approval())
     }
 
     pub fn pending_from_main_session(&self, session_id: &str) -> bool {

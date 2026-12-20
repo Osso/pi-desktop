@@ -158,16 +158,7 @@ impl Hosts {
         let host = &self.list[ix];
         let escalated = q.review == "escalated";
         let (machine, id) = self.question_source(host, q);
-        let summary = self
-            .list
-            .iter()
-            .find(|h| h.account == host.account && h.host_id == machine)
-            .and_then(|h| h.session(id));
-        let session = match (summary, &q.session_name) {
-            (Some(s), _) if s.name.is_some() => s.label(),
-            (_, Some(name)) if q.approval_root.is_none() => name.clone(),
-            _ => summary.map_or_else(|| short_id(id), SessionSummary::label),
-        };
+        let session = self.question_label(host, machine, id, q);
         let state = if escalated && store_offline {
             InboxState::Unavailable
         } else if !host.is_online() {
@@ -194,8 +185,33 @@ impl Hosts {
         }
     }
 
+    fn question_label(&self, host: &Host, machine: &str, id: &str, q: &QuestionSummary) -> String {
+        let lookup = |machine: &str, id: &str| {
+            self.list
+                .iter()
+                .find(|h| h.account == host.account && h.host_id == machine)
+                .and_then(|h| h.session(id))
+        };
+        let summary = lookup(machine, id);
+        if q.approval_root().is_some() {
+            return summary.map_or_else(|| short_id(id), SessionSummary::label);
+        }
+        let source = match (summary, &q.session_name) {
+            (Some(s), _) if s.name.is_some() => s.label(),
+            (_, Some(name)) => name.clone(),
+            _ => summary.map_or_else(|| short_id(id), SessionSummary::label),
+        };
+        if let Some((owner, root)) = &q.root_ref
+            && (owner != machine || root != id)
+            && let Some(parent) = lookup(owner, root)
+        {
+            return format!("{source} ({owner} · {})", parent.label());
+        }
+        source
+    }
+
     fn question_source<'a>(&'a self, host: &'a Host, q: &'a QuestionSummary) -> (&'a str, &'a str) {
-        if let Some((machine, id)) = &q.approval_root {
+        if let Some((machine, id)) = q.approval_root() {
             return (machine, id);
         }
         // The Supervisor can store an escalated question away from its session.
@@ -295,7 +311,7 @@ impl Hosts {
                     .filter(move |q| !store.answering.contains(q.id()))
                     .map(move |q| (ix, q))
             })
-            .filter(move |(ix, q)| match &q.approval_root {
+            .filter(move |(ix, q)| match q.approval_root() {
                 Some((machine, root)) => {
                     q.state == "pending"
                         && self.list[host].host_id == *machine
