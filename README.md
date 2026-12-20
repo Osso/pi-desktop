@@ -9,10 +9,16 @@ Native desktop client for our pi fork, built on [gpui-kit](https://crates.io/cra
 ## Run
 
 ```sh
-cargo run --release                                   # every machine behind the hub, no session open
+cargo run --release                                   # restore saved windows, if any
 cargo run --release -- --session aso:<session-id>     # open that session once the hub lists it on aso
 cargo run --release --no-default-features             # upstream GPUI instead of GPUI Fast
 ```
+
+### Graceful restart
+
+Closing a window or stopping Desktop with `SIGTERM` or `SIGHUP` saves each affected window’s selected account, machine, session, and agent, along with unsent composer drafts and their attachments. Desktop copies temporary pasted attachments and keeps references to ordinary files. Snapshot files and attachment copies use mode `0600` under `~/.local/state/pi-desktop/`.
+
+On normal startup without `--session`, Desktop restores the saved windows, their selections, and their editable drafts without sending them or starting stopped workers. See the [graceful restart spec](docs/specs/graceful-restart.md).
 
 ## Local server startup
 
@@ -152,12 +158,19 @@ Client-side built-ins currently handled: `/model`, `/resume`, `/new`, `/fork`, `
 
 On Linux, run `PYTHONPATH=<desktop-control/scripts> python3 tests/pyrun-hover.py <pi-desktop-binary>` to check the collapsed Pyrun row on a private display. The test hovers the `import` preview and checks the visible finish time against a fixed UTC fixture. It does not use the open Desktop window.
 
+Run `python3 tests/signal-restart.py target/debug/pi-desktop` on Linux to check graceful shutdown and draft restoration on a private display with a disposable hub.
+
 `cargo test` includes round trips through `tests/fixtures/fake_pi_server.py`, a fake `pi server` hub with two spokes that speaks the section 4 and 7 protocol (in-memory sessions and questions per machine, an echo instead of a model, and a fake-only `fake_link` command that takes a spoke offline): routing by `hostId`, a spoke going offline and back, the merged inbox. It also serves visual checks: on a computer named like the hub file's name, `PI_DESKTOP_PI=tests/fixtures/fake_pi_server.py` runs it as the hub (default state: hub agent-server, spokes aso and travel-laptop, the laptop offline).
 
 ## Deployment
 
-Run `./deploy.sh aso` to deploy Pi Desktop on `aso`. The script requires a clean `master` checkout and rejects local changes or unpushed commits. It fetches from Git, fast-forwards `master` to `origin/master`, builds Pi Desktop, then restarts it. It does not rely on Syncthing to update the checkout.
+`deploy.sh` targets only `aso` for [Release Manager operations](docs/specs/release-manager.md):
+
+- `./deploy.sh build` builds committed `HEAD` locally without contacting Release Manager. It rejects tracked changes and excludes untracked files. The release tree is `target/rm/pi-desktop-<full HEAD>`.
+- `./deploy.sh stage` publishes and stages the existing release tree for `HEAD`. It does not build or activate the release.
+- `./deploy.sh status` requests status. The job must succeed, but the application does not have to be healthy.
+- `./deploy.sh activate sha256:DIGEST` and `./deploy.sh rollback sha256:DIGEST` switch to the specified release. Both require status to confirm that the requested, installed, and running digests match, health is `healthy`, and there is no diagnostic. Use 64 lowercase hexadecimal digits for `DIGEST`.
 
 ## Updates
 
-On Linux x86_64 and macOS Apple Silicon the sidebar offers "Update to v…" when a newer GitHub release exists; a click downloads it, checks its SHA-256 and restarts ([spec](docs/specs/self-update.md)). Releases come from `v*` tags (`.github/workflows/release.yml`).
+On Linux x86_64, only unmanaged installations use self-update. On macOS Apple Silicon and eligible Linux installations, the sidebar offers **Update to v…** when a newer GitHub release exists. The update downloads the release, checks its SHA-256, and restarts Desktop. See the [self-update spec](docs/specs/self-update.md). Releases come from `v*` tags (`.github/workflows/release.yml`).
