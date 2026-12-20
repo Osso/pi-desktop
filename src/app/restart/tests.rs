@@ -9,8 +9,15 @@ fn restart_windows_remain_separate_and_claimed_until_restore(cx: &mut TestAppCon
     for text in ["one", "two"] {
         let (window, chat) = open_chat(cx);
         draw(cx, window);
-        cx.simulate_input(window, text);
-        chat.update(cx, |chat, cx| chat.save_window(root.path(), cx).unwrap());
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.input
+                    .update(cx, |input, cx| input.set_value(text, window, cx));
+                assert_eq!(chat.input.read(cx).value(), text);
+                chat.save_window(root.path(), cx).unwrap();
+            });
+        })
+        .unwrap();
     }
     let saved = read_windows(root.path()).unwrap();
     assert_eq!(saved.len(), 2);

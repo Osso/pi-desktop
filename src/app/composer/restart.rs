@@ -291,14 +291,12 @@ fn copy_private_paste(source: &Path, dir: &Path) -> Result<TempPath> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    use gpui_kit::{AppContext as _, Entity, TestAppContext};
+    use gpui_kit::{AppContext as _, TestAppContext};
 
     use super::*;
     use crate::app::attach::{Upload, UploadState};
     use crate::app::composer::Submission;
-    use crate::app::tests::{draw, open_chat, open_test_window};
+    use crate::app::tests::{draw, open_chat};
 
     fn selected(session_id: &str) -> Selected {
         Selected {
@@ -354,9 +352,11 @@ mod tests {
             .unwrap();
         assert_eq!(snapshot.len(), 2);
 
-        let (window, chat) = fresh_chat(cx);
+        let (window, chat) = open_chat(cx);
         cx.update_window(window, |_, window, cx| {
             chat.update(cx, |chat, cx| {
+                chat.session.selected = None;
+                chat.swap_draft(window, cx);
                 chat.restore_restart_drafts(&snapshot, dir.path(), window, cx)
                     .unwrap();
                 assert!(chat.session.selected.is_none());
@@ -494,6 +494,7 @@ mod tests {
                     restored.metadata().unwrap().permissions().mode() & 0o777,
                     0o600
                 );
+                chat.links.clear();
                 chat.submit(window, cx);
                 let frames = chat.hosts.take_outbox(0);
                 assert_eq!(frames[0]["command"]["message"], restored.to_str().unwrap());
@@ -502,11 +503,5 @@ mod tests {
             });
         })
         .unwrap();
-    }
-
-    fn fresh_chat(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<ChatView>) {
-        open_test_window(cx, |window, cx| {
-            cx.new(|cx| ChatView::without_hub(None, window, cx))
-        })
     }
 }
