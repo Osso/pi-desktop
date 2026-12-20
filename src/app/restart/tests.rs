@@ -11,6 +11,9 @@ fn restart_windows_remain_separate_and_claimed_until_restore(cx: &mut TestAppCon
         draw(cx, window);
         cx.update_window(window, |_, window, cx| {
             chat.update(cx, |chat, cx| {
+                if text == "two" {
+                    chat.select_agent(Some("helper".into()), cx);
+                }
                 chat.input
                     .update(cx, |input, cx| input.set_value(text, window, cx));
                 assert_eq!(chat.input.read(cx).value(), text);
@@ -46,11 +49,23 @@ fn restart_windows_remain_separate_and_claimed_until_restore(cx: &mut TestAppCon
         apply_frame(
             &chat,
             cx,
-            build_attach_reply(&attach["id"], "r1", json!({"messages":[]})),
+            build_attach_reply(
+                &attach["id"],
+                "r1",
+                json!({
+                    "get_messages":{"messages":[]},
+                    "get_agents":{"agents":[{"id":"helper", "displayName":"Helper", "agentType":"implement", "lifecycle":"running"}]}
+                }),
+            ),
         );
         draw(cx, window);
         assert!(!path.exists());
-        texts.push(chat.read_with(cx, |chat, cx| chat.input.read(cx).value().to_string()));
+        texts.push(chat.read_with(cx, |chat, cx| {
+            let text = chat.input.read(cx).value().to_string();
+            let agent = chat.session.child.as_ref().map(|child| child.id.as_str());
+            assert_eq!(agent, (text == "two").then_some("helper"));
+            text
+        }));
     }
     texts.sort();
     assert_eq!(texts, ["one", "two"]);

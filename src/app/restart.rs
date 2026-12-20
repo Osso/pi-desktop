@@ -185,18 +185,15 @@ impl ChatView {
             .as_ref()
             .or(self.restart.target.as_ref())
             .map(key);
-        let agent = self
-            .session
-            .child
-            .as_ref()
-            .map(|child| child.id.clone())
-            .or_else(|| self.session.pending_agent.clone())
-            .or_else(|| {
-                self.restart
-                    .agent
-                    .clone()
-                    .filter(|_| self.session.selected.is_none())
-            });
+        let agent = if self.session.selected.is_none() {
+            self.restart.agent.clone()
+        } else {
+            self.session
+                .child
+                .as_ref()
+                .map(|child| child.id.clone())
+                .or_else(|| self.session.pending_agent.clone())
+        };
         Ok(Snapshot {
             selected,
             agent,

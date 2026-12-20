@@ -121,6 +121,20 @@ fn exit_with(err: anyhow::Error, code: i32) -> ! {
     std::process::exit(code);
 }
 
+fn open_startup_windows(open: Option<(String, String)>, bench: Option<bench::Mode>, cx: &mut App) {
+    if open.is_none() && bench.is_none() {
+        let saved = app::restart::saved_windows()
+            .unwrap_or_else(|error| exit_with(error.context("list saved windows"), 1));
+        if !saved.is_empty() {
+            for window in saved {
+                open_main_window(None, Some(window), None, cx);
+            }
+            return;
+        }
+    }
+    open_main_window(open, None, bench, cx);
+}
+
 fn main() {
     env_logger::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -147,19 +161,7 @@ fn main() {
             }
         })
         .detach();
-        let saved = if open.is_none() && bench.is_none() {
-            app::restart::saved_windows()
-                .unwrap_or_else(|error| exit_with(error.context("list saved windows"), 1))
-        } else {
-            Vec::new()
-        };
-        if saved.is_empty() {
-            open_main_window(open, None, bench, cx);
-        } else {
-            for window in saved {
-                open_main_window(None, Some(window), None, cx);
-            }
-        }
+        open_startup_windows(open, bench, cx);
         cx.spawn(async move |cx| match signals.next().await {
             Some(Ok(_)) => cx.update(|cx| cx.quit()),
             Some(Err(error)) => exit_with(error.into(), 1),
