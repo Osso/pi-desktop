@@ -26,14 +26,13 @@ fn restart_windows_remain_separate_and_claimed_until_restore(cx: &mut TestAppCon
     for source in saved {
         let path = source.dir.clone();
         let (window, chat) = open_chat(cx);
-        chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            chat.leave_session(cx);
-            chat.hosts.take_outbox(0);
-        });
-        draw(cx, window);
         cx.update_window(window, |_, window, cx| {
             chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.leave_session(cx);
+                chat.hosts.take_outbox(0);
+                chat.swap_draft(window, cx);
+                assert!(chat.composer.draft_owner.is_none());
                 chat.restore_window(source, window, cx).unwrap();
                 assert!(path.exists());
             })
