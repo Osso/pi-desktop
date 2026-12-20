@@ -342,6 +342,61 @@ fn an_escalated_question_names_its_session_and_machine_from_another_machine() {
 }
 
 #[test]
+fn the_inbox_uses_the_question_session_name_until_its_own_inventory_name_is_known() {
+    let mut pending = question("q1", "worker", "none", "2026-11-26T10:00:00Z");
+    pending["sessionName"] = json!("Listed worker name");
+    let mut hosts = hub(json!({}), vec![], vec![on("aso", pending.clone())]);
+    let aso = ix(&hosts, "aso");
+    let assert_label = |hosts: &Hosts, id: &str, source: &str, label: &str| {
+        let row = hosts
+            .inbox()
+            .into_iter()
+            .find(|row| row.host == aso && row.question_id == id)
+            .unwrap();
+        assert_eq!(
+            (row.host_id.as_str(), row.session.as_str()),
+            (source, label)
+        );
+        assert_eq!(hosts.inbox_question(aso, id), Some(row));
+    };
+    assert_label(&hosts, "q1", "aso", "Listed worker name");
+
+    pending["sessionName"] = json!("Updated worker name");
+    hosts.receive(
+        0,
+        on(
+            "aso",
+            json!({"type":"question_updated", "revision":4, "question":pending}),
+        ),
+    );
+    assert_label(&hosts, "q1", "aso", "Updated worker name");
+
+    let mut worker = session("worker", "/p", Some("r1"));
+    worker["name"] = json!("Current worker name");
+    hosts.receive(
+        0,
+        on(
+            "aso",
+            json!({"type":"session_updated", "revision":6, "session":worker}),
+        ),
+    );
+    assert_label(&hosts, "q1", "aso", "Current worker name");
+
+    let mut approval = question("q-approval", "worker", "none", "2026-11-26T10:00:01Z");
+    approval["toolCallId"] = json!("approval-7");
+    approval["rootRef"] = json!("agent-server/root");
+    approval["sessionName"] = json!("Updated worker name");
+    hosts.receive(
+        0,
+        on(
+            "aso",
+            json!({"type":"question_updated", "revision":5, "question":approval}),
+        ),
+    );
+    assert_label(&hosts, "q-approval", "agent-server", "Session root");
+}
+
+#[test]
 fn escalated_questions_are_unavailable_while_the_question_store_machine_is_offline() {
     let mut hosts = hub(
         json!({"questionStoreHost": "aso"}),
