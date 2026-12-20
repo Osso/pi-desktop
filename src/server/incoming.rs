@@ -282,13 +282,15 @@ impl Host {
                 request_id,
                 text: format!("Could not stop the session on {machine}: {text}"),
             }],
-            Pending::Rename { .. } => vec![HostEvent::RenameFailed(format!(
+            Pending::Rename { .. } => vec![HostEvent::SessionActionFailed(format!(
                 "Could not rename the session on {machine}: {text}"
             ))],
-            Pending::Remove { .. }
-            | Pending::ListArchived { .. }
-            | Pending::Unarchive { .. }
-            | Pending::Move { .. } => verb_failure(&pending, machine, text),
+            Pending::Remove { verb, .. } => vec![HostEvent::SessionActionFailed(format!(
+                "Could not {verb} the session on {machine}: {text}"
+            ))],
+            Pending::ListArchived { .. } | Pending::Unarchive { .. } | Pending::Move { .. } => {
+                verb_failure(&pending, machine, text)
+            }
             // Not attached (any more): what the detach was for.
             Pending::Detach if matches!(code, "not_attached" | "stale_runtime") => Vec::new(),
             Pending::ListSessions
@@ -619,9 +621,6 @@ struct Failure<'a> {
 /// The verb phrase of a failed session command, for `on_verb_failure`.
 fn verb_failure(pending: &Pending, machine: &str, text: &str) -> Vec<HostEvent> {
     let message = match pending {
-        Pending::Remove { verb, .. } => {
-            format!("Could not {verb} the session on {machine}: {text}")
-        }
         Pending::ListArchived { .. } => {
             format!("Could not list the archived sessions of {machine}: {text}")
         }

@@ -91,7 +91,7 @@ impl ChatView {
         // gpui-kit does not tie the rem size to the theme's text size: without
         // this, every rem-based size stays at 16 px whatever the zoom.
         window.set_rem_size(cx.theme().font_size);
-        for error in self.rename_errors.drain(..) {
+        for error in self.session_action_errors.drain(..) {
             log::warn!("{error}");
             window.push_notification(Notification::error(error), cx);
         }

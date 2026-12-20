@@ -221,7 +221,7 @@ fn delete_of_a_session_pi_already_removed_succeeds_and_archive_fails() {
         events,
         [Event::Host(
             aso,
-            HostEvent::Failed(
+            HostEvent::SessionActionFailed(
                 "Could not archive the session on aso: Session is not in the session directory (not_found)"
                     .into()
             )

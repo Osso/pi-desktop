@@ -99,7 +99,7 @@ pub struct ChatView {
     update_offer: update::UpdateOfferState,
     local_server_error: Option<String>,
     access_request_error: Option<String>,
-    rename_errors: Vec<String>,
+    session_action_errors: Vec<String>,
     logins: logins::Logins,
     quotas: QuotaState,
     /// The sidebar's project images (see [`crate::project_icons`]).
@@ -277,7 +277,7 @@ impl ChatView {
             update_offer: Default::default(),
             local_server_error: None,
             access_request_error: None,
-            rename_errors: Vec::new(),
+            session_action_errors: Vec::new(),
             logins: Default::default(),
             quotas: Default::default(),
             project_icons: crate::project_icons::ProjectIcons::load(),

@@ -683,7 +683,10 @@ impl ChatView {
             Removal::Delete => self.hosts.delete_session(entry.host, &entry.session_id),
             Removal::Archive => self.hosts.archive_session(entry.host, &entry.session_id),
         };
-        self.after_request(removed, cx);
+        match removed {
+            Ok(()) => self.flush(cx),
+            Err(error) => self.session_action_errors.push(error),
+        }
         cx.notify();
     }
 

@@ -386,6 +386,51 @@ fn pending_session_actions_keep_their_target_when_a_new_first_row_arrives(
 }
 
 #[gpui_kit::test]
+fn one_archive_click_shows_a_rejection_or_removes_the_ended_row(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{apply_frame, draw, open_chat};
+    use gpui_kit::component::WindowExt as _;
+    let (window, chat) = open_chat(cx);
+    cx.update(crate::app::picker::bind_keys);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].sessions = host(
+            "hub",
+            &[json!({
+                "sessionId":"pilot", "name":"netns pilot", "cwd":"/work", "status":"ended",
+                "owner":"external", "projectId":"file-manager"
+            })],
+        )
+        .sessions;
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-l");
+    for success in [false, true] {
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        let at = visual.debug_bounds("entry-archive").unwrap().center();
+        visual.simulate_click(at, Default::default());
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0]["type"], "archive_session");
+        assert_eq!(frames[0]["sessionId"], "pilot");
+        let mut reply = json!({"type":"response", "id":frames[0]["id"], "command":"archive_session", "success":success});
+        if success {
+            reply["data"] = json!({"sessionId":"pilot"});
+        } else {
+            reply["error"] = json!({"code":"archive_failed", "message":"No matching metadata"});
+        }
+        apply_frame(&chat, cx, reply);
+        draw(cx, window);
+        chat.read_with(cx, |chat, cx| {
+            assert_eq!(chat.selected_entry(cx).is_none(), success)
+        });
+        if !success {
+            visual.update(|window, cx| assert_eq!(window.notifications(cx).len(), 1));
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn delete_requires_two_presses_while_archive_is_immediate(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
     for (key, command) in [
