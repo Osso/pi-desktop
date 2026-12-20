@@ -24,6 +24,7 @@ use crate::theme::tokens;
 #[derive(Default)]
 pub(super) struct Settings {
     page: Page,
+    login_checked: bool,
     bindings: Option<bindings::Editor>,
 }
 
@@ -195,7 +196,11 @@ impl ChatView {
             }))
     }
 
-    fn general_settings(&self, cx: &mut Context<Self>) -> Div {
+    fn general_settings(&mut self, cx: &mut Context<Self>) -> Div {
+        if !self.settings.login_checked {
+            self.settings.login_checked = true;
+            login::refresh(cx);
+        }
         let compaction = self.session.footer.auto_compaction();
         let compaction_choices = boolean_choices("set_auto_compaction", compaction);
         let toggles = self.segmented("setting-compaction", compaction_choices, cx);

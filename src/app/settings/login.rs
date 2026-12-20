@@ -69,7 +69,13 @@ fn update(request: Option<bool>, cx: &mut App) {
     .detach();
 }
 
-fn initialize(cx: &mut App) {
+pub(super) fn refresh(cx: &mut App) {
+    if matches!(
+        cx.try_global::<Login>(),
+        Some(Login::Pending | Login::Unmanaged)
+    ) {
+        return;
+    }
     match crate::update::current_exe() {
         Ok(path) if crate::update::managed_install(&path) => update(None, cx),
         Ok(_) => cx.set_global(Login::Unmanaged),
@@ -78,9 +84,6 @@ fn initialize(cx: &mut App) {
 }
 
 pub(super) fn control(cx: &mut Context<ChatView>) -> Option<Div> {
-    if !cx.has_global::<Login>() {
-        initialize(cx);
-    }
     match cx.global::<Login>() {
         Login::Unmanaged => None,
         Login::Pending => Some(row(LABEL, div().child("Checking…"))),
