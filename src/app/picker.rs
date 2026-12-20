@@ -9,7 +9,7 @@
 //!
 //! Keys: Ctrl+M models, Ctrl+P next model, Shift+Ctrl+P previous model,
 //! Shift+Tab next thinking level.
-//! Tab and Shift+Tab are key bindings ([`bind_keys`]) so they win over
+//! Tab and Shift+Tab are key bindings so they win over
 //! gpui-kit's focus navigation.
 //! In a picker: type to filter, ↑/↓, Enter picks, Esc closes, Tab switches
 //! the session list between this project and all projects.
@@ -62,33 +62,15 @@ actions!(
 pub const CHAT_CONTEXT: &str = "PiChat";
 const PICKER_CONTEXT: &str = "PiPicker";
 
-/// Shift+Tab cycles thinking levels; Tab in a session picker switches its
-/// scope; Alt+Enter queues a follow-up, Alt+Up restores the queue (`app/composer.rs`);
-/// Ctrl+B moves the running tool call to a background job (the TUI's `app.tool.background`);
-/// Ctrl+Shift+B hides or shows the sidebar; Ctrl+D toggles the diff panel; Ctrl+G opens the editor;
-/// Ctrl+= / Ctrl+- zoom the text (Ctrl+0 is the Supervisor); Ctrl+N opens the New session page; Ctrl+PageDown /
-/// Ctrl+PageUp step through running sessions (Ctrl+1-9: `app/sidebar.rs`); Ctrl+I opens
-/// the next inbox question; Ctrl+L lists every machine's sessions.
+/// Tab switches the session picker's scope rather than moving focus.
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("shift-tab", CycleThinking, Some(CHAT_CONTEXT)),
-        KeyBinding::new("alt-enter", QueueFollowUp, Some(CHAT_CONTEXT)),
-        KeyBinding::new("alt-up", Dequeue, Some(CHAT_CONTEXT)),
-        KeyBinding::new("ctrl-b", BackgroundTool, Some(CHAT_CONTEXT)),
-        KeyBinding::new("ctrl-shift-b", ToggleSidebar, Some(CHAT_CONTEXT)),
-        KeyBinding::new("ctrl-d", ToggleDiff, Some(CHAT_CONTEXT)),
-        KeyBinding::new("ctrl-g", ExternalEditor, Some(CHAT_CONTEXT)),
-        KeyBinding::new("ctrl-=", ZoomIn, Some(CHAT_CONTEXT)),
-        KeyBinding::new("ctrl-+", ZoomIn, Some(CHAT_CONTEXT)),
-        KeyBinding::new("ctrl--", ZoomOut, Some(CHAT_CONTEXT)),
-        KeyBinding::new("ctrl-n", NewSession, Some(CHAT_CONTEXT)),
-        KeyBinding::new("ctrl-pagedown", NextRunning, Some(CHAT_CONTEXT)),
-        KeyBinding::new("ctrl-pageup", PreviousRunning, Some(CHAT_CONTEXT)),
-        KeyBinding::new("ctrl-i", NextQuestion, Some(CHAT_CONTEXT)),
-        KeyBinding::new("ctrl-l", AllSessions, Some(CHAT_CONTEXT)),
-        KeyBinding::new("ctrl-,", ToggleSettings, Some(CHAT_CONTEXT)),
-        KeyBinding::new("tab", ToggleSessionScope, Some(PICKER_CONTEXT)),
-    ]);
+    cx.bind_keys([KeyBinding::new(
+        "tab",
+        ToggleSessionScope,
+        Some(PICKER_CONTEXT),
+    )]);
+    #[cfg(test)]
+    super::shortcuts::bind_defaults(cx);
 }
 
 pub(super) struct PickerPanel {
@@ -224,23 +206,18 @@ impl ChatView {
 
     /// Window shortcuts for models and thinking; true when handled.
     pub(super) fn on_model_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let m = &keystroke.modifiers;
-        match keystroke.key.as_str() {
-            // Ctrl+M (Ctrl+L lists sessions); with no session open it starts one for the model.
-            "m" if m.control && !m.shift && !m.alt => {
+        use super::shortcuts::Route::*;
+        match super::shortcuts::pressed(keystroke, cx) {
+            Some(PickModel) => self.request_composer_model_picker("", cx),
+            Some(NextModel | PreviousModel) if self.session.child.is_some() => {
                 self.request_composer_model_picker("", cx);
             }
-            "p" if m.control && !m.alt => {
-                if self.session.child.is_some() {
-                    self.request_composer_model_picker("", cx);
-                } else if m.shift {
-                    self.send(json!({"type": "cycle_model", "direction": "backward"}), cx);
-                } else {
-                    self.send(json!({"type": "cycle_model"}), cx);
-                }
+            Some(NextModel) => self.send(json!({"type": "cycle_model"}), cx),
+            Some(PreviousModel) => {
+                self.send(json!({"type": "cycle_model", "direction": "backward"}), cx)
             }
-            "o" if m.control && !m.shift && !m.alt => self.toggle_all_tools(cx),
-            "t" if m.control && !m.shift && !m.alt => self.toggle_all_thinking(cx),
+            Some(ToggleTools) => self.toggle_all_tools(cx),
+            Some(ToggleThinking) => self.toggle_all_thinking(cx),
             _ => return false,
         }
         true

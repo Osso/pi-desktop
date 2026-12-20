@@ -382,14 +382,11 @@ impl ChatView {
 
     /// Alt+0 shows the main session, Alt+1-9 an agent slot, as in the TUI.
     pub(super) fn select_slot(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let m = &keystroke.modifiers;
-        if !m.alt || m.control || m.platform || m.shift {
-            return false;
-        }
-        let Ok(slot) = keystroke.key.parse::<u64>() else {
+        let Some(super::shortcuts::Route::Agent(slot)) = super::shortcuts::pressed(keystroke, cx)
+        else {
             return false;
         };
-        let target = match slot {
+        let target = match *slot {
             0 => None,
             n => match self.agents.slot_target(n) {
                 Some(agent) => Some(agent.id.clone()),

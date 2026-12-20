@@ -253,17 +253,12 @@ impl ChatView {
         keystroke: &Keystroke,
         cx: &mut Context<Self>,
     ) -> bool {
-        let m = &keystroke.modifiers;
-        if !m.control || m.alt || m.platform || m.shift {
+        let Some(super::shortcuts::Route::Session(slot)) = super::shortcuts::pressed(keystroke, cx)
+        else {
             return false;
-        }
-        match keystroke.key.parse::<usize>() {
-            Ok(n @ 0..=9) => {
-                self.switch_running(RunningTarget::Number(n), cx);
-                true
-            }
-            _ => false,
-        }
+        };
+        self.switch_running(RunningTarget::Number(*slot), cx);
+        true
     }
 }
 
@@ -447,7 +442,10 @@ impl ChatView {
                         matches!(self.view, super::View::Settings),
                         cx,
                     )
-                    .tooltip(|window, cx| Tooltip::new("Settings (Ctrl+,)").build(window, cx))
+                    .tooltip(|window, cx| {
+                        let key = super::shortcuts::label_for("toggle_settings", cx);
+                        Tooltip::new(format!("Settings ({key})")).build(window, cx)
+                    })
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx))),
                 ),
             )

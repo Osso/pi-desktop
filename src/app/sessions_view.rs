@@ -31,24 +31,10 @@ actions!(
 );
 
 /// Deeper than the chat context, so Ctrl+D here is not the diff toggle.
-const SESSIONS_CONTEXT: &str = "PiSessions";
+pub(super) const SESSIONS_CONTEXT: &str = "PiSessions";
 
-/// Bound after gpui-kit's keys, so at the text field's depth these win.
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("f2", RenameSelected, Some(super::picker::CHAT_CONTEXT)),
-        KeyBinding::new("ctrl-r", RenameSelected, Some(SESSIONS_CONTEXT)),
-        KeyBinding::new("ctrl-d", DeleteSelected, Some(SESSIONS_CONTEXT)),
-        KeyBinding::new(
-            "ctrl-shift-a",
-            ArchiveSelected,
-            Some("PiSessionsFilter > Input"),
-        ),
-        // The text field's own Ctrl+H (Replace) works only in a searchable editor.
-        KeyBinding::new("ctrl-h", ToggleArchived, Some(SESSIONS_CONTEXT)),
-        KeyBinding::new("ctrl-h", ToggleArchived, Some("PiSessionsFilter > Input")),
-    ]);
-}
+#[cfg(test)]
+pub(crate) use super::shortcuts::bind_defaults as bind_keys;
 
 /// One listed session.
 #[derive(Debug, PartialEq)]
