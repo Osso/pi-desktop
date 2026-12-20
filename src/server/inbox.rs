@@ -158,12 +158,16 @@ impl Hosts {
         let host = &self.list[ix];
         let escalated = q.review == "escalated";
         let (machine, id) = self.question_source(host, q);
-        let session = self
+        let summary = self
             .list
             .iter()
             .find(|h| h.account == host.account && h.host_id == machine)
-            .and_then(|h| h.session(id))
-            .map_or_else(|| short_id(id), SessionSummary::label);
+            .and_then(|h| h.session(id));
+        let session = match (summary, &q.session_name) {
+            (Some(s), _) if s.name.is_some() => s.label(),
+            (_, Some(name)) if q.approval_root.is_none() => name.clone(),
+            _ => summary.map_or_else(|| short_id(id), SessionSummary::label),
+        };
         let state = if escalated && store_offline {
             InboxState::Unavailable
         } else if !host.is_online() {

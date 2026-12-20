@@ -135,7 +135,7 @@ Generic response `{type:"response",id,command,success:true,data}` or `{type:"res
 
 For inventory matching, treat an omitted, empty, or whitespace-only `sessionPath` as absent. Do not merge entries with distinct `sessionId` values because their paths are blank. A matching nonblank `sessionPath` still identifies aliases for the same session.
 
-`QuestionSummary`: `{questionId,sessionId,originSessionId,agentId:null|string,parentAgentId?:string,toolCallId,blocking,questions:AskQuestionsToolInput["questions"],createdAt,state:"pending"|"answered"|"cancelled"|"interrupted",review:"none"|"parent"|"supervisor"|"escalated",answerable:boolean,answeredBy?:"user"|"parent"|"supervisor",delivery?:"accepted"|"delivered",relatedRequestId?:string}`; host ID comes from the connection. Reuse current question schema and exact-question-text answer mapping; no rendering of private tool metadata in the inbox. Validate questions/answers at origin. Terminal question changes can be included as events even if no longer in the pending list.
+`QuestionSummary`: `{questionId,sessionId,sessionName?:string,originSessionId,agentId:null|string,parentAgentId?:string,toolCallId,blocking,questions:AskQuestionsToolInput["questions"],createdAt,state:"pending"|"answered"|"cancelled"|"interrupted",review:"none"|"parent"|"supervisor"|"escalated",answerable:boolean,answeredBy?:"user"|"parent"|"supervisor",delivery?:"accepted"|"delivered",relatedRequestId?:string}`; host ID comes from the connection. Reuse current question schema and exact-question-text answer mapping; no rendering of private tool metadata in the inbox. Validate questions/answers at origin. Terminal question changes can be included as events even if no longer in the pending list.
 
 ### Events
 

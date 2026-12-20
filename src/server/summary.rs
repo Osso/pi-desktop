@@ -225,6 +225,7 @@ pub struct QuestionSummary {
     /// `id` is the question id.
     pub request: QuestionsRequest,
     pub session_id: String,
+    pub session_name: Option<String>,
     /// Display owner of a broker approval, not its answer destination.
     pub approval_root: Option<(String, String)>,
     pub agent_id: Option<String>,
@@ -252,6 +253,9 @@ impl QuestionSummary {
         Some(Self {
             request,
             approval_root,
+            session_name: inventory_id(&value["sessionName"])
+                .map(label_line)
+                .map(str::to_owned),
             session_id: value["sessionId"].as_str().unwrap_or_default().to_owned(),
             agent_id: value["agentId"].as_str().map(str::to_owned),
             created_at_ms: unix_millis_of(&value["createdAt"]),
