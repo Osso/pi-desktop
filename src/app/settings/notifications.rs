@@ -94,8 +94,16 @@ pub(super) fn panel(cx: &mut Context<ChatView>) -> Div {
         |p, on| p.sound = on,
         cx,
     );
-    v_flex().gap_3().child(group(cx).child(questions).child(sound.border_t_1().border_color(cx.theme().border)))
-        .child(div().text_sm().text_color(tokens::muted_text(cx)).child("Applies to Pi workers on this computer. Questions still appear in the Inbox. Your desktop controls sound playback."))
+    let controls = group(cx)
+        .child(questions)
+        .child(sound.border_t_1().border_color(cx.theme().border));
+    let scope = "Applies to Pi workers on this computer. Questions still appear in the Inbox. Your desktop controls sound playback.";
+    v_flex().gap_3().child(controls).child(
+        div()
+            .text_sm()
+            .text_color(tokens::muted_text(cx))
+            .child(scope),
+    )
 }
 
 fn toggle(

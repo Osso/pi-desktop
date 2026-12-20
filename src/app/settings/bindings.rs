@@ -125,25 +125,7 @@ impl ChatView {
             .unwrap_or("Click a shortcut to change it. Esc cancels.");
         v_flex()
             .gap_4()
-            .child(
-                h_flex()
-                    .gap_3()
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&editor.search)
-                                .prefix(Icon::new(Lucide::Search).size(rpx(16.)))
-                                .cleanable(true),
-                        ),
-                    )
-                    .when(modified, |el| {
-                        el.child(
-                            Button::new("reset-shortcuts")
-                                .small()
-                                .label("Reset all")
-                                .on_click(cx.listener(Self::confirm_reset_shortcuts)),
-                        )
-                    }),
-            )
+            .child(search_bar(&editor.search, modified, cx))
             .child(
                 div()
                     .text_sm()
@@ -170,6 +152,20 @@ impl ChatView {
                     .child(group(cx).children(rows))
             }))
     }
+}
+
+fn search_bar(search: &Entity<InputState>, modified: bool, cx: &mut Context<ChatView>) -> Div {
+    let input = Input::new(search)
+        .prefix(Icon::new(Lucide::Search).size(rpx(16.)))
+        .cleanable(true);
+    let reset = Button::new("reset-shortcuts")
+        .small()
+        .label("Reset all")
+        .on_click(cx.listener(ChatView::confirm_reset_shortcuts));
+    h_flex()
+        .gap_3()
+        .child(div().flex_1().min_w_0().child(input))
+        .when(modified, |el| el.child(reset))
 }
 
 fn keycap(key: &str, cx: &App) -> Div {
@@ -291,5 +287,11 @@ mod tests {
         );
         let saved: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         assert_eq!(saved["toggle_sidebar"], "ctrl-shift-j");
+        cx.simulate_keystrokes(window, "escape");
+        draw(cx, window);
+        chat.read_with(cx, |chat, cx| {
+            assert!(matches!(chat.view, View::Transcript));
+            assert!(chat.input.read(cx).value().is_empty());
+        });
     }
 }
