@@ -108,6 +108,7 @@ impl ChatView {
         self.sync_summary_edit(window, cx);
         self.swap_draft(window, cx);
         self.apply_composer_restore(window, cx);
+        self.finish_window_restore();
     }
 
     /// With no prompt box, the root keeps the keyboard shortcuts. An open

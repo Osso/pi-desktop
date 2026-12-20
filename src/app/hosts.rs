@@ -688,6 +688,7 @@ impl ChatView {
 
     /// `--session <machine>:<id>`: open it once its machine lists it.
     fn open_requested_session(&mut self, own_machines_listed: bool, cx: &mut Context<Self>) {
+        self.open_restored_session(cx);
         let Some((machine, session_id)) = self.open_on_start.clone() else {
             return;
         };

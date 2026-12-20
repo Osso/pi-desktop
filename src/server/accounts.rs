@@ -668,7 +668,7 @@ impl Hosts {
 
     /// Account `account`'s machine with `host_id`, added when its hub
     /// reports a new one.
-    fn host_index(&mut self, account: usize, host_id: &str) -> usize {
+    pub(crate) fn host_index(&mut self, account: usize, host_id: &str) -> usize {
         let found = (self.list.iter()).position(|h| h.account == account && h.host_id == host_id);
         if let Some(ix) = found {
             return ix;

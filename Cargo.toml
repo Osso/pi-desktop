@@ -13,6 +13,8 @@ fast = ["gpui-kit/gpui-fast"]
 # Keep only printable text from terminal-formatted extension statuses (already used by env_logger).
 anstyle-parse = "1"
 anyhow = "1.0.105"
+# Deliver Unix shutdown requests to the GPUI thread outside the signal handler.
+async-signal = "0.2.14"
 # Decodes Claude thinking signatures to show public narration as text.
 base64 = "0.22"
 # Local date and time in the work log's duration tooltips (already built for gpui).

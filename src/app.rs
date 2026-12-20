@@ -28,6 +28,7 @@ mod questions_panel;
 mod quotas;
 mod render;
 mod reply_speeds;
+pub(crate) mod restart;
 mod row_menu;
 mod rows;
 mod rpc;
@@ -113,6 +114,7 @@ pub struct ChatView {
     reply_speeds: reply_speeds::ReplySpeeds,
     /// `--session <machine>:<id>`, opened once its machine lists it.
     open_on_start: Option<(String, String)>,
+    restart: restart::WindowState,
     agents: Agents,
     agent_sync: agents::AgentSyncState,
     /// What the main body shows.
@@ -223,7 +225,6 @@ impl ChatView {
     ) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         let (input, subscription) = Self::create_prompt_input(window, cx);
-        Self::register_pasted_image_cleanup(cx);
         let mut view = Self::from_input_and_scroller(open, input, scroller, subscription, cx);
         // The prompt box's own Up/Down/Tab bindings run before key listeners:
         // the suggestion keys are taken ahead of them here, and so are keys
@@ -264,14 +265,6 @@ impl ChatView {
         (input, subscription)
     }
 
-    fn register_pasted_image_cleanup(cx: &mut Context<Self>) {
-        cx.on_app_quit(|this: &mut Self, _| {
-            this.composer.pasted_images.remove_all();
-            async {}
-        })
-        .detach();
-    }
-
     fn from_input_and_scroller(
         open: Option<(String, String)>,
         input: Entity<TextareaState>,
@@ -293,6 +286,7 @@ impl ChatView {
             session: Default::default(),
             reply_speeds: Default::default(),
             open_on_start: open,
+            restart: Default::default(),
             root_focus: cx.focus_handle(),
             composer: Default::default(),
             agents: Agents::default(),

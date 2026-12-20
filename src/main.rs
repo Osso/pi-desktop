@@ -29,6 +29,8 @@ mod update;
 mod workflows;
 mod worklog;
 
+use app::restart::SavedWindow;
+use futures::StreamExt as _;
 use gpui_kit::*;
 
 const USAGE: &str = "usage: pi-desktop [--session <machine>:<session-id>]";
@@ -68,7 +70,12 @@ fn main_window_options() -> WindowOptions {
 }
 
 /// Open the chat window before starting its background checks and any benchmark.
-fn open_main_window(open: Option<(String, String)>, bench: Option<bench::Mode>, cx: &mut App) {
+fn open_main_window(
+    open: Option<(String, String)>,
+    saved: Option<SavedWindow>,
+    bench: Option<bench::Mode>,
+    cx: &mut App,
+) {
     let opening = gpui_kit::open_window(main_window_options(), cx, move |window, cx| {
         cx.new(|cx| app::ChatView::new(open, window, cx))
     });
@@ -79,6 +86,10 @@ fn open_main_window(open: Option<(String, String)>, bench: Option<bench::Mode>, 
         };
         let started = cx.update(|cx| {
             window.update(cx, |_, window, cx| {
+                if bench.is_none() {
+                    view.update(cx, |chat, cx| chat.enable_restart(saved, window, cx))
+                        .unwrap_or_else(|error| exit_with(error.context("restore Pi Desktop"), 1));
+                }
                 start_window_services(view, bench, window, cx)
             })
         });
@@ -118,6 +129,9 @@ fn main() {
         std::process::exit(2);
     });
     let bench = bench::Mode::from_env().unwrap_or_else(|err| exit_with(err, 2));
+    let mut signals =
+        async_signal::Signals::new([async_signal::Signal::Term, async_signal::Signal::Hup])
+            .unwrap_or_else(|error| exit_with(error.into(), 1));
     let app = gpui_kit::application().with_assets(assets::AppAssets);
     app.run(move |cx| {
         gpui_kit::init(cx);
@@ -133,6 +147,24 @@ fn main() {
             }
         })
         .detach();
-        open_main_window(open, bench, cx);
+        let saved = if open.is_none() && bench.is_none() {
+            app::restart::saved_windows()
+                .unwrap_or_else(|error| exit_with(error.context("list saved windows"), 1))
+        } else {
+            Vec::new()
+        };
+        if saved.is_empty() {
+            open_main_window(open, None, bench, cx);
+        } else {
+            for window in saved {
+                open_main_window(None, Some(window), None, cx);
+            }
+        }
+        cx.spawn(async move |cx| match signals.next().await {
+            Some(Ok(_)) => cx.update(|cx| cx.quit()),
+            Some(Err(error)) => exit_with(error.into(), 1),
+            None => exit_with(anyhow::anyhow!("shutdown signal stream closed"), 1),
+        })
+        .detach();
     });
 }

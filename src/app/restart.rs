@@ -1,0 +1,290 @@
+//! Each process can own several windows. Publish each window's files together,
+//! and keep its snapshot locked until the restored session has attached.
+use std::fs::{self, File};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, Result};
+use gpui_kit::component::{WindowExt as _, notification::Notification};
+use gpui_kit::{App, Context, Window};
+use serde::{Deserialize, Serialize};
+
+use super::{ChatView, composer::restart::RestartDraft, hosts::Selected};
+use crate::server::Hosts;
+
+#[derive(Serialize, Deserialize)]
+struct SessionKey {
+    hub: String,
+    host: String,
+    session_id: String,
+}
+
+impl SessionKey {
+    fn capture(hosts: &Hosts, selection: &Selected) -> Self {
+        Self {
+            hub: hosts.account_of(selection.host).hub.clone(),
+            host: hosts.list[selection.host].host_id.clone(),
+            session_id: selection.session_id.clone(),
+        }
+    }
+
+    fn resolve(self, hosts: &mut Hosts) -> Result<Selected> {
+        let account = hosts
+            .accounts
+            .iter()
+            .position(|a| a.hub == self.hub)
+            .with_context(|| format!("saved account {} is not configured", self.hub))?;
+        Ok(Selected {
+            host: hosts.host_index(account, &self.host),
+            session_id: self.session_id,
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedDraft {
+    owner: Option<SessionKey>,
+    draft: RestartDraft,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Snapshot {
+    selected: Option<SessionKey>,
+    agent: Option<String>,
+    drafts: Vec<SavedDraft>,
+}
+
+pub(crate) struct SavedWindow {
+    dir: PathBuf,
+    file: File,
+}
+
+fn state_dir() -> Result<PathBuf> {
+    let home = std::env::var_os("HOME").context("HOME is not set")?;
+    Ok(PathBuf::from(home).join(".local/state/pi-desktop"))
+}
+
+pub(crate) fn saved_windows() -> Result<Vec<SavedWindow>> {
+    read_windows(&state_dir()?)
+}
+
+fn read_windows(root: &Path) -> Result<Vec<SavedWindow>> {
+    if !root.try_exists()? {
+        return Ok(Vec::new());
+    }
+    let mut windows = Vec::new();
+    for item in fs::read_dir(root)? {
+        let entry = item?;
+        if !entry.file_name().as_encoded_bytes().starts_with(b"window-")
+            || !entry.file_type()?.is_dir()
+        {
+            continue;
+        }
+        let dir = entry.path();
+        let file = File::open(dir.join("snapshot.json"))?;
+        match file.try_lock() {
+            Ok(()) => windows.push(SavedWindow { dir, file }),
+            Err(std::fs::TryLockError::WouldBlock) => continue,
+            Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+        }
+    }
+    Ok(windows)
+}
+
+#[derive(Default)]
+pub(super) struct WindowState {
+    source: Option<SavedWindow>,
+    target: Option<Selected>,
+    agent: Option<String>,
+    saved: bool,
+}
+
+impl ChatView {
+    pub(crate) fn enable_restart(
+        &mut self,
+        saved: Option<SavedWindow>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        if let Some(saved) = saved {
+            self.restore_window(saved, window, cx)?;
+        }
+        let view = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            let result = view.update(cx, |chat, cx| chat.save_before_close(cx));
+            if let Err(error) = result.and_then(|saved| saved) {
+                let message = format!("Could not save Pi Desktop: {error:#}");
+                log::error!("{message}");
+                window.push_notification(Notification::error(message), cx);
+                return false;
+            }
+            true
+        });
+        cx.on_app_quit(|chat, cx| {
+            if let Err(error) = chat.save_before_close(cx) {
+                crate::exit_with(error.context("save Pi Desktop on shutdown"), 1);
+            }
+            chat.composer.pasted_images.remove_all();
+            async {}
+        })
+        .detach();
+        Ok(())
+    }
+
+    fn save_before_close(&mut self, cx: &App) -> Result<()> {
+        if !self.restart.saved {
+            self.save_window(&state_dir()?, cx)?;
+            self.restart.saved = true;
+        }
+        Ok(())
+    }
+
+    fn save_window(&mut self, root: &Path, cx: &App) -> Result<()> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(root)?;
+        let staging = tempfile::Builder::new()
+            .prefix(".saving-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(root)?;
+        let snapshot = self.capture_window(staging.path(), cx)?;
+        let mut file = File::options()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(staging.path().join("snapshot.json"))?;
+        serde_json::to_writer(&mut file, &snapshot)?;
+        file.sync_all()?;
+        let suffix = staging
+            .path()
+            .file_name()
+            .context("missing staging directory name")?
+            .to_string_lossy();
+        let destination = root.join(format!("window-{}", suffix.trim_start_matches(".saving-")));
+        fs::rename(staging.path(), destination)?;
+        File::open(root)?.sync_all()?;
+        // A second shutdown may occur before the hub answered the first restore.
+        self.remove_restored_snapshot();
+        Ok(())
+    }
+
+    fn capture_window(&self, dir: &Path, cx: &App) -> Result<Snapshot> {
+        let key = |owner: &Selected| SessionKey::capture(&self.hosts, owner);
+        let drafts = self
+            .capture_restart_drafts(dir, cx)?
+            .into_iter()
+            .map(|(owner, draft)| SavedDraft {
+                owner: owner.as_ref().map(key),
+                draft,
+            })
+            .collect();
+        let selected = self
+            .session
+            .selected
+            .as_ref()
+            .or(self.restart.target.as_ref())
+            .map(key);
+        let agent = self
+            .session
+            .child
+            .as_ref()
+            .map(|child| child.id.clone())
+            .or_else(|| self.session.pending_agent.clone())
+            .or_else(|| {
+                self.restart
+                    .agent
+                    .clone()
+                    .filter(|_| self.session.selected.is_none())
+            });
+        Ok(Snapshot {
+            selected,
+            agent,
+            drafts,
+        })
+    }
+
+    fn restore_window(
+        &mut self,
+        saved: SavedWindow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let snapshot: Snapshot = serde_json::from_reader(&saved.file)
+            .with_context(|| format!("read {}", saved.dir.display()))?;
+        let target = snapshot
+            .selected
+            .map(|key| key.resolve(&mut self.hosts))
+            .transpose()?;
+        let mut drafts = Vec::new();
+        for entry in snapshot.drafts {
+            let owner = entry
+                .owner
+                .map(|key| key.resolve(&mut self.hosts))
+                .transpose()?;
+            drafts.push((owner, entry.draft));
+        }
+        self.restore_restart_drafts(&drafts, &saved.dir, window, cx)?;
+        self.restart.source = Some(saved);
+        self.restart.target = target;
+        self.restart.agent = snapshot.agent;
+        self.open_restored_session(cx);
+        cx.notify();
+        Ok(())
+    }
+
+    pub(super) fn open_restored_session(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = &self.restart.target else {
+            return;
+        };
+        if self.session.selected.is_some() || self.session.loading {
+            return;
+        }
+        let host = &self.hosts.list[target.host];
+        let Some(row) = host.session(&target.session_id) else {
+            return;
+        };
+        if !host.is_online() || row.loading || row.in_terminal() {
+            return;
+        }
+        let target = target.clone();
+        if !row.is_live() {
+            self.session.selected = Some(target);
+            self.session.worker_stopped = true;
+            return;
+        }
+        self.open_session(target.host, &target.session_id, cx);
+        self.session.pending_agent = self.restart.agent.clone();
+    }
+
+    pub(super) fn finish_window_restore(&mut self) {
+        if self.restart.source.is_none()
+            || self.session.loading
+            || self.session.pending_agent.is_some()
+        {
+            return;
+        }
+        if let Some(target) = &self.restart.target {
+            let attached = self.hosts.list[target.host].attachment().is_some();
+            if self.session.selected.as_ref() != Some(target)
+                || !(attached || self.session.worker_stopped)
+            {
+                return;
+            }
+        }
+        self.remove_restored_snapshot();
+    }
+
+    fn remove_restored_snapshot(&mut self) {
+        if let Some(saved) = self.restart.source.take()
+            && let Err(error) = fs::remove_dir_all(&saved.dir)
+        {
+            log::error!("remove restored window {}: {error}", saved.dir.display());
+        }
+        self.restart.target = None;
+        self.restart.agent = None;
+    }
+}
+
+#[cfg(test)]
+mod tests;
