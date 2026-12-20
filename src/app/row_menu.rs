@@ -1,7 +1,7 @@
 //! The right-click menus of the sidebar's rows. A right-click opens the menu
 //! and does not open or select the row.
 //!
-//! Project quotas opens the hub panel from live session and sub-agent menus.
+//! Settings come first, then worker actions, then move destinations.
 //! Unloaded sessions can be stopped or archived without resuming them.
 //! Live workers can be stopped, or unloaded when idle.
 //! Model, thinking, Stop turn and the sub-agent items go through the
@@ -44,7 +44,6 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowAction {
     Rename,
-    ProjectQuotas,
     SelectModel,
     ThinkingLevel,
     StopTurn,
@@ -65,7 +64,6 @@ impl RowAction {
     fn label(self) -> &'static str {
         match self {
             Self::Rename => "Rename",
-            Self::ProjectQuotas => "Project quotas",
             Self::SelectModel => "Select model",
             Self::ThinkingLevel => "Thinking level",
             Self::StopTurn => "Stop turn",
@@ -101,11 +99,11 @@ pub(super) fn session_actions(
             actions.push(StopTurn);
         }
     }
-    actions.extend([ProjectQuotas, StopSession]);
+    actions.push(StopSession);
     if !busy {
         actions.push(Unload);
     }
-    actions.extend([Restart, MoveTo, Archive, Delete]);
+    actions.extend([Restart, Archive, Delete, MoveTo]);
     actions
 }
 
@@ -121,7 +119,6 @@ pub(super) fn agent_actions(attached: bool, agent: &Agent) -> Vec<RowAction> {
     vec![
         RowAction::SelectModel,
         RowAction::ThinkingLevel,
-        RowAction::ProjectQuotas,
         RowAction::Close,
     ]
 }
@@ -246,24 +243,38 @@ struct RowMenuItems {
 }
 
 impl RowMenuItems {
-    fn build(
+    fn open(&self, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+        use RowAction::*;
+        let settings_end = self
+            .actions
+            .partition_point(|a| matches!(a, Rename | SelectModel | ThinkingLevel));
+        let (settings, rest) = self.actions.split_at(settings_end);
+        let moves_start = rest.partition_point(|a| !matches!(a, MoveProject | MoveTo));
+        let (actions, moves) = rest.split_at(moves_start);
+        let menu = self.append_items(menu, settings, window, cx);
+        let mut menu = self.append_capabilities(menu, window, cx);
+        if !settings.is_empty() && !actions.is_empty() {
+            menu = menu.separator();
+        }
+        menu = self.append_items(menu, actions, window, cx);
+        if moves.is_empty() {
+            return menu;
+        }
+        self.append_items(menu.separator(), moves, window, cx)
+    }
+
+    fn append_items(
         &self,
         menu: PopupMenu,
+        actions: &[RowAction],
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
-        self.actions.iter().fold(menu, |menu, &action| {
-            // The worker's actions after a line.
-            let menu = match action {
-                RowAction::StopSession | RowAction::Close => menu.separator(),
-                _ => menu,
-            };
-            match action {
-                RowAction::ThinkingLevel => self.submenu(menu, action, &self.thinking, window, cx),
-                RowAction::MoveTo => self.submenu(menu, action, &self.moves, window, cx),
-                RowAction::MoveProject => self.submenu(menu, action, &self.projects, window, cx),
-                _ => menu.item(self.action_item(action)),
-            }
+        actions.iter().fold(menu, |menu, &action| match action {
+            RowAction::ThinkingLevel => self.submenu(menu, action, &self.thinking, window, cx),
+            RowAction::MoveTo => self.submenu(menu, action, &self.moves, window, cx),
+            RowAction::MoveProject => self.submenu(menu, action, &self.projects, window, cx),
+            _ => menu.item(self.action_item(action)),
         })
     }
 
@@ -295,20 +306,21 @@ impl RowMenuItems {
         })
     }
 
-    /// The row's items, then its capabilities, checking what the local
-    /// server keeps.
-    fn open(&self, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
-        let menu = self.build(menu, window, cx);
+    fn append_capabilities(
+        &self,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
         let Some(capabilities) = self.read_capabilities(cx) else {
             return menu;
         };
-        menu.separator()
-            .submenu("Capabilities", window, cx, move |menu, window, cx| {
-                if capabilities.needs_lookup() {
-                    Self::look_up_capabilities(capabilities.clone(), window, cx);
-                }
-                capabilities.append(menu, &Lookups::default(), window, cx)
-            })
+        menu.submenu("Capabilities", window, cx, move |menu, window, cx| {
+            if capabilities.needs_lookup() {
+                Self::look_up_capabilities(capabilities.clone(), window, cx);
+            }
+            capabilities.append(menu, &Lookups::default(), window, cx)
+        })
     }
 
     fn read_capabilities(&self, cx: &App) -> Option<Capabilities> {
@@ -462,7 +474,6 @@ impl ChatView {
             }
             (RowTarget::Agent { owner, .. }, _)
                 if self.session.selected.as_ref() != Some(owner) => {}
-            (RowTarget::Agent { .. }, RowAction::ProjectQuotas) => self.open_quotas(cx),
             (RowTarget::Agent { id, .. }, RowAction::SelectModel) => {
                 let request = serde_json::json!({
                     "type": "get_available_models",
@@ -489,7 +500,6 @@ impl ChatView {
     ) {
         match action {
             RowAction::Rename => self.open_rename_dialog(host, session_id, window, cx),
-            RowAction::ProjectQuotas => self.open_quotas(cx),
 
             RowAction::SelectModel | RowAction::StopTurn if !self.is_open(host, &session_id) => (),
             RowAction::SelectModel => self.request_model_picker("", cx),

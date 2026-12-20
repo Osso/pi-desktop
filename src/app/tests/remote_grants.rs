@@ -13,6 +13,32 @@ fn open_capabilities(cx: &mut gpui_kit::VisualTestContext, row: &str) {
 }
 
 #[gpui_kit::test]
+fn session_popup_separates_settings_actions_and_moves(cx: &mut TestAppContext) {
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.hosts = live_grant_hosts("s1");
+        chat.session.selected = None;
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1000.)));
+    visual.update(|window, cx| window.right_click("session:1:s1", cx));
+    visual.run_until_parked();
+    visual.update(|window, _| {
+        let y = |label: &'static str| window.find_by_label(label).bounds().center().y;
+        let step = y("Unload") - y("Stop session");
+        assert!(step > gpui_kit::px(0.));
+        assert_eq!(y("Capabilities") - y("Rename"), step);
+        assert!(y("Stop session") - y("Capabilities") > step);
+        assert_eq!(y("Delete") - y("Unload"), step * 3.);
+        assert!(y("Move to machine…") - y("Delete") > step);
+    });
+}
+
+#[gpui_kit::test]
 fn session_flags_show_deployments_in_primary_row_popup(cx: &mut TestAppContext) {
     use gpui_kit::test::TestQueryExt as _;
     let (window, chat) = open_chat(cx);
