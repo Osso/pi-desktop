@@ -80,6 +80,7 @@ impl Host {
             return Vec::new();
         }
         self.sessions = parse_list(&data["sessions"], SessionSummary::from_value);
+        self.disconnected_turns.clear();
         self.sessions_changed()
     }
 
@@ -480,15 +481,46 @@ impl Host {
     }
 
     fn on_session_updated(&mut self, message: &Value) -> Vec<HostEvent> {
-        let Some(session) = SessionSummary::from_value(&message["session"]) else {
+        let row = &message["session"];
+        let Some(session) = SessionSummary::from_value(row) else {
             log::warn!("{}: session_updated without a session id", self.host_id);
             return Vec::new();
         };
         if !accept_revision(&mut self.sessions_revision, message) {
             return Vec::new();
         }
+        let alert = self.settled_turn_alert(&session, &row["turn"]);
         self.upsert_session(session, SessionIdSource::Listed);
-        self.sessions_changed()
+        let mut events = self.sessions_changed();
+        events.extend(alert);
+        events
+    }
+
+    fn settled_turn_alert(&self, session: &SessionSummary, turn: &Value) -> Option<HostEvent> {
+        if !self.is_online() || session.supervisor {
+            return None;
+        }
+        let runtime = session.server_runtime_id()?;
+        let settled = session.turn.filter(|turn| !turn.busy)?;
+        let previous = self
+            .sessions
+            .iter()
+            .find(|row| same_session(row, session))?;
+        let busy = previous.turn.filter(|turn| turn.busy)?;
+        if previous.server_runtime_id() != Some(runtime) || settled.since_ms < busy.since_ms {
+            return None;
+        }
+        if self.disconnected_turns.get(&previous.session_id) == Some(&busy) {
+            return None;
+        }
+        let kind = desktop_turn_outcome(&turn["outcome"])?;
+        Some(HostEvent::DesktopAlert {
+            kind,
+            session_id: previous.session_id.clone(),
+            event_id: turn["since"]
+                .as_str()
+                .map_or_else(|| settled.since_ms.to_string(), str::to_owned),
+        })
     }
 
     fn on_session_removed(&mut self, message: &Value) -> Vec<HostEvent> {
@@ -520,8 +552,45 @@ impl Host {
         if !accept_revision(&mut self.questions_revision, message) {
             return Vec::new();
         }
+        let alert = self.new_question_alert(&question);
         self.upsert_question(question);
-        vec![HostEvent::Changed]
+        let mut events = vec![HostEvent::Changed];
+        events.extend(alert);
+        events
+    }
+
+    fn new_question_alert(&self, question: &QuestionSummary) -> Option<HostEvent> {
+        if !self.is_online() || !question.is_for_user() {
+            return None;
+        }
+        if question.authsudo || question.request.is_approval() {
+            return None;
+        }
+        let session_id = &question.session_id;
+        if session_id.trim().is_empty() {
+            return None;
+        }
+        if self.local && !self.is_local_managed_question(session_id) {
+            return None;
+        }
+        if self
+            .questions
+            .get(question.id())
+            .is_some_and(QuestionSummary::is_for_user)
+        {
+            return None;
+        }
+        Some(HostEvent::DesktopAlert {
+            kind: DesktopAlert::Question,
+            session_id: session_id.clone(),
+            event_id: question.id().to_owned(),
+        })
+    }
+
+    fn is_local_managed_question(&self, session_id: &str) -> bool {
+        // Ordinary local workers already send a native question notification.
+        self.session(session_id)
+            .is_some_and(|row| row.project_id.is_some())
     }
 
     fn on_resync(&mut self, message: &Value) -> Vec<HostEvent> {
@@ -579,13 +648,10 @@ impl Host {
         mut session: SessionSummary,
         id_source: SessionIdSource,
     ) {
-        let existing = self.sessions.iter_mut().find(|existing| {
-            existing.session_id == session.session_id
-                || matches!(
-                    (&existing.session_path, &session.session_path),
-                    (Some(existing), Some(incoming)) if existing == incoming
-                )
-        });
+        let existing = self
+            .sessions
+            .iter_mut()
+            .find(|row| same_session(row, &session));
         match existing {
             Some(existing) => {
                 if matches!(id_source, SessionIdSource::Listed) {
@@ -608,6 +674,22 @@ impl Host {
             self.questions.insert(question.id().to_owned(), question);
         }
     }
+}
+
+fn desktop_turn_outcome(outcome: &Value) -> Option<DesktopAlert> {
+    match outcome.as_str()? {
+        "completed" => Some(DesktopAlert::Completed),
+        "error" => Some(DesktopAlert::Error),
+        _ => None,
+    }
+}
+
+fn same_session(existing: &SessionSummary, incoming: &SessionSummary) -> bool {
+    existing.session_id == incoming.session_id
+        || matches!(
+            (&existing.session_path, &incoming.session_path),
+            (Some(existing), Some(incoming)) if existing == incoming
+        )
 }
 
 /// A failed hub reply's code, message and machine, for [`Host::on_failure`].

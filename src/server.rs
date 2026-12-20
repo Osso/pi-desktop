@@ -45,6 +45,13 @@ pub enum Event {
     Host(usize, HostEvent),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopAlert {
+    Question,
+    Completed,
+    Error,
+}
+
 /// What changed on one machine.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostEvent {
@@ -60,6 +67,11 @@ pub enum HostEvent {
     LeftRpc(Value),
     /// Sessions or questions changed.
     Changed,
+    DesktopAlert {
+        kind: DesktopAlert,
+        session_id: String,
+        event_id: String,
+    },
     /// The access requests view should show a device-listener error as a notice.
     DeviceRequestFailed(String),
     /// Result of a subscription login action; list failures stay in Host::logins.
@@ -348,6 +360,8 @@ pub struct Host {
     outbox: Vec<(String, Value, RpcAttempt)>,
     sessions_revision: Option<u64>,
     questions_revision: Option<u64>,
+    /// A cached busy turn from a lost link is not evidence of a live transition.
+    disconnected_turns: HashMap<String, SessionTurn>,
     /// Numbers inner RPC commands that come without an id.
     next_rpc: u64,
     /// One project move at a time on this machine.
@@ -384,6 +398,7 @@ impl Host {
             outbox: Vec::new(),
             sessions_revision: None,
             questions_revision: None,
+            disconnected_turns: HashMap::new(),
             next_rpc: 0,
             project_move_pending: false,
             requests: Vec::new(),
@@ -403,6 +418,14 @@ impl Host {
         self.requests.clear();
         self.sessions_revision = None;
         self.questions_revision = None;
+        self.disconnected_turns = self
+            .sessions
+            .iter()
+            .filter_map(|session| {
+                let turn = session.turn.filter(|turn| turn.busy)?;
+                Some((session.session_id.clone(), turn))
+            })
+            .collect();
         let attached = self.attached.take().map(|a| a.session_id);
         // The app attaches it (or the one still opening) again once back
         // online; commands sent meanwhile wait in the outbox.
