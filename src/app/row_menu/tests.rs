@@ -1,7 +1,8 @@
 use super::{
     AfterStop, Agent, Host, RowAction, RowTarget, SessionSummary, StopStep, StopThen,
-    after_stop_step, agent_actions, session_actions, take_finished_stops,
+    agent_actions, session_actions, take_finished_stops,
 };
+use gpui_kit::component::WindowExt as _;
 use serde_json::json;
 
 fn agent(agent_type: &str, lifecycle: &str) -> Agent {
@@ -307,24 +308,67 @@ fn a_finished_or_unattached_sub_agent_has_no_menu() {
     assert_eq!(agent_actions(false, &agent("implement", "running")), []);
 }
 
-#[test]
-fn archive_waits_for_the_stopped_worker_then_runs() {
-    let running = summary("running");
-    let ended = summary("ended");
-    let steps = [Some(&running), Some(&running), Some(&ended)]
-        .map(|session| after_stop_step(AfterStop::Archive, session));
-    assert_eq!(
-        steps,
-        [
-            StopStep::Waiting,
-            StopStep::Waiting,
-            StopStep::Ready(AfterStop::Archive)
-        ]
+#[gpui_kit::test]
+fn running_sidebar_archive_stops_without_confirmation_then_archives(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{apply_frame, open_chat};
+    use gpui_kit::AppContext as _;
+    let (window, chat) = open_chat(cx);
+    let stop = cx
+        .update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.run_session_action(0, "s1".into(), Archive, window, cx);
+                assert!(!window.has_active_dialog(cx));
+                let frames = chat.hosts.take_outbox(0);
+                assert_eq!(frames.len(), 1, "{frames:?}");
+                let stop = frames.into_iter().next().unwrap();
+                assert_eq!(stop["type"], "stop_session");
+                assert_eq!(stop["sessionId"], "s1");
+                assert_eq!(stop["runtimeInstanceId"], "r1");
+                stop
+            })
+        })
+        .unwrap();
+    apply_frame(
+        &chat,
+        cx,
+        json!({"type":"session_updated", "hostId":stop["hostId"], "revision":2, "session":{"sessionId":"s1", "cwd":"/p", "status":"ended"}}),
     );
-    assert_eq!(
-        after_stop_step(AfterStop::Delete, None),
-        StopStep::Gone(AfterStop::Delete)
-    );
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(frames[0]["type"], "archive_session");
+    assert_eq!(frames[0]["sessionId"], "s1");
+}
+
+#[gpui_kit::test]
+fn running_sidebar_delete_waits_for_confirmation_before_stopping(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{draw, open_chat};
+    use gpui_kit::AppContext as _;
+    use gpui_kit::test::TestQueryExt as _;
+    let (window, chat) = open_chat(cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.run_session_action(0, "s1".into(), Delete, window, cx);
+            assert!(window.has_active_dialog(cx));
+            let frames = chat.hosts.take_outbox(0);
+            assert!(frames.is_empty(), "{frames:?}");
+        })
+    })
+    .unwrap();
+    draw(cx, window);
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    let confirm = visual.update(|window, _| window.find_by_label("Delete").bounds().center());
+    visual.simulate_click(confirm, Default::default());
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(frames[0]["type"], "stop_session");
+    assert_eq!(frames[0]["sessionId"], "s1");
 }
 
 /// pi removes a session with no messages when its worker stops: a Delete

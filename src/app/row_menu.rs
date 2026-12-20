@@ -10,7 +10,7 @@
 //! `set_agent_model` and `close_agent` tools. Restart, Archive and Delete
 //! stop the worker first (pi refuses to archive or delete a running
 //! session), wait until the machine lists the session as ended, then open,
-//! archive or delete it. Archive and Delete ask first. Move to machine… lists the
+//! archive or delete it. Only Delete asks first. Move to machine… lists the
 //! other online machines; picking one asks pi for the plan (`move_session`
 //! dry run), asks to confirm it with the target and the folder action, then
 //! moves the session and opens it on the target. A main session row lists
@@ -517,12 +517,8 @@ impl ChatView {
             {
                 self.after_stop(host, session_id, StopStep::Ready(AfterStop::Archive), cx)
             }
-            RowAction::Archive => {
-                self.confirm_stop_then(host, session_id, AfterStop::Archive, window, cx)
-            }
-            RowAction::Delete => {
-                self.confirm_stop_then(host, session_id, AfterStop::Delete, window, cx)
-            }
+            RowAction::Archive => self.stop_then(host, session_id, AfterStop::Archive, cx),
+            RowAction::Delete => self.confirm_delete(host, session_id, window, cx),
             RowAction::ThinkingLevel
             | RowAction::MoveTo
             | RowAction::MoveProject
@@ -547,40 +543,33 @@ impl ChatView {
         }
     }
 
-    /// Archive and Delete ask first; the question says the worker stops.
-    fn confirm_stop_then(
+    fn confirm_delete(
         &mut self,
         host: usize,
         session_id: String,
-        then: AfterStop,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let label = self.hosts.list[host]
             .session(&session_id)
             .map_or_else(|| session_id.clone(), SessionSummary::label);
-        let (action, variant) = match then {
-            AfterStop::Delete => (RowAction::Delete, ButtonVariant::Danger),
-            _ => (RowAction::Archive, ButtonVariant::Primary),
-        };
         let view = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let (view, session_id) = (view.clone(), session_id.clone());
             dialog
-                .title(format!("{} session?", action.label()))
+                .title("Delete session?")
                 .description(format!(
-                    "“{label}” runs: its worker stops first, then the session is {}.",
-                    then.verb()
+                    "“{label}” runs: its worker stops first, then the session is deleted."
                 ))
                 .show_cancel(true)
-                .ok_text(action.label())
-                .ok_variant(variant)
+                .ok_text(RowAction::Delete.label())
+                .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, _, cx| {
                     let session_id = session_id.clone();
-                    if let Err(err) =
-                        view.update(cx, |this, cx| this.stop_then(host, session_id, then, cx))
-                    {
-                        log::warn!("{}: {err}", action.label());
+                    if let Err(err) = view.update(cx, |this, cx| {
+                        this.stop_then(host, session_id, AfterStop::Delete, cx)
+                    }) {
+                        log::warn!("Delete: {err}");
                     }
                     true
                 })
