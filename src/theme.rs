@@ -60,10 +60,13 @@ pub fn set_theme(name: &str, cx: &mut App) -> Result<()> {
     write_setting(theme_path(), name)
 }
 
+/// One standard rem at 100% local zoom, before system scaling.
+const BASE_SIZE: f32 = 16.;
+
 /// The zoomed base text size: `steps` of 1 px from the default, within 12–36 px.
 pub fn zoomed_size(current: f32, steps: i32) -> f32 {
     if steps == 0 {
-        return FONT_SIZE;
+        return BASE_SIZE;
     }
     (current + steps as f32).clamp(12., 36.)
 }
@@ -117,7 +120,7 @@ pub fn load_text_size(cx: &mut App) -> Result<()> {
     let size = match read_setting(path.clone())? {
         Some(text) => parse_text_size(&text)
             .with_context(|| format!("in {}", path.unwrap_or_default().display()))?,
-        None => FONT_SIZE,
+        None => BASE_SIZE,
     };
     set_text_size(size, cx);
     cx.observe_global::<Theme>(apply_text_size).detach();
@@ -563,7 +566,7 @@ mod tests {
         assert_eq!(zoomed_size(16., 1), 17.);
         assert_eq!(zoomed_size(12., -1), 12.);
         assert_eq!(zoomed_size(36., 1), 36.);
-        assert_eq!(zoomed_size(27., 0), FONT_SIZE);
+        assert_eq!(zoomed_size(27., 0), 16.);
     }
 
     #[test]
