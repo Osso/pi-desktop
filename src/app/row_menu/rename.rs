@@ -37,7 +37,7 @@ impl ChatView {
 
     /// A dialog with the session's name; Enter or Rename saves it, as the
     /// sessions list's rename does.
-    pub(super) fn open_rename_dialog(
+    pub(in crate::app) fn open_rename_dialog(
         &mut self,
         host: usize,
         session_id: String,
