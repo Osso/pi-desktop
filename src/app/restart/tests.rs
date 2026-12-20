@@ -1,6 +1,7 @@
 use super::*;
-use crate::app::tests::{draw, open_chat};
+use crate::app::tests::{apply_frame, build_attach_reply, draw, open_chat};
 use gpui_kit::{AppContext as _, TestAppContext};
+use serde_json::json;
 
 #[gpui_kit::test]
 fn restart_windows_remain_separate_and_claimed_until_restore(cx: &mut TestAppContext) {
@@ -18,6 +19,12 @@ fn restart_windows_remain_separate_and_claimed_until_restore(cx: &mut TestAppCon
     for source in saved {
         let path = source.dir.clone();
         let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.leave_session(cx);
+            chat.hosts.take_outbox(0);
+        });
+        draw(cx, window);
         cx.update_window(window, |_, window, cx| {
             chat.update(cx, |chat, cx| {
                 chat.restore_window(source, window, cx).unwrap();
@@ -25,6 +32,16 @@ fn restart_windows_remain_separate_and_claimed_until_restore(cx: &mut TestAppCon
             })
         })
         .unwrap();
+        draw(cx, window);
+        assert!(path.exists());
+        let attach = chat.update(cx, |chat, _| chat.hosts.take_outbox(0).remove(0));
+        assert_eq!(attach["type"], "attach_session");
+        assert_eq!(attach["sessionId"], "s1");
+        apply_frame(
+            &chat,
+            cx,
+            build_attach_reply(&attach["id"], "r1", json!({"messages":[]})),
+        );
         draw(cx, window);
         assert!(!path.exists());
         texts.push(chat.read_with(cx, |chat, cx| chat.input.read(cx).value().to_string()));
