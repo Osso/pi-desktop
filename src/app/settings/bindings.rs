@@ -247,7 +247,7 @@ mod tests {
         let (window, chat) = open_chat(cx);
         cx.update(|cx| shortcuts::load_from(path.clone(), cx).unwrap());
         chat.update(cx, |chat, cx| chat.toggle_settings(cx));
-        let click = |cx: &mut TestAppContext, selector: &str| {
+        let click = |cx: &mut TestAppContext, selector: &'static str| {
             draw(cx, window);
             let mut visual = VisualTestContext::from_window(window, cx);
             let at = visual.debug_bounds(selector).expect(selector).center();

@@ -24,6 +24,7 @@
 
 - `src/app/settings.rs`, `src/app/settings/bindings.rs`, `src/app/settings/size.rs`: window interactions.
 - `src/theme.rs`: local sizing and system scale.
+- `src/app/shortcuts/tests.rs`: dispatch, reload, conflicts, reset and persistence failures.
 
 ## Known gaps (current cycle)
 
