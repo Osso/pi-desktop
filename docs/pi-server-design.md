@@ -141,7 +141,7 @@ For inventory matching, treat an omitted, empty, or whitespace-only `sessionPath
 
 | Event | Meaning |
 |---|---|
-| `{type:"session_updated",revision,session:SessionSummary}` | Host inventory update (including ended state); sent independently of per-session attachment. |
+| `{type:"session_updated",revision,session:SessionSummary}` | Host inventory update (including ended state); sent independently of per-session attachment. The optional `session.turn` contains `busy`, `since` and, when known after settlement, `outcome` (`completed`, `error` or `aborted`). Desktop uses live busy-to-idle transitions for [turn alerts](specs/settings.md). |
 | `{type:"session_removed",revision,sessionId}` | Session no longer in this host's visible directory (e.g. archive). Not a worker stop. |
 | `{type:"session_event",sessionId,runtimeInstanceId,sequence,event:RpcEvent\|RpcExtensionUIRequest\|RpcExtensionUIDismiss}` | Attached-session RPC event, unchanged within envelope. Events are scoped to a generation; don't mix with another worker. |
 | `{type:"question_updated",revision,question:QuestionSummary}` | Created, changed/reviewed, resolved, interrupted, cancelled or delivery changed. Remove from pending UI on terminal state. |
