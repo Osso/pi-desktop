@@ -3,6 +3,7 @@
 //! Clicks delivered after leaving Settings do not apply changes or close the new view.
 
 mod bindings;
+mod notifications;
 mod size;
 
 use gpui_kit::assets::IconName as Lucide;
@@ -30,6 +31,7 @@ enum Page {
     #[default]
     General,
     Appearance,
+    Notifications,
     Shortcuts,
 }
 
@@ -38,6 +40,7 @@ impl Page {
         match self {
             Self::General => "General",
             Self::Appearance => "Appearance",
+            Self::Notifications => "Notifications",
             Self::Shortcuts => "Shortcuts",
         }
     }
@@ -78,6 +81,7 @@ impl ChatView {
         let body = match page {
             Page::General => self.general_settings(cx),
             Page::Appearance => self.appearance_settings(cx),
+            Page::Notifications => notifications::panel(cx),
             Page::Shortcuts => self.shortcut_settings(window, cx),
         };
         let done = Button::new("settings-close")
@@ -141,6 +145,7 @@ impl ChatView {
         let items = [
             (Page::General, Lucide::Zap),
             (Page::Appearance, Lucide::Sun),
+            (Page::Notifications, Lucide::Bell),
             (Page::Shortcuts, Lucide::Keyboard),
         ];
         nav.flex_none()
