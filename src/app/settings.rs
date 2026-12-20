@@ -158,6 +158,8 @@ impl ChatView {
                 let theme = cx.theme();
                 h_flex()
                     .id(page.title())
+                    .tab_index(0)
+                    .focus_visible(|el| el.bg(theme.accent))
                     .debug_selector(move || format!("settings-{}", page.title()).into())
                     .rounded_lg()
                     .gap_3()
@@ -292,6 +294,8 @@ impl ChatView {
         div()
             .id(SharedString::from(id.clone()))
             .debug_selector(|| id)
+            .tab_index(0)
+            .focus_visible(move |el| el.bg(hover))
             .h(rpx(22.))
             .px_2()
             .flex()

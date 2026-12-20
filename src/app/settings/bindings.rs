@@ -188,6 +188,8 @@ fn shortcut_row(
     let field = h_flex()
         .id(id)
         .debug_selector(move || format!("bind-{id}").into())
+        .tab_index(0)
+        .focus_visible(move |el| el.border_color(primary))
         .min_h(rpx(28.))
         .px(rpx(6.))
         .rounded_lg()
