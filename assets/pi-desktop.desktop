@@ -2,7 +2,7 @@
 Type=Application
 Name=Pi Desktop
 Comment=Native client for pi server sessions
-Exec=/syncthing/Sync/Projects/pi-desktop/target/debug/pi-desktop
+Exec=/home/osso/.local/libexec/pi-desktop/pi-desktop
 Icon=pi-desktop
 StartupWMClass=pi-desktop
 Categories=Development;
