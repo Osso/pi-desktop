@@ -71,6 +71,8 @@ Right-click a session or agent row in the sidebar to open its menu without selec
 2. **Lifecycle:** **Stop turn**, **Stop session**, **Unload**, **Restart**, **Archive**, then **Delete** for sessions. Agent rows that can be closed show **Close** here instead.
 3. **Move:** **Move to project…** and **Move to machine…** appear in a separate final section when available.
 
+Use **Rename** in the sidebar or Ctrl+R in the Ctrl+L session list to rename an unloaded session without resuming it. If Pi rejects the rename, the window shows a notification and the old label remains.
+
 ## Keys
 
 - Enter sends; Shift+Enter adds a line.
