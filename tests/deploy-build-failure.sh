@@ -1,134 +1,247 @@
-#!/bin/sh
-# Run the deployment CLI against a disposable repository and fake Cargo and RM.
-set -eu
-root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-mkdir -p "$root/target"
-sandbox=$(mktemp -d "$root/target/deploy-test.XXXXXX")
-trap 'rm -rf "$sandbox"' EXIT
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
-export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
-export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
-export effects="$sandbox/effects" RM_CLIENT="$sandbox/release-manager"
-export PATH="$sandbox:$PATH" CARGO_TARGET_DIR="$sandbox/other"
-repo="$sandbox/fixture project"
-git init -q -b master "$repo"
-cp "$root/deploy.sh" "$repo/"
-cd "$repo"
-echo committed > input
-git add input deploy.sh
-git commit -qm 'Desktop release fixture'
-rev=$(git rev-parse HEAD)
-echo modified > input
-touch PLAN.md .code-index.db
-sum=$(printf '{"fixture":true}\n' | sha256sum)
-digest=sha256:${sum%% *}
-export rev digest
+#!/usr/bin/python3 -I
+"""Exercise deploy.sh in a disposable repository with fake Cargo and RM."""
 
-cat > "$sandbox/cargo" <<'CARGO'
-#!/bin/sh
-set -eu
-echo cargo >> "$effects"
-[ "$*" = 'build --release --locked' ]
-[ "$(cat input)" = committed ]
-[ ! -e PLAN.md ] && [ ! -e .code-index.db ] || exit 1
-if [ "$fail" = cargo ]; then exit 42; fi
-mkdir -p "$CARGO_TARGET_DIR/release"
-cp input "$CARGO_TARGET_DIR/release/pi-desktop"
-CARGO
-cat > "$RM_CLIENT" <<'RM'
-#!/bin/sh
-set -eu
-[ "$RM_URL" = https://releases.localdomain:9443 ]
-[ "$SSL_CERT_FILE" = /etc/release-manager/nas-ca.pem ]
-command=$1
-shift
-case $command in
-    manifest|publish)
-        echo "$command" >> "$effects"
-        if [ "$command" = publish ]; then
-            [ "$1 $2" = 'aso pi-desktop' ]
-            shift 2
-            [ "$RM_EXPECT_DIGEST" = "$digest" ]
-        fi
-        [ "$#" = 4 ]
-        [ "$2" = "$rev" ]
-        [ "$3" = 1 ]
-        [ "$4" = 'Desktop release fixture' ]
-        [ "$(ls -A "$1")" = pi-desktop ]
-        [ "$(stat -c %a "$1/pi-desktop")" = 755 ]
-        [ "$(cat "$1/pi-desktop")" = committed ]
-        if [ "$fail" = "$command" ]; then exit 43; fi
-        if [ "$command" = manifest ]; then
-            echo '{"fixture":true}'
-        elif [ "$fail" = mismatch ]; then
-            echo sha256:unexpected
-        else
-            echo "$digest"
-        fi ;;
-    run)
-        action=${1#action=app.}
-        echo "$action" >> "$effects"
-        [ "$1 $2 $3" = "action=app.$action hostId=aso appId=pi-desktop" ]
-        case $action in
-            stage|activate)
-                [ "$#" = 4 ]
-                [ "$4" = "releaseDigest=$digest" ] ;;
-            rollback|status) [ "$#" = 3 ] ;;
-            *) exit 1 ;;
-        esac
-        if [ "$fail" = poll ]; then
-            echo "Error: poll job $action-1: disconnected" >&2
-            exit 44
-        fi
-        if [ "$fail" = "$action" ]; then
-            echo "{\"id\":\"$action-1\",\"state\":\"failed\"}"
-            exit 45
-        fi
-        echo "{\"id\":\"$action-1\",\"state\":\"succeeded\"}" ;;
-    *) exit 1 ;;
-esac
-RM
-chmod +x "$sandbox/cargo" "$RM_CLIENT"
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
 
-deploy() {
-    export fail=$1
-    expected=$2
-    calls=$3
-    shift 3
-    status=0
-    : > "$effects"
-    ./deploy.sh "$@" > "$sandbox/log" 2>&1 || status=$?
-    if [ "$status" -ne "$expected" ] || [ "$(paste -sd ' ' "$effects")" != "$calls" ]; then
-        cat "$sandbox/log" "$effects" >&2
-        echo "Expected exit $expected and actions '$calls'; got $status" >&2
-        exit 1
-    fi
-}
+ROOT = Path(__file__).resolve().parents[1]
+APP = "pi-desktop"
+MANIFEST = b'{"fixture":true}\n'
+DIGEST = "sha256:" + hashlib.sha256(MANIFEST).hexdigest()
+SUBJECT = "Desktop release fixture"
 
-output() { grep -Fq "$1" "$sandbox/log"; }
 
-grep -Fxq 'Exec=/home/osso/.local/libexec/pi-desktop/pi-desktop' "$root/assets/pi-desktop.desktop"
-stage='cargo manifest publish stage'
-deploy cargo 42 cargo
-deploy manifest 43 'cargo manifest'
-deploy publish 43 'cargo manifest publish'
-deploy mismatch 1 'cargo manifest publish'
-output sha256:unexpected
-deploy stage 45 "$stage"
-output '{"id":"stage-1","state":"failed"}'
-deploy poll 44 "$stage"
-output 'Error: poll job stage-1: disconnected'
-deploy ok 0 "$stage" --stage-only
-output "$digest"
-output stage-1
-deploy ok 0 activate --activate "$digest"
-output "$digest"
-output activate-1
-deploy ok 0 "$stage activate"
-output stage-1
-output activate-1
-deploy ok 0 rollback --rollback
-deploy ok 0 status --status
-deploy ok 2 '' --activate sha256:bad
-deploy ok 2 '' --stage-only extra
-[ "$(cat input)" = modified ]
+def record(action):
+    with open(os.environ["EFFECTS"], "a") as log:
+        print(action, file=log)
+    if action == os.environ["FAIL"]:
+        sys.exit(f"{action} error")
+
+
+def cargo(args):
+    record("cargo")
+    assert args == ["build", "--release", "--locked"]
+    assert Path("input").read_text() == "committed"
+    assert not Path("PLAN.md").exists() and not Path(".code-index.db").exists()
+    assert "RM_EXPECT_DIGEST" not in os.environ
+    target = Path(os.environ["CARGO_TARGET_DIR"])
+    if os.environ["FAIL"] == "advance":
+        subprocess.run(
+            ["git", "commit", "--allow-empty", "-qm", "new"],
+            cwd=target.parent,
+            check=True,
+        )
+    release = target / "release"
+    release.mkdir(exist_ok=True)
+    (release / APP).write_text("fresh binary")
+
+
+def rm(args):
+    prefix, command, *params = args
+    assert prefix == "client"
+    assert os.environ["RM_URL"] == "https://releases.localdomain:9443"
+    assert os.environ["SSL_CERT_FILE"] == "/etc/release-manager/nas-ca.pem"
+    expected = DIGEST if command == "publish" else None
+    assert os.getenv("RM_EXPECT_DIGEST") == expected
+    fail = os.environ["FAIL"]
+    if command == "run":
+        action = params[0].removeprefix("action=app.")
+        record(action)
+        required = [f"action=app.{action}", "hostId=aso", "appId=pi-desktop"]
+        if action != "status":
+            required.append(f"releaseDigest={DIGEST}")
+        assert params == required
+        emit_job(action, fail)
+        return
+    record(command)
+    rev = os.environ["REV"]
+    metadata = [str(Path.cwd() / "target" / "rm" / f"{APP}-{rev}"), rev, "1", SUBJECT]
+    if command == "manifest":
+        assert params == metadata
+        sys.stdout.buffer.write(MANIFEST)
+    else:
+        assert command == "publish" and params == ["aso", APP, *metadata]
+        print("sha256:unexpected" if fail == "mismatch" else DIGEST)
+
+
+def emit_job(action, fail):
+    if fail == "poll":
+        sys.exit(f"Error: poll job {action}-1: disconnected")
+    if fail == "empty":
+        return
+    if fail == "malformed":
+        print("not JSON")
+        return
+    payload = dict(
+        requested=DIGEST,
+        installed=DIGEST,
+        running=DIGEST,
+        health="healthy",
+        diagnostic=None,
+    )
+    if fail in payload:
+        payload[fail] = "wrong"
+    state = "failed" if fail in ("state", "nonzero") else "succeeded"
+    output = {"ok": 1 if fail == "not-bool" else True, "output": payload}
+    print(json.dumps({"id": action + "-1", "state": state, "output": output}))
+    if fail == "nonzero":
+        sys.exit("terminal job failed")
+
+
+class Deploy(unittest.TestCase):
+    def setUp(self):
+        target = ROOT / "target"
+        target.mkdir(exist_ok=True)
+        tmp = tempfile.TemporaryDirectory(dir=target)
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name) / "fixture project"
+        self.repo.mkdir()
+        self.effects = Path(tmp.name) / "effects"
+        for command in ("cargo", "release-manager"):
+            (Path(tmp.name) / command).symlink_to(Path(__file__).resolve())
+        self.env = dict(
+            os.environ,
+            PATH=tmp.name + os.pathsep + os.environ["PATH"],
+            EFFECTS=str(self.effects),
+            RM_EXPECT_DIGEST="stale",
+            CARGO_TARGET_DIR=tmp.name,
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_CONFIG_GLOBAL="/dev/null",
+            GIT_AUTHOR_NAME="Fixture",
+            GIT_AUTHOR_EMAIL="fixture@example.invalid",
+            GIT_COMMITTER_NAME="Fixture",
+            GIT_COMMITTER_EMAIL="fixture@example.invalid",
+        )
+        script = self.repo / "deploy.sh"
+        script.write_text(
+            (ROOT / "deploy.sh")
+            .read_text()
+            .replace(
+                "/opt/release-manager/bin/release-manager",
+                tmp.name + "/release-manager",
+            )
+        )
+        script.chmod(0o755)
+        self.input = self.repo / "input"
+        self.input.write_text("committed")
+        self.git("init", "-q", "-b", "master")
+        self.git("add", "input", "deploy.sh")
+        self.git("commit", "-qm", SUBJECT)
+        self.env["REV"] = self.git("rev-parse", "HEAD")
+        self.tree = self.repo / "target" / "rm" / f"{APP}-{self.env['REV']}"
+        (self.repo / "PLAN.md").touch()
+        (self.repo / ".code-index.db").touch()
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", *args], cwd=self.repo, env=self.env, text=True
+        ).strip()
+
+    def deploy(self, *args, calls="", fail="", reject=False):
+        self.effects.write_text("")
+        result = subprocess.run(
+            ["./deploy.sh", *args],
+            cwd=self.repo,
+            env=dict(self.env, FAIL=fail),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode != 0, reject, result)
+        self.assertEqual(self.effects.read_text().splitlines(), calls.split(), result)
+        return result
+
+    def test_build(self):
+        self.deploy("build", calls="cargo")
+        binary = self.tree / APP
+        self.assertEqual(list(self.tree.iterdir()), [binary])
+        self.assertEqual(binary.read_text(), "fresh binary")
+        self.assertEqual(binary.stat().st_mode & 0o7777, 0o755)
+        self.deploy("build", reject=True)
+
+    def test_build_failure_and_changed_head(self):
+        self.input.write_text("modified")
+        self.deploy("build", reject=True)
+        self.git("add", "input")
+        self.deploy("build", reject=True)
+        self.git("restore", "--staged", "--worktree", "input")
+        for fail in ("cargo", "advance"):
+            result = self.deploy("build", calls="cargo", fail=fail, reject=True)
+            self.assertIn(
+                "HEAD changed" if fail == "advance" else "cargo error", result.stderr
+            )
+            self.assertFalse(self.tree.exists())
+
+    def test_stage(self):
+        self.deploy("stage", reject=True)
+        self.deploy("build", calls="cargo")
+        calls = "manifest publish stage"
+        result = self.deploy("stage", calls=calls)
+        self.assertTrue(
+            result.stdout.startswith(f"digest {DIGEST}\npublished {DIGEST}\n")
+        )
+        self.assertIn('"id": "stage-1"', result.stdout)
+        self.deploy("stage", calls="manifest", fail="manifest", reject=True)
+        for fail in ("publish", "mismatch"):
+            self.deploy("stage", calls="manifest publish", fail=fail, reject=True)
+        (self.tree / "extra").touch()
+        self.deploy("stage", reject=True)
+        (self.tree / "extra").unlink()
+        (self.tree / APP).chmod(0o644)
+        self.deploy("stage", reject=True)
+
+    def test_job_failures(self):
+        for fail in ("poll", "empty", "malformed", "state", "not-bool", "nonzero"):
+            result = self.deploy(
+                "activate", DIGEST, calls="activate", fail=fail, reject=True
+            )
+            self.assertIn(
+                "app.activate failed; check controller history before any further action",
+                result.stderr,
+            )
+            if fail == "poll":
+                self.assertIn("Error: poll job activate-1: disconnected", result.stderr)
+            if fail == "nonzero":
+                self.assertIn('{"id": "activate-1", "state": "failed"', result.stdout)
+                self.assertIn("terminal job failed", result.stderr)
+
+    def test_status_after_switch(self):
+        for action in ("activate", "rollback"):
+            result = self.deploy(action, DIGEST, calls=f"{action} status")
+            self.assertIn(f'"id": "{action}-1"', result.stdout)
+            self.assertIn('"id": "status-1"', result.stdout)
+            for field in ("requested", "installed", "running", "health", "diagnostic"):
+                self.deploy(
+                    action, DIGEST, calls=f"{action} status", fail=field, reject=True
+                )
+        self.deploy("status", calls="status", fail="health")
+
+    def test_cli_and_launcher(self):
+        for args in (
+            [],
+            ["--stage-only"],
+            ["activate", "sha256:bad"],
+            ["rollback"],
+            ["stage", DIGEST],
+        ):
+            self.deploy(*args, reject=True)
+        launcher = (ROOT / "assets/pi-desktop.desktop").read_text()
+        self.assertIn(
+            "Exec=/home/osso/.local/libexec/pi-desktop/pi-desktop",
+            launcher.splitlines(),
+        )
+
+
+if __name__ == "__main__":
+    match Path(sys.argv[0]).name:
+        case "cargo":
+            cargo(sys.argv[1:])
+        case "release-manager":
+            rm(sys.argv[1:])
+        case _:
+            unittest.main()
