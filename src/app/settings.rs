@@ -3,7 +3,7 @@
 //! Clicks delivered after leaving Settings do not apply changes or close the new view.
 
 mod bindings;
-mod notifications;
+pub(super) mod notifications;
 mod size;
 
 use gpui_kit::assets::IconName as Lucide;

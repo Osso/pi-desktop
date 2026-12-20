@@ -41,6 +41,19 @@ impl ChatView {
                 self.open_started_session(ix, &session_id, text, cx);
             }
             HostEvent::Answered { .. } => {}
+            HostEvent::DesktopAlert {
+                kind,
+                session_id,
+                event_id,
+            } => {
+                super::super::settings::notifications::send(
+                    &self.hosts.list[ix],
+                    kind,
+                    session_id,
+                    event_id,
+                    cx,
+                );
+            }
             HostEvent::DeviceRequestFailed(text) => self.notice_access_request_error(text, cx),
             HostEvent::LoginAction { id, result } => self.login_action_result(ix, id, result, cx),
             HostEvent::ProjectMovePreview(request, result) => {

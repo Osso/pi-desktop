@@ -1,6 +1,8 @@
-//! Preferences read by local Pi workers when they send a desktop alert.
+//! Desktop and local Pi workers share these alert preferences.
+mod delivery;
 use super::{ChatView, Page, View, group, row, tokens};
 use anyhow::{Context as _, Result};
+pub(in crate::app) use delivery::send;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, switch::Switch, v_flex};
 use gpui_kit::{
     App, Context, Div, Global, InteractiveElement as _, ParentElement as _, Styled as _, div,
@@ -13,6 +15,8 @@ use std::{fs, path::PathBuf};
 struct Preferences {
     enabled: bool,
     questions: bool,
+    completed: bool,
+    errors: bool,
     sound: bool,
 }
 
@@ -21,6 +25,8 @@ impl Default for Preferences {
         Self {
             enabled: true,
             questions: true,
+            completed: true,
+            errors: true,
             sound: false,
         }
     }
@@ -75,29 +81,55 @@ pub(super) fn panel(cx: &mut Context<ChatView>) -> Div {
                 .child(format!("Cannot load notification settings: {e:#}"));
         }
     };
-    let questions = toggle(
-        "questions",
-        "Notify me when Pi needs an answer",
-        prefs.enabled && prefs.questions,
+    let master = toggle(
+        "enabled",
+        "Desktop notifications",
+        prefs.enabled,
         false,
-        |p, on| {
-            p.enabled = on;
-            p.questions = on;
-        },
+        |p, on| p.enabled = on,
         cx,
     );
-    let sound = toggle(
-        "sound",
-        "Play a sound",
-        prefs.sound,
-        !prefs.enabled || !prefs.questions,
-        |p, on| p.sound = on,
-        cx,
+    let disabled = !prefs.enabled;
+    let rows = [
+        toggle(
+            "questions",
+            "Questions that need an answer",
+            prefs.questions,
+            disabled,
+            |p, on| p.questions = on,
+            cx,
+        ),
+        toggle(
+            "completed",
+            "Completed turns",
+            prefs.completed,
+            disabled,
+            |p, on| p.completed = on,
+            cx,
+        ),
+        toggle(
+            "errors",
+            "Failed turns",
+            prefs.errors,
+            disabled,
+            |p, on| p.errors = on,
+            cx,
+        ),
+        toggle(
+            "sound",
+            "Play a sound",
+            prefs.sound,
+            disabled,
+            |p, on| p.sound = on,
+            cx,
+        ),
+    ];
+    let controls = group(cx).child(master).children(
+        rows.into_iter()
+            .map(|item| item.border_t_1().border_color(cx.theme().border)),
     );
-    let controls = group(cx)
-        .child(questions)
-        .child(sound.border_t_1().border_color(cx.theme().border));
-    let scope = "Applies to Pi workers on this computer. Questions still appear in the Inbox. Your desktop controls sound playback.";
+    let scope =
+        "Muting notifications does not hide Inbox questions. Your desktop controls sound playback.";
     v_flex().gap_3().child(controls).child(
         div()
             .text_sm()
@@ -157,6 +189,9 @@ mod tests {
             "settings-Notifications",
             "notify-sound",
             "notify-questions",
+            "notify-completed",
+            "notify-enabled",
+            "notify-errors",
             "notify-sound",
         ] {
             draw(cx, window);
@@ -165,7 +200,10 @@ mod tests {
             visual.simulate_click(at, Default::default());
         }
         let saved = Notifications::load(path).unwrap().prefs;
+        assert!(!saved.enabled);
         assert!(!saved.questions);
+        assert!(!saved.completed);
+        assert!(saved.errors);
         assert!(saved.sound);
     }
 }
