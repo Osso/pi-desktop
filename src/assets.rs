@@ -13,6 +13,7 @@ gpui_kit::assets::icon_assets!(
     [
         Archive,
         ArchiveRestore,
+        Bell,
         Brain,
         CircleStop,
         Columns2,
@@ -22,6 +23,7 @@ gpui_kit::assets::icon_assets!(
         Folder,
         Hammer,
         Inbox,
+        Keyboard,
         KeyRound,
         LogIn,
         ListEnd,
@@ -71,7 +73,10 @@ mod tests {
     use gpui_kit::AssetSource as _;
     use gpui_kit::assets::IconName;
 
-    const APP_ICONS: [IconName; 42] = [
+    const APP_ICONS: [IconName; 45] = [
+        IconName::Bell,
+        IconName::Keyboard,
+        IconName::Sun,
         IconName::SquarePen,
         IconName::Terminal,
         IconName::Diff,
