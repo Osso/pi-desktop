@@ -5,6 +5,7 @@ Uses Xvfb, Lavapipe, xdotool, ImageMagick and Tesseract to exercise the real
 window, without inheriting the user's display, hub, config or service sockets.
 """
 
+import ctypes
 import json
 import os
 import signal
@@ -127,6 +128,27 @@ def check_saved(app, action, state, expected):
     print(f"{action}: selected, draft {expected!r}, clean exit, snapshot 0600")
 
 
+def request_close(env, pid):
+    # Xvfb has no window manager to relay a close request. Send the same
+    # WM_DELETE_WINDOW message that a window manager sends to the client.
+    window = subprocess.check_output(
+        ["xdotool", "search", "--onlyvisible", "--pid", str(pid)], env=env, timeout=5
+    )
+    x11 = ctypes.CDLL("libX11.so.6")
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    display = ctypes.c_void_p(x11.XOpenDisplay(env["DISPLAY"].encode()))
+    assert display
+    try:
+        protocols = x11.XInternAtom(display, b"WM_PROTOCOLS", 1)
+        delete = x11.XInternAtom(display, b"WM_DELETE_WINDOW", 1)
+        assert protocols and delete
+        # XEvent is 24 longs; ClientMessage (33), 32-bit data, first word = protocol.
+        event = (ctypes.c_long * 24)(33, 0, 1, display.value, int(window), protocols, 32, delete)
+        assert x11.XSendEvent(display, int(window), 0, 0, ctypes.byref(event))
+    finally:
+        x11.XCloseDisplay(display)
+
+
 def check_failed_save(app, state):
     # Break the path only after startup has successfully restored the SIGHUP draft.
     state.rename(state.with_name("saved"))
@@ -168,7 +190,7 @@ def main(binary):
                 app.send_signal(signal.SIGHUP)
                 check_saved(app, "SIGHUP", state, "winter garden notes")
             with open_draft([binary], env, server, "winter garden notes", " today") as app:
-                subprocess.run(["xdotool", "getwindowfocus", "windowquit"], env=env, check=True, timeout=5)
+                request_close(env, app.pid)
                 check_saved(app, "window close", state, "winter garden notes today")
             with open_draft([binary], env, server, "winter garden notes today", " here") as app:
                 check_failed_save(app, state)
