@@ -30,8 +30,12 @@ pub fn asset_name() -> Option<&'static str> {
     asset_for_install(&executable)
 }
 
+pub(crate) fn managed_install(executable: &Path) -> bool {
+    executable.ends_with(".local/libexec/pi-desktop/pi-desktop")
+}
+
 fn asset_for_install(executable: &Path) -> Option<&'static str> {
-    if executable.ends_with(".local/libexec/pi-desktop/pi-desktop") {
+    if managed_install(executable) {
         return None;
     }
     match (std::env::consts::OS, std::env::consts::ARCH) {

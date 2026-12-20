@@ -3,6 +3,7 @@
 //! Clicks delivered after leaving Settings do not apply changes or close the new view.
 
 mod bindings;
+mod login;
 pub(super) mod notifications;
 mod size;
 
@@ -207,7 +208,11 @@ impl ChatView {
                 .child("Open a session to change this setting.")
                 .into_any_element()
         };
-        group(cx).child(row("Auto-compaction", control))
+        let login = login::control(cx);
+        let compaction = row("Auto-compaction", control).when(login.is_some(), |item| {
+            item.border_t_1().border_color(cx.theme().border)
+        });
+        group(cx).children(login).child(compaction)
     }
 
     fn appearance_settings(&self, cx: &mut Context<Self>) -> Div {
