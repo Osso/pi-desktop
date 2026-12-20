@@ -20,11 +20,12 @@ pub(super) fn interface_size(cx: &mut Context<ChatView>) -> impl IntoElement {
         .w_full()
         .justify_between()
         .gap_3()
-        .p_3()
-        .rounded_lg()
+        .px_4()
+        .py(super::rpx(10.))
+        .rounded(super::rpx(14.))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.background)
+        .bg(theme.sidebar)
         .child(
             v_flex()
                 .min_w_0()
@@ -75,8 +76,10 @@ fn preset_dropdown(cx: &Context<ChatView>) -> impl IntoElement {
 }
 
 fn active_settings(view: &WeakEntity<ChatView>, cx: &App) -> Option<Entity<ChatView>> {
-    view.upgrade()
-        .filter(|chat| matches!(chat.read(cx).view, View::Settings))
+    view.upgrade().filter(|chat| {
+        matches!(chat.read(cx).view, View::Settings)
+            && chat.read(cx).settings.page == super::Page::Appearance
+    })
 }
 
 fn preset_item(view: &WeakEntity<ChatView>, percent: u16, current: u16) -> PopupMenuItem {
@@ -87,7 +90,9 @@ fn preset_item(view: &WeakEntity<ChatView>, percent: u16, current: u16) -> Popup
             if let Some(chat) = active_settings(&view, cx) {
                 chat.update(cx, |chat, cx| {
                     if let Err(err) = theme::set_interface_size_percent(percent, cx) {
-                        chat.notice(format!("Interface size: {err:#}"), true, cx);
+                        chat.session_action_errors
+                            .push(format!("Interface size: {err:#}"));
+                        cx.notify();
                     }
                 });
             }
@@ -108,6 +113,10 @@ mod tests {
             chat.view = View::Settings;
             cx.notify();
         });
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let tab = visual.debug_bounds("settings-Appearance").unwrap().center();
+        visual.simulate_click(tab, Default::default());
         draw(cx, window);
         let selector = "setting-interface-size-100";
         let at = VisualTestContext::from_window(window, cx)

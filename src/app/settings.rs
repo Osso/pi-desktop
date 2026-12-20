@@ -1,19 +1,47 @@
-//! The settings panel the sidebar's Settings entry opens above the composer:
-//! the session's auto-compaction (RPC), plus the saved theme, highlight and
-//! text brightness. The thinking level is per session: the composer's menu.
+//! Full-window settings. Appearance and shortcuts belong to the computer;
+//! auto-compaction belongs to the selected session.
 //! Clicks delivered after leaving Settings do not apply changes or close the new view.
 
+mod bindings;
+mod size;
+
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{
     ActiveTheme as _, Sizable as _, Theme, ThemeMode, ThemeRegistry, h_flex,
 };
+use gpui_kit::component::{Icon, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::ChatView;
 use super::rpx;
+use super::{ChatView, View};
 use crate::theme::tokens;
+
+#[derive(Default)]
+pub(super) struct Settings {
+    page: Page,
+    bindings: Option<bindings::Editor>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Page {
+    #[default]
+    General,
+    Appearance,
+    Shortcuts,
+}
+
+impl Page {
+    fn title(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Appearance => "Appearance",
+            Self::Shortcuts => "Shortcuts",
+        }
+    }
+}
 
 impl ChatView {
     /// Send a settings command, then reload the state the panel shows.
@@ -35,30 +63,152 @@ impl ChatView {
             }
         };
         if let (setting, Err(err)) = applied {
-            self.notice(format!("{setting}: {err:#}"), true, cx);
+            self.session_action_errors
+                .push(format!("{setting}: {err:#}"));
+            cx.notify();
         }
     }
 
-    pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !matches!(self.view, super::View::Settings) {
-            return None;
+    pub(super) fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let narrow = window.viewport_size().width < cx.theme().font_size * (610. / 16.);
+        if window.focused(cx).is_none() || self.input.read(cx).focus_handle(cx).is_focused(window) {
+            self.root_focus.focus(window, cx);
         }
-        let label_color = tokens::muted_text(cx);
-        let row = |label: &'static str, control: Stateful<Div>| {
-            h_flex()
-                .gap_3()
-                .child(
-                    div()
-                        .w(rpx(132.))
-                        .flex_none()
-                        .text_xs()
-                        .text_color(label_color)
-                        .child(label),
-                )
-                .child(control)
+        let page = self.settings.page;
+        let body = match page {
+            Page::General => self.general_settings(cx),
+            Page::Appearance => self.appearance_settings(cx),
+            Page::Shortcuts => self.shortcut_settings(window, cx),
         };
+        let done = Button::new("settings-close")
+            .debug_selector(|| "settings-close".into())
+            .label("Done")
+            .ghost()
+            .small()
+            .on_click(cx.listener(|this, _, window, cx| {
+                if matches!(this.view, View::Settings) {
+                    this.close_body_view(window, cx);
+                }
+            }));
+        let content = v_flex()
+            .w_full()
+            .max_w(rpx(600.))
+            .gap_5()
+            .pb_8()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_2xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(page.title()),
+                    )
+                    .child(done),
+            )
+            .child(body);
+        let scroll = div()
+            .id(("settings-scroll", page as usize))
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .overflow_y_scroll()
+            .child(h_flex().justify_center().items_start().p_5().child(content));
+        let root = if narrow { v_flex() } else { h_flex() };
+        root.size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .track_focus(&self.root_focus)
+            .key_context(super::picker::CHAT_CONTEXT)
+            .on_action(
+                cx.listener(|this, _: &super::picker::ToggleSettings, _, cx| {
+                    this.toggle_settings(cx)
+                }),
+            )
+            .on_action(|_: &super::picker::ZoomIn, _, cx| crate::theme::zoom(1, cx))
+            .on_action(|_: &super::picker::ZoomOut, _, cx| crate::theme::zoom(-1, cx))
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && this.close_body_view(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(self.settings_navigation(narrow, cx))
+            .child(scroll)
+    }
+
+    fn settings_navigation(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
+        let nav = if narrow {
+            h_flex().flex_wrap().border_b_1().w_full()
+        } else {
+            v_flex().w(rpx(210.)).h_full().border_r_1()
+        };
+        let items = [
+            (Page::General, Lucide::Zap),
+            (Page::Appearance, Lucide::Sun),
+            (Page::Shortcuts, Lucide::Keyboard),
+        ];
+        nav.flex_none()
+            .bg(cx.theme().sidebar)
+            .border_color(cx.theme().border)
+            .p_3()
+            .gap_1()
+            .children(items.into_iter().map(|(page, icon)| {
+                let active = self.settings.page == page;
+                let theme = cx.theme();
+                h_flex()
+                    .id(page.title())
+                    .debug_selector(move || format!("settings-{}", page.title()).into())
+                    .rounded_lg()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .text_sm()
+                    .cursor_pointer()
+                    .when(active, |item| {
+                        item.bg(theme.primary.opacity(0.16))
+                            .font_weight(FontWeight::MEDIUM)
+                    })
+                    .when(!active, |item| {
+                        item.text_color(tokens::muted_text(cx))
+                            .hover(|item| item.bg(theme.accent))
+                    })
+                    .child(
+                        Icon::new(icon)
+                            .size(rpx(18.))
+                            .when(active, |icon| icon.text_color(theme.primary)),
+                    )
+                    .child(page.title())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if matches!(this.view, View::Settings) && this.settings.page != page {
+                            this.settings = Settings {
+                                page,
+                                ..Default::default()
+                            };
+                            this.root_focus.focus(window, cx);
+                            cx.notify();
+                        }
+                    }))
+            }))
+    }
+
+    fn general_settings(&self, cx: &mut Context<Self>) -> Div {
         let compaction = self.session.footer.auto_compaction();
         let compaction_choices = boolean_choices("set_auto_compaction", compaction);
+        let toggles = self.segmented("setting-compaction", compaction_choices, cx);
+        let control = if self.session.selected.is_some() {
+            toggles.into_any_element()
+        } else {
+            div()
+                .text_sm()
+                .text_color(tokens::muted_text(cx))
+                .child("Open a session to change this setting.")
+                .into_any_element()
+        };
+        group(cx).child(row("Auto-compaction", control))
+    }
+
+    fn appearance_settings(&self, cx: &mut Context<Self>) -> Div {
         let current_theme = Theme::global(cx);
         let current_theme_name = match current_theme.mode {
             ThemeMode::Light => current_theme.light_theme.name.clone(),
@@ -73,7 +223,6 @@ impl ChatView {
                 command: json!({"type": "select_theme", "name": theme.name.as_ref()}),
             })
             .collect();
-        let toggles = self.segmented("setting-compaction", compaction_choices, cx);
         let theme = self.segmented("setting-theme", theme_choices, cx);
         let current_highlight = crate::theme::highlight(cx);
         let highlight_choices = crate::theme::HIGHLIGHTS
@@ -95,37 +244,19 @@ impl ChatView {
             })
             .collect();
         let brightness = self.segmented("setting-brightness", brightness_choices, cx);
-        Some(
-            super::header::panel(cx)
-                .gap_2p5()
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child("Settings"),
-                        )
-                        .child(
-                            Button::new("settings-close")
-                                .debug_selector(|| "settings-close".into())
-                                .label("Done")
-                                .ghost()
-                                .xsmall()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if matches!(this.view, super::View::Settings) {
-                                        this.view = super::View::Transcript;
-                                        cx.notify();
-                                    }
-                                })),
-                        ),
-                )
-                .child(row("Auto-compaction", toggles))
+        v_flex().gap_5().child(size::interface_size(cx)).child(
+            group(cx)
                 .child(row("Theme", theme))
-                .child(row("Highlight", highlight))
-                .child(row("Text brightness", brightness))
-                .into_any_element(),
+                .child(
+                    row("Highlight", highlight)
+                        .border_t_1()
+                        .border_color(cx.theme().border),
+                )
+                .child(
+                    row("Text brightness", brightness)
+                        .border_t_1()
+                        .border_color(cx.theme().border),
+                ),
         )
     }
 
@@ -139,6 +270,7 @@ impl ChatView {
         let border = cx.theme().border;
         h_flex()
             .id(id)
+            .flex_wrap()
             .p(rpx(2.))
             .gap(rpx(2.))
             .rounded_lg()
@@ -179,6 +311,29 @@ impl ChatView {
                 cx.listener(move |this, _, _, cx| this.change_setting(option.command.clone(), cx)),
             )
     }
+}
+
+fn group(cx: &App) -> Div {
+    v_flex()
+        .w_full()
+        .rounded(rpx(14.))
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().sidebar)
+}
+
+fn row(label: &'static str, control: impl IntoElement) -> Div {
+    h_flex()
+        .flex_wrap()
+        .justify_between()
+        .gap_x_4()
+        .gap_y(rpx(10.))
+        .min_h(rpx(48.))
+        .px_4()
+        .py(rpx(10.))
+        .text_sm()
+        .child(label)
+        .child(control)
 }
 
 /// One option of a [`ChatView::segmented`] control and the command that selects it.
@@ -251,8 +406,8 @@ mod tests {
             "the thinking level is per session: the composer's menu, not Settings"
         );
         assert!(
-            visual.debug_bounds("composer-effort-Low").is_some(),
-            "the composer keeps the session's thinking level"
+            visual.debug_bounds("composer-effort-Low").is_none(),
+            "the settings page replaces the composer"
         );
         let at = visual
             .debug_bounds("setting-compaction-1")

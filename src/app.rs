@@ -35,6 +35,7 @@ mod rpc;
 mod scroll;
 pub mod sessions_view;
 mod settings;
+pub(crate) mod shortcuts;
 mod sidebar;
 #[cfg(test)]
 mod submission_tests;
@@ -66,7 +67,7 @@ use crate::transcript::{Row, Splice, ThinkingTime, ToolStatus, Transcript};
 const MANUAL_DETACH_PREFIX: &str = "manual-detach-";
 
 /// What the main body shows, one at a time; only its sidebar entry is
-/// highlighted. Settings and pickers show above the transcript's composer.
+/// highlighted. Settings replaces the whole chat window.
 enum View {
     Transcript,
     Settings,
@@ -119,6 +120,7 @@ pub struct ChatView {
     agent_sync: agents::AgentSyncState,
     /// What the main body shows.
     view: View,
+    settings: settings::Settings,
     composer: composer::ComposerState,
     rollback_state: message_rollback::RollbackState,
     workflow_display: workflows::WorkflowDisplay,
@@ -233,6 +235,12 @@ impl ChatView {
         view._subscriptions
             .push(cx.intercept_keystrokes(move |event, window, cx| {
                 let _ = this.update(cx, |this, cx| {
+                    if matches!(this.view, View::Settings) {
+                        if this.capture_shortcut(&event.keystroke, window, cx) {
+                            cx.stop_propagation();
+                        }
+                        return;
+                    }
                     if !this.image_viewer.is_open()
                         && (this.on_stray_focus_key(&event.keystroke, window, cx)
                             || this.on_suggestion_key(&event.keystroke, window, cx))
@@ -292,6 +300,7 @@ impl ChatView {
             agents: Agents::default(),
             agent_sync: Default::default(),
             view: View::Transcript,
+            settings: Default::default(),
             rollback_state: Default::default(),
             workflow_display: Default::default(),
             summary: Default::default(),
@@ -604,6 +613,7 @@ impl ChatView {
         matches!(
             self.view,
             View::Inbox { .. }
+                | View::Settings
                 | View::AccessRequests
                 | View::Logins
                 | View::ProjectQuotas

@@ -202,7 +202,6 @@ impl ChatView {
         }
         let bottom = bottom
             .children(self.render_working(cx).map(rows::column))
-            .children(self.render_settings(cx))
             .children(questions)
             .children(self.render_dialog(cx))
             .children(self.render_picker(cx))
@@ -264,6 +263,10 @@ impl ChatView {
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_before_render(window, cx);
+        if matches!(self.view, View::Settings) {
+            return self.render_settings(window, cx).into_any_element();
+        }
+        self.settings = Default::default();
         // Keep the transcript's answer draft, but don't show it on the Inbox list.
         let questions = if self.inbox_list_only() {
             None
@@ -294,6 +297,7 @@ impl Render for ChatView {
             cx,
         );
         self.render_chat_root(sidebar, column, diff_panel, window, cx)
+            .into_any_element()
     }
 }
 
