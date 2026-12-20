@@ -14,7 +14,7 @@ fn open_capabilities(cx: &mut gpui_kit::VisualTestContext, row: &str) {
 
 #[gpui_kit::test]
 fn session_flags_show_deployments_in_primary_row_popup(cx: &mut TestAppContext) {
-    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    use gpui_kit::test::TestQueryExt as _;
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         chat.links.clear();
@@ -113,7 +113,7 @@ async fn click_live_grant_item(
     label: &str,
 ) {
     use gpui_kit::component::WindowExt as _;
-    use gpui_kit::test::{TestAppContextExt as _, TestQueryExt as _, TestWindowExt as _};
+    use gpui_kit::test::{TestAppContextExt as _, TestQueryExt as _};
     use std::time::Duration;
 
     const UI_TIMEOUT: Duration = Duration::from_secs(12);
