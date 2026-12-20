@@ -80,8 +80,7 @@ fn parse_text_size(text: &str) -> Result<f32> {
     Ok(size)
 }
 
-/// The explicit base text size, when the user has picked one (saved or
-/// zoomed); without one, the theme's own sizes stand.
+/// Local zoom in logical pixels, before the desktop text scale.
 struct TextSize(f32);
 impl gpui_kit::Global for TextSize {}
 
@@ -94,15 +93,19 @@ fn set_text_size(size: f32, cx: &mut App) {
 /// theme's own sizes. Unchanged sizes are left alone, so it can run on
 /// every theme change.
 fn apply_text_size(cx: &mut App) {
-    let Some(size) = cx.try_global::<TextSize>().map(|s| s.0) else {
-        return;
-    };
-    let font_size = gpui_kit::px(size);
-    let mono_font_size = gpui_kit::px(size - (FONT_SIZE - MONO_FONT_SIZE));
+    apply_system_scale(cx.text_scale_factor(), cx);
+}
+
+fn apply_system_scale(scale: f32, cx: &mut App) {
+    let size = cx.global::<TextSize>().0;
+    let mono = size - (FONT_SIZE - MONO_FONT_SIZE);
+    let font_size = gpui_kit::px(size * scale);
+    let mono_font_size = gpui_kit::px(mono * scale);
     let theme = Theme::global(cx);
     if theme.font_size == font_size && theme.mono_font_size == mono_font_size {
         return;
     }
+    log::info!("text scale: base {size} px, system {scale}");
     let theme = Theme::global_mut(cx);
     theme.font_size = font_size;
     theme.mono_font_size = mono_font_size;
@@ -110,24 +113,25 @@ fn apply_text_size(cx: &mut App) {
 
 /// Apply the saved text size, if any; an unreadable or invalid file is an error.
 pub fn load_text_size(cx: &mut App) -> Result<()> {
-    // gpui-component reloads the theme's own font sizes on a theme change,
-    // also once after startup (its theme-registry observer): put the
-    // explicit size back each time.
-    cx.observe_global::<Theme>(apply_text_size).detach();
-    let Some(path) = text_size_path() else {
-        return Ok(());
+    let path = text_size_path();
+    let size = match read_setting(path.clone())? {
+        Some(text) => parse_text_size(&text)
+            .with_context(|| format!("in {}", path.unwrap_or_default().display()))?,
+        None => FONT_SIZE,
     };
-    let Some(text) = read_setting(Some(path.clone()))? else {
-        return Ok(());
-    };
-    let size = parse_text_size(&text).with_context(|| format!("in {}", path.display()))?;
     set_text_size(size, cx);
+    cx.observe_global::<Theme>(apply_text_size).detach();
+    cx.on_text_scale_factor_change(|cx| {
+        apply_text_size(cx);
+        cx.refresh_windows();
+    })
+    .detach();
     Ok(())
 }
 
 /// Ctrl+= / Ctrl+-: change the base text size by `steps` (0 resets) and save it.
 pub fn zoom(steps: i32, cx: &mut App) {
-    let size = zoomed_size(Theme::global(cx).font_size.into(), steps);
+    let size = zoomed_size(cx.global::<TextSize>().0, steps);
     set_text_size(size, cx);
     log::debug!("zoom: base text {size} px");
     if let Err(err) = write_setting(text_size_path(), &size.to_string()) {
@@ -437,6 +441,21 @@ mod tests {
         cx.update(|cx| {
             assert_eq!(f32::from(cx.theme().font_size), 15.);
             assert_eq!(f32::from(cx.theme().mono_font_size), 13.);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn system_scale_changes_both_fonts_without_changing_zoom(cx: &mut gpui_kit::TestAppContext) {
+        theme_at_brightness(cx, "Normal");
+        cx.update(|cx| {
+            super::set_text_size(16., cx);
+            super::apply_system_scale(1.35, cx);
+            assert_eq!(f32::from(cx.theme().font_size), 21.6);
+            assert_eq!(f32::from(cx.theme().mono_font_size), 14. * 1.35);
+            assert_eq!(cx.global::<super::TextSize>().0, 16.);
+            super::apply_system_scale(1., cx);
+            assert_eq!(f32::from(cx.theme().font_size), 16.);
+            assert_eq!(f32::from(cx.theme().mono_font_size), 14.);
         });
     }
 
