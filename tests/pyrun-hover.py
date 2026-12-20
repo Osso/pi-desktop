@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from threading import Thread
 
+from fixtures.local_server import answer_hello
 from private_display import PrivateDisplay
 
 HUB = Path(__file__).resolve().parent / 'fixtures/fake_pi_server.py'
@@ -49,15 +50,6 @@ os.execv({executable!r}, [{executable!r}, '--session', {machine + ':hover'!r}])
 ''')
     launcher.chmod(0o700)
     return launcher, sock
-
-
-def answer_hello(server):
-    with server.accept()[0] as client:
-        hello = json.loads(client.makefile('rb').readline())
-        assert hello['type'] == 'hello'
-        reply = {'type': 'response', 'id': hello['id'], 'command': 'hello',
-                 'success': True, 'data': {'version': 1}}
-        client.sendall((json.dumps(reply) + '\n').encode())
 
 
 def screen_words(env):

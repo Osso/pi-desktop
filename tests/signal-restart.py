@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Linux: python3 tests/signal-restart.py target/debug/pi-desktop
+
+Uses Xvfb, Lavapipe, xdotool, ImageMagick and Tesseract to exercise the real
+window, without inheriting the user's display, hub, config or service sockets.
+"""
+
+import json
+import os
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from fixtures.local_server import answer_hello
+
+HOST = socket.gethostname()
+HUB = Path(__file__).resolve().parent / "fixtures/fake_pi_server.py"
+
+
+@contextmanager
+def running(argv, env):
+    with subprocess.Popen(argv, env=env, cwd=env["HOME"], stdout=subprocess.PIPE) as process:
+        try:
+            yield process
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+
+
+def setup(home):
+    (home / "pi").mkdir()
+    config = home / ".config/pi-desktop"
+    config.mkdir(parents=True)
+    (config / "hub").write_text(HOST + "\n")
+    sessions = [
+        {
+            "sessionId": name,
+            "name": name,
+            "cwd": "/fixture",
+            "status": "running",
+            "owner": "server",
+            "attachment": "rpc",
+            "runtimeInstanceId": "worker-" + name,
+        }
+        for name in ["other", "selected"]
+    ]
+    messages = {"selected": [{"role": "user", "content": "orchard history", "timestamp": 1700000000000}]}
+    machine = {"sessions": sessions, "messages": messages}
+    state = home / "hub.json"
+    state.write_text(json.dumps({"hub": HOST, "machines": {HOST: machine}}))
+    return {
+        "HOME": str(home),
+        "PATH": "/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "XDG_RUNTIME_DIR": str(home),
+        "PI_DESKTOP_PI": str(HUB),
+        "FAKE_PI_STATE": str(state),
+        "FAKE_PI_LOG": str(home / "commands"),
+        "VK_DRIVER_FILES": "/usr/share/vulkan/icd.d/lvp_icd.json",
+        "HTTPS_PROXY": "http://127.0.0.1:1",  # Keep update checks offline.
+        "OMP_THREAD_LIMIT": "1",
+    }
+
+
+def wait_visible(env, expected):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        image = subprocess.check_output(["import", "-window", "root", "png:-"], env=env, timeout=5)
+        text = subprocess.run(
+            ["tesseract", "stdin", "stdout", "--psm", "11"],
+            env=env,
+            input=image,
+            capture_output=True,
+            check=True,
+            timeout=5,
+        ).stdout.decode()
+        if expected in text:
+            return
+    raise AssertionError(f"{expected!r} missing from window: {text!r}")
+
+
+def exercise(argv, env, server, sig, previous, addition):
+    log = Path(env["FAKE_PI_LOG"])
+    log.write_text("")
+    with running(argv, env) as app:
+        answer_hello(server)
+        wait_visible(env, "orchard history")
+        if previous:
+            wait_visible(env, previous)
+        subprocess.run(
+            [
+                "xdotool",
+                "search",
+                "--onlyvisible",
+                "--pid",
+                str(app.pid),
+                "windowfocus",
+                "type",
+                "--delay",
+                "25",
+                addition,
+            ],
+            env=env,
+            check=True,
+            timeout=5,
+        )
+        wait_visible(env, previous + addition)
+        app.send_signal(sig)
+        result = app.wait(timeout=10)
+        assert result == 0, f"{sig.name}: exit status {result}"
+    commands = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [c["sessionId"] for c in commands if c["type"] == "attach_session"] == ["selected"], commands
+    assert not any(c.get("command", {}).get("type") == "prompt" for c in commands), commands
+    state = Path(env["HOME"]) / ".local/state/pi-desktop"
+    (snapshot,) = state.glob("window-*/snapshot.json")
+    assert stat.S_IMODE(snapshot.stat().st_mode) == 0o600
+    assert json.dumps(previous + addition) in snapshot.read_text()
+    print(f"{sig.name}: selected, draft {previous + addition!r}, clean exit, snapshot 0600")
+
+
+def main(binary):
+    # Disable GLX so Xvfb does not load hardware graphics drivers.
+    display = [
+        "Xvfb",
+        "-displayfd",
+        "1",
+        "-nolisten",
+        "tcp",
+        "-screen",
+        "0",
+        "1440x960x24",
+        "-extension",
+        "GLX",
+    ]
+    with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_UNIX) as server:
+        home = Path(directory)
+        env = setup(home)
+        server.bind(str(home / "pi/server.sock"))
+        server.listen(1)
+        server.settimeout(15)
+        with running(display, env) as xvfb:
+            env["DISPLAY"] = f":{int(xvfb.stdout.readline())}"
+            exercise(
+                [binary, "--session", HOST + ":selected"], env, server, signal.SIGTERM, "", "winter garden"
+            )
+            exercise([binary], env, server, signal.SIGHUP, "winter garden", " notes")
+
+
+if __name__ == "__main__":
+    (binary,) = sys.argv[1:]
+    main(os.path.abspath(binary))
