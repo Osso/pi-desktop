@@ -185,6 +185,73 @@ fn clicking_the_rename_field_keeps_keyboard_input_in_the_editor(cx: &mut gpui_ki
 }
 
 #[gpui_kit::test]
+fn rejected_keyboard_rename_of_an_unloaded_session_shows_a_notification(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{apply_frame, draw, open_chat};
+    use gpui_kit::component::WindowExt as _;
+
+    let (window, chat) = open_chat(cx);
+    cx.update(crate::app::picker::bind_keys);
+    cx.update(super::bind_keys);
+    let saved = json!({
+        "sessionId": "disposable-saved",
+        "name": "Disposable saved session",
+        "cwd": "/work",
+        "status": "ended",
+        "unloaded": true,
+    });
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0]
+            .sessions
+            .push(SessionSummary::from_value(&saved).unwrap());
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(
+        window,
+        "ctrl-l d i s p ctrl-r secondary-a r e n a m e d enter",
+    );
+    let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let request = &sent[0];
+    assert_eq!(request["type"], "rename_session");
+    assert_eq!(request["hostId"], "agent-server");
+    assert_eq!(request["sessionId"], "disposable-saved");
+    assert_eq!(request["name"], "renamed");
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    visual.update(|window, cx| assert!(window.notifications(cx).is_empty()));
+
+    apply_frame(
+        &chat,
+        cx,
+        json!({
+            "type": "response",
+            "id": request["id"],
+            "command": "rename_session",
+            "hostId": request["hostId"],
+            "success": false,
+            "error": {"code": "not_found", "message": "Session is not in the session directory"},
+        }),
+    );
+    draw(cx, window);
+    chat.read_with(cx, |chat, cx| {
+        let entry = chat
+            .selected_entry(cx)
+            .expect("the saved session is still listed");
+        assert_eq!(entry.session_id, "disposable-saved");
+        assert_eq!(entry.label, "Disposable saved session");
+    });
+    visual.update(|window, cx| {
+        assert_eq!(
+            window.notifications(cx).len(),
+            1,
+            "rename rejection must be visible in Ctrl+L"
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn ctrl_a_in_the_filter_selects_all_text_instead_of_archiving(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
     let (window, chat) = open_chat(cx);
