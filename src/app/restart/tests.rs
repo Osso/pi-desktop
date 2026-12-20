@@ -72,6 +72,31 @@ fn restart_windows_remain_separate_and_claimed_until_restore(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn restart_keeps_stopped_worker_selected_without_starting_it(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (window, chat) = open_chat(cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.save_window(root.path(), cx).unwrap();
+            chat.leave_session(cx);
+            chat.hosts.take_outbox(0);
+            let host = &mut chat.hosts.list[0];
+            host.sessions[0] = crate::server::SessionSummary::from_value(&json!({
+                "sessionId":"s1", "status":"ended", "owner":"server", "cwd":"/p"
+            }))
+            .unwrap();
+            let saved = read_windows(root.path()).unwrap().pop().unwrap();
+            chat.restore_window(saved, window, cx).unwrap();
+            assert!(chat.is_open(0, "s1"));
+            assert!(chat.session.worker_stopped);
+            assert!(chat.hosts.take_outbox(0).is_empty());
+        });
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn restart_preserves_unreadable_snapshot(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("window-fixture");

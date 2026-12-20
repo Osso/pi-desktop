@@ -135,6 +135,15 @@ fn open_startup_windows(open: Option<(String, String)>, bench: Option<bench::Mod
     open_main_window(open, None, bench, cx);
 }
 
+fn listen_for_shutdown(mut signals: async_signal::Signals, cx: &mut App) {
+    cx.spawn(async move |cx| match signals.next().await {
+        Some(Ok(_)) => cx.update(|cx| cx.quit()),
+        Some(Err(error)) => exit_with(error.into(), 1),
+        None => exit_with(anyhow::anyhow!("shutdown signal stream closed"), 1),
+    })
+    .detach();
+}
+
 fn main() {
     env_logger::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -143,7 +152,7 @@ fn main() {
         std::process::exit(2);
     });
     let bench = bench::Mode::from_env().unwrap_or_else(|err| exit_with(err, 2));
-    let mut signals =
+    let signals =
         async_signal::Signals::new([async_signal::Signal::Term, async_signal::Signal::Hup])
             .unwrap_or_else(|error| exit_with(error.into(), 1));
     let app = gpui_kit::application().with_assets(assets::AppAssets);
@@ -162,11 +171,6 @@ fn main() {
         })
         .detach();
         open_startup_windows(open, bench, cx);
-        cx.spawn(async move |cx| match signals.next().await {
-            Some(Ok(_)) => cx.update(|cx| cx.quit()),
-            Some(Err(error)) => exit_with(error.into(), 1),
-            None => exit_with(anyhow::anyhow!("shutdown signal stream closed"), 1),
-        })
-        .detach();
+        listen_for_shutdown(signals, cx);
     });
 }

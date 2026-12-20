@@ -114,10 +114,9 @@ def open_draft(argv, env, server, previous, addition):
     assert not any(c["command"]["type"] == "prompt" for c in commands if c["type"] == "session_rpc"), commands
 
 
-def save(app, sig, state, expected):
-    app.send_signal(sig)
+def check_saved(app, action, state, expected):
     result = app.wait(timeout=10)
-    assert result == 0, f"{sig.name}: exit status {result}"
+    assert result == 0, f"{action}: exit status {result}"
     (snapshot,) = state.glob("window-*/snapshot.json")
     assert stat.S_IMODE(snapshot.stat().st_mode) == 0o600
     data = json.loads(snapshot.read_text())
@@ -125,7 +124,7 @@ def save(app, sig, state, expected):
     assert data["selected"] == selected, data
     (draft,) = data["drafts"]
     assert draft["owner"] == selected and draft["draft"]["text"] == expected, data
-    print(f"{sig.name}: selected, draft {expected!r}, clean exit, snapshot 0600")
+    print(f"{action}: selected, draft {expected!r}, clean exit, snapshot 0600")
 
 
 def check_failed_save(app, state):
@@ -163,10 +162,15 @@ def main(binary):
             state = home / ".local/state/pi-desktop"
             first = [binary, "--session", HOST + ":selected"]
             with open_draft(first, env, server, "", "winter garden") as app:
-                save(app, signal.SIGTERM, state, "winter garden")
+                app.send_signal(signal.SIGTERM)
+                check_saved(app, "SIGTERM", state, "winter garden")
             with open_draft([binary], env, server, "winter garden", " notes") as app:
-                save(app, signal.SIGHUP, state, "winter garden notes")
+                app.send_signal(signal.SIGHUP)
+                check_saved(app, "SIGHUP", state, "winter garden notes")
             with open_draft([binary], env, server, "winter garden notes", " today") as app:
+                subprocess.run(["xdotool", "getwindowfocus", "windowquit"], env=env, check=True, timeout=5)
+                check_saved(app, "window close", state, "winter garden notes today")
+            with open_draft([binary], env, server, "winter garden notes today", " here") as app:
                 check_failed_save(app, state)
 
 
