@@ -89,7 +89,8 @@ def wait_visible(env, expected):
     raise AssertionError(f"{expected!r} missing from window: {text!r}")
 
 
-def exercise(argv, env, server, sig, previous, addition):
+@contextmanager
+def open_draft(argv, env, server, previous, addition):
     log = Path(env["FAKE_PI_LOG"])
     log.write_text("")
     with running(argv, env) as app:
@@ -107,18 +108,16 @@ def exercise(argv, env, server, sig, previous, addition):
             timeout=5,
         )
         wait_visible(env, previous + addition)
-        app.send_signal(sig)
-        result = app.wait(timeout=10)
-        assert result == 0, f"{sig.name}: exit status {result}"
+        yield app
     commands = [json.loads(line) for line in log.read_text().splitlines()]
     assert [c["sessionId"] for c in commands if c["type"] == "attach_session"] == ["selected"], commands
     assert not any(c["command"]["type"] == "prompt" for c in commands if c["type"] == "session_rpc"), commands
-    check_snapshot(Path(env["HOME"]), previous + addition)
-    print(f"{sig.name}: selected, draft {previous + addition!r}, clean exit, snapshot 0600")
 
 
-def check_snapshot(home, expected):
-    state = home / ".local/state/pi-desktop"
+def save(app, sig, state, expected):
+    app.send_signal(sig)
+    result = app.wait(timeout=10)
+    assert result == 0, f"{sig.name}: exit status {result}"
     (snapshot,) = state.glob("window-*/snapshot.json")
     assert stat.S_IMODE(snapshot.stat().st_mode) == 0o600
     data = json.loads(snapshot.read_text())
@@ -126,6 +125,17 @@ def check_snapshot(home, expected):
     assert data["selected"] == selected, data
     (draft,) = data["drafts"]
     assert draft["owner"] == selected and draft["draft"]["text"] == expected, data
+    print(f"{sig.name}: selected, draft {expected!r}, clean exit, snapshot 0600")
+
+
+def check_failed_save(app, state):
+    # Break the path only after startup has successfully restored the SIGHUP draft.
+    state.rename(state.with_name("saved"))
+    state.touch()
+    app.send_signal(signal.SIGTERM)
+    result = app.wait(timeout=10)
+    assert result > 0, f"failed save: expected an error exit, got {result}"
+    print(f"SIGTERM: blocked snapshot path, exit status {result}")
 
 
 def main(binary):
@@ -150,10 +160,14 @@ def main(binary):
         server.settimeout(15)
         with running(display, env) as xvfb:
             env["DISPLAY"] = f":{int(xvfb.stdout.readline())}"
-            exercise(
-                [binary, "--session", HOST + ":selected"], env, server, signal.SIGTERM, "", "winter garden"
-            )
-            exercise([binary], env, server, signal.SIGHUP, "winter garden", " notes")
+            state = home / ".local/state/pi-desktop"
+            first = [binary, "--session", HOST + ":selected"]
+            with open_draft(first, env, server, "", "winter garden") as app:
+                save(app, signal.SIGTERM, state, "winter garden")
+            with open_draft([binary], env, server, "winter garden", " notes") as app:
+                save(app, signal.SIGHUP, state, "winter garden notes")
+            with open_draft([binary], env, server, "winter garden notes", " today") as app:
+                check_failed_save(app, state)
 
 
 if __name__ == "__main__":
