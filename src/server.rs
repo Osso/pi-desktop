@@ -102,6 +102,7 @@ pub enum HostEvent {
     /// `start_session` (new or resume) failed; the text is for the New
     /// session page or a notice.
     StartFailed(String),
+    RenameFailed(String),
     StopFailed {
         request_id: u64,
         text: String,

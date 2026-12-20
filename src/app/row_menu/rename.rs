@@ -26,8 +26,12 @@ impl ChatView {
         name: &str,
         cx: &mut Context<Self>,
     ) {
-        let renamed = self.hosts.rename_session(host, session_id, name);
-        self.after_request(renamed, cx);
+        match self.hosts.rename_session(host, session_id, name) {
+            Ok(()) => self.flush(cx),
+            Err(error) => self
+                .rename_errors
+                .push(format!("Could not rename the session: {error}")),
+        }
         cx.notify();
     }
 

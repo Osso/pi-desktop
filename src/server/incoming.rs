@@ -282,8 +282,10 @@ impl Host {
                 request_id,
                 text: format!("Could not stop the session on {machine}: {text}"),
             }],
+            Pending::Rename { .. } => vec![HostEvent::RenameFailed(format!(
+                "Could not rename the session on {machine}: {text}"
+            ))],
             Pending::Remove { .. }
-            | Pending::Rename { .. }
             | Pending::ListArchived { .. }
             | Pending::Unarchive { .. }
             | Pending::Move { .. } => verb_failure(&pending, machine, text),
@@ -620,7 +622,6 @@ fn verb_failure(pending: &Pending, machine: &str, text: &str) -> Vec<HostEvent> 
         Pending::Remove { verb, .. } => {
             format!("Could not {verb} the session on {machine}: {text}")
         }
-        Pending::Rename { .. } => format!("Could not rename the session on {machine}: {text}"),
         Pending::ListArchived { .. } => {
             format!("Could not list the archived sessions of {machine}: {text}")
         }

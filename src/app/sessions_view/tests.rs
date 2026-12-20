@@ -185,7 +185,7 @@ fn clicking_the_rename_field_keeps_keyboard_input_in_the_editor(cx: &mut gpui_ki
 }
 
 #[gpui_kit::test]
-fn rejected_keyboard_rename_of_an_unloaded_session_shows_a_notification(
+fn unloaded_session_rename_shows_rejection_then_updates_the_list_on_retry(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     use crate::app::tests::{apply_frame, draw, open_chat};
@@ -199,6 +199,7 @@ fn rejected_keyboard_rename_of_an_unloaded_session_shows_a_notification(
         "name": "Disposable saved session",
         "cwd": "/work",
         "status": "ended",
+        "owner": "server",
         "unloaded": true,
     });
     chat.update(cx, |chat, _| {
@@ -231,7 +232,7 @@ fn rejected_keyboard_rename_of_an_unloaded_session_shows_a_notification(
             "command": "rename_session",
             "hostId": request["hostId"],
             "success": false,
-            "error": {"code": "not_found", "message": "Session is not in the session directory"},
+            "error": {"code": "server_error", "message": "Cannot update session name without metadata"},
         }),
     );
     draw(cx, window);
@@ -247,6 +248,33 @@ fn rejected_keyboard_rename_of_an_unloaded_session_shows_a_notification(
             window.notifications(cx).len(),
             1,
             "rename rejection must be visible in Ctrl+L"
+        );
+    });
+
+    cx.simulate_keystrokes(window, "ctrl-r secondary-a d i s p 2 enter");
+    let retry = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert_eq!(retry.len(), 1);
+    assert_eq!(retry[0]["type"], "rename_session");
+    assert_eq!(retry[0]["sessionId"], "disposable-saved");
+    assert_eq!(retry[0]["name"], "disp2");
+    apply_frame(
+        &chat,
+        cx,
+        json!({
+            "type":"response", "id":retry[0]["id"], "command":"rename_session",
+            "hostId":retry[0]["hostId"], "success":true,
+            "data":{"sessionId":"disposable-saved", "name":"disp2"}
+        }),
+    );
+    draw(cx, window);
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.selected_entry(cx).unwrap().label, "disp2");
+        assert_eq!(chat.session.selected.as_ref().unwrap().session_id, "s1");
+        assert!(
+            chat.hosts.list[0]
+                .session("disposable-saved")
+                .unwrap()
+                .is_unloaded()
         );
     });
 }

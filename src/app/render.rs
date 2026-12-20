@@ -1,6 +1,7 @@
 //! The window render: row context, timeline, body, bottom panel and window actions.
 
 use super::*;
+use gpui_kit::component::{WindowExt as _, notification::Notification};
 
 impl ChatView {
     /// What the transcript's rows need to render, for `rows`.
@@ -90,6 +91,10 @@ impl ChatView {
         // gpui-kit does not tie the rem size to the theme's text size: without
         // this, every rem-based size stays at 16 px whatever the zoom.
         window.set_rem_size(cx.theme().font_size);
+        for error in self.rename_errors.drain(..) {
+            log::warn!("{error}");
+            window.push_notification(Notification::error(error), cx);
+        }
         self.sync_questions(window, cx);
         if !self.body_view() {
             // Opening or dismissing a hidden transcript dialog must not move keyboard focus.
