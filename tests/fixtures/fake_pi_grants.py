@@ -87,10 +87,11 @@ else:
     ids = {"grant_remote_execution": "1", "revoke_remote_execution": "3", "set_computer_use": "4",
            "set_local_network": "9", "set_browser_use": "10", "set_warp_access": "11",
            "set_server_control": "12",
-           "set_keep_open": "13", "set_allow_deployments": "14"}
+           "set_keep_open": "13", "set_allow_deployments": "14", "set_journal_access": "15"}
     labels = {"set_local_network": "local network", "set_browser_use": "browser use",
               "set_warp_access": "WARP access", "set_server_control": "Pi server control",
-              "set_keep_open": "Keep open", "set_allow_deployments": "deployment access"}
+              "set_keep_open": "Keep open", "set_allow_deployments": "deployment access",
+              "set_journal_access": "journal access"}
     assert frame["id"] == ids[command]
     if command in ("set_computer_use", *labels):
         assert isinstance(frame["enabled"], bool)

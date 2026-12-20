@@ -84,6 +84,12 @@ const DEPLOYMENTS: SessionFlag = SessionFlag {
     command: "set_allow_deployments",
     id: "14",
 };
+const JOURNAL_ACCESS: SessionFlag = SessionFlag {
+    label: "Allow journal access",
+    operation: "update journal access",
+    command: "set_journal_access",
+    id: "15",
+};
 const KEEP_OPEN: SessionFlag = SessionFlag {
     label: "Keep open",
     operation: "update Keep open",
@@ -166,6 +172,7 @@ pub(super) struct Capabilities {
     warp_access: bool,
     server_control: bool,
     allow_deployments: Option<bool>,
+    journal_access: Option<bool>,
     keep_open: bool,
     direct_hub: Option<String>,
     live: bool,
@@ -198,6 +205,7 @@ impl Capabilities {
             warp_access: session.is_some_and(|session| session.warp_access),
             server_control: session.is_some_and(|session| session.server_control),
             allow_deployments: session.and_then(|session| session.allow_deployments),
+            journal_access: session.and_then(|session| session.journal_access),
             keep_open: session.is_some_and(|session| session.keep_open),
             direct_hub: direct_flag_hub(hosts, *host, local),
             live: session.is_some_and(SessionSummary::is_live),
@@ -257,8 +265,13 @@ impl Capabilities {
             self.flag_item(WARP_ACCESS, self.warp_access),
             self.flag_item(SERVER_CONTROL, self.server_control),
         ]);
-        if let Some(allowed) = self.allow_deployments {
-            items.push(self.flag_item(DEPLOYMENTS, allowed));
+        for (flag, state) in [
+            (DEPLOYMENTS, self.allow_deployments),
+            (JOURNAL_ACCESS, self.journal_access),
+        ] {
+            if let Some(allowed) = state {
+                items.push(self.flag_item(flag, allowed));
+            }
         }
         items.extend([
             self.flag_item(KEEP_OPEN, self.keep_open),
@@ -523,10 +536,10 @@ impl CapabilityAction {
                 ..
             } => {
                 let state = if *enable { "allowed" } else { "disabled" };
-                let label = if *flag == DEPLOYMENTS {
-                    "Deployments"
-                } else {
-                    flag.label
+                let label = match *flag {
+                    DEPLOYMENTS => "Deployments",
+                    JOURNAL_ACCESS => "Journal access",
+                    _ => flag.label,
                 };
                 (
                     format!("{label} {state} for {session_label}"),

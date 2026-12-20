@@ -241,6 +241,12 @@ fn session_flags_toggle_independently_and_keep_remote_state_visible() {
             "14",
             "set_allow_deployments",
         ),
+        (
+            "journalAccess",
+            "Allow journal access",
+            "15",
+            "set_journal_access",
+        ),
         ("keepOpen", "Keep open", "13", "set_keep_open"),
     ];
     for (enabled, ..) in flags {
@@ -270,7 +276,7 @@ fn session_flags_toggle_independently_and_keep_remote_state_visible() {
 }
 
 #[test]
-fn session_flags_only_show_ineligible_deployments_for_revocation() {
+fn session_flags_only_show_ineligible_grants_for_revocation() {
     let mut hosts = machines();
     let mut summary = json!({"sessionId":"s1", "projectId":"beta", "localNetwork":true});
     let mut menu = |value: &serde_json::Value| {
@@ -279,22 +285,30 @@ fn session_flags_only_show_ineligible_deployments_for_revocation() {
             .unwrap()
             .items(&Lookups::default())
     };
-    assert!(
-        !menu(&summary)
-            .iter()
-            .any(|item| item.label == "Allow deployments")
-    );
-    summary["allowDeployments"] = json!(true);
-    let entries = menu(&summary);
-    let item = entries
-        .iter()
-        .find(|item| item.label == "Allow deployments")
-        .unwrap();
-    assert!(item.checked);
-    assert_eq!(
-        item.action.as_ref().unwrap().frames(),
-        [json!({"id":"14", "type":"set_allow_deployments", "sessionId":"s1", "enabled":false})]
-    );
+    for (field, label, id, command) in [
+        (
+            "allowDeployments",
+            "Allow deployments",
+            "14",
+            "set_allow_deployments",
+        ),
+        (
+            "journalAccess",
+            "Allow journal access",
+            "15",
+            "set_journal_access",
+        ),
+    ] {
+        assert!(!menu(&summary).iter().any(|item| item.label == label));
+        summary[field] = json!(true);
+        let entries = menu(&summary);
+        let item = entries.iter().find(|item| item.label == label).unwrap();
+        assert!(item.checked);
+        assert_eq!(
+            item.action.as_ref().unwrap().frames(),
+            [json!({"id":id, "type":command, "sessionId":"s1", "enabled":false})]
+        );
+    }
 }
 
 #[test]
@@ -305,17 +319,18 @@ fn session_flags_on_primary_use_direct_stdio_without_a_tools_grant() {
     hosts.accounts[0].status = Status::Online;
     hosts.list[1].status = Status::Online;
     hosts.list[1].sessions[0] = SessionSummary::from_value(&json!({
-        "sessionId":"s1", "projectId":"beta", "deployEligible":true
+        "sessionId":"s1", "projectId":"beta", "deployEligible":true, "unloaded":true, "status":"ended"
     }))
     .unwrap();
     let menu = Capabilities::read_for_row(&hosts, &row(1, "s1"), None).unwrap();
     let entries = menu.items(&Lookups::default());
-    for (item, name) in entries[2..8].iter().zip([
+    for (item, name) in entries[2..9].iter().zip([
         "local network",
         "browser use",
         "WARP access",
         "Pi server control",
         "deployment access",
+        "journal access",
         "Keep open",
     ]) {
         let action = item.action.as_ref().unwrap();

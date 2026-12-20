@@ -21,7 +21,9 @@ fn session_flags_show_deployments_in_primary_row_popup(cx: &mut TestAppContext) 
         chat.hosts = live_grant_hosts("s1");
         chat.hosts.accounts[0].hub_host_id = Some("agent-server".into());
         chat.hosts.accounts[0].status = crate::server::Status::Online;
-        chat.hosts.list[1].sessions[0].allow_deployments = Some(false);
+        chat.hosts.list[1].sessions[0] = crate::server::SessionSummary::from_value(&json!({
+            "sessionId":"s1", "projectId":"beta", "deployEligible":true, "status":"ended", "unloaded":true
+        })).unwrap();
         chat.session.selected = None;
         cx.notify();
     });
@@ -31,7 +33,8 @@ fn session_flags_show_deployments_in_primary_row_popup(cx: &mut TestAppContext) 
     open_capabilities(&mut visual, "session:1:s1");
     visual.update(|window, _| {
         window.find_by_label("Local network");
-        let item = window.find_by_label("Allow deployments").bounds();
+        window.find_by_label("Allow deployments");
+        let item = window.find_by_label("Allow journal access").bounds();
         assert!(item.size.height > gpui_kit::px(0.));
         assert!(item.bottom() <= window.viewport_size().height);
     });

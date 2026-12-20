@@ -173,6 +173,7 @@ pub(crate) async fn exchange_at(
         Some("set_server_control") => Some("Pi server control"),
         Some("set_keep_open") => Some("Keep open"),
         Some("set_allow_deployments") => Some("deployment access"),
+        Some("set_journal_access") => Some("journal access"),
         _ => None,
     };
     if primary_ssh && let Some(name) = toggle {
@@ -350,6 +351,7 @@ mod tests {
             ("12", "set_server_control", "Pi server control"),
             ("13", "set_keep_open", "Keep open"),
             ("14", "set_allow_deployments", "deployment access"),
+            ("15", "set_journal_access", "journal access"),
         ] {
             let frame = |session_id: &str, enabled: bool| json!({"id": id, "type": command, "sessionId": session_id, "enabled": enabled});
             for enabled in [true, false] {
