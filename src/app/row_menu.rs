@@ -2,9 +2,9 @@
 //! and does not open or select the row.
 //!
 //! Project quotas opens the hub panel from live session and sub-agent menus.
-//! Other session actions: Rename, Select model, Thinking level, Stop (while a turn
-//! runs), Restart, Move to machine…, Archive, Delete. A sub-agent row: Select
-//! model, Thinking level, Close. Model, thinking, Stop and the sub-agent items go through the
+//! Unloaded sessions can be stopped or archived without resuming them.
+//! Live workers can be stopped, or unloaded when idle.
+//! Model, thinking, Stop turn and the sub-agent items go through the
 //! attached session's RPC, so they show for the open session and its agents
 //! only. Sub-agents change through pi's `call_tool` RPC with the
 //! `set_agent_model` and `close_agent` tools. Restart, Archive and Delete
@@ -47,7 +47,9 @@ pub(super) enum RowAction {
     ProjectQuotas,
     SelectModel,
     ThinkingLevel,
-    Stop,
+    StopTurn,
+    StopSession,
+    Unload,
     Restart,
     MoveTo,
     MoveProject,
@@ -66,7 +68,9 @@ impl RowAction {
             Self::ProjectQuotas => "Project quotas",
             Self::SelectModel => "Select model",
             Self::ThinkingLevel => "Thinking level",
-            Self::Stop => "Stop",
+            Self::StopTurn => "Stop turn",
+            Self::StopSession => "Stop session",
+            Self::Unload => "Unload",
             Self::Restart => "Restart",
             Self::MoveTo => "Move to machine…",
             Self::MoveProject => "Move to project…",
@@ -77,26 +81,31 @@ impl RowAction {
     }
 }
 
-/// The items of a session row. `open`: the attached session; `turn_running`:
-/// its turn runs; `live`: a server worker runs it (a terminal session has
-/// none, and can only be renamed).
-pub(super) fn session_actions(open: bool, turn_running: bool, live: bool) -> Vec<RowAction> {
-    let mut actions = vec![RowAction::Rename];
-    if open && live {
-        actions.extend([RowAction::SelectModel, RowAction::ThinkingLevel]);
+pub(super) fn session_actions(
+    session: &SessionSummary,
+    open: bool,
+    turn_running: bool,
+    busy: bool,
+) -> Vec<RowAction> {
+    use RowAction::*;
+    if session.is_unloaded() {
+        return vec![Rename, StopSession, Archive];
     }
-    if open && live && turn_running {
-        actions.push(RowAction::Stop);
+    let mut actions = vec![Rename];
+    if !session.is_live() {
+        return actions;
     }
-    if live {
-        actions.extend([
-            RowAction::ProjectQuotas,
-            RowAction::Restart,
-            RowAction::MoveTo,
-            RowAction::Archive,
-            RowAction::Delete,
-        ]);
+    if open {
+        actions.extend([SelectModel, ThinkingLevel]);
+        if turn_running {
+            actions.push(StopTurn);
+        }
     }
+    actions.extend([ProjectQuotas, StopSession]);
+    if !busy {
+        actions.push(Unload);
+    }
+    actions.extend([Restart, MoveTo, Archive, Delete]);
     actions
 }
 
@@ -246,7 +255,7 @@ impl RowMenuItems {
         self.actions.iter().fold(menu, |menu, &action| {
             // The worker's actions after a line.
             let menu = match action {
-                RowAction::Restart | RowAction::Close => menu.separator(),
+                RowAction::StopSession | RowAction::Close => menu.separator(),
                 _ => menu,
             };
             match action {
@@ -487,10 +496,22 @@ impl ChatView {
             RowAction::Rename => self.open_rename_dialog(host, session_id, window, cx),
             RowAction::ProjectQuotas => self.open_quotas(cx),
 
-            RowAction::SelectModel | RowAction::Stop if !self.is_open(host, &session_id) => (),
+            RowAction::SelectModel | RowAction::StopTurn if !self.is_open(host, &session_id) => (),
             RowAction::SelectModel => self.request_model_picker("", cx),
-            RowAction::Stop => self.abort(cx),
+            RowAction::StopTurn => self.abort(cx),
+            RowAction::StopSession => self.stop_session(host, &session_id, cx),
+            RowAction::Unload => {
+                let result = self.hosts.unload_session(host, &session_id);
+                self.after_request(result, cx);
+            }
             RowAction::Restart => self.stop_then(host, session_id, AfterStop::Restart, cx),
+            RowAction::Archive
+                if self.hosts.list[host]
+                    .session(&session_id)
+                    .is_some_and(SessionSummary::is_unloaded) =>
+            {
+                self.after_stop(host, session_id, StopStep::Ready(AfterStop::Archive), cx)
+            }
             RowAction::Archive => {
                 self.confirm_stop_then(host, session_id, AfterStop::Archive, window, cx)
             }

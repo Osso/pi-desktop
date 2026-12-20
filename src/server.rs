@@ -185,6 +185,7 @@ enum Pending {
         resume: Option<String>,
         open: bool,
     },
+    Unload,
     Stop {
         request_id: u64,
     },
@@ -520,14 +521,18 @@ impl Host {
         Ok(())
     }
 
-    /// Stop a server worker (not a turn abort).
-    fn stop_command(&self, session_id: &str) -> Result<Value, String> {
+    fn worker_command(&self, command: &str, session_id: &str) -> Result<Value, String> {
         self.require_online()?;
-        let runtime = self
+        let session = self
             .session(session_id)
-            .and_then(SessionSummary::server_runtime_id)
-            .ok_or_else(|| "This session has no running server worker".to_owned())?;
-        Ok(json!({"type": "stop_session", "sessionId": session_id, "runtimeInstanceId": runtime}))
+            .ok_or_else(|| format!("{session_id} is not listed on {}", self.host_id))?;
+        let mut frame = json!({"type":command, "sessionId":session_id});
+        if let Some(runtime) = session.server_runtime_id() {
+            frame["runtimeInstanceId"] = json!(runtime);
+        } else if command != "stop_session" || !session.is_unloaded() {
+            return Err("This session has no running server worker".into());
+        }
+        Ok(frame)
     }
 
     /// Delete (`delete_session`) or archive (`archive_session`) an ended

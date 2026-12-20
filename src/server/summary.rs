@@ -169,6 +169,11 @@ impl SessionSummary {
         self.running || self.loading || self.unloaded
     }
 
+    /// A wake can retain the unloaded marker until the new worker is ready.
+    pub fn is_unloaded(&self) -> bool {
+        self.unloaded && !self.loading && !self.running
+    }
+
     /// A server worker runs it: it can be attached and stopped.
     pub fn is_live(&self) -> bool {
         self.server_runtime_id().is_some()

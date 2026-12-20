@@ -69,7 +69,10 @@ fn agent_menu_opens_project_quotas_without_switching_sessions(cx: &mut gpui_kit:
             };
             for (row, actions) in [
                 (child, agent_actions(true, &agent("implement", "running"))),
-                (other, session_actions(false, false, true)),
+                (
+                    other,
+                    session_actions(&summary("running"), false, false, false),
+                ),
             ] {
                 let action = actions
                     .into_iter()
@@ -88,15 +91,16 @@ fn agent_menu_opens_project_quotas_without_switching_sessions(cx: &mut gpui_kit:
 }
 
 #[test]
-fn the_open_session_row_offers_stop_only_while_its_turn_runs() {
+fn session_menu_distinguishes_stopping_a_turn_from_stopping_a_session() {
     assert_eq!(
-        session_actions(true, true, true),
+        session_actions(&summary("running"), true, true, true),
         [
             Rename,
             SelectModel,
             ThinkingLevel,
-            Stop,
+            StopTurn,
             ProjectQuotas,
+            StopSession,
             Restart,
             MoveTo,
             Archive,
@@ -104,12 +108,14 @@ fn the_open_session_row_offers_stop_only_while_its_turn_runs() {
         ]
     );
     assert_eq!(
-        session_actions(true, false, true),
+        session_actions(&summary("running"), true, false, false),
         [
             Rename,
             SelectModel,
             ThinkingLevel,
             ProjectQuotas,
+            StopSession,
+            Unload,
             Restart,
             MoveTo,
             Archive,
@@ -173,11 +179,71 @@ fn another_session_row_offers_only_the_machine_actions() {
     assert_eq!(MoveTo.label(), "Move to machine…");
     assert_eq!(MoveProject.label(), "Move to project…");
     assert_eq!(
-        session_actions(false, false, true),
-        [Rename, ProjectQuotas, Restart, MoveTo, Archive, Delete]
+        session_actions(&summary("running"), false, false, false),
+        [
+            Rename,
+            ProjectQuotas,
+            StopSession,
+            Unload,
+            Restart,
+            MoveTo,
+            Archive,
+            Delete
+        ]
     );
-    // A terminal session has no server worker to stop, restart or move.
-    assert_eq!(session_actions(false, false, false), [Rename]);
+    let mut saved = summary("ended");
+    saved.unloaded = true;
+    assert_eq!(
+        session_actions(&saved, false, false, false),
+        [Rename, StopSession, Archive]
+    );
+    saved.loading = true;
+    assert_eq!(session_actions(&saved, false, false, false), [Rename]);
+    let terminal = SessionSummary::from_value(
+        &json!({"sessionId":"term", "status":"running", "owner":"external"}),
+    )
+    .unwrap();
+    assert_eq!(session_actions(&terminal, false, false, false), [Rename]);
+}
+
+#[gpui_kit::test]
+fn session_menu_clicks_target_the_row_without_resuming_it(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    for (unloaded, label, command) in [
+        (true, "Stop session", "stop_session"),
+        (true, "Archive", "archive_session"),
+        (false, "Unload", "unload_session"),
+        (false, "Stop session", "stop_session"),
+    ] {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let mut row = summary(if unloaded { "ended" } else { "running" });
+            row.session_id = "s2".into();
+            row.unloaded = unloaded;
+            chat.hosts.list[0].sessions.push(row);
+            cx.notify();
+        });
+        draw(cx, window);
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1100.)));
+        visual.update(|window, cx| window.right_click("session:0:s2".to_owned(), cx));
+        visual.run_until_parked();
+        let at = visual.update(|window, _| window.find_by_label(label).bounds().center());
+        visual.simulate_click(at, Default::default());
+        chat.update(cx, |chat, _| {
+            let frames = chat.hosts.take_outbox(0);
+            assert_eq!(frames.len(), 1, "{label}: {frames:?}");
+            assert_eq!(frames[0]["type"], command);
+            assert_eq!(frames[0]["sessionId"], "s2");
+            assert_eq!(
+                frames[0].get("runtimeInstanceId"),
+                (!unloaded).then_some(&json!("rt-1"))
+            );
+            assert_eq!(chat.session.selected.as_ref().unwrap().session_id, "s1");
+        });
+    }
 }
 
 #[gpui_kit::test]
@@ -215,7 +281,7 @@ fn an_old_session_menu_cannot_change_or_stop_the_new_session(cx: &mut gpui_kit::
             chat.run_row_action(&child, Close, window, cx);
             (effort.pick)(chat, window, cx);
             chat.run_row_action(&target, SelectModel, window, cx);
-            chat.run_row_action(&target, Stop, window, cx);
+            chat.run_row_action(&target, StopTurn, window, cx);
             let frames = chat.hosts.take_outbox(0);
             assert!(frames.is_empty(), "commands from the old menu: {frames:?}");
         })

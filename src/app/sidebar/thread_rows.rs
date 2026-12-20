@@ -86,7 +86,13 @@ impl ChatView {
     ) -> AnyElement {
         let id = SharedString::from(format!("session:{host}:{}", session.session_id));
         let open = self.is_open(host, &session.session_id);
-        let actions = session_actions(open, self.session.main.is_running(), session.is_live());
+        let busy = crate::server::session_busy(self.attached_turn(), host, session);
+        let actions = session_actions(
+            session,
+            open,
+            self.session.main.is_running(),
+            busy == Some(true),
+        );
         let menu = self.row_menu(
             RowTarget::Session {
                 host,
@@ -118,7 +124,6 @@ impl ChatView {
             .context_menu(menu)
             .into_any_element();
         }
-        let busy = crate::server::session_busy(self.attached_turn(), host, session);
         let (trailing, turn_busy) = session_trailing(session, busy, unix_now());
         let lead = match (open, session.is_live()) {
             (true, _) => self

@@ -36,7 +36,7 @@ impl Host {
             Pending::LoginAction { id, start } => self.login_reply(id, start, data),
             Pending::DecideDeviceRequest { .. } => Vec::new(),
             Pending::Start { open, .. } => self.on_start_reply(data, open),
-            Pending::Stop { .. } => self.on_stop_reply(data),
+            Pending::Stop { .. } | Pending::Unload => self.on_stop_reply(data),
             Pending::Remove { session_id, .. } => {
                 self.sessions.retain(|s| s.session_id != session_id);
                 vec![HostEvent::Changed]
@@ -275,6 +275,9 @@ impl Host {
         } = failure;
         match pending {
             Pending::ListDirectory { path } => list_directory_failure(machine, path, code, text),
+            Pending::Unload => vec![HostEvent::Failed(format!(
+                "Could not unload the session on {machine}: {text}"
+            ))],
             Pending::Stop { request_id } => vec![HostEvent::StopFailed {
                 request_id,
                 text: format!("Could not stop the session on {machine}: {text}"),

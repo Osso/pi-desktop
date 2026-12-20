@@ -503,10 +503,18 @@ impl Hosts {
     pub fn stop_session(&mut self, ix: usize, session_id: &str) -> Result<u64, String> {
         let account = self.list[ix].account;
         self.require_hub(account)?;
-        let mut command = self.list[ix].stop_command(session_id)?;
+        let mut command = self.list[ix].worker_command("stop_session", session_id)?;
         let (request_id, id) = self.address_command(Some(ix), &mut command);
         self.enqueue(account, Some(ix), id, command, Pending::Stop { request_id });
         Ok(request_id)
+    }
+
+    pub fn unload_session(&mut self, ix: usize, session_id: &str) -> Result<(), String> {
+        self.on_host(ix, |host| {
+            let command = host.worker_command("unload_session", session_id)?;
+            host.request(command, Pending::Unload);
+            Ok(())
+        })
     }
 
     pub fn delete_session(&mut self, ix: usize, session_id: &str) -> Result<(), String> {
