@@ -4,7 +4,7 @@ Manage project limits and Allison’s account disk quota without opening a sessi
 
 ## What it must do
 
-- In the session sidebar, **Project quotas** opens the same page without switching sessions. Show the shortcut on right-click for live session rows, whether open or not, and for active sub-agents of the attached session that support setting effort.
+- Keep the **Project quotas** shortcut at the top of the session sidebar. It opens the page without switching sessions. Do not show this shortcut in the session or agent row menus.
 - List mapped projects from the hub, not from session directories. Never send quota commands to a spoke. Group projects under a distinct header for each machine. Show the machine name and one **Refresh** in that header. Show the project count beside the machine name when the machine is online and the quota list is available.
 - In each online machine header, show the available and total space in decimal GB for the filesystem that contains the machine’s home directory, when the machine reports those values. Show this space even if the project list is empty or unavailable. These values describe the filesystem, not a Unix user quota or a project quota.
 - Show a compact table under each machine header when its project list is available and nonempty. Use one row per project under the shared **Project**, **Disk (GB)**, **RAM (GiB)**, and **Limits** headings. Show disk usage in decimal GB and charged RAM in GiB. Charged RAM includes cache.

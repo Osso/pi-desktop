@@ -63,6 +63,14 @@ The [Project quotas](docs/specs/project-quotas.md) page groups projects by machi
 
 The [account quota spec](docs/specs/project-quotas.md#account-disk-quota) requires a separate row for Allison on the machine with her matching account, even when its project quotas are unavailable. The row uses `accountQuotas` from the primary authorized hub and shows used space, free space, and the hard limit in decimal GB, with a usage meter. Account rows also show RAM use and limit, read-only. **Edit** opens one disk limit field. The new limit must be at least 5 GB above current use. Saving sets the soft and hard disk limits to the same value and leaves inode limits unchanged. Desktop sends `set_account_quota` with `user` and `diskMaxBytes` through the primary authorized hub. It does not retry writes automatically or require a separate account daemon.
 
+## Session and agent row menus
+
+Right-click a session or agent row in the sidebar to open its menu without selecting the row. Each section shows only the actions available for that row:
+
+1. **Settings:** **Rename**, **Select model**, **Thinking level**, then **Capabilities**. Agent rows with model settings show **Select model** and **Thinking level** only.
+2. **Lifecycle:** **Stop turn**, **Stop session**, **Unload**, **Restart**, **Archive**, then **Delete** for sessions. Agent rows that can be closed show **Close** here instead.
+3. **Move:** **Move to project…** and **Move to machine…** appear in a separate final section when available.
+
 ## Keys
 
 - Enter sends; Shift+Enter adds a line.

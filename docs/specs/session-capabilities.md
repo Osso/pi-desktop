@@ -1,10 +1,10 @@
 # Session capabilities
 
-Right-click a main session and open **Capabilities** to see its permissions and their current state.
+Right-click a main session and open **Capabilities** in the [settings section of the row menu](../../README.md#session-and-agent-row-menus) to see its permissions and their current state.
 
 ## What it must do
 
-- [x] After a separator, show one **Capabilities** submenu. It contains these items in order: tools and sub-agents on this computer, computer use, local network, browser use, WARP access, Pi server control, Allow deployments and Allow journal access (when applicable), Keep open, authsudo, session grants. Sub-agent rows have none. A second account's machine has no tools item.
+- [x] Show one **Capabilities** submenu. It contains these items in order: tools and sub-agents on this computer, computer use, local network, browser use, WARP access, Pi server control, Allow deployments and Allow journal access (when applicable), Keep open, authsudo, session grants. Sub-agent rows have none. A second account's machine has no tools item.
 - [x] **Tools and sub-agents on `<this host>`** ([remote execution grants](remote-execution-grants.md)): checked when the local server lists a grant for the session; a click grants or revokes it. Disabled with the reason when the session runs on this computer (`(session runs here)`), when local settings do not refuse remote execution (`(allowed for all sessions)`, also when `settings.json` is absent), or when the grant list fails (the error text).
 - [x] **Computer use** ([computer use](computer-use.md)): checked from the summary's `computerUse`. On this computer a click sends `set_computer_use` with the opposite state through the local `pi server --stdio`. Remote items are disabled as `Computer use (set on <machine>)` unless the exception below applies. The check mark still follows `computerUse`.
 - [x] On Desktop on `aso`, enable the Computer use item for a primary `agent-server` main session when it has an explicit **Tools and sub-agents on `aso`** grant or when Computer use is already on, so the user can turn it off after grant removal. Send the change through direct primary SSH stdio, never through the hub link. [Server enforcement is pending](computer-use.md#computer-use-on-aso-from-an-agent-server-session).
