@@ -1,5 +1,17 @@
 use super::*;
 
+fn open_capabilities(cx: &mut gpui_kit::VisualTestContext, row: &str) {
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    cx.update(|window, cx| window.right_click(row.to_owned(), cx));
+    cx.run_until_parked();
+    let center = cx.update(|window, _| {
+        assert!(window.try_find_by_label("Local network").is_none());
+        window.find_by_label("Capabilities").bounds().center()
+    });
+    cx.simulate_mouse_move(center, gpui_kit::MouseButton::Left, Default::default());
+    cx.run_until_parked();
+}
+
 #[gpui_kit::test]
 fn session_flags_show_deployments_in_primary_row_popup(cx: &mut TestAppContext) {
     use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
@@ -16,9 +28,9 @@ fn session_flags_show_deployments_in_primary_row_popup(cx: &mut TestAppContext) 
     draw(cx, window);
     let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
     visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1000.)));
-    visual.update(|window, cx| window.right_click("session:1:s1".to_owned(), cx));
-    visual.run_until_parked();
+    open_capabilities(&mut visual, "session:1:s1");
     visual.update(|window, _| {
+        window.find_by_label("Local network");
         let item = window.find_by_label("Allow deployments").bounds();
         assert!(item.size.height > gpui_kit::px(0.));
         assert!(item.bottom() <= window.viewport_size().height);
@@ -105,7 +117,7 @@ async fn click_live_grant_item(
     use std::time::Duration;
 
     const UI_TIMEOUT: Duration = Duration::from_secs(12);
-    cx.update(|window, cx| window.right_click(row.to_owned(), cx));
+    open_capabilities(cx, row);
     cx.wait_for(window, UI_TIMEOUT, |window, _| {
         window.try_find_by_label(label).is_some()
     })

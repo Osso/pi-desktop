@@ -14,7 +14,7 @@
 //! other online machines; picking one asks pi for the plan (`move_session`
 //! dry run), asks to confirm it with the target and the folder action, then
 //! moves the session and opens it on the target. A main session row lists
-//! its capabilities after a line (`capabilities`).
+//! its permissions in the Capabilities submenu.
 
 mod capabilities;
 
@@ -297,21 +297,18 @@ impl RowMenuItems {
 
     /// The row's items, then its capabilities, checking what the local
     /// server keeps.
-    fn open(
-        self: &Rc<Self>,
-        menu: PopupMenu,
-        window: &mut Window,
-        cx: &mut Context<PopupMenu>,
-    ) -> PopupMenu {
+    fn open(&self, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
         let menu = self.build(menu, window, cx);
         let Some(capabilities) = self.read_capabilities(cx) else {
             return menu;
         };
-        if capabilities.needs_lookup() {
-            self.clone()
-                .look_up_capabilities(capabilities.clone(), window, cx);
-        }
-        capabilities.append(menu, &Lookups::default(), window, cx)
+        menu.separator()
+            .submenu("Capabilities", window, cx, move |menu, window, cx| {
+                if capabilities.needs_lookup() {
+                    Self::look_up_capabilities(capabilities.clone(), window, cx);
+                }
+                capabilities.append(menu, &Lookups::default(), window, cx)
+            })
     }
 
     fn read_capabilities(&self, cx: &App) -> Option<Capabilities> {
@@ -320,9 +317,8 @@ impl RowMenuItems {
         Capabilities::read_for_row(&view.read(cx).hosts, &self.target, agent_dir.as_deref())
     }
 
-    /// Ask the local Pi server, then rebuild the menu with its answers.
+    /// Refresh only the submenu so an open parent keeps its selection.
     fn look_up_capabilities(
-        self: Rc<Self>,
         capabilities: Capabilities,
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
@@ -335,7 +331,6 @@ impl RowMenuItems {
             let lookups = task.await;
             let _ = menu.update_in(cx, |menu, window, cx| {
                 menu.rebuild(window, cx, |menu, window, cx| {
-                    let menu = self.build(menu, window, cx);
                     capabilities.append(menu, &lookups, window, cx)
                 });
             });
@@ -366,14 +361,14 @@ impl ChatView {
         } else {
             Vec::new()
         };
-        let items = Rc::new(RowMenuItems {
+        let items = RowMenuItems {
             view: cx.entity().downgrade(),
             actions,
             thinking: Rc::new(thinking),
             moves: Rc::new(self.move_items(&target)),
             projects: Rc::new(self.project_items(&target)),
             target,
-        });
+        };
         move |menu, window, cx| items.open(menu, window, cx)
     }
 

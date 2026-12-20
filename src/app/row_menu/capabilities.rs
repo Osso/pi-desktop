@@ -1,4 +1,4 @@
-//! A main session row's capabilities, after a line (user request
+//! A main session row's Capabilities submenu (user request
 //! 2026-12-11): tools and sub-agents on this computer for a session of
 //! another machine, computer use, session flags, authsudo, and session grants.
 //! Use local stdio, or direct primary SSH stdio for agent-server
@@ -408,7 +408,7 @@ impl Capabilities {
         items
     }
 
-    /// The capability items after a line, appended to `menu`.
+    /// Populate the Capabilities submenu.
     pub(super) fn append(
         &self,
         menu: PopupMenu,
@@ -416,19 +416,17 @@ impl Capabilities {
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
-        self.items(lookups)
-            .into_iter()
-            .fold(menu.separator(), |menu, item| {
-                if item.submenu.is_empty() {
-                    return menu.item(menu_item(item));
-                }
-                let entries = item.submenu;
-                menu.submenu(item.label, window, cx, move |menu, _, _| {
-                    entries
-                        .iter()
-                        .fold(menu, |menu, entry| menu.item(menu_item(entry.clone())))
-                })
+        self.items(lookups).into_iter().fold(menu, |menu, item| {
+            if item.submenu.is_empty() {
+                return menu.item(menu_item(item));
+            }
+            let entries = item.submenu;
+            menu.submenu(item.label, window, cx, move |menu, _, _| {
+                entries
+                    .iter()
+                    .fold(menu, |menu, entry| menu.item(menu_item(entry.clone())))
             })
+        })
     }
 }
 

@@ -5,7 +5,7 @@ Agents may change focus and send input on the user's display only when the user 
 ## What it must do
 
 - [x] Computer use is off for every session until the user allows it.
-- [x] The row menu of a main session shows "Computer use" in its [capabilities](session-capabilities.md). The check mark follows the session summary's `computerUse` (absent when off). Sub-agent rows have no entry.
+- [x] The row menu of a main session shows "Computer use" in its [Capabilities](session-capabilities.md) submenu. The check mark follows the session summary's `computerUse` (absent when off). Sub-agent rows have no entry.
 - [x] For a local session, a click switches computer use through the local `pi server --stdio` (`set_computer_use {sessionId, enabled}`). This does not require a remote execution grant.
 - [x] Remote sessions outside the exception below show a disabled `Computer use (set on <machine>)` item. The check mark still follows `computerUse`.
 - [x] The server refuses `set_computer_use` from the hub link (`not_allowed`). Desktop must not send it through that link.
