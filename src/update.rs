@@ -22,8 +22,18 @@ pub const RELEASES_API: &str = "https://api.github.com/repos/Osso/pi-desktop/rel
 
 const SUMS_ASSET: &str = "SHA256SUMS";
 
-/// This build's release asset name; `None` on platforms without releases.
+/// Release Manager owns the installed tree and restarts its user service.
 pub fn asset_name() -> Option<&'static str> {
+    let executable = current_exe()
+        .inspect_err(|error| log::warn!("self-update: {error:#}"))
+        .ok()?;
+    asset_for_install(&executable)
+}
+
+fn asset_for_install(executable: &Path) -> Option<&'static str> {
+    if executable.ends_with(".local/libexec/pi-desktop/pi-desktop") {
+        return None;
+    }
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => Some("pi-desktop-linux-x86_64"),
         ("macos", "aarch64") => Some("pi-desktop-macos-aarch64"),
@@ -204,6 +214,17 @@ pub(crate) mod tests {
     };
 
     const ASSET: &str = "pi-desktop-linux-x86_64";
+
+    #[test]
+    fn managed_desktop_never_offers_an_in_place_update() {
+        let managed = Path::new("/home/example/.local/libexec/pi-desktop/pi-desktop");
+        assert_eq!(asset_for_install(managed), None);
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        assert_eq!(
+            asset_for_install(Path::new("/home/example/.local/bin/pi-desktop")),
+            Some(ASSET)
+        );
+    }
 
     pub(crate) struct ReleaseFixture {
         pub url: String,

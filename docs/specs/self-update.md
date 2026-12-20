@@ -1,6 +1,6 @@
 # Self-update
 
-Pi Desktop updates itself from this repository's GitHub Releases on Linux x86_64 and macOS Apple Silicon.
+Standalone Pi Desktop installations update from this repository's GitHub Releases on Linux x86_64 and macOS Apple Silicon. The [Release Manager](release-manager.md) installation at `~/.local/libexec/pi-desktop/pi-desktop` must not offer in-place updates.
 
 ## What it must do
 
