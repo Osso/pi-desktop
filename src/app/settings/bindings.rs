@@ -35,22 +35,21 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(editor) = self.settings.bindings.as_mut() else {
-            return false;
-        };
-        if !self.root_focus.is_focused(window) {
-            return false;
+        if self.root_focus.is_focused(window)
+            && let Some(editor) = self.settings.bindings.as_mut()
+            && let Some(id) = editor.recording.take()
+        {
+            if key.key != "escape" {
+                editor.error = shortcuts::rebind(id, key, cx)
+                    .err()
+                    .map(|e| format!("{e:#}"));
+            }
+            cx.notify();
+            return true;
         }
-        let Some(id) = editor.recording.take() else {
-            return false;
-        };
-        if key.key != "escape" {
-            editor.error = shortcuts::rebind(id, key, cx)
-                .err()
-                .map(|e| format!("{e:#}"));
-        }
-        cx.notify();
-        true
+        key.key == "escape"
+            && self.root_focus.contains_focused(window, cx)
+            && self.close_body_view(window, cx)
     }
 
     fn confirm_reset_shortcuts(

@@ -128,11 +128,6 @@ impl ChatView {
             )
             .on_action(|_: &super::picker::ZoomIn, _, cx| crate::theme::zoom(1, cx))
             .on_action(|_: &super::picker::ZoomOut, _, cx| crate::theme::zoom(-1, cx))
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" && this.close_body_view(window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
             .child(self.settings_navigation(narrow, cx))
             .child(scroll)
     }
