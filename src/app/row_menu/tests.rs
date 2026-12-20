@@ -50,46 +50,6 @@ fn sidebar_rename_submits_once_on_enter_and_sends_nothing_on_escape(
     }
 }
 
-#[gpui_kit::test]
-fn agent_menu_opens_project_quotas_without_switching_sessions(cx: &mut gpui_kit::TestAppContext) {
-    use crate::app::tests::open_chat;
-    use gpui_kit::AppContext as _;
-    let (window, chat) = open_chat(cx);
-    cx.update_window(window, |_, window, cx| {
-        chat.update(cx, |chat, cx| {
-            chat.links.clear();
-            let owner = chat.session.selected.clone().unwrap();
-            let child = RowTarget::Agent {
-                owner: owner.clone(),
-                id: "agent_1".into(),
-            };
-            let other = RowTarget::Session {
-                host: 0,
-                session_id: "s2".into(),
-            };
-            for (row, actions) in [
-                (child, agent_actions(true, &agent("implement", "running"))),
-                (
-                    other,
-                    session_actions(&summary("running"), false, false, false),
-                ),
-            ] {
-                let action = actions
-                    .into_iter()
-                    .find(|action| action.label() == "Project quotas")
-                    .expect("quota menu item");
-                chat.run_row_action(&row, action, window, cx);
-                assert!(chat.quotas_shown());
-                assert_eq!(chat.session.selected.as_ref(), Some(&owner));
-                let requests = chat.hosts.take_outbox(0);
-                assert_eq!(requests.len(), 1);
-                assert_eq!(requests[0]["type"], "list_project_quotas");
-            }
-        })
-    })
-    .unwrap();
-}
-
 #[test]
 fn session_menu_distinguishes_stopping_a_turn_from_stopping_a_session() {
     assert_eq!(
@@ -99,12 +59,11 @@ fn session_menu_distinguishes_stopping_a_turn_from_stopping_a_session() {
             SelectModel,
             ThinkingLevel,
             StopTurn,
-            ProjectQuotas,
             StopSession,
             Restart,
-            MoveTo,
             Archive,
-            Delete
+            Delete,
+            MoveTo
         ]
     );
     assert_eq!(
@@ -113,13 +72,12 @@ fn session_menu_distinguishes_stopping_a_turn_from_stopping_a_session() {
             Rename,
             SelectModel,
             ThinkingLevel,
-            ProjectQuotas,
             StopSession,
             Unload,
             Restart,
-            MoveTo,
             Archive,
-            Delete
+            Delete,
+            MoveTo
         ]
     );
 }
@@ -182,13 +140,12 @@ fn another_session_row_offers_only_the_machine_actions() {
         session_actions(&summary("running"), false, false, false),
         [
             Rename,
-            ProjectQuotas,
             StopSession,
             Unload,
             Restart,
-            MoveTo,
             Archive,
-            Delete
+            Delete,
+            MoveTo
         ]
     );
     let mut saved = summary("ended");
@@ -314,14 +271,14 @@ fn child_row_effort_uses_that_agents_level_not_the_parent_model(cx: &mut gpui_ki
 }
 
 #[test]
-fn a_running_sub_agent_offers_model_thinking_quotas_and_close() {
+fn a_running_sub_agent_offers_model_thinking_and_close() {
     assert_eq!(
         agent_actions(true, &agent("implement", "running")),
-        [SelectModel, ThinkingLevel, ProjectQuotas, Close]
+        [SelectModel, ThinkingLevel, Close]
     );
     assert_eq!(
         agent_actions(true, &agent("explore", "waiting_for_input")),
-        [SelectModel, ThinkingLevel, ProjectQuotas, Close]
+        [SelectModel, ThinkingLevel, Close]
     );
     assert_eq!(
         agent_actions(true, &agent("background", "running")),
