@@ -251,7 +251,7 @@ fn unloaded_session_rename_shows_rejection_then_updates_the_list_on_retry(
         );
     });
 
-    cx.simulate_keystrokes(window, "ctrl-r secondary-a d i s p 2 enter");
+    cx.simulate_keystrokes(window, "f2 secondary-a d i s p 2 enter");
     let retry = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
     assert_eq!(retry.len(), 1);
     assert_eq!(retry[0]["type"], "rename_session");

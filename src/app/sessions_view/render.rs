@@ -64,7 +64,7 @@ impl ChatView {
         let keys = match view.archived {
             true => "Enter restore and open · Ctrl+H active · Esc close",
             false => {
-                "Enter open · Ctrl+R rename · Ctrl+D delete · Ctrl+Shift+A archive · Ctrl+H archived · Esc close"
+                "Enter open · F2 rename · Ctrl+D delete · Ctrl+Shift+A archive · Ctrl+H archived · Esc close"
             }
         };
         Some((
@@ -328,12 +328,12 @@ impl ChatView {
             .flex_none()
             .gap_1()
             .child(
-                button("entry-rename", Lucide::Pencil, "Rename (Ctrl+R)").on_click(cx.listener(
-                    move |this, _, window, cx| {
+                button("entry-rename", Lucide::Pencil, "Rename (F2 or Ctrl+R)").on_click(
+                    cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.start_rename(Some(&rename), window, cx);
-                    },
-                )),
+                    }),
+                ),
             )
             .when(!entry.running, |el| {
                 let archive = entry.key();

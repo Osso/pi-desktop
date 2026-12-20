@@ -71,13 +71,13 @@ Right-click a session or agent row in the sidebar to open its menu without selec
 2. **Lifecycle:** **Stop turn**, **Stop session**, **Unload**, **Restart**, **Archive**, then **Delete** for sessions. Agent rows that can be closed show **Close** here instead.
 3. **Move:** **Move to project…** and **Move to machine…** appear in a separate final section when available.
 
-Use **Rename** in the sidebar or Ctrl+R in the Ctrl+L session list to rename an unloaded session without resuming it. If Pi rejects the rename, the window shows a notification and the old label remains.
+Press **F2** to rename the open session in chat or the highlighted row in the Ctrl+L session list. The list also accepts Ctrl+R. Renaming an unloaded session from the list or sidebar does not resume it. If Pi rejects the rename, the window shows a notification and the old label remains.
 
 ## Keys
 
 - Enter sends; Shift+Enter adds a line.
 - In the Ctrl+L session list, Page Up and Page Down move the selection and scroll one page. The keys work while the search field has focus.
-- When you start a rename (Ctrl+R) or press Ctrl+D once to start delete confirmation, a list refresh keeps the same session selected if it is still in the list. This also applies to the first row selected by default, even if a new session appears above it.
+- When you start a rename (F2 or Ctrl+R) or press Ctrl+D once to start delete confirmation, a list refresh keeps the same session selected if it is still in the list. This also applies to the first row selected by default, even if a new session appears above it.
 - Up and Down recall earlier prompts in the open session. Sending a prompt or queuing a follow-up ends history browsing. Switching sessions also ends browsing without changing the saved draft.
 - Unsent files stay with their session. If you switch sessions while the file picker is open, the selected files return to the draft that opened it. The composer gets keyboard focus once the selected session loads, unless a dialog or another panel owns the keyboard or a prompt is still pending.
 - Ctrl+G opens `$VISUAL` or `$EDITOR` on an owner-only temporary copy of the composer text. If you switch sessions before you close the editor, the text returns to the original session’s draft.

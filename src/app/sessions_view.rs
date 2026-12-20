@@ -1,7 +1,7 @@
 //! Ctrl+L: every session on every machine as the main body, as `pi -r`
 //! lists them, grouped by machine, then by project under each machine.
 //! Type to filter; Page Up/Down move by one viewport; Up/Down or a click
-//! select; Enter opens; Ctrl+R renames (Enter saves, Esc cancels); Ctrl+D
+//! select; Enter opens; F2 or Ctrl+R renames (Enter saves, Esc cancels); Ctrl+D
 //! twice deletes and Ctrl+Shift+A archives an ended session. Esc or Ctrl+L
 //! closes. The Archived button or Ctrl+H switches
 //! to every machine's archived sessions (`list_archived_sessions`), with
@@ -36,6 +36,7 @@ const SESSIONS_CONTEXT: &str = "PiSessions";
 /// Bound after gpui-kit's keys, so at the text field's depth these win.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new("f2", RenameSelected, Some(super::picker::CHAT_CONTEXT)),
         KeyBinding::new("ctrl-r", RenameSelected, Some(SESSIONS_CONTEXT)),
         KeyBinding::new("ctrl-d", DeleteSelected, Some(SESSIONS_CONTEXT)),
         KeyBinding::new(
@@ -579,6 +580,27 @@ impl ChatView {
         Some(entry)
     }
 
+    pub(super) fn rename_from_keyboard(
+        &mut self,
+        _: &RenameSelected,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sessions_view().is_some() {
+            self.start_rename(None, window, cx);
+            return;
+        }
+        if !matches!(self.view, super::View::Transcript) || self.session.child.is_some() {
+            return;
+        }
+        if self.picker.is_some() || self.questions.is_some() || self.session.dialog.is_some() {
+            return;
+        }
+        if let Some(selected) = self.session.selected.clone() {
+            self.open_rename_dialog(selected.host, selected.session_id, window, cx);
+        }
+    }
+
     fn start_rename(
         &mut self,
         drawn: Option<&(usize, String)>,
@@ -668,9 +690,6 @@ impl ChatView {
     /// Session shortcuts must enclose both the header search field and the list body.
     pub(super) fn bind_sessions_actions(body: Div, cx: &mut Context<Self>) -> Div {
         body.key_context(SESSIONS_CONTEXT)
-            .on_action(cx.listener(|this, _: &RenameSelected, window, cx| {
-                this.start_rename(None, window, cx)
-            }))
             .on_action(cx.listener(|this, _: &DeleteSelected, _, cx| {
                 this.remove_selected(Removal::Delete, None, cx)
             }))

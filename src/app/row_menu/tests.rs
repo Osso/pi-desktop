@@ -50,6 +50,21 @@ fn sidebar_rename_submits_once_on_enter_and_sends_nothing_on_escape(
     }
 }
 
+#[gpui_kit::test]
+fn f2_renames_the_open_session_from_chat(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    cx.update(crate::app::sessions_view::bind_keys);
+    chat.update(cx, |chat, _| chat.links.clear());
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "f2 n e w enter");
+    let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["type"], "rename_session");
+    assert_eq!(sent[0]["sessionId"], "s1");
+    assert_eq!(sent[0]["name"], "new");
+}
+
 #[test]
 fn session_menu_distinguishes_stopping_a_turn_from_stopping_a_session() {
     assert_eq!(

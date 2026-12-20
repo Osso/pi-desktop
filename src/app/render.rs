@@ -218,6 +218,7 @@ impl ChatView {
     /// The window-wide keyboard actions.
     pub(super) fn bind_chat_actions(root: Div, cx: &mut Context<Self>) -> Div {
         root.on_action(cx.listener(Self::cycle_thinking))
+            .on_action(cx.listener(Self::rename_from_keyboard))
             .on_action(cx.listener(|this, _: &picker::QueueFollowUp, window, cx| {
                 this.submit_follow_up(window, cx)
             }))
