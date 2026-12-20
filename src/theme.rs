@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use anyhow::{Context as _, Result};
 use gpui_kit::App;
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
-use pi_theme::{DARK, FONT_SIZE, MONO_FONT_SIZE, THEME_JSON, register_fonts, select};
+use pi_theme::{DARK, THEME_JSON, register_fonts, select};
 
 /// Register the fonts and the theme, and switch the app to it.
 pub fn apply(cx: &mut App) -> Result<()> {
@@ -62,8 +62,9 @@ pub fn set_theme(name: &str, cx: &mut App) -> Result<()> {
 
 /// One standard rem at 100% local zoom, before system scaling.
 const BASE_SIZE: f32 = 16.;
+const BASE_MONO_SIZE: f32 = 14.;
 
-/// The zoomed base text size: `steps` of 1 px from the default, within 12–36 px.
+/// The zoomed base text size: `steps` of 1 px from the current size, within 12–36 px.
 pub fn zoomed_size(current: f32, steps: i32) -> f32 {
     if steps == 0 {
         return BASE_SIZE;
@@ -87,6 +88,28 @@ fn parse_text_size(text: &str) -> Result<f32> {
 struct TextSize(f32);
 impl gpui_kit::Global for TextSize {}
 
+fn base_text_size(cx: &App) -> f32 {
+    cx.try_global::<TextSize>().map_or(BASE_SIZE, |size| size.0)
+}
+
+/// The local percentage, independent of the desktop text scale.
+pub fn interface_size_percent(cx: &App) -> u16 {
+    (local_text_scale(base_text_size(cx)) * 100.).round() as u16
+}
+
+fn local_text_scale(size: f32) -> f32 {
+    size / BASE_SIZE
+}
+
+/// Apply a Settings preset and save the unscaled logical size.
+pub fn set_interface_size_percent(percent: u16, cx: &mut App) -> Result<()> {
+    save_text_size(preset_text_size(percent), text_size_path(), cx)
+}
+
+fn preset_text_size(percent: u16) -> f32 {
+    BASE_SIZE * (f32::from(percent) / 100.)
+}
+
 fn set_text_size(size: f32, cx: &mut App) {
     cx.set_global(TextSize(size));
     apply_text_size(cx);
@@ -100,10 +123,10 @@ fn apply_text_size(cx: &mut App) {
 }
 
 fn apply_system_scale(scale: f32, cx: &mut App) {
-    let size = cx.global::<TextSize>().0;
-    let mono = size - (FONT_SIZE - MONO_FONT_SIZE);
-    let font_size = gpui_kit::px(size * scale);
-    let mono_font_size = gpui_kit::px(mono * scale);
+    let size = base_text_size(cx);
+    let scale_factor = local_text_scale(size) * scale;
+    let font_size = gpui_kit::px(BASE_SIZE * scale_factor);
+    let mono_font_size = gpui_kit::px(BASE_MONO_SIZE * scale_factor);
     let theme = Theme::global(cx);
     if theme.font_size == font_size && theme.mono_font_size == mono_font_size {
         return;
@@ -134,13 +157,17 @@ pub fn load_text_size(cx: &mut App) -> Result<()> {
 
 /// Ctrl+= / Ctrl+-: change the base text size by `steps` (0 resets) and save it.
 pub fn zoom(steps: i32, cx: &mut App) {
-    let size = zoomed_size(cx.global::<TextSize>().0, steps);
-    set_text_size(size, cx);
-    log::debug!("zoom: base text {size} px");
-    if let Err(err) = write_setting(text_size_path(), &size.to_string()) {
+    let size = zoomed_size(base_text_size(cx), steps);
+    if let Err(err) = save_text_size(size, text_size_path(), cx) {
         log::error!("save the text size: {err:#}");
     }
+}
+
+fn save_text_size(size: f32, path: Option<PathBuf>, cx: &mut App) -> Result<()> {
+    set_text_size(size, cx);
+    log::debug!("zoom: base text {size} px");
     cx.refresh_windows();
+    write_setting(path, &size.to_string())
 }
 
 const HIGHLIGHT_VIOLET: u32 = 0x8b5cf6;
@@ -443,7 +470,7 @@ mod tests {
         });
         cx.update(|cx| {
             assert_eq!(f32::from(cx.theme().font_size), 15.);
-            assert_eq!(f32::from(cx.theme().mono_font_size), 13.);
+            assert_eq!(f32::from(cx.theme().mono_font_size), 14. * 15. / 16.);
         });
     }
 
@@ -451,14 +478,33 @@ mod tests {
     fn system_scale_changes_both_fonts_without_changing_zoom(cx: &mut gpui_kit::TestAppContext) {
         theme_at_brightness(cx, "Normal");
         cx.update(|cx| {
-            super::set_text_size(16., cx);
-            super::apply_system_scale(1.35, cx);
-            assert_eq!(f32::from(cx.theme().font_size), 21.6);
-            assert_eq!(f32::from(cx.theme().mono_font_size), 14. * 1.35);
-            assert_eq!(cx.global::<super::TextSize>().0, 16.);
+            super::set_text_size(20., cx);
+            super::apply_system_scale(1.5, cx);
+            assert_eq!(f32::from(cx.theme().font_size), 30.);
+            assert_eq!(f32::from(cx.theme().mono_font_size), 26.25);
+            assert_eq!(super::interface_size_percent(cx), 125);
             super::apply_system_scale(1., cx);
-            assert_eq!(f32::from(cx.theme().font_size), 16.);
-            assert_eq!(f32::from(cx.theme().mono_font_size), 14.);
+            assert_eq!(f32::from(cx.theme().font_size), 20.);
+            assert_eq!(f32::from(cx.theme().mono_font_size), 17.5);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn fractional_preset_and_keyboard_step_persist_unscaled_pixels(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        theme_at_brightness(cx, "Normal");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("text-size");
+        cx.update(|cx| {
+            let size = super::preset_text_size(110);
+            super::save_text_size(size, Some(path.clone()), cx).unwrap();
+            assert_eq!(super::interface_size_percent(cx), 110);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "17.6\n");
+            let next_size = zoomed_size(super::base_text_size(cx), 1);
+            super::save_text_size(next_size, Some(path.clone()), cx).unwrap();
+            assert_eq!(super::interface_size_percent(cx), 116);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "18.6\n");
         });
     }
 
