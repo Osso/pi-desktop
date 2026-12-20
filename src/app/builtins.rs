@@ -8,13 +8,12 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
+use crate::app::shortcuts::{self, Shortcut};
 
-/// Shortcuts pi-desktop binds (`app/picker.rs`, `app/composer.rs`).
-const HOTKEYS: &[(&str, &str)] = &[
+/// Keyboard shortcuts that are not editable in Settings.
+pub(super) const FIXED_HOTKEYS: &[(&str, &str)] = &[
     ("Enter", "Send (steer while a turn runs)"),
     ("Shift+Enter", "New line"),
-    ("Alt+Enter", "Queue a follow-up"),
-    ("Alt+Up", "Restore queued messages"),
     ("Escape", "Abort the turn / close a panel"),
     (
         "Escape Escape",
@@ -22,46 +21,8 @@ const HOTKEYS: &[(&str, &str)] = &[
     ),
     ("Up / Down", "Recall earlier prompts (empty composer)"),
     ("PageUp / PageDown", "Scroll the transcript"),
-    ("Shift+Tab", "Cycle the thinking level"),
-    (
-        "Ctrl+P",
-        "Next model (a selected child agent: pick its model)",
-    ),
-    (
-        "Shift+Ctrl+P",
-        "Previous model (a selected child agent: pick its model)",
-    ),
-    ("Ctrl+O", "Expand or collapse all tool output"),
-    ("Ctrl+T", "Expand or collapse all thinking"),
-    ("Ctrl+B", "Detach running tool to background"),
-    ("Ctrl+Shift+B", "Show or hide the sidebar"),
-    ("Ctrl+D", "Show or hide the diff panel"),
-    ("Ctrl+G", "Edit the prompt in $EDITOR"),
-    ("Ctrl+N", "New session"),
-    (
-        "Ctrl+M",
-        "Pick the model (starts a session when none is open)",
-    ),
-    (
-        "Ctrl+1 … Ctrl+9",
-        "Open that numbered running session in the sidebar",
-    ),
-    ("Ctrl+0", "Open the Supervisor session"),
-    ("Alt+1 … Alt+9", "Show that agent slot"),
-    ("Alt+0", "Show the main session"),
-    (
-        "Ctrl+PageDown / Ctrl+PageUp",
-        "Next / previous running session",
-    ),
-    ("Ctrl+I", "Next question in the inbox"),
-    (
-        "Ctrl+L",
-        "Every session on every machine: open, rename, archive, delete",
-    ),
     ("1-9, or Up/Down and Enter (questions)", "Pick an answer"),
     ("Ctrl+Enter (questions)", "Send the answers"),
-    ("Ctrl+= / Ctrl+-", "Larger / smaller text"),
-    ("Ctrl+,", "Show or hide the settings"),
     ("Ctrl+V", "Paste text or an image"),
     ("Tab (pickers)", "Switch session scope"),
 ];
@@ -96,6 +57,7 @@ enum Builtin {
     CopySessionId,
     Quit,
     Logins,
+    Hotkeys,
     /// Text shown in the transcript; `true` marks a refusal.
     Notice(String, bool),
 }
@@ -136,7 +98,7 @@ fn builtin_action(name: &str, args: &str) -> Option<Builtin> {
     }
     match name {
         "session-id" => Some(Builtin::CopySessionId),
-        "hotkeys" => Some(Builtin::Notice(hotkeys_text(), false)),
+        "hotkeys" => Some(Builtin::Hotkeys),
         "agents" => Some(Builtin::Notice(
             "Agents are listed in the sidebar: click one or press Alt+1–9 to show it, Alt+0 for the main session".into(),
             false,
@@ -189,9 +151,12 @@ fn export_action(args: &str) -> Option<Builtin> {
     send(json!({"type": "export_html", "outputPath": args}))
 }
 
-fn hotkeys_text() -> String {
-    let lines = HOTKEYS
+fn hotkeys_text(shortcuts: &[Shortcut]) -> String {
+    let editable = shortcuts
         .iter()
+        .map(|shortcut| (shortcut.key.as_str(), shortcut.label));
+    let lines = editable
+        .chain(FIXED_HOTKEYS.iter().copied())
         .map(|(keys, what)| format!("  {keys} — {what}"));
     std::iter::once("Keyboard shortcuts".to_owned())
         .chain(lines)
@@ -322,6 +287,7 @@ impl ChatView {
             },
             Builtin::Quit => cx.quit(),
             Builtin::Logins => self.open_logins(cx),
+            Builtin::Hotkeys => self.notice(hotkeys_text(&shortcuts::list(cx)), false, cx),
             Builtin::Notice(text, error) => self.notice(text, error, cx),
         }
         true
@@ -400,7 +366,10 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests {
-    use super::{Builtin, builtin_action, extension_list, model_list, tool_list, trust_text};
+    use super::{
+        Builtin, Shortcut, builtin_action, extension_list, hotkeys_text, model_list, tool_list,
+        trust_text,
+    };
     use serde_json::json;
 
     fn parse_builtin(text: &str) -> Option<Builtin> {
@@ -464,29 +433,30 @@ mod tests {
         );
         assert_eq!(sends("/continue"), json!({"type": "continue"}));
         assert_eq!(sends("/reload"), json!({"type": "reload"}));
-        match parse_builtin("/hotkeys") {
-            Some(Builtin::Notice(text, false)) => {
-                for keys in [
-                    "Ctrl+D",
-                    "Ctrl+P",
-                    "Shift+Ctrl+P",
-                    "Ctrl+O",
-                    "Ctrl+T",
-                    "Ctrl+0",
-                    "Alt+0",
-                    "Ctrl+,",
-                ] {
-                    assert!(text.contains(&format!("  {keys} — ")), "{keys} missing");
-                }
-            }
-            other => panic!("{other:?}"),
-        }
+        assert_eq!(parse_builtin("/hotkeys"), Some(Builtin::Hotkeys));
         assert_eq!(parse_builtin("/login"), Some(Builtin::Logins));
         assert_eq!(parse_builtin("/logout"), Some(Builtin::Logins));
         assert_eq!(parse_builtin("/quit"), Some(Builtin::Quit));
         // Extension commands and plain text are not built-ins.
         assert_eq!(parse_builtin("/goal fix it"), None);
         assert_eq!(parse_builtin("compact"), None);
+    }
+
+    #[test]
+    fn hotkeys_text_shows_edited_and_fixed_bindings() {
+        let text = hotkeys_text(&[Shortcut {
+            id: "pick_model",
+            group: "Models",
+            label: "Pick the model",
+            key: "Ctrl+Shift+M".into(),
+            modified: true,
+        }]);
+        assert!(
+            text.lines()
+                .any(|line| line == "  Ctrl+Shift+M — Pick the model")
+        );
+        assert!(text.lines().any(|line| line == "  Shift+Enter — New line"));
+        assert!(!text.lines().any(|line| line.starts_with("  Ctrl+M — ")));
     }
 
     #[gpui_kit::test]

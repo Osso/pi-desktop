@@ -13,6 +13,7 @@ use super::{
     ChatView, Entry, Group, Removal, SessionsView, folded_flags, is_machine_folded,
     is_project_folded, project_name,
 };
+use crate::app::shortcuts::label_for;
 use crate::picker::turn_tooltip;
 use crate::theme::tokens;
 
@@ -23,6 +24,19 @@ const SESSION_INDENT: f32 = 40.;
 
 /// Scope filter shortcuts separately from the inline rename field.
 const FILTER_CONTEXT: &str = "PiSessionsFilter";
+
+fn session_keys_hint(archived: bool, cx: &App) -> String {
+    let toggle = label_for("toggle_archived", cx);
+    if archived {
+        return format!("Enter restore and open · {toggle} active · Esc close");
+    }
+    let rename = label_for("rename", cx);
+    let delete = label_for("delete_selected", cx);
+    let archive = label_for("archive_selected", cx);
+    format!(
+        "Enter open · {rename} rename · {delete} delete · {archive} archive · {toggle} archived · Esc close"
+    )
+}
 
 impl ChatView {
     /// The search header and list body share the same matching sessions.
@@ -61,12 +75,7 @@ impl ChatView {
                 }
             })
             .collect();
-        let keys = match view.archived {
-            true => "Enter restore and open · Ctrl+H active · Esc close",
-            false => {
-                "Enter open · F2 rename · Ctrl+D delete · Ctrl+Shift+A archive · Ctrl+H archived · Esc close"
-            }
-        };
+        let keys = session_keys_hint(view.archived, cx);
         Some((
             Self::render_sessions_search(view, entries.len(), cx),
             v_flex()
@@ -235,11 +244,12 @@ impl ChatView {
         cx: &App,
     ) -> Option<Div> {
         (is_selected && view.armed.as_ref() == Some(clicked_key)).then(|| {
+            let delete = label_for("delete_selected", cx);
             div()
                 .flex_none()
                 .text_xs()
                 .text_color(tokens::error(cx))
-                .child("Ctrl+D again deletes this session")
+                .child(format!("{delete} again deletes this session"))
         })
     }
 
@@ -321,38 +331,51 @@ impl ChatView {
     /// that runs can only be renamed.
     fn entry_actions(&self, entry: &Entry, cx: &mut Context<Self>) -> impl IntoElement {
         let rename = entry.key();
-        let button = |id: &'static str, icon, tip| {
+        let rename_key = label_for("rename", cx);
+        let rename_selected_key = label_for("rename_selected", cx);
+        let button = |id: &'static str, icon, tip: String| {
             action_button(id, icon, tip, cx).debug_selector(|| id.to_owned())
         };
         h_flex()
             .flex_none()
             .gap_1()
             .child(
-                button("entry-rename", Lucide::Pencil, "Rename (F2 or Ctrl+R)").on_click(
-                    cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.start_rename(Some(&rename), window, cx);
-                    }),
-                ),
+                button(
+                    "entry-rename",
+                    Lucide::Pencil,
+                    format!("Rename ({rename_key} or {rename_selected_key})"),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.start_rename(Some(&rename), window, cx);
+                })),
             )
             .when(!entry.running, |el| {
                 let archive = entry.key();
                 let delete = entry.key();
+                let archive_key = label_for("archive_selected", cx);
+                let delete_key = label_for("delete_selected", cx);
                 el.child(
-                    button("entry-archive", Lucide::Archive, "Archive (Ctrl+Shift+A)").on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.remove_selected(Removal::Archive, Some(&archive), cx);
-                        }),
-                    ),
+                    button(
+                        "entry-archive",
+                        Lucide::Archive,
+                        format!("Archive ({archive_key})"),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.remove_selected(Removal::Archive, Some(&archive), cx);
+                    })),
                 )
                 .child(
-                    button("entry-delete", Lucide::Trash, "Delete (Ctrl+D, twice)").on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.remove_selected(Removal::Delete, Some(&delete), cx);
-                        }),
-                    ),
+                    button(
+                        "entry-delete",
+                        Lucide::Trash,
+                        format!("Delete ({delete_key}, twice)"),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.remove_selected(Removal::Delete, Some(&delete), cx);
+                    })),
                 )
             })
     }
@@ -386,9 +409,10 @@ impl ChatView {
 fn action_button(
     id: impl Into<ElementId>,
     icon: Lucide,
-    tip: &'static str,
+    tip: impl Into<SharedString>,
     cx: &App,
 ) -> Stateful<Div> {
+    let tip = tip.into();
     let theme = cx.theme();
     let (muted, secondary, foreground) =
         (tokens::muted_text(cx), theme.secondary, theme.foreground);
@@ -403,7 +427,7 @@ fn action_button(
         .cursor_pointer()
         .text_color(muted)
         .hover(move |el| el.bg(secondary).text_color(foreground))
-        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(Icon::new(icon).size(rpx(14.)))
 }
 
@@ -432,7 +456,10 @@ fn archived_toggle(on: bool, cx: &mut Context<ChatView>) -> impl IntoElement {
                 .text_color(muted)
                 .hover(move |el| el.bg(secondary).text_color(foreground)),
         })
-        .tooltip(|window, cx| Tooltip::new("Archived sessions (Ctrl+H)").build(window, cx))
+        .tooltip(|window, cx| {
+            let key = label_for("toggle_archived", cx);
+            Tooltip::new(format!("Archived sessions ({key})")).build(window, cx)
+        })
         .on_click(cx.listener(|this, _, window, cx| this.toggle_archived(window, cx)))
         .child(Icon::new(Lucide::Archive).size(rpx(14.)))
         .child("Archived")

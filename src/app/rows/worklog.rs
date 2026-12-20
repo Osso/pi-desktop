@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use super::super::tools;
 use super::{ROW_GAP, RowContext, column, recorded_time, rpx};
+use crate::app::shortcuts::label_for;
 use crate::theme::tokens;
 use crate::transcript::{Row, ToolRow, ToolStatus};
 use crate::worklog::{self, Slot, Tone};
@@ -118,8 +119,17 @@ fn entry_icon(tool: &ToolRow) -> Lucide {
     }
 }
 
+fn background_tool_button(id: String, cx: &App) -> Button {
+    let key = label_for("background_tool", cx);
+    Button::new(id)
+        .ghost()
+        .xsmall()
+        .label("Background")
+        .tooltip(format!("Run this tool in the background ({key})"))
+}
+
 /// Background on the open session's one running detachable call.
-fn parent_background_button(row: &Row, rcx: &RowContext) -> Option<AnyElement> {
+fn parent_background_button(row: &Row, rcx: &RowContext, cx: &App) -> Option<AnyElement> {
     let Row::Tool(tool) = row else {
         return None;
     };
@@ -139,18 +149,13 @@ fn parent_background_button(row: &Row, rcx: &RowContext) -> Option<AnyElement> {
                 move || format!("background-tool:{call}")
             })
             .child(
-                Button::new(id)
-                    .ghost()
-                    .xsmall()
-                    .label("Background")
-                    .tooltip("Run this tool in the background (Ctrl+B)")
-                    .on_click(rcx.click_background_parent_tool(target)),
+                background_tool_button(id, cx).on_click(rcx.click_background_parent_tool(target)),
             )
             .into_any_element(),
     )
 }
 
-fn child_background_button(row: &Row, rcx: &RowContext) -> Option<AnyElement> {
+fn child_background_button(row: &Row, rcx: &RowContext, cx: &App) -> Option<AnyElement> {
     let Row::Tool(tool) = row else {
         return None;
     };
@@ -172,14 +177,7 @@ fn child_background_button(row: &Row, rcx: &RowContext) -> Option<AnyElement> {
                 let call = target.tool_call_id.clone();
                 move || format!("background-child-tool:{call}")
             })
-            .child(
-                Button::new(id)
-                    .ghost()
-                    .xsmall()
-                    .label("Background")
-                    .tooltip("Run this tool in the background (Ctrl+B)")
-                    .on_click(rcx.click_background_child_tool(target)),
-            )
+            .child(background_tool_button(id, cx).on_click(rcx.click_background_child_tool(target)))
             .into_any_element(),
     )
 }
@@ -320,8 +318,8 @@ fn render_entry_meta(
                 .debug_selector(|| format!("work-meta-{ix}-{text}"))
                 .child(text)
         }))
-        .children(child_background_button(row, rcx))
-        .children(parent_background_button(row, rcx))
+        .children(child_background_button(row, rcx, cx))
+        .children(parent_background_button(row, rcx, cx))
         .child(
             Icon::new(chevron)
                 .size(rpx(12.))

@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 use super::ChatView;
 use super::rpx;
+use crate::app::shortcuts::label_for;
 use crate::theme::tokens;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
@@ -115,7 +116,10 @@ impl ChatView {
                     .icon(IconName::PanelLeft)
                     .ghost()
                     .small()
-                    .tooltip("Toggle sidebar (Ctrl+Shift+B)")
+                    .tooltip(format!(
+                        "Toggle sidebar ({})",
+                        label_for("toggle_sidebar", cx)
+                    ))
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx))),
             )
             .children(search)
@@ -147,7 +151,7 @@ impl ChatView {
                         .label("Main session")
                         .outline()
                         .xsmall()
-                        .tooltip("Alt+0")
+                        .tooltip(label_for("agent_0", cx))
                         .on_click(cx.listener(|this, _, _, cx| this.select_main(cx))),
                 )
             })
@@ -157,7 +161,10 @@ impl ChatView {
                     .outline()
                     .xsmall()
                     .selected(diff_open)
-                    .tooltip("Toggle diff panel")
+                    .tooltip(format!(
+                        "Toggle diff panel ({})",
+                        label_for("toggle_diff", cx)
+                    ))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_diff_panel(cx))),
             )
     }
