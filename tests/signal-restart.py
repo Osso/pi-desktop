@@ -97,19 +97,11 @@ def exercise(argv, env, server, sig, previous, addition):
         wait_visible(env, "orchard history")
         if previous:
             wait_visible(env, previous)
+        (window,) = subprocess.check_output(
+            ["xdotool", "search", "--onlyvisible", "--pid", str(app.pid)], env=env, text=True, timeout=5
+        ).splitlines()
         subprocess.run(
-            [
-                "xdotool",
-                "search",
-                "--onlyvisible",
-                "--pid",
-                str(app.pid),
-                "windowfocus",
-                "type",
-                "--delay",
-                "25",
-                addition,
-            ],
+            ["xdotool", "windowfocus", window, "key", "End", "type", "--delay", "25", addition],
             env=env,
             check=True,
             timeout=5,
@@ -120,12 +112,20 @@ def exercise(argv, env, server, sig, previous, addition):
         assert result == 0, f"{sig.name}: exit status {result}"
     commands = [json.loads(line) for line in log.read_text().splitlines()]
     assert [c["sessionId"] for c in commands if c["type"] == "attach_session"] == ["selected"], commands
-    assert not any(c.get("command", {}).get("type") == "prompt" for c in commands), commands
-    state = Path(env["HOME"]) / ".local/state/pi-desktop"
+    assert not any(c["command"]["type"] == "prompt" for c in commands if c["type"] == "session_rpc"), commands
+    check_snapshot(Path(env["HOME"]), previous + addition)
+    print(f"{sig.name}: selected, draft {previous + addition!r}, clean exit, snapshot 0600")
+
+
+def check_snapshot(home, expected):
+    state = home / ".local/state/pi-desktop"
     (snapshot,) = state.glob("window-*/snapshot.json")
     assert stat.S_IMODE(snapshot.stat().st_mode) == 0o600
-    assert json.dumps(previous + addition) in snapshot.read_text()
-    print(f"{sig.name}: selected, draft {previous + addition!r}, clean exit, snapshot 0600")
+    data = json.loads(snapshot.read_text())
+    selected = {"hub": HOST, "host": HOST, "session_id": "selected"}
+    assert data["selected"] == selected, data
+    (draft,) = data["drafts"]
+    assert draft["owner"] == selected and draft["draft"]["text"] == expected, data
 
 
 def main(binary):
