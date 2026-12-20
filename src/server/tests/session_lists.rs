@@ -231,10 +231,11 @@ fn delete_of_a_session_pi_already_removed_succeeds_and_archive_fails() {
 }
 
 #[test]
-fn rename_names_a_session_and_archive_removes_an_ended_one() {
-    let mut ended = session("old", "/p", None);
-    ended["status"] = json!("ended");
-    let mut hosts = hub(json!({}), vec![on("aso", ended)], vec![]);
+fn rename_and_archive_an_unloaded_session_without_waking_it() {
+    let mut saved = session("old", "/p", None);
+    saved["status"] = json!("ended");
+    saved["unloaded"] = json!(true);
+    let mut hosts = hub(json!({}), vec![on("aso", saved.clone())], vec![]);
     let aso = ix(&hosts, "aso");
     hosts.rename_session(aso, "old", " Footer fix ").unwrap();
     let command = sent(&mut hosts).remove(0);
@@ -261,6 +262,28 @@ fn rename_names_a_session_and_archive_removes_an_ended_one() {
         hosts.list[aso].session("old").unwrap().name.as_deref(),
         Some("Footer fix")
     );
+    hosts.receive(
+        0,
+        on("aso", json!({"type":"resync_required", "scope":"sessions"})),
+    );
+    let reload = sent(&mut hosts);
+    assert_eq!(reload.len(), 1);
+    assert_eq!(reload[0]["type"], "list_sessions");
+    saved["name"] = json!("Footer fix");
+    hosts.receive(
+        0,
+        on(
+            "aso",
+            ok(
+                &reload[0]["id"],
+                "list_sessions",
+                json!({"revision":6,"sessions":[saved]}),
+            ),
+        ),
+    );
+    let row = hosts.list[aso].session("old").unwrap();
+    assert!(row.is_unloaded());
+    assert_eq!(row.label(), "Footer fix");
     hosts.archive_session(aso, "old").unwrap();
     let command = sent(&mut hosts).remove(0);
     assert_eq!(command["type"], "archive_session");
