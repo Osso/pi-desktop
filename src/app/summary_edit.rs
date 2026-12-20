@@ -22,6 +22,10 @@ enum Phase {
 }
 
 impl SummaryEdit {
+    pub(super) fn composer_draft(&self) -> &str {
+        &self.draft
+    }
+
     pub(super) fn is_editable(&self) -> bool {
         matches!(self.phase, Phase::Editing { initial: None })
     }

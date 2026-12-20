@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::path::PathBuf;
 
 use crate::app::attach::Uploads;
@@ -41,9 +42,12 @@ pub(in crate::app) struct ComposerState {
     pub(in crate::app) focus_after_navigation: bool,
 }
 
+pub(super) type EditorSelections = Vec<(Range<usize>, bool)>;
+
 #[derive(Default)]
 pub(in crate::app) struct Draft {
     pub(super) text: String,
+    pub(super) selections: EditorSelections,
     pub(in crate::app) files: Vec<PathBuf>,
     pub(in crate::app) uploads: Uploads,
 }

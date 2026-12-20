@@ -15,6 +15,7 @@ use super::ChatView;
 use super::hosts::Selected;
 use crate::theme::tokens;
 
+pub(super) mod restart;
 mod state;
 pub(super) use state::{ComposerState, Draft};
 use state::{merge_attachments, switch_draft};
@@ -364,8 +365,24 @@ impl ChatView {
         let draft = switch_draft(&mut self.composer.drafts, owner, open, current);
         self.composer.files = draft.files;
         self.composer.uploads = draft.uploads;
+        self.upload_carried_files(cx);
+        self.set_draft_input(draft.text, draft.selections, window, cx);
+    }
+
+    fn set_draft_input(
+        &self,
+        text: String,
+        selections: state::EditorSelections,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.input.update(cx, |input, cx| {
-            set_value_at_end(input, draft.text, window, cx)
+            if selections.is_empty() {
+                set_value_at_end(input, text, window, cx);
+            } else {
+                input.set_value(text, window, cx);
+                input.set_selections(selections, cx);
+            }
         });
     }
 

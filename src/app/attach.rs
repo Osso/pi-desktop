@@ -330,16 +330,51 @@ impl ChatView {
         path: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let (files, uploads) = match owner {
+        let (files, _) = self.attachment_draft_for(owner);
+        files.push(path.clone());
+        if let Some(owner) = owner {
+            self.queue_attachment_upload(owner, path, cx);
+        }
+        cx.notify();
+    }
+
+    fn attachment_draft_for(
+        &mut self,
+        owner: Option<&Selected>,
+    ) -> (&mut Vec<PathBuf>, &mut Uploads) {
+        match owner {
             Some(owner) if Some(owner) != self.composer.draft_owner.as_ref() => {
                 let draft = self.composer.drafts.entry(owner.clone()).or_default();
                 (&mut draft.files, &mut draft.uploads)
             }
             _ => (&mut self.composer.files, &mut self.composer.uploads),
+        }
+    }
+
+    /// Start copies for files carried in from a snapshot or the unowned editor.
+    pub(super) fn upload_carried_files(&mut self, cx: &mut Context<Self>) {
+        if self.composer.files.is_empty() {
+            return;
+        }
+        let Some(owner) = self.composer.draft_owner.clone() else {
+            return;
         };
-        files.push(path.clone());
-        cx.notify();
-        let Some(owner) = owner else { return };
+        if self.hosts.list[owner.host].local {
+            return;
+        }
+        let files: Vec<_> = self
+            .composer
+            .files
+            .iter()
+            .filter(|file| !self.composer.uploads.contains_key(*file))
+            .cloned()
+            .collect();
+        for file in files {
+            self.queue_attachment_upload(&owner, file, cx);
+        }
+    }
+
+    fn queue_attachment_upload(&mut self, owner: &Selected, path: PathBuf, cx: &mut Context<Self>) {
         let host = &self.hosts.list[owner.host];
         if host.local {
             return;
@@ -349,6 +384,7 @@ impl ChatView {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let remote = remote_path(&path, nanos);
+        let (_, uploads) = self.attachment_draft_for(Some(owner));
         uploads.insert(
             path.clone(),
             Upload {

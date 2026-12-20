@@ -19,6 +19,14 @@ use super::attach::{self, WaitingSend};
 pub(super) struct PastedImages(Vec<tempfile::TempPath>);
 
 impl PastedImages {
+    pub(super) fn owns(&self, file: &Path) -> bool {
+        self.0.iter().any(|path| &**path == file)
+    }
+
+    pub(super) fn retain(&mut self, path: tempfile::TempPath) {
+        self.0.push(path);
+    }
+
     pub(super) fn remove_all(&mut self) {
         for path in self.0.drain(..) {
             if let Err(error) = path.close() {
@@ -55,7 +63,7 @@ impl ChatView {
         ) {
             Ok(path) => {
                 let attachment = path.to_path_buf();
-                self.composer.pasted_images.0.push(path);
+                self.composer.pasted_images.retain(path);
                 self.attach_file_for(self.session.selected.clone().as_ref(), attachment, cx);
             }
             Err(error) => self.notice(
