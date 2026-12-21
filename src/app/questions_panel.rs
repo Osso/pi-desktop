@@ -528,14 +528,12 @@ impl QuestionsPanel {
             .child(
                 v_flex()
                     .gap_3()
-                    .when_some(source, |el, source| {
-                        el.child(
-                            div()
-                                .text_xs()
-                                .text_color(tokens::muted_text(cx))
-                                .child(source),
-                        )
-                    })
+                    .children(source.map(|label| {
+                        div()
+                            .text_xs()
+                            .text_color(tokens::muted_text(cx))
+                            .child(label)
+                    }))
                     .children(questions),
             )
             .overflow_y_scrollbar()

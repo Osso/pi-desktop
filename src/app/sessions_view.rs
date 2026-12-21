@@ -206,8 +206,7 @@ fn session_entries(
 ) -> Vec<Entry> {
     let query = query.trim().to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
-    let mut prefixes = Vec::new();
-    let mut entries = Vec::new();
+    let (mut prefixes, mut entries) = (Vec::new(), Vec::new());
     for ix in crate::server::shown_order(hosts) {
         let host = &hosts[ix];
         let sessions = if archived {
