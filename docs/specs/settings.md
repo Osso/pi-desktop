@@ -27,6 +27,7 @@
 ## Tests asserting this spec
 
 - `src/app/settings.rs`, `src/app/settings/bindings.rs`, `src/app/settings/size.rs`: window interactions.
+- `src/app/settings/login/tests.rs`: login state and changes from a launcher start, across restarts and on read errors.
 - `src/app/settings/notifications.rs`, `src/app/settings/notifications/delivery.rs`: saved preferences, category filtering, deduplication and sound.
 - `src/server/tests/incoming_replies_and_events.rs`: live inventory transitions.
 - `src/theme.rs`: local sizing and system scale.
