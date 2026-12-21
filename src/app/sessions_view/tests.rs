@@ -332,7 +332,7 @@ fn unloaded_session_rename_shows_rejection_then_updates_the_list_on_retry(
 }
 
 #[gpui_kit::test]
-fn ctrl_a_in_the_filter_selects_all_text_instead_of_archiving(cx: &mut gpui_kit::TestAppContext) {
+fn select_all_in_the_filter_replaces_text_instead_of_archiving(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
     let (window, chat) = open_chat(cx);
     cx.update(crate::app::picker::bind_keys);
@@ -351,7 +351,7 @@ fn ctrl_a_in_the_filter_selects_all_text_instead_of_archiving(cx: &mut gpui_kit:
     draw(cx, window);
     cx.simulate_keystrokes(window, "ctrl-l m c o n c");
     draw(cx, window);
-    cx.simulate_keystrokes(window, "ctrl-a x");
+    cx.simulate_keystrokes(window, "secondary-a x");
     chat.read_with(cx, |chat, cx| {
         let view = chat.sessions_view().unwrap();
         assert_eq!(view.filter.read(cx).value(), "x");
@@ -361,7 +361,7 @@ fn ctrl_a_in_the_filter_selects_all_text_instead_of_archiving(cx: &mut gpui_kit:
         assert_eq!(entries[0].session_id, "x");
     });
     let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
-    assert!(sent.is_empty(), "Ctrl+A sent {sent:?}");
+    assert!(sent.is_empty(), "Select All sent {sent:?}");
 }
 
 #[gpui_kit::test]
