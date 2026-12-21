@@ -3,8 +3,11 @@
 
 use super::*;
 use base64::Engine as _;
-use gpui_kit::component::input::{Enter, MoveDown, MoveUp, Paste};
-use gpui_kit::component::{Sizable, scroll::ScrollableElement as _};
+use gpui_kit::component::input::{Enter, MoveDown, MovePageDown, MovePageUp, MoveUp, Paste};
+use gpui_kit::component::{
+    Sizable,
+    scroll::{Scrollbar, ScrollbarMode},
+};
 use std::sync::Arc;
 
 impl ChatView {
@@ -169,6 +172,14 @@ impl ChatView {
             return false;
         };
         let pick = match key {
+            "pageup" | "pagedown" if !shift => {
+                let page = panel.scroll.bounds().size.height * 0.9;
+                let mut offset = panel.scroll.offset();
+                offset.y += if key == "pageup" { page } else { -page };
+                panel.scroll.set_offset(offset);
+                cx.notify();
+                return true;
+            }
             "up" | "down" => {
                 panel.cursor =
                     step_option(&panel.form.request.questions, panel.cursor, key == "down");
@@ -433,6 +444,7 @@ pub(super) struct QuestionsPanel {
     pub(super) form: QuestionsForm,
     /// Tracked by the whole panel: its option keys apply while it holds the keyboard.
     focus: FocusHandle,
+    scroll: ScrollHandle,
     /// The machine of an inbox question; None for the open session's request.
     pub(super) inbox: Option<usize>,
     pub(super) inputs: Vec<Entity<TextareaState>>,
@@ -522,21 +534,36 @@ impl QuestionsPanel {
                 self.render_question(qi, q, &view, &origin, cx)
                     .when(show_replies, |row| row.child(self.quick_replies(qi)))
             });
-        div()
+        let content = v_flex()
+            .flex_none()
+            .pr_3()
+            .gap_3()
+            .children(source.map(|label| {
+                div()
+                    .text_xs()
+                    .text_color(tokens::muted_text(cx))
+                    .child(label)
+            }))
+            .children(questions);
+        self.scroll_area(content)
+    }
+
+    fn scroll_area(&self, content: Div) -> Div {
+        let area = v_flex()
             .id("questions-scroll")
+            .debug_selector(|| "question-scroll".into())
             .min_h_0()
-            .child(
-                v_flex()
-                    .gap_3()
-                    .children(source.map(|label| {
-                        div()
-                            .text_xs()
-                            .text_color(tokens::muted_text(cx))
-                            .child(label)
-                    }))
-                    .children(questions),
-            )
-            .overflow_y_scrollbar()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(content);
+        let bar = Scrollbar::vertical(&self.scroll)
+            .mode(ScrollbarMode::Always)
+            .viewport_from_layout();
+        v_flex()
+            .relative()
+            .min_h_0()
+            .child(area)
+            .child(div().absolute().inset_0().child(bar))
     }
 
     fn render_actions(&self, cx: &Context<ChatView>) -> Div {
@@ -614,6 +641,12 @@ impl QuestionsPanel {
             .children(self.render_descriptions(qi, question, view, origin, cx))
             .child(
                 div()
+                    .capture_action(cx.listener(move |this, _: &MovePageUp, window, cx| {
+                        this.capture_option_key(qi, "pageup", window, cx);
+                    }))
+                    .capture_action(cx.listener(move |this, _: &MovePageDown, window, cx| {
+                        this.capture_option_key(qi, "pagedown", window, cx);
+                    }))
                     .capture_action(cx.listener(move |this, _: &MoveUp, window, cx| {
                         this.capture_option_key(qi, "up", window, cx);
                     }))
@@ -797,6 +830,7 @@ impl QuestionsPanel {
         QuestionsPanel {
             form: QuestionsForm::new(request),
             focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             inbox,
             images: vec![Vec::new(); inputs.len()],
             image_error: None,
