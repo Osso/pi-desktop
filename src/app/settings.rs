@@ -240,7 +240,7 @@ impl ChatView {
         let highlight_choices = crate::theme::HIGHLIGHTS
             .iter()
             .map(|(name, _)| Choice {
-                label: (*name).into(),
+                label: if *name == "Theme" { "System" } else { *name }.into(),
                 selected: *name == current_highlight,
                 command: json!({"type": "select_highlight", "name": name}),
             })
