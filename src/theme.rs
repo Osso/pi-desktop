@@ -22,7 +22,7 @@ fn desktop_palette(cx: &App) -> serde_json::Value {
 }
 
 // pi_theme::follow_accent selects pi Dark on every change. Desktop also offers
-// other themes, so refresh only the selected pi Dark palette.
+// other themes, so refresh the current selection instead.
 fn follow_accent(path: PathBuf, cx: &mut App) {
     let modified = |path: &PathBuf| path.metadata().and_then(|m| m.modified()).ok();
     let mut seen = modified(&path);
@@ -38,9 +38,8 @@ fn follow_accent(path: PathBuf, cx: &mut App) {
             let accent = read_accent(&path);
             cx.update(|cx| {
                 cx.set_global(ShellAccent(accent));
-                if Theme::global(cx).theme_name().as_ref() == DARK
-                    && let Err(error) = switch_theme(DARK, cx)
-                {
+                let name = Theme::global(cx).theme_name().to_owned();
+                if let Err(error) = switch_theme(&name, cx) {
                     log::error!("apply Noctalia accent: {error:#}");
                 }
             });
@@ -234,7 +233,7 @@ const HIGHLIGHT_ROSE: u32 = 0xe11d48;
 const HIGHLIGHT_SLATE: u32 = 0x64748b;
 
 /// Highlight colors: the Answer button, picked options, and the sidebar's
-/// open Inbox / Search sessions. "Theme" keeps the theme's own primary.
+/// open Inbox / Search sessions. "Theme" is the saved key for System.
 pub const HIGHLIGHTS: [(&str, Option<u32>); 6] = [
     ("Theme", None),
     ("Violet", Some(HIGHLIGHT_VIOLET)),
@@ -265,13 +264,19 @@ pub fn highlight(cx: &App) -> &'static str {
 /// Color the current theme's primary slots with the chosen highlight.
 /// Unchanged colors are left alone, so it can run on every theme change.
 pub fn apply_highlight(cx: &mut App) {
-    let Some((_, Some(rgb))) = find_highlight(highlight(cx)) else {
-        return;
+    let (rgb, foreground) = match find_highlight(highlight(cx)) {
+        Some((_, Some(rgb))) => (rgb, gpui_kit::white()),
+        // pi Dark already includes the shell colours in its full palette.
+        _ if Theme::global(cx).theme_name().as_ref() == DARK => return,
+        _ => {
+            let Some(accent) = cx.try_global::<ShellAccent>().and_then(|shell| shell.0) else {
+                return;
+            };
+            (accent.color, gpui_kit::rgb(accent.foreground).into())
+        }
     };
     let color: gpui_kit::Hsla = gpui_kit::rgb(rgb).into();
-    if Theme::global(cx).primary == color
-        && Theme::global(cx).primary_foreground == gpui_kit::white()
-    {
+    if Theme::global(cx).primary == color && Theme::global(cx).primary_foreground == foreground {
         return;
     }
     let theme = Theme::global_mut(cx);
@@ -279,7 +284,7 @@ pub fn apply_highlight(cx: &mut App) {
     // Lighter on hover, darker when pressed, as the bundled theme's blue.
     theme.primary_hover = gpui_kit::hsla(color.h, color.s, (color.l + 0.06).min(1.), 1.);
     theme.primary_active = gpui_kit::hsla(color.h, color.s, (color.l - 0.05).max(0.), 1.);
-    theme.primary_foreground = gpui_kit::white();
+    theme.primary_foreground = foreground;
 }
 
 /// Apply the saved highlight, if any; an unreadable file or unknown name is an error.
@@ -300,7 +305,7 @@ pub fn load_highlight(cx: &mut App) -> Result<()> {
     Ok(())
 }
 
-/// Settings: choose and save a highlight. "Theme" restores the theme's colors.
+/// Settings: choose and save a highlight.
 pub fn set_highlight(name: &str, cx: &mut App) -> Result<()> {
     let (name, _) = find_highlight(name).with_context(|| format!("unknown highlight {name:?}"))?;
     cx.set_global(Highlight(name));
@@ -487,7 +492,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn noctalia_changes_follow_pi_dark_without_switching_themes(cx: &mut gpui_kit::TestAppContext) {
+    fn noctalia_changes_follow_the_selected_theme(cx: &mut gpui_kit::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("colors.json");
         const GOLD: u32 = 0xe6b450;
@@ -528,9 +533,42 @@ mod tests {
         cx.run_until_parked();
         cx.update(|cx| {
             assert_eq!(cx.theme().theme_name().as_ref(), "Default Light");
+            assert_eq!(cx.theme().primary, gpui_kit::rgb(PURPLE).into());
+            assert_eq!(cx.theme().primary_foreground, gpui_kit::rgb(INK).into());
             super::switch_theme(DARK, cx).unwrap();
             assert_eq!(cx.theme().primary, gpui_kit::rgb(PURPLE).into());
         });
+    }
+
+    #[gpui_kit::test]
+    fn system_highlight_restores_theme_when_noctalia_disappears(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("colors.json");
+        let original = cx.update(|cx| {
+            gpui_kit::init(cx);
+            super::switch_theme("Default Light", cx).unwrap();
+            super::follow_accent(path.clone(), cx);
+            let original = cx.theme().primary;
+            cx.set_global(super::Highlight("Emerald"));
+            super::apply_highlight(cx);
+            original
+        });
+        std::fs::write(&path, r##"{"mPrimary":"#aa0044","mOnPrimary":"#ffeedd"}"##).unwrap();
+        let tick = |cx: &mut gpui_kit::TestAppContext| {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+        };
+        tick(cx);
+        cx.update(|cx| {
+            assert_eq!(cx.theme().primary, gpui_kit::rgb(EMERALD_500).into());
+            cx.set_global(super::Highlight("Theme"));
+            super::apply_highlight(cx);
+            assert_eq!(cx.theme().primary, gpui_kit::rgb(0xaa0044).into());
+        });
+        std::fs::remove_file(path).unwrap();
+        tick(cx);
+        cx.update(|cx| assert_eq!(cx.theme().primary, original));
     }
 
     /// Tailwind `emerald-500`, written out so the palette is checked against it.
