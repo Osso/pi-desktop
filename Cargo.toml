@@ -62,6 +62,11 @@ sha2 = "0.10"
 # Private temporary files for clipboard images, editor drafts and staged updates.
 tempfile = "3"
 
+# Keep GPUI dev and test builds within the project quota. Test inherits dev.
+[profile.dev]
+debug = 0
+incremental = false
+
 # The deployed debug build decodes session histories with large, multiline tool results.
 [profile.dev.package.serde_json]
 opt-level = 2
