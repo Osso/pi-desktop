@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 use super::super::rpx;
 use super::{ChatView, IdleDismissal, InboxOpen, View};
-use crate::server::{IdleSession, InboxState};
+use crate::server::{IdleSession, InboxItem, InboxState};
 use crate::theme::tokens;
 
 fn style_row(row: Stateful<Div>, selected: bool, cx: &App) -> Stateful<Div> {
@@ -37,113 +37,17 @@ impl ChatView {
         let idle = self.idle_sessions();
         let empty = items.is_empty() && idle.is_empty();
         if self.inbox_list_only() {
-            let current = match &self.inbox_cursor {
-                Some(InboxOpen::Question(host, id)) => items
-                    .iter()
-                    .any(|q| q.host == *host && q.question_id == *id),
-                Some(InboxOpen::Session(host, id)) => {
-                    idle.iter().any(|s| s.host == *host && s.session_id == *id)
-                }
-                None => false,
-            };
-            if !current {
-                self.inbox_cursor = items
-                    .first()
-                    .map(|q| InboxOpen::Question(q.host, q.question_id.clone()))
-                    .or_else(|| {
-                        idle.first()
-                            .map(|s| InboxOpen::Session(s.host, s.session_id.clone()))
-                    });
-                self.inbox_scroll.set_offset(Default::default());
-            }
+            self.sync_inbox_cursor(&items, &idle);
         }
         let now = super::sidebar::unix_now();
         let idle_rows: Vec<AnyElement> = idle
             .iter()
             .map(|item| self.render_idle_row(item, now, cx))
             .collect();
-        let rows: Vec<AnyElement> = items
+        let rows: Vec<_> = items
             .into_iter()
-            .map(|item| {
-                let theme = cx.theme();
-                let selected = matches!(self.highlighted_inbox_entry(), Some(InboxOpen::Question(host,id)) if *host == item.host && *id == item.question_id);
-                let unavailable =
-                    matches!(item.state, InboxState::Offline | InboxState::Unavailable);
-                let source = match &item.agent_id {
-                    Some(agent) => format!("{} · {} · {agent}", item.host_id, item.session),
-                    None => format!("{} · {}", item.host_id, item.session),
-                };
-                let (host, question_id) = (item.host, item.question_id);
-                h_flex()
-                    .id(SharedString::from(format!(
-                        "inbox-question-{host}-{question_id}"
-                    )))
-                    .debug_selector(|| format!("inbox-question-{host}-{question_id}"))
-                    .w_full()
-                    .px_2()
-                    .py_1()
-                    .gap_2()
-                    .items_start()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .map(|el| style_row(el, selected, cx))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.inbox_shown() {
-                            this.open_inbox_entry(InboxOpen::Question(host, question_id.clone()), cx);
-                        }
-                    }))
-                    .child(
-                        Icon::new(Lucide::MessageCircleQuestionMark)
-                            .size(rpx(14.))
-                            .mt(rpx(2.))
-                            .flex_none()
-                            .text_color(match unavailable {
-                                true => tokens::muted_text(cx).opacity(0.7),
-                                false => tokens::awaiting_input(cx),
-                            }),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(match unavailable {
-                                        true => tokens::muted_text(cx),
-                                        false => theme.foreground,
-                                    })
-                                    .child(item.title),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap_1()
-                                    .text_size(rems(0.75))
-                                    .text_color(tokens::muted_text(cx).opacity(0.85))
-                                    .child(div().min_w_0().truncate().child(source))
-                                    .child(div().flex_none().child("·"))
-                                    .child(div().flex_none().child(item.state.label())),
-                            ),
-                    )
-                    .into_any_element()
-            })
+            .map(|item| self.render_question_row(item, cx))
             .collect();
-        let header = v_flex()
-            .gap_1()
-            .child(
-                div()
-                    .pb_2()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child("Inbox"),
-            )
-            .children(Self::render_inbox_messages(
-                list_error,
-                escalated_unavailable,
-                empty,
-                cx,
-            ));
         let list = v_flex()
             .id("inbox-view")
             .size_full()
@@ -152,7 +56,24 @@ impl ChatView {
             .track_scroll(&self.inbox_scroll)
             .gap_1()
             .pt_4()
-            .child(header.flex_none())
+            .child(
+                v_flex()
+                    .flex_none()
+                    .gap_1()
+                    .child(
+                        div()
+                            .pb_2()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Inbox"),
+                    )
+                    .children(Self::render_inbox_messages(
+                        list_error,
+                        escalated_unavailable,
+                        empty,
+                        cx,
+                    )),
+            )
             .children(rows)
             .when(!idle_rows.is_empty(), |el| {
                 el.child(
@@ -174,6 +95,92 @@ impl ChatView {
                 .child(super::rows::full_height_column(list))
                 .into_any_element(),
         )
+    }
+
+    fn sync_inbox_cursor(&mut self, items: &[InboxItem], idle: &[IdleSession]) {
+        let current = match &self.inbox_cursor {
+            Some(InboxOpen::Question(host, id)) => items
+                .iter()
+                .any(|q| q.host == *host && q.question_id == *id),
+            Some(InboxOpen::Session(host, id)) => {
+                idle.iter().any(|s| s.host == *host && s.session_id == *id)
+            }
+            None => false,
+        };
+        if !current {
+            self.inbox_cursor = items
+                .first()
+                .map(|q| InboxOpen::Question(q.host, q.question_id.clone()))
+                .or_else(|| {
+                    idle.first()
+                        .map(|s| InboxOpen::Session(s.host, s.session_id.clone()))
+                });
+            self.inbox_scroll.set_offset(Default::default());
+        }
+    }
+
+    fn render_question_row(&self, item: InboxItem, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let selected = matches!(self.highlighted_inbox_entry(), Some(InboxOpen::Question(host,id)) if *host == item.host && *id == item.question_id);
+        let unavailable = matches!(item.state, InboxState::Offline | InboxState::Unavailable);
+        let source = match &item.agent_id {
+            Some(agent) => format!("{} · {} · {agent}", item.host_id, item.session),
+            None => format!("{} · {}", item.host_id, item.session),
+        };
+        let (host, question_id) = (item.host, item.question_id);
+        h_flex()
+            .id(SharedString::from(format!(
+                "inbox-question-{host}-{question_id}"
+            )))
+            .debug_selector(|| format!("inbox-question-{host}-{question_id}"))
+            .w_full()
+            .px_2()
+            .py_1()
+            .gap_2()
+            .items_start()
+            .rounded_md()
+            .cursor_pointer()
+            .map(|el| style_row(el, selected, cx))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.inbox_shown() {
+                    this.open_inbox_entry(InboxOpen::Question(host, question_id.clone()), cx);
+                }
+            }))
+            .child(
+                Icon::new(Lucide::MessageCircleQuestionMark)
+                    .size(rpx(14.))
+                    .mt(rpx(2.))
+                    .flex_none()
+                    .text_color(match unavailable {
+                        true => tokens::muted_text(cx).opacity(0.7),
+                        false => tokens::awaiting_input(cx),
+                    }),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(match unavailable {
+                                true => tokens::muted_text(cx),
+                                false => theme.foreground,
+                            })
+                            .child(item.title),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .text_size(rems(0.75))
+                            .text_color(tokens::muted_text(cx).opacity(0.85))
+                            .child(div().min_w_0().truncate().child(source))
+                            .child(div().flex_none().child("·"))
+                            .child(div().flex_none().child(item.state.label())),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn highlighted_inbox_entry(&self) -> Option<&InboxOpen> {

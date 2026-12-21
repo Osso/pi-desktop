@@ -534,13 +534,17 @@ fn keyboard_inbox_opens_only_the_selected_question_or_idle_session(
             Some((false, "2026-11-28T10:00:00Z")),
             json!({}),
         ));
-        chat.hosts
-            .receive(0, build_walk_question("agent-server", 200, 10, "pending"));
+        let mut question = build_walk_question("agent-server", 200, 10, "pending");
+        question["question"]["sessionId"] = json!("other");
+        chat.hosts.receive(0, question);
         chat.hosts.take_outbox(0);
     });
     draw(cx, window);
     let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
-    visual.simulate_keystrokes("ctrl-shift-i down up");
+    visual.simulate_keystrokes("ctrl-shift-i");
+    draw(&mut visual, window);
+    assert!(visual.debug_bounds("inbox-question-0-q").is_some());
+    visual.simulate_keystrokes("down up");
     chat.update(&mut visual, |chat, _| {
         assert!(chat.inbox_list_only());
         assert!(chat.hosts.take_outbox(0).is_empty());
@@ -549,7 +553,10 @@ fn keyboard_inbox_opens_only_the_selected_question_or_idle_session(
     chat.read_with(&visual, |chat, _| {
         assert_eq!(chat.inbox_open(), Some((0, "q")))
     });
-    visual.simulate_keystrokes("escape down enter");
+    draw(&mut visual, window);
+    visual.simulate_keystrokes("escape");
+    draw(&mut visual, window);
+    visual.simulate_keystrokes("down enter");
     chat.update(&mut visual, |chat, _| {
         assert_eq!(
             chat.inbox_entry(),

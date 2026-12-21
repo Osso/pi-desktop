@@ -844,7 +844,7 @@ mod summary;
 pub use accounts::{Account, Hosts, shown_order};
 pub use device_requests::{DeviceDecision, DeviceRequest};
 pub use dismissed::DismissedSessions;
-pub use inbox::{IdleSession, InboxState};
+pub use inbox::{IdleSession, InboxItem, InboxState};
 pub use logins::{Login, LoginAction, LoginFlow, LoginList};
 pub use project_move::{ProjectMovePlan, ProjectMoveRequest};
 pub use quotas::{AccountQuota, ProjectQuota, ProjectQuotaList, QuotaLimits};
