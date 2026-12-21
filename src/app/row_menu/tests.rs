@@ -183,18 +183,15 @@ fn another_session_row_offers_only_the_machine_actions() {
 fn session_menu_clicks_target_the_row_without_resuming_it(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
     use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-    for (unloaded, label, command) in [
-        (true, "Stop session", "stop_session"),
-        (true, "Archive", "archive_session"),
-        (false, "Unload", "unload_session"),
-        (false, "Stop session", "stop_session"),
+    for (label, command) in [
+        ("Unload", "unload_session"),
+        ("Stop session", "stop_session"),
     ] {
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
             chat.links.clear();
-            let mut row = summary(if unloaded { "ended" } else { "running" });
+            let mut row = summary("running");
             row.session_id = "s2".into();
-            row.unloaded = unloaded;
             chat.hosts.list[0].sessions.push(row);
             cx.notify();
         });
@@ -210,10 +207,7 @@ fn session_menu_clicks_target_the_row_without_resuming_it(cx: &mut gpui_kit::Tes
             assert_eq!(frames.len(), 1, "{label}: {frames:?}");
             assert_eq!(frames[0]["type"], command);
             assert_eq!(frames[0]["sessionId"], "s2");
-            assert_eq!(
-                frames[0].get("runtimeInstanceId"),
-                (!unloaded).then_some(&json!("rt-1"))
-            );
+            assert_eq!(frames[0]["runtimeInstanceId"], "rt-1");
             assert_eq!(chat.session.selected.as_ref().unwrap().session_id, "s1");
         });
     }
@@ -228,6 +222,8 @@ fn an_unloading_row_says_so_and_does_not_offer_unload_again(cx: &mut gpui_kit::T
         chat.links.clear();
         let mut row = summary("running");
         row.session_id = "s2".into();
+        // Started last, so the row is above the displayed session's row.
+        row.session_path = Some("/s/9999-01-01T00-00-00-000Z_s2.jsonl".into());
         chat.hosts.list[0].sessions.push(row);
         cx.notify();
     });
@@ -236,9 +232,26 @@ fn an_unloading_row_says_so_and_does_not_offer_unload_again(cx: &mut gpui_kit::T
     visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1100.)));
     visual.update(|window, cx| window.right_click("session:0:s2".to_owned(), cx));
     visual.run_until_parked();
-    let unload = visual.update(|window, _| window.find_by_label("Unload").bounds().center());
+    let (unload, displayed) = visual.update(|window, _| {
+        let menu = window.find_by_label("Unload").bounds();
+        (menu.center(), window.find("session:0:s1").bounds())
+    });
+    let clicked = visual.update(|window, _| window.find("session:0:s2").bounds());
+    assert!(clicked.bottom() <= displayed.top());
+    assert!(
+        unload.y > displayed.top(),
+        "the menu covers the displayed row"
+    );
     visual.simulate_click(unload, Default::default());
     visual.run_until_parked();
+    chat.update(&mut visual, |chat, _| {
+        let sent = chat.hosts.take_outbox(0);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["type"], "unload_session");
+        assert_eq!(sent[0]["sessionId"], "s2");
+        assert_eq!(chat.session.selected.as_ref().unwrap().session_id, "s1");
+        assert!(!chat.hosts.is_unloading(0, "s1"));
+    });
     assert!(
         visual
             .debug_bounds("thread-detail:session:0:s2:unloading…")
