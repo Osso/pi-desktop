@@ -511,7 +511,6 @@ impl ChatView {
             .items_center()
             .justify_center()
             .rounded_full()
-            .text_color(gpui_kit::white())
     }
 
     fn render_stop(&self, cx: &Context<Self>) -> AnyElement {
@@ -521,6 +520,7 @@ impl ChatView {
         let id = SharedString::from(format!("composer-stop:{session:?}:{started:?}"));
         Self::primary_button(id, "composer-stop")
             .bg(tokens::stop())
+            .text_color(gpui_kit::white())
             .cursor_pointer()
             .hover(|el| el.bg(tokens::stop().opacity(1.0)))
             .tooltip(|window, cx| {
@@ -560,6 +560,7 @@ impl ChatView {
         let id = SharedString::from(format!("composer-send:{owner:?}:{child:?}"));
         Self::primary_button(id, "composer-send")
             .bg(theme.primary.opacity(0.9))
+            .text_color(theme.primary_foreground)
             .when(!enabled, |el| el.opacity(0.3))
             .when(enabled, |el| {
                 el.cursor_pointer()

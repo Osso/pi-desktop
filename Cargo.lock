@@ -5535,10 +5535,12 @@ dependencies = [
 [[package]]
 name = "pi-theme"
 version = "0.1.0"
-source = "git+https://github.com/Osso/pi-theme#ceb85c494b7d3ab7825194d4af2282366aecac73"
+source = "git+https://github.com/Osso/pi-theme#c7706c2b367347fbb2701100fbc7bfc8bd26196f"
 dependencies = [
  "anyhow",
  "gpui-kit",
+ "log",
+ "serde_json",
 ]
 
 [[package]]

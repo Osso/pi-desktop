@@ -6,13 +6,66 @@ use std::path::PathBuf;
 use anyhow::{Context as _, Result};
 use gpui_kit::App;
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
-use pi_theme::{DARK, THEME_JSON, register_fonts, select};
+use pi_theme::noctalia::{self, Accent};
+use pi_theme::{DARK, register_fonts, select};
+use std::time::Duration;
+
+struct ShellAccent(Option<Accent>);
+impl gpui_kit::Global for ShellAccent {}
+
+fn desktop_palette(cx: &App) -> serde_json::Value {
+    let mut set = pi_theme::theme_set();
+    if let Some(accent) = cx.try_global::<ShellAccent>().and_then(|shell| shell.0) {
+        pi_theme::apply_accent(&mut set["themes"][0], accent);
+    }
+    set
+}
+
+// pi_theme::follow_accent selects pi Dark on every change. Desktop also offers
+// other themes, so refresh only the selected pi Dark palette.
+fn follow_accent(path: PathBuf, cx: &mut App) {
+    let modified = |path: &PathBuf| path.metadata().and_then(|m| m.modified()).ok();
+    let mut seen = modified(&path);
+    cx.set_global(ShellAccent(read_accent(&path)));
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let now = modified(&path);
+            if now == seen {
+                continue;
+            }
+            seen = now;
+            let accent = read_accent(&path);
+            cx.update(|cx| {
+                cx.set_global(ShellAccent(accent));
+                if Theme::global(cx).theme_name().as_ref() == DARK
+                    && let Err(error) = switch_theme(DARK, cx)
+                {
+                    log::error!("apply Noctalia accent: {error:#}");
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+fn read_accent(path: &std::path::Path) -> Option<Accent> {
+    noctalia::read_accent(path)
+        .inspect_err(|error| log::error!("read Noctalia accent: {error:#}"))
+        .ok()
+        .flatten()
+}
 
 /// Register the fonts and the theme, and switch the app to it.
 pub fn apply(cx: &mut App) -> Result<()> {
     register_fonts(cx)?;
+    if let Some(path) = noctalia::colors_path() {
+        follow_accent(path, cx);
+    }
+    // GPUI reloads the registered palette once after startup.
+    let palette = desktop_palette(cx).to_string();
     ThemeRegistry::global_mut(cx)
-        .load_themes_from_str(THEME_JSON)
+        .load_themes_from_str(&palette)
         .context("load the shared pi-theme palette")?;
     let path = theme_path();
     match read_setting(path.clone())? {
@@ -49,7 +102,11 @@ fn write_setting(path: Option<PathBuf>, value: &str) -> Result<()> {
 
 /// Switch to the bundled theme `name`, keeping the chosen highlight.
 fn switch_theme(name: &str, cx: &mut App) -> Result<()> {
-    select(name, cx)?;
+    if name == DARK {
+        pi_theme::install(&desktop_palette(cx), cx)?;
+    } else {
+        select(name, cx)?;
+    }
     apply_highlight(cx);
     Ok(())
 }
@@ -212,7 +269,9 @@ pub fn apply_highlight(cx: &mut App) {
         return;
     };
     let color: gpui_kit::Hsla = gpui_kit::rgb(rgb).into();
-    if Theme::global(cx).primary == color {
+    if Theme::global(cx).primary == color
+        && Theme::global(cx).primary_foreground == gpui_kit::white()
+    {
         return;
     }
     let theme = Theme::global_mut(cx);
@@ -424,6 +483,49 @@ mod tests {
                 .unwrap();
             super::switch_theme(DARK, cx).unwrap();
             cx.set_global(super::Brightness(name));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn noctalia_changes_follow_pi_dark_without_switching_themes(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("colors.json");
+        let write = |color: &str, seconds| {
+            let palette = serde_json::json!({"mPrimary":color,"mOnPrimary":"#0b0e14"});
+            std::fs::write(&path, palette.to_string()).unwrap();
+            let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+            std::fs::File::open(&path)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        };
+        write("#e6b450", 1);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            super::follow_accent(path.clone(), cx);
+            super::switch_theme(DARK, cx).unwrap();
+            assert_eq!(cx.theme().primary, gpui_kit::rgb(0xe6b450).into());
+            assert_eq!(
+                cx.theme().primary_foreground,
+                gpui_kit::rgb(0x0b0e14).into()
+            );
+        });
+        write("#aad94c", 2);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(cx.theme().primary, gpui_kit::rgb(0xaad94c).into());
+            super::switch_theme("Default Light", cx).unwrap();
+        });
+        write("#ab12cd", 3);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(cx.theme().theme_name().as_ref(), "Default Light");
+            super::switch_theme(DARK, cx).unwrap();
+            assert_eq!(cx.theme().primary, gpui_kit::rgb(0xab12cd).into());
         });
     }
 
