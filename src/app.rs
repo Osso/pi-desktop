@@ -228,7 +228,8 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Self {
         // Transcript splices always precede the final row of conversation controls.
-        let scroller = cx.new(|cx| MessageScrollerState::new(1, cx));
+        let scroller =
+            cx.new(|cx| MessageScrollerState::new(1, cx).with_alignment(ListAlignment::Bottom));
         let (input, subscription) = Self::create_prompt_input(window, cx);
         let mut view = Self::from_input_and_scroller(open, input, scroller, subscription, cx);
         // The prompt box's own Up/Down/Tab bindings run before key listeners:

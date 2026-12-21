@@ -12,7 +12,7 @@ use gpui_kit::{Context, Focusable as _, ListOffset, Pixels, Window, px};
 
 use super::ChatView;
 
-/// Window height that is not transcript: header, composer and status bar.
+/// Header, footer and overlap between pages.
 const NON_TRANSCRIPT_HEIGHT: f32 = 220.;
 /// Smallest page, for very short windows.
 const MIN_PAGE: f32 = 80.;
@@ -147,8 +147,15 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         let page = (window.viewport_size().height - px(NON_TRANSCRIPT_HEIGHT)).max(px(MIN_PAGE));
-        let top = self.scroller.read(cx).logical_scroll_top();
-        self.scroll_by(top, page * direction, window, cx);
+        let list = self.scroller.read(cx);
+        let top = list.logical_scroll_top();
+        // A bottom-aligned list reports the end, not the first visible row, at the tail.
+        let delta = if direction < 0. && top.item_ix == list.item_count() {
+            -page - window.viewport_size().height
+        } else {
+            page * direction
+        };
+        self.scroll_by(top, delta, window, cx);
     }
 
     /// PageUp/PageDown when the composer does not have the keyboard (an
