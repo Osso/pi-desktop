@@ -506,6 +506,45 @@ fn window_keys_work_after_the_focused_element_is_released(cx: &mut TestAppContex
 /// nothing until a click in the composer. The keyboard stayed on a text view
 /// that was no longer drawn, so keys never reached the chat view.
 #[gpui_kit::test]
+fn page_keys_return_to_the_prompt_draft_and_workflow_cards(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        for i in 0..80 {
+            chat.apply_rpc(json!({"type":"message_end", "message":{"role":"user", "content":format!("history {i}")}}), cx);
+        }
+        for key in ["goal", "mission"] {
+            chat.apply_rpc(json!({"type":"extension_ui_request", "method":"setStatus", "statusKey":key, "statusText":format!("{key}: review")}), cx);
+        }
+    });
+    let mut visual = VisualTestContext::from_window(window, cx);
+    draw(&mut visual, window);
+    visual.simulate_keystrokes("h i");
+    let controls = [
+        "composer-enter-mode",
+        "workflow-toggle-goal",
+        "workflow-toggle-mission",
+    ];
+    for (keys, visible) in [
+        ("pageup pageup pageup", false),
+        ("pagedown pagedown pagedown pagedown", true),
+    ] {
+        visual.simulate_keystrokes(keys);
+        draw(&mut visual, window);
+        let viewport = visual.debug_bounds("chat-timeline").unwrap();
+        for id in controls {
+            let shown = visual
+                .debug_bounds(id)
+                .is_some_and(|bounds| viewport.contains(&bounds.center()));
+            assert_eq!(shown, visible, "{id} after {keys}");
+        }
+    }
+    visual.simulate_keystrokes("x");
+    chat.read_with(&visual, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "hix")
+    });
+}
+
+#[gpui_kit::test]
 fn page_up_scrolls_after_the_focused_reply_scrolled_out_of_view(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
