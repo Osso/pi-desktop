@@ -48,8 +48,10 @@ fn session_flags_show_deployments_in_primary_row_popup(cx: &mut TestAppContext) 
         chat.hosts.accounts[0].hub_host_id = Some("agent-server".into());
         chat.hosts.accounts[0].status = crate::server::Status::Online;
         chat.hosts.list[1].sessions[0] = crate::server::SessionSummary::from_value(&json!({
-            "sessionId":"s1", "projectId":"beta", "deployEligible":true, "status":"ended", "unloaded":true
-        })).unwrap();
+            "sessionId":"s1", "projectId":"beta", "cwd":"/tmp", "owner":"server",
+            "runtimeInstanceId":"fixture", "deployEligible":true, "status":"running"
+        }))
+        .unwrap();
         chat.session.selected = None;
         cx.notify();
     });
