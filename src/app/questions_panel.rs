@@ -147,10 +147,15 @@ impl ChatView {
         &mut self,
         qi: usize,
         key: &str,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(panel) = &self.questions else { return };
+        if !self.body_view() && matches!(key, "pageup" | "pagedown") {
+            self.scroll_page(if key == "pageup" { -1. } else { 1. }, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if panel.input_owns_keys(qi, panel.inputs[qi].read(cx)) {
             return;
         }
@@ -410,7 +415,7 @@ impl ChatView {
                 .w_full()
                 .max_w(rpx(composer_card::COMPOSER_WIDTH))
                 .mx_auto()
-                .child(panel.render_scroll(source, &self.hosts, cx))
+                .child(panel.render_content(source, &self.hosts, self.body_view(), cx))
                 .children(
                     panel
                         .image_error
@@ -510,10 +515,11 @@ impl QuestionsPanel {
             }))
     }
 
-    fn render_scroll(
+    fn render_content(
         &self,
         source: Option<String>,
         hosts: &Hosts,
+        standalone: bool,
         cx: &Context<ChatView>,
     ) -> impl IntoElement + use<> {
         let show_replies = !self.is_approval(hosts);
@@ -545,7 +551,11 @@ impl QuestionsPanel {
                     .child(label)
             }))
             .children(questions);
-        self.scroll_area(content)
+        if standalone {
+            self.scroll_area(content)
+        } else {
+            content
+        }
     }
 
     fn scroll_area(&self, content: Div) -> Div {

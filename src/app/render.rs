@@ -56,26 +56,31 @@ impl ChatView {
         let markdown = self.row_display.markdown.clone();
         let heights = self.row_display.row_heights.clone();
         let row_cx = self.row_context(&rows, cx);
+        let chat = cx.entity();
         MessageScroller::new(
             "transcript",
             self.scroller.clone(),
-            move |ix, _, cx| match (rows.get(ix), markdown.get(ix)) {
-                (Some(row), Some(md)) => {
-                    let heights = heights.clone();
-                    div()
-                        .relative()
-                        .child(rows::render_row(ix, row, md.as_ref(), &row_cx, cx))
-                        .child(
-                            canvas(
-                                move |bounds, _, _| heights.record(ix, bounds.size.height),
-                                |_, _, _, _| {},
-                            )
-                            .absolute()
-                            .size_full(),
-                        )
+            move |ix, window, cx| {
+                let content = if ix == rows.len() {
+                    chat.update(cx, |chat, cx| chat.conversation_controls(window, cx))
                         .into_any_element()
-                }
-                _ => div().into_any_element(),
+                } else {
+                    rows::render_row(ix, &rows[ix], markdown[ix].as_ref(), &row_cx, cx)
+                        .into_any_element()
+                };
+                let heights = heights.clone();
+                div()
+                    .relative()
+                    .child(content)
+                    .child(
+                        canvas(
+                            move |bounds, _, _| heights.record(ix, bounds.size.height),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .into_any_element()
             },
         )
         .with_bottom_fade(cx.theme().background)
@@ -145,6 +150,7 @@ impl ChatView {
     pub(super) fn render_body(
         &mut self,
         sessions_body: Option<AnyElement>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if let Some(sessions) = sessions_body {
@@ -166,13 +172,26 @@ impl ChatView {
             return self.render_quotas(cx);
         }
         if let Some(inbox) = self.render_inbox_view(cx) {
-            return inbox;
+            return self.body_with_questions(inbox, cx);
         }
         if self.session.loading && self.session.child.is_none() {
             return self.render_loading(cx).into_any_element();
         }
-        if self.shown().rows().is_empty() && self.session.child.is_none() {
-            return self.render_empty_state(cx).into_any_element();
+        if self.shown().rows().is_empty()
+            && self.session.child.is_none()
+            && self.questions.is_none()
+        {
+            return v_flex()
+                .flex_1()
+                .min_h_0()
+                .child(self.render_empty_state(cx))
+                .child(
+                    div()
+                        .px_5()
+                        .py_2()
+                        .child(self.conversation_controls(window, cx)),
+                )
+                .into_any_element();
         }
         div()
             .flex_1()
@@ -185,7 +204,7 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// Share only the space left after the header, composer and workflow bars.
+    /// Only the Inbox has a separate list above the question.
     fn body_with_questions(
         &mut self,
         transcript: AnyElement,
@@ -201,39 +220,26 @@ impl ChatView {
             .flex_1()
             .min_h_0()
             .child(transcript)
-            .when(!self.body_view(), |el| {
-                el.children(self.render_working(cx).map(rows::column))
-            })
-            .child(v_flex().px_5().pt_2().max_h(relative(0.55)).child(question))
+            .child(v_flex().px_5().pt_2().min_h_0().child(question))
             .into_any_element()
     }
 
-    /// Controls below the transcript and any pending question.
-    pub(super) fn render_bottom(
-        &mut self,
-        show_composer: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn conversation_controls(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         use crate::workflows::WidgetPlacement;
-        let bottom = v_flex().gap_2();
-        if self.body_view() {
-            return bottom.children(self.render_inbox_session(show_composer, window, cx));
-        }
-        let bottom = bottom
-            .when(self.questions.is_none(), |el| {
-                el.children(self.render_working(cx).map(rows::column))
-            })
-            .children(self.render_dialog(cx))
-            .children(self.render_picker(cx))
+        let bottom = v_flex()
+            .gap_2()
+            .children(self.render_working(cx))
+            .children(self.render_questions(cx))
             .children(self.render_widgets(WidgetPlacement::AboveEditor, cx))
             .children(self.render_above_composer(cx))
             .children(self.render_worker_stopped(cx));
-        match show_composer && !self.session.worker_stopped {
+        let controls = match self.composer_visible() && !self.session.worker_stopped {
             true => bottom.child(self.render_composer(window, cx)),
             false => bottom,
         }
         .children(self.render_widgets(WidgetPlacement::BelowEditor, cx))
+        .children(self.render_goal_and_mission(cx));
+        rows::column_of(composer_card::COMPOSER_WIDTH, controls)
     }
 
     /// The window-wide keyboard actions.
@@ -297,29 +303,17 @@ impl Render for ChatView {
         }
         self.settings = Default::default();
         let questions_visible = self.questions.is_some() && !self.inbox_list_only();
-        let inbox_session = self.inbox_session().is_some();
         let show_composer = self.composer_visible();
         self.restore_focus_after_navigation(show_composer, window, cx);
         self.keep_root_focus(show_composer, questions_visible, window, cx);
         let (sessions_search, sessions_body) = self.render_sessions_view(cx).unzip();
-        let transcript = self.render_body(sessions_body, cx);
+        let transcript = self.render_body(sessions_body, window, cx);
         let sidebar = self
             .sidebar
             .is_shown(window.viewport_size().width)
             .then(|| self.render_sidebar(window, cx));
         let diff_panel = self.diff.open.then(|| self.render_diff_panel(cx));
-        let body_view = self.body_view();
-        let transcript = self.body_with_questions(transcript, cx);
-        let bottom = self.render_bottom(show_composer, window, cx);
-        let show_bottom = !body_view || inbox_session;
-        let column = self.render_transcript_column(
-            sessions_search,
-            transcript,
-            bottom,
-            show_bottom,
-            body_view,
-            cx,
-        );
+        let column = self.render_transcript_column(sessions_search, transcript, window, cx);
         self.render_chat_root(sidebar, column, diff_panel, window, cx)
             .into_any_element()
     }
@@ -358,14 +352,18 @@ impl ChatView {
     }
 
     fn render_transcript_column(
-        &self,
+        &mut self,
         sessions_search: Option<AnyElement>,
         transcript: AnyElement,
-        bottom: Div,
-        show_bottom: bool,
-        body_view: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let body_view = self.body_view();
+        let bottom = if body_view {
+            self.render_inbox_session(self.composer_visible(), window, cx)
+        } else {
+            self.render_dialog(cx).or_else(|| self.render_picker(cx))
+        };
         v_flex()
             .flex_1()
             .min_w_0()
@@ -376,9 +374,7 @@ impl ChatView {
             .child(self.render_header(sessions_search, cx))
             .when(!body_view, |el| el.children(self.render_agent_details(cx)))
             .child(transcript)
-            // The inbox and the sessions list take the whole body;
-            // only an inbox question's form shows under them.
-            .when(show_bottom, |el| {
+            .when_some(bottom, |el, bottom| {
                 el.child(
                     div()
                         .px_5()
@@ -387,16 +383,6 @@ impl ChatView {
                         .child(rows::column_of(composer_card::COMPOSER_WIDTH, bottom)),
                 )
             })
-            // Goal and mission under the prompt box, then the
-            // footer: both belong to the main body, not the sidebar.
-            .when(!body_view, |el| {
-                el.children(self.render_goal_and_mission(cx).map(|goal| {
-                    div()
-                        .px_5()
-                        .pb_2()
-                        .child(rows::column_of(composer_card::COMPOSER_WIDTH, goal))
-                }))
-                .children(self.render_footer(cx))
-            })
+            .when(!body_view, |el| el.children(self.render_footer(cx)))
     }
 }
