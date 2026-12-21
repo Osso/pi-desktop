@@ -107,3 +107,6 @@ pub(super) fn control(cx: &mut Context<ChatView>) -> Option<Div> {
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests;

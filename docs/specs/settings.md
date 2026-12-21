@@ -5,7 +5,7 @@
 ## What it must do
 
 - [x] Notifications separately controls questions, completed turns, failed turns and sound. The master switch disables the other four controls without changing their values. Linux Desktop sends one alert per eligible live update across windows, not for initial lists or aborted turns.
-- [ ] On managed Linux installs, opening General reads the user service’s current login state. Enabling or disabling login must not start a second instance, stop the current one or create an XDG autostart entry.
+- [x] On managed Linux installs, however the app was started, opening General reads the user service’s current login state. Show a read failure as an error, not as disabled. Enabling or disabling login must not start a second instance, stop the current one or create an XDG autostart entry.
 - [x] General changes auto-compaction for the open session, not other sessions.
 - [x] Appearance offers the theme, highlight, text brightness and local interface size. At 100% the base sizes are 16 and 14 logical pixels. Multiply both by the local percentage and desktop text scale. Changes to either apply live, without saving the desktop factor.
 - [ ] Settings → Appearance → Highlight defaults to **System** (previously **Theme**). On every theme, **System** uses Noctalia’s `mPrimary` for the highlight and `mOnPrimary` for its foreground from `$XDG_CONFIG_HOME/noctalia/colors.json` at startup and on changes. If Noctalia does not supply the colors, use the selected theme’s own colors. Keep **Blue** (pi Dark’s own `#366ffb`), **Violet**, **Emerald**, **Amber**, **Rose**, and **Slate** as explicit overrides. Noctalia updates must not change the selected theme, zoom, brightness, or an explicit override.
