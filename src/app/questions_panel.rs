@@ -172,7 +172,7 @@ impl ChatView {
             return false;
         };
         let pick = match key {
-            "pageup" | "pagedown" if !shift => {
+            "pageup" | "pagedown" if !shift && panel.scroll.max_offset().y > px(0.) => {
                 let page = panel.scroll.bounds().size.height * 0.9;
                 let mut offset = panel.scroll.offset();
                 offset.y += if key == "pageup" { page } else { -page };
@@ -639,33 +639,35 @@ impl QuestionsPanel {
             })
             .child(h_flex().flex_wrap().gap_2().children(options))
             .children(self.render_descriptions(qi, question, view, origin, cx))
-            .child(
-                div()
-                    .capture_action(cx.listener(move |this, _: &MovePageUp, window, cx| {
-                        this.capture_option_key(qi, "pageup", window, cx);
-                    }))
-                    .capture_action(cx.listener(move |this, _: &MovePageDown, window, cx| {
-                        this.capture_option_key(qi, "pagedown", window, cx);
-                    }))
-                    .capture_action(cx.listener(move |this, _: &MoveUp, window, cx| {
-                        this.capture_option_key(qi, "up", window, cx);
-                    }))
-                    .capture_action(cx.listener(move |this, _: &MoveDown, window, cx| {
-                        this.capture_option_key(qi, "down", window, cx);
-                    }))
-                    .capture_action(cx.listener(move |this, enter: &Enter, window, cx| {
-                        if !enter.shift {
-                            this.capture_option_key(qi, "enter", window, cx);
-                        }
-                    }))
-                    .capture_action(
-                        cx.listener(move |this, _: &Paste, _, cx| this.paste_answer_image(qi, cx)),
-                    )
-                    .child(Textarea::new(&self.inputs[qi])),
-            )
+            .child(self.answer_input(qi, cx))
             .when(!self.images[qi].is_empty(), |row| {
                 row.child(self.answer_images(qi, cx))
             })
+    }
+
+    fn answer_input(&self, qi: usize, cx: &Context<ChatView>) -> Div {
+        div()
+            .capture_action(cx.listener(move |this, _: &MovePageUp, window, cx| {
+                this.capture_option_key(qi, "pageup", window, cx);
+            }))
+            .capture_action(cx.listener(move |this, _: &MovePageDown, window, cx| {
+                this.capture_option_key(qi, "pagedown", window, cx);
+            }))
+            .capture_action(cx.listener(move |this, _: &MoveUp, window, cx| {
+                this.capture_option_key(qi, "up", window, cx);
+            }))
+            .capture_action(cx.listener(move |this, _: &MoveDown, window, cx| {
+                this.capture_option_key(qi, "down", window, cx);
+            }))
+            .capture_action(cx.listener(move |this, enter: &Enter, window, cx| {
+                if !enter.shift {
+                    this.capture_option_key(qi, "enter", window, cx);
+                }
+            }))
+            .capture_action(
+                cx.listener(move |this, _: &Paste, _, cx| this.paste_answer_image(qi, cx)),
+            )
+            .child(Textarea::new(&self.inputs[qi]))
     }
 
     fn answer_images(&self, qi: usize, cx: &Context<ChatView>) -> Div {
