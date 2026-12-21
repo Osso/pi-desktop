@@ -55,18 +55,26 @@ fn full_question_scrolls_with_history_and_keeps_the_answer(cx: &mut TestAppConte
     assert!(replies.bottom() <= submit.top() && replies.top() > prompt.bottom());
     let position = prompt.center();
     visual.simulate_mouse_move(position, None, Default::default());
-    for lines in [45., -60.] {
-        visual.simulate_event(ScrollEvent {
-            position,
-            delta: ScrollDelta::Lines(point(0., lines)),
-            ..Default::default()
-        });
-        draw(&mut visual, window);
+    // The virtual list measures earlier messages as the wheel reveals them.
+    for lines in [3., -3.] {
+        for _ in 0..18 {
+            visual.simulate_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Lines(point(0., lines)),
+                ..Default::default()
+            });
+            draw(&mut visual, window);
+        }
         for id in ["question-text-0", "question-submit", "composer-enter-mode"] {
             let visible = visual
                 .debug_bounds(id)
                 .is_some_and(|b| viewport.contains(&b.center()));
-            assert_eq!(visible, lines < 0., "{id} after {lines} lines");
+            assert_eq!(
+                visible,
+                lines < 0.,
+                "{id} after scrolling by {lines} lines per step: {:?}, viewport {viewport:?}",
+                visual.debug_bounds(id)
+            );
         }
     }
     visual.simulate_keystrokes("x");
