@@ -28,6 +28,7 @@ Both actions save to `~/.config/pi-desktop/inbox-dismissed` (or `$XDG_CONFIG_HOM
 
 ## How it works
 
+- [Inbox question forms](../../README.md#keys) are separate from the list of questions and idle sessions.
 - [Pi server sessions and turn state](../pi-server-design.md)
 
 ## Implementation inventory
