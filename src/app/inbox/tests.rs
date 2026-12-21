@@ -541,11 +541,19 @@ fn keyboard_inbox_opens_only_the_selected_question_or_idle_session(
     });
     draw(cx, window);
     let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
-    visual.simulate_keystrokes("ctrl-shift-i");
+    visual.update(|window, cx| {
+        chat.read(cx)
+            .input
+            .clone()
+            .update(cx, |input, cx| input.focus(window, cx));
+    });
+    draw(&mut visual, window);
+    visual.simulate_keystrokes("h i alt-i");
     draw(&mut visual, window);
     assert!(visual.debug_bounds("inbox-question-0-q").is_some());
     visual.simulate_keystrokes("down up");
-    chat.update(&mut visual, |chat, _| {
+    chat.update(&mut visual, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value().to_string(), "hi");
         assert!(chat.inbox_list_only());
         assert!(chat.hosts.take_outbox(0).is_empty());
     });

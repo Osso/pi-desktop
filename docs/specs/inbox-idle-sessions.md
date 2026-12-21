@@ -8,9 +8,9 @@ An idle session is a server worker on an online machine whose summary reports `t
 
 - [x] List idle sessions under the questions, idle longest first (oldest `turn.since`), with the session label, the machine and the idle time.
 - [x] Count idle sessions in the sidebar Inbox badge with the open questions.
-- [ ] Ctrl+Shift+I toggles the Inbox like the sidebar Inbox button. The shortcut is editable in Settings → Shortcuts.
-- [ ] When the user enters the Inbox list, select its first row, if any. In the list, plain Up and Down move the visible selection through both groups (questions first, then idle sessions) and scroll to keep the selected row in view.
-- [ ] Enter opens the selected row as a click on that row would. It does not submit an answer or a prompt, or dismiss an item.
+- [x] Alt+I toggles the Inbox like the sidebar Inbox button. The shortcut is editable in Settings → Shortcuts.
+- [x] When the user enters the Inbox list, select its first row, if any. In the list, plain Up and Down move the visible selection through both groups (questions first, then idle sessions) and scroll to keep the selected row in view.
+- [x] Enter opens the selected row as a click on that row would. It does not submit an answer or a prompt, or dismiss an item.
 - [x] Ctrl+I steps through the questions, then the idle sessions, and wraps.
 - [x] While a session has a pending question in the Inbox, exclude that source session from the idle list, the idle-session count in the badge, and the idle-session stops in Ctrl+I. When its last pending Inbox question clears, apply the usual idle eligibility and dismissal rules again. This exclusion does not change how the Inbox shows, counts, or cycles through questions.
 - [x] As soon as a child agent is working, exclude its session from the idle list, the idle-session count in the badge, and the idle-session stops in Ctrl+I. This applies even if only a child background job is active. When no child agent is working, apply the usual idle eligibility and dismissal rules again. Do not change the display, badge count, or Ctrl+I order of open questions.
