@@ -96,6 +96,7 @@ impl ChatView {
             self.picker.is_none() && !self.new_session_shown() && !self.inbox_list_only();
         self.questions = wanted
             .map(|(inbox, request)| QuestionsPanel::new(inbox, request, picker_closed, window, cx));
+        self.restore_question_draft(window, cx);
         // Pages that replace the transcript keep the keyboard when the form closes.
         if closed && self.questions.is_none() && picker_closed && !self.body_view() {
             self.input.update(cx, |input, cx| input.focus(window, cx));
@@ -435,7 +436,7 @@ pub(super) struct QuestionsPanel {
     /// The machine of an inbox question; None for the open session's request.
     pub(super) inbox: Option<usize>,
     pub(super) inputs: Vec<Entity<TextareaState>>,
-    images: Vec<Vec<Arc<Image>>>,
+    pub(super) images: Vec<Vec<Arc<Image>>>,
     image_error: Option<&'static str>,
     /// The option Up/Down highlights and Enter picks: (question, option).
     cursor: Option<(usize, usize)>,
@@ -457,7 +458,7 @@ impl QuestionsPanel {
         images
     }
 
-    fn is_approval(&self, hosts: &Hosts) -> bool {
+    pub(super) fn is_approval(&self, hosts: &Hosts) -> bool {
         self.form.request.is_approval()
             || self
                 .inbox

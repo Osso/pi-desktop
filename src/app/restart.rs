@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 use super::{ChatView, composer::restart::RestartDraft, hosts::Selected};
 use crate::server::Hosts;
 
-#[derive(Serialize, Deserialize)]
+mod questions;
+use questions::QuestionDraft;
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct SessionKey {
     hub: String,
     host: String,
@@ -52,6 +55,7 @@ struct Snapshot {
     selected: Option<SessionKey>,
     agent: Option<String>,
     drafts: Vec<SavedDraft>,
+    question: Option<QuestionDraft>,
 }
 
 pub(crate) struct SavedWindow {
@@ -97,6 +101,7 @@ pub(super) struct WindowState {
     target: Option<Selected>,
     agent: Option<String>,
     saved: bool,
+    question: Option<QuestionDraft>,
 }
 
 impl ChatView {
@@ -198,6 +203,9 @@ impl ChatView {
             selected,
             agent,
             drafts,
+            question: self
+                .capture_question_draft(cx)
+                .or_else(|| self.restart.question.clone()),
         })
     }
 
@@ -222,6 +230,10 @@ impl ChatView {
             drafts.push((owner, entry.draft));
         }
         self.restore_restart_drafts(&drafts, &saved.dir, window, cx)?;
+        if let Some(question) = &snapshot.question {
+            question.validate()?;
+        }
+        self.restart.question = snapshot.question;
         self.restart.source = Some(saved);
         self.restart.target = target;
         self.restart.agent = snapshot.agent;

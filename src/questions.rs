@@ -8,13 +8,13 @@
 
 use serde_json::{Map, Value, json};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Choice {
     pub label: String,
     pub description: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Question {
     pub question: String,
     pub header: Option<String>,
@@ -23,7 +23,7 @@ pub struct Question {
     pub multi_select: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct QuestionsRequest {
     pub id: String,
     pub questions: Vec<Question>,
@@ -191,6 +191,11 @@ impl QuestionsForm {
             selected: vec![Vec::new(); n],
             other: vec![String::new(); n],
         }
+    }
+
+    /// Includes single-choice selections temporarily masked by Other text.
+    pub(crate) fn selections(&self) -> &[Vec<String>] {
+        &self.selected
     }
 
     pub fn is_selected(&self, question: usize, label: &str) -> bool {

@@ -97,6 +97,76 @@ fn restart_keeps_stopped_worker_selected_without_starting_it(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn restart_restores_only_the_matching_answer_without_sending_it(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (window, chat) = open_chat(cx);
+    let questions =
+        json!([{"question":"Fruit?", "multiSelect":true,"options":[{"label":"Apple"}]}]);
+    chat.update(cx, |chat, cx| {
+        chat.session
+            .main
+            .apply(&json!({"type":"extension_ui_request", "method":"questions",
+            "id":"q1", "toolCallId":"call1", "questions":questions}));
+        cx.notify();
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "1 x");
+    crate::app::tests::questions::put_answer_image_on_clipboard(cx);
+    cx.simulate_keystrokes(window, "secondary-v");
+    chat.update(cx, |chat, cx| chat.save_window(root.path(), cx).unwrap());
+    let saved = read_windows(root.path()).unwrap().pop().unwrap();
+    let (window, chat) = open_chat(cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.restore_window(saved, window, cx).unwrap();
+            chat.hosts.take_outbox(0);
+        });
+    })
+    .unwrap();
+    for (revision, call, expected) in [(10, "different", false), (11, "call1", true)] {
+        chat.update(cx, |chat, cx| {
+            chat.hosts.receive(0, json!({"type":"question_updated", "revision":revision,
+                "question":{"questionId":format!("s1:{call}"),"createdAt":20-revision, "sessionId":"s1",
+                "state":"pending","review":"none", "toolCallId":call, "questions":questions}}));
+            cx.notify();
+        });
+        draw(cx, window);
+        chat.update(cx, |chat, cx| {
+            let panel = chat.questions.as_ref().unwrap();
+            assert_eq!(panel.form.is_selected(0, "Apple"), expected);
+            assert_eq!(
+                panel.inputs[0].read(cx).value(),
+                if expected { "x" } else { "" }
+            );
+            assert_eq!(panel.images[0].len(), usize::from(expected));
+            assert!(chat.hosts.take_outbox(0).is_empty());
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn restart_skips_approval_fields(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.session
+            .main
+            .apply(&json!({"type":"extension_ui_request", "method":"questions",
+            "id":"q1", "toolCallId":"approval-1", "questions":[{"question":"Approve?"}]}));
+        cx.notify();
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "x");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(
+            chat.questions.as_ref().unwrap().inputs[0].read(cx).value(),
+            "x"
+        );
+        assert!(chat.capture_question_draft(cx).is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn restart_preserves_unreadable_snapshot(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("window-fixture");

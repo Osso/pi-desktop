@@ -721,7 +721,7 @@ fn an_image_pasted_into_the_other_field_completes_the_form_until_it_is_removed(
 
 const ANSWER_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=";
 
-fn put_answer_image_on_clipboard(cx: &mut TestAppContext) {
+pub(in crate::app) fn put_answer_image_on_clipboard(cx: &mut TestAppContext) {
     use base64::Engine as _;
     use gpui_kit::{ClipboardItem, Image, ImageFormat};
     let png = base64::engine::general_purpose::STANDARD
