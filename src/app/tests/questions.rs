@@ -32,28 +32,56 @@ fn build_question_request(id: &str, questions: Value) -> Value {
 }
 
 #[gpui_kit::test]
-fn long_question_leaves_readable_chat_and_visible_actions(cx: &mut TestAppContext) {
-    use gpui_kit::{px, size};
+fn full_question_scrolls_with_history_and_keeps_the_answer(cx: &mut TestAppContext) {
+    use gpui_kit::{ScrollDelta, ScrollEvent, point, px, size};
     let (window, chat) = open_chat(cx);
-    chat.update(cx, |chat, cx| {
-        chat.apply_rpc(json!({"type":"message_end", "message":{"role":"assistant", "content":[{"type":"text", "text":"Explanation"}]}}), cx);
-        chat.apply_rpc(json!({"type":"extension_ui_request", "method":"setStatus", "statusKey":"goal", "statusText":"goal paused: waiting"}), cx);
-        let options = ["Apples", "Pears", "Plums"].map(|label| json!({"label":label,"description":"Long choice description. ".repeat(20)}));
-        chat.apply_rpc(build_question_request("q", json!([{"question":"Which fruit?", "options":options}])), cx);
-    });
     let mut visual = VisualTestContext::from_window(window, cx);
-    for (width, height) in [(1107., 1082.), (900., 760.)] {
-        visual.simulate_resize(size(px(width), px(height)));
+    visual.simulate_resize(size(px(940.), px(680.)));
+    chat.update(&mut visual, |chat, cx| {
+        for i in 0..55 {
+            chat.apply_rpc(json!({"type":"message_end", "message":{"role":"user", "content":format!("history {i}")}}), cx);
+        }
+        let options = ["Check drafts", "I will check"].map(|label| json!({"label":label,"description":"Review the folder before choosing. ".repeat(3)}));
+        let question = "The release is live and older messages are available. ".repeat(9);
+        chat.apply_rpc(build_question_request("q", json!([{"header":"Drafts", "question":question, "options":options}])), cx);
+    });
+    draw(&mut visual, window);
+    visual.simulate_keystrokes("h i");
+    let viewport = visual.debug_bounds("chat-timeline").unwrap();
+    let prompt = visual.debug_bounds("question-text-0").unwrap();
+    let submit = visual.debug_bounds("question-submit").unwrap();
+    assert!(prompt.top() >= viewport.top() && submit.bottom() <= viewport.bottom());
+    let replies = visual.debug_bounds("quick-decide-0").unwrap();
+    assert!(replies.bottom() <= submit.top() && replies.top() > prompt.bottom());
+    let position = prompt.center();
+    visual.simulate_mouse_move(position, None, Default::default());
+    for lines in [45., -60.] {
+        visual.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(point(0., lines)),
+            ..Default::default()
+        });
         draw(&mut visual, window);
-        let timeline = visual.debug_bounds("chat-timeline").unwrap();
-        let submit = visual.debug_bounds("question-submit").unwrap();
-        assert!(timeline.size.height >= px(height * 0.2), "{timeline:?}");
-        assert!(submit.top() >= timeline.bottom() && submit.bottom() <= px(height));
+        for id in ["question-text-0", "question-submit", "composer-enter-mode"] {
+            let visible = visual
+                .debug_bounds(id)
+                .is_some_and(|b| viewport.contains(&b.center()));
+            assert_eq!(visible, lines < 0., "{id} after {lines} lines");
+        }
     }
+    visual.simulate_keystrokes("x");
+    chat.read_with(&visual, |chat, cx| {
+        assert_eq!(
+            chat.questions.as_ref().unwrap().inputs[0].read(cx).value(),
+            "hix"
+        )
+    });
 }
 
 #[gpui_kit::test]
-fn wheel_and_page_keys_scroll_a_long_question_without_moving_submit(cx: &mut TestAppContext) {
+fn wheel_and_page_keys_scroll_an_oversized_inbox_question_without_moving_submit(
+    cx: &mut TestAppContext,
+) {
     use gpui_kit::{Focusable as _, ScrollDelta, ScrollEvent, point, px, size};
 
     let (window, chat) = open_chat(cx);
@@ -64,8 +92,13 @@ fn wheel_and_page_keys_scroll_a_long_question_without_moving_submit(cx: &mut Tes
         {"label":"Release", "description":description}
     ]}]);
     chat.update(&mut visual, |chat, cx| {
-        chat.apply_rpc(build_question_request("q", questions), cx);
+        let listed = json!({"questionId":"q","sessionId":"other","state":"pending","review":"none","questions":questions});
+        chat.hosts.receive(0, build_listed_question_update(10, listed));
+        chat.view = crate::app::View::Inbox { open: None };
+        cx.notify();
     });
+    draw(&mut visual, window);
+    visual.simulate_keystrokes("enter");
     draw(&mut visual, window);
 
     let bounds = |visual: &mut VisualTestContext, selector: &'static str| {
