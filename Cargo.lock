@@ -5509,7 +5509,7 @@ dependencies = [
 
 [[package]]
 name = "pi-desktop"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "anstyle-parse",
  "anyhow",
