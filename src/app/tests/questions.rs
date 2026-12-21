@@ -53,6 +53,77 @@ fn long_question_leaves_readable_chat_and_visible_actions(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn wheel_and_page_keys_scroll_a_long_question_without_moving_submit(cx: &mut TestAppContext) {
+    use gpui_kit::{Focusable as _, ScrollDelta, ScrollEvent, point, px, size};
+
+    let (window, chat) = open_chat(cx);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(size(px(900.), px(760.)));
+    let description = "Review these release notes before choosing.\n\n".repeat(20);
+    let questions = json!([{"question":"Ready to release?", "options":[
+        {"label":"Release", "description":description}
+    ]}]);
+    chat.update(&mut visual, |chat, cx| {
+        chat.apply_rpc(build_question_request("q", questions), cx);
+    });
+    draw(&mut visual, window);
+
+    let bounds = |visual: &mut VisualTestContext, selector: &'static str| {
+        visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing {selector} bounds"))
+    };
+    let viewport = bounds(&mut visual, "question-scroll");
+    let first_option = bounds(&mut visual, "question-choice-0-0");
+    let submit = bounds(&mut visual, "question-submit");
+    assert!(viewport.contains(&first_option.center()));
+    assert!(bounds(&mut visual, "quick-decide-0").top() >= viewport.bottom());
+
+    let redraw_with_fixed_submit = |visual: &mut VisualTestContext, input: &str| {
+        draw(visual, window);
+        assert_eq!(bounds(visual, "question-submit"), submit, "after {input}");
+    };
+    let wheel = |visual: &mut VisualTestContext, position, lines| {
+        visual.simulate_mouse_move(position, None, Default::default());
+        visual.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(point(0., lines)),
+            ..Default::default()
+        });
+    };
+    // Use a wheel delta large enough to reach either end in one event.
+    let end_to_end_lines = 100.;
+    wheel(&mut visual, first_option.center(), -end_to_end_lines);
+    redraw_with_fixed_submit(&mut visual, "wheel down over the option");
+    let quick_reply = bounds(&mut visual, "quick-decide-0");
+    assert!(
+        viewport.contains(&quick_reply.center()),
+        "wheel down reveals the quick reply"
+    );
+
+    wheel(&mut visual, viewport.center(), end_to_end_lines);
+    redraw_with_fixed_submit(&mut visual, "wheel up");
+    assert_eq!(bounds(&mut visual, "question-choice-0-0"), first_option);
+
+    let assert_other_focused = |visual: &mut VisualTestContext| {
+        visual.update(|window, cx| {
+            let other = chat.read(cx).questions.as_ref().unwrap().inputs[0].read(cx);
+            assert!(other.focus_handle(cx).is_focused(window));
+            assert_eq!(other.value(), "");
+        });
+    };
+    assert_other_focused(&mut visual);
+    visual.simulate_keystrokes("pagedown");
+    redraw_with_fixed_submit(&mut visual, "PageDown");
+    assert!(bounds(&mut visual, "question-choice-0-0").top() < first_option.top());
+
+    assert_other_focused(&mut visual);
+    visual.simulate_keystrokes("pageup");
+    redraw_with_fixed_submit(&mut visual, "PageUp");
+    assert_eq!(bounds(&mut visual, "question-choice-0-0"), first_option);
+}
+
+#[gpui_kit::test]
 fn releasing_a_click_on_a_replacement_question_does_not_select_its_option(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
