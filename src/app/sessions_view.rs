@@ -218,7 +218,9 @@ fn session_entries(
         for (session, label) in sorted_matches(sessions, &host.label, &words) {
             let busy = crate::server::session_busy(attached_turn, ix, session);
             let (detail, turn_busy) = session_detail(session, archived, busy, now);
-            let name_matches_prefix = !query.is_empty() && label.to_lowercase().starts_with(&query);
+            let name_matches_prefix = session.name.is_some()
+                && !query.is_empty()
+                && label.to_lowercase().starts_with(&query);
             let ranked = if name_matches_prefix {
                 &mut prefixes
             } else {
