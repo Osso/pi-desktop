@@ -490,8 +490,15 @@ mod tests {
     fn noctalia_changes_follow_pi_dark_without_switching_themes(cx: &mut gpui_kit::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("colors.json");
-        let write = |color: &str, seconds| {
-            let palette = serde_json::json!({"mPrimary":color,"mOnPrimary":"#0b0e14"});
+        const GOLD: u32 = 0xe6b450;
+        const INK: u32 = 0x0b0e14;
+        const GREEN: u32 = 0xaad94c;
+        const PURPLE: u32 = 0xab12cd;
+        let write = |color: u32, seconds| {
+            let palette = serde_json::json!({
+                "mPrimary": format!("#{color:06x}"),
+                "mOnPrimary": format!("#{INK:06x}"),
+            });
             std::fs::write(&path, palette.to_string()).unwrap();
             let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
             std::fs::File::open(&path)
@@ -499,33 +506,30 @@ mod tests {
                 .set_modified(time)
                 .unwrap();
         };
-        write("#e6b450", 1);
+        write(GOLD, 1);
         cx.update(|cx| {
             gpui_kit::init(cx);
             super::follow_accent(path.clone(), cx);
             super::switch_theme(DARK, cx).unwrap();
-            assert_eq!(cx.theme().primary, gpui_kit::rgb(0xe6b450).into());
-            assert_eq!(
-                cx.theme().primary_foreground,
-                gpui_kit::rgb(0x0b0e14).into()
-            );
+            assert_eq!(cx.theme().primary, gpui_kit::rgb(GOLD).into());
+            assert_eq!(cx.theme().primary_foreground, gpui_kit::rgb(INK).into());
         });
-        write("#aad94c", 2);
+        write(GREEN, 2);
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         cx.run_until_parked();
         cx.update(|cx| {
-            assert_eq!(cx.theme().primary, gpui_kit::rgb(0xaad94c).into());
+            assert_eq!(cx.theme().primary, gpui_kit::rgb(GREEN).into());
             super::switch_theme("Default Light", cx).unwrap();
         });
-        write("#ab12cd", 3);
+        write(PURPLE, 3);
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         cx.run_until_parked();
         cx.update(|cx| {
             assert_eq!(cx.theme().theme_name().as_ref(), "Default Light");
             super::switch_theme(DARK, cx).unwrap();
-            assert_eq!(cx.theme().primary, gpui_kit::rgb(0xab12cd).into());
+            assert_eq!(cx.theme().primary, gpui_kit::rgb(PURPLE).into());
         });
     }
 
