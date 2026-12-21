@@ -1,7 +1,6 @@
 //! Frame-cost benchmark, enabled with `PI_DESKTOP_BENCH=scroll|stream`.
 //!
-//! It runs inside the real window so both GPUI backends are measured through
-//! the same input, layout, paint and present path:
+//! It measures input, layout, paint and presentation in the real window:
 //! - `scroll`: one 40 px pixel-precise wheel event per frame over the transcript,
 //!   up from the end for half the frames, then back down.
 //! - `stream`: appends one markdown chunk per frame to a synthetic assistant
