@@ -218,15 +218,11 @@ fn session_entries(
         for (session, label) in sorted_matches(sessions, &host.label, &words) {
             let busy = crate::server::session_busy(attached_turn, ix, session);
             let (detail, turn_busy) = session_detail(session, archived, busy, now);
-            let name_matches_prefix = session.name.is_some()
-                && !query.is_empty()
+            let prefix = !query.is_empty()
+                && session.name.is_some()
                 && label.to_lowercase().starts_with(&query);
-            let ranked = if name_matches_prefix {
-                &mut prefixes
-            } else {
-                &mut entries
-            };
-            ranked.push(Entry {
+            let group = if prefix { &mut prefixes } else { &mut entries };
+            group.push(Entry {
                 host: ix,
                 session_id: session.session_id.clone(),
                 label,
@@ -240,7 +236,7 @@ fn session_entries(
             });
         }
     }
-    prefixes.append(&mut entries);
+    prefixes.extend(entries);
     prefixes
 }
 
