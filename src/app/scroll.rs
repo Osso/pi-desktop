@@ -174,7 +174,7 @@ impl ChatView {
             "page-scroll: key {} composer_focused={composer_focused}",
             keystroke.key
         );
-        if composer_focused {
+        if composer_focused && self.root_focus.contains_focused(window, cx) {
             return false;
         }
         self.scroll_page(direction, window, cx);

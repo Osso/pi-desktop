@@ -62,7 +62,16 @@ impl ChatView {
     pub(super) fn focus_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let first = self.questions.as_ref().and_then(|p| p.inputs.first());
         if let Some(input) = first {
+            self.reveal_question(cx);
             input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    fn reveal_question(&self, cx: &mut Context<Self>) {
+        if !self.body_view() {
+            let tail = self.shown().rows().len();
+            self.scroller
+                .update(cx, |list, cx| list.scroll_to_item(tail, cx));
         }
     }
 
@@ -100,6 +109,9 @@ impl ChatView {
         self.questions = wanted
             .map(|(inbox, request)| QuestionsPanel::new(inbox, request, picker_closed, window, cx));
         self.restore_question_draft(window, cx);
+        if self.questions.is_some() && picker_closed {
+            self.reveal_question(cx);
+        }
         // Pages that replace the transcript keep the keyboard when the form closes.
         if closed && self.questions.is_none() && picker_closed && !self.body_view() {
             self.input.update(cx, |input, cx| input.focus(window, cx));
@@ -551,11 +563,7 @@ impl QuestionsPanel {
                     .child(label)
             }))
             .children(questions);
-        if standalone {
-            self.scroll_area(content)
-        } else {
-            content
-        }
+        content.when(standalone, |content| self.scroll_area(content))
     }
 
     fn scroll_area(&self, content: Div) -> Div {

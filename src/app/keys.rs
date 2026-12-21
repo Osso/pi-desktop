@@ -139,13 +139,27 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.root_focus.contains_focused(window, cx) {
+            return false;
+        }
+        // Virtualized editors keep focus and drafts, but receive no page actions.
+        let editor_focused =
+            |input: &Entity<TextareaState>| input.read(cx).focus_handle(cx).is_focused(window);
+        if editor_focused(&self.input)
+            || self
+                .questions
+                .as_ref()
+                .is_some_and(|panel| panel.inputs.iter().any(editor_focused))
+        {
+            return self.on_page_key(keystroke, window, cx);
+        }
         let on_reply = self
             .row_display
             .markdown
             .iter()
             .flatten()
             .any(|reply| reply.read(cx).focus_handle().is_focused(window));
-        if !on_reply || self.root_focus.contains_focused(window, cx) {
+        if !on_reply {
             return false;
         }
         self.root_focus.focus(window, cx);
