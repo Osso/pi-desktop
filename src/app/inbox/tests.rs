@@ -520,6 +520,60 @@ fn an_idle_session_takes_a_prompt_in_the_inbox_and_returns_to_the_list(
 }
 
 #[gpui_kit::test]
+fn keyboard_inbox_opens_only_the_selected_question_or_idle_session(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{draw, open_chat};
+    use serde_json::json;
+    let (window, chat) = open_chat(cx);
+    cx.update(crate::app::picker::bind_keys);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].sessions.push(listed(
+            "s2",
+            Some((false, "2026-11-28T10:00:00Z")),
+            json!({}),
+        ));
+        chat.hosts
+            .receive(0, build_walk_question("agent-server", 200, 10, "pending"));
+        chat.hosts.take_outbox(0);
+    });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    visual.simulate_keystrokes("ctrl-shift-i down up");
+    chat.update(&mut visual, |chat, _| {
+        assert!(chat.inbox_list_only());
+        assert!(chat.hosts.take_outbox(0).is_empty());
+    });
+    visual.simulate_keystrokes("enter");
+    chat.read_with(&visual, |chat, _| {
+        assert_eq!(chat.inbox_open(), Some((0, "q")))
+    });
+    visual.simulate_keystrokes("escape down enter");
+    chat.update(&mut visual, |chat, _| {
+        assert_eq!(
+            chat.inbox_entry(),
+            Some(&super::InboxOpen::Session(0, "s2".into()))
+        );
+        let frames = chat.hosts.take_outbox(0);
+        assert!(
+            frames
+                .iter()
+                .any(|f| f["type"] == "attach_session" && f["sessionId"] == "s2"),
+            "{frames:?}"
+        );
+        assert!(
+            frames.iter().all(|f| matches!(
+                f["type"].as_str(),
+                Some("attach_session" | "detach_session")
+            )),
+            "{frames:?}"
+        );
+        assert_eq!(chat.hosts.inbox_count(), 1);
+    });
+}
+
+#[gpui_kit::test]
 fn the_inbox_badge_and_ctrl_i_take_questions_then_sessions_idle_longest(
     cx: &mut gpui_kit::TestAppContext,
 ) {

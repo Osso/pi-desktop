@@ -52,6 +52,7 @@ actions!(
         NewSession,
         NextRunning,
         PreviousRunning,
+        ToggleInbox,
         NextQuestion,
         AllSessions,
         ToggleSettings

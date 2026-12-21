@@ -258,6 +258,14 @@ impl ChatView {
             .on_action(cx.listener(|this, _: &picker::NewSession, window, cx| {
                 this.open_new_session_page(None, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &picker::ToggleInbox, window, cx| {
+                if this.picker.is_none()
+                    && this.session.dialog.is_none()
+                    && !this.image_viewer.is_open()
+                {
+                    this.toggle_inbox_view(window, cx);
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &picker::NextQuestion, _, cx| this.open_next_question(cx)),
             )

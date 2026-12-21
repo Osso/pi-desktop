@@ -12,8 +12,22 @@ use super::{ChatView, IdleDismissal, InboxOpen, View};
 use crate::server::{IdleSession, InboxState};
 use crate::theme::tokens;
 
+fn style_row(row: Stateful<Div>, selected: bool, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+    let row = row.flex_none().border_1().border_color(transparent_black());
+    if selected {
+        row.bg(theme.primary.opacity(0.18))
+            .border_color(theme.primary)
+    } else {
+        row.hover(|el| el.bg(theme.accent))
+    }
+}
+
 impl ChatView {
-    pub(in crate::app) fn render_inbox_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(in crate::app) fn render_inbox_view(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.inbox_shown() {
             return None;
         }
@@ -22,6 +36,27 @@ impl ChatView {
         let list_error = self.hosts.question_error();
         let idle = self.idle_sessions();
         let empty = items.is_empty() && idle.is_empty();
+        if self.inbox_list_only() {
+            let current = match &self.inbox_cursor {
+                Some(InboxOpen::Question(host, id)) => items
+                    .iter()
+                    .any(|q| q.host == *host && q.question_id == *id),
+                Some(InboxOpen::Session(host, id)) => {
+                    idle.iter().any(|s| s.host == *host && s.session_id == *id)
+                }
+                None => false,
+            };
+            if !current {
+                self.inbox_cursor = items
+                    .first()
+                    .map(|q| InboxOpen::Question(q.host, q.question_id.clone()))
+                    .or_else(|| {
+                        idle.first()
+                            .map(|s| InboxOpen::Session(s.host, s.session_id.clone()))
+                    });
+                self.inbox_scroll.set_offset(Default::default());
+            }
+        }
         let now = super::sidebar::unix_now();
         let idle_rows: Vec<AnyElement> = idle
             .iter()
@@ -31,9 +66,7 @@ impl ChatView {
             .into_iter()
             .map(|item| {
                 let theme = cx.theme();
-                let open = self
-                    .inbox_open()
-                    .is_some_and(|(host, id)| host == item.host && id == item.question_id);
+                let selected = matches!(self.highlighted_inbox_entry(), Some(InboxOpen::Question(host,id)) if *host == item.host && *id == item.question_id);
                 let unavailable =
                     matches!(item.state, InboxState::Offline | InboxState::Unavailable);
                 let source = match &item.agent_id {
@@ -53,16 +86,11 @@ impl ChatView {
                     .items_start()
                     .rounded_md()
                     .cursor_pointer()
-                    .map(|el| match open {
-                        true => el.bg(theme.accent.opacity(0.55)),
-                        false => el.hover(|el| el.bg(theme.accent)),
-                    })
+                    .map(|el| style_row(el, selected, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        let View::Inbox { open } = &mut this.view else {
-                            return;
-                        };
-                        *open = Some(InboxOpen::Question(host, question_id.clone()));
-                        cx.notify();
+                        if this.inbox_shown() {
+                            this.open_inbox_entry(InboxOpen::Question(host, question_id.clone()), cx);
+                        }
                     }))
                     .child(
                         Icon::new(Lucide::MessageCircleQuestionMark)
@@ -101,36 +129,7 @@ impl ChatView {
                     .into_any_element()
             })
             .collect();
-        let list = Self::render_inbox_list(
-            rows,
-            idle_rows,
-            list_error,
-            escalated_unavailable,
-            empty,
-            cx,
-        );
-        Some(
-            div()
-                .id("inbox-view")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .px_5()
-                .pt_4()
-                .child(super::rows::column(list))
-                .into_any_element(),
-        )
-    }
-
-    fn render_inbox_list(
-        rows: Vec<AnyElement>,
-        idle_rows: Vec<AnyElement>,
-        list_error: Option<String>,
-        escalated_unavailable: bool,
-        empty: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        v_flex()
+        let header = v_flex()
             .gap_1()
             .child(
                 div()
@@ -144,11 +143,21 @@ impl ChatView {
                 escalated_unavailable,
                 empty,
                 cx,
-            ))
+            ));
+        let list = v_flex()
+            .id("inbox-view")
+            .size_full()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.inbox_scroll)
+            .gap_1()
+            .pt_4()
+            .child(header.flex_none())
             .children(rows)
             .when(!idle_rows.is_empty(), |el| {
                 el.child(
                     div()
+                        .flex_none()
                         .pt_3()
                         .pb_1()
                         .text_xs()
@@ -156,7 +165,61 @@ impl ChatView {
                         .child("Idle sessions"),
                 )
                 .children(idle_rows)
-            })
+            });
+        Some(
+            div()
+                .flex_1()
+                .min_h_0()
+                .px_5()
+                .child(super::rows::full_height_column(list))
+                .into_any_element(),
+        )
+    }
+
+    fn highlighted_inbox_entry(&self) -> Option<&InboxOpen> {
+        self.inbox_entry().or(self.inbox_cursor.as_ref())
+    }
+
+    pub(in crate::app) fn on_inbox_key(
+        &mut self,
+        key: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.inbox_list_only()
+            || !self.root_focus.is_focused(window)
+            || self.picker.is_some()
+            || self.session.dialog.is_some()
+        {
+            return false;
+        }
+        if key.modifiers != Modifiers::default()
+            || !matches!(key.key.as_str(), "up" | "down" | "enter")
+        {
+            return false;
+        }
+        let entries = self.inbox_entries();
+        let Some(index) = entries
+            .iter()
+            .position(|entry| Some(entry) == self.inbox_cursor.as_ref())
+        else {
+            return true;
+        };
+        let next = match key.key.as_str() {
+            "enter" => {
+                self.open_inbox_entry(entries[index].clone(), cx);
+                return true;
+            }
+            "up" => index.saturating_sub(1),
+            _ => (index + 1).min(entries.len() - 1),
+        };
+        // The header is one child; idle rows also follow the group label.
+        let idle = matches!(entries[next], InboxOpen::Session(..));
+        self.inbox_scroll
+            .scroll_to_item(next + 1 + usize::from(idle));
+        self.inbox_cursor = Some(entries[next].clone());
+        cx.notify();
+        true
     }
 
     fn render_inbox_messages(
@@ -256,7 +319,6 @@ impl ChatView {
     }
 
     fn render_idle_row(&self, item: &IdleSession, now: i64, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let (idle, _) = crate::picker::turn_label(item.turn, false, now);
         let (host, session_id) = (item.host, item.session_id.clone());
         let key = format!("inbox-session-{host}-{session_id}");
@@ -270,10 +332,7 @@ impl ChatView {
             .items_start()
             .rounded_md()
             .cursor_pointer()
-            .map(|el| match self.idle_row_is_open(item) {
-                true => el.bg(theme.accent.opacity(0.55)),
-                false => el.hover(|el| el.bg(theme.accent)),
-            })
+            .map(|el| style_row(el, self.idle_row_is_selected(item), cx))
             .on_click(
                 cx.listener(move |this, _, _, cx| this.open_idle_session(host, &session_id, cx)),
             )
@@ -309,9 +368,9 @@ impl ChatView {
         }
     }
 
-    fn idle_row_is_open(&self, item: &IdleSession) -> bool {
+    fn idle_row_is_selected(&self, item: &IdleSession) -> bool {
         matches!(
-            self.inbox_entry(),
+            self.highlighted_inbox_entry(),
             Some(InboxOpen::Session(host, id)) if *host == item.host && *id == item.session_id
         )
     }

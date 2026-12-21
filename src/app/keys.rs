@@ -114,7 +114,8 @@ impl ChatView {
             }
             return true;
         }
-        if self.on_sessions_key(keystroke, window, cx)
+        if self.on_inbox_key(keystroke, window, cx)
+            || self.on_sessions_key(keystroke, window, cx)
             || (escape && self.close_body_view(window, cx))
             || self.on_questions_key(keystroke, window, cx)
             || (escape && self.on_escape(window, cx))

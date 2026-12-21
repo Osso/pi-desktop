@@ -120,6 +120,8 @@ pub struct ChatView {
     agent_sync: agents::AgentSyncState,
     /// What the main body shows.
     view: View,
+    inbox_cursor: Option<InboxOpen>,
+    inbox_scroll: ScrollHandle,
     settings: settings::Settings,
     composer: composer::ComposerState,
     rollback_state: message_rollback::RollbackState,
@@ -300,6 +302,8 @@ impl ChatView {
             agents: Agents::default(),
             agent_sync: Default::default(),
             view: View::Transcript,
+            inbox_cursor: None,
+            inbox_scroll: ScrollHandle::new(),
             settings: Default::default(),
             rollback_state: Default::default(),
             workflow_display: Default::default(),

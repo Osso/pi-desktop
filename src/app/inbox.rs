@@ -28,6 +28,10 @@ impl ChatView {
     /// The sidebar's Inbox button: show the inbox in place of the transcript,
     /// back to its list from an open question, or close it.
     pub(super) fn toggle_inbox_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.inbox_cursor = self.inbox_entry().cloned();
+        if !self.inbox_shown() {
+            self.inbox_scroll = ScrollHandle::new();
+        }
         self.view = match self.view {
             View::Inbox { open: Some(_) } => View::Inbox { open: None },
             View::Inbox { open: None } => View::Transcript,

@@ -62,6 +62,7 @@ macro_rules! catalog {
         entry("all_sessions", "Sessions", "Show or hide sessions", &["ctrl-l"], chat::<AllSessions>()),
         entry("next_running", "Sessions", "Next running session", &["ctrl-pagedown"], chat::<NextRunning>()),
         entry("previous_running", "Sessions", "Previous running session", &["ctrl-pageup"], chat::<PreviousRunning>()),
+        entry("toggle_inbox", "Sessions", "Show or hide inbox", &["ctrl-shift-i"], chat::<ToggleInbox>()),
         entry("next_question", "Sessions", "Next inbox question", &["ctrl-i"], chat::<NextQuestion>()),
         entry("rename", "Sessions", "Rename session", &["f2"], chat::<RenameSelected>()),
         entry("rename_selected", "Session list", "Rename selected session", &["ctrl-r"], Bound(boxed::<RenameSelected>, &[SESSIONS_CONTEXT])),
