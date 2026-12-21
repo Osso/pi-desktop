@@ -11,7 +11,6 @@ Native desktop client for our pi fork, built on [gpui-kit](https://crates.io/cra
 ```sh
 cargo run --release                                   # restore saved windows, if any
 cargo run --release -- --session aso:<session-id>     # open that session once the hub lists it on aso
-cargo run --release --no-default-features             # upstream GPUI instead of GPUI Fast
 ```
 
 ### Graceful restart

@@ -3,12 +3,6 @@ name = "pi-desktop"
 version = "0.4.0"
 edition = "2024"
 
-[features]
-# GPUI Fast (retained layout, scroll tiles) is the default; build with
-# --no-default-features for upstream GPUI.
-default = ["fast"]
-fast = ["gpui-kit/gpui-fast"]
-
 [dependencies]
 # Keep only printable text from terminal-formatted extension statuses (already used by env_logger).
 anstyle-parse = "1"

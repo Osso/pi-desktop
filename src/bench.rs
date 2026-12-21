@@ -127,7 +127,7 @@ fn report(run: &Run, rows: usize) {
     intervals.sort_by(f64::total_cmp);
     let pct = |p: f64| intervals[((intervals.len() - 1) as f64 * p).round() as usize];
     let summary = json!({
-        "backend": if cfg!(feature = "fast") { "gpui-fast" } else { "upstream" },
+        "backend": "upstream",
         "mode": format!("{:?}", run.mode).to_lowercase(),
         "frames": run.frames,
         "rows": rows,
