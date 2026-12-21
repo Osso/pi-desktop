@@ -226,6 +226,8 @@ fn save_text_size(size: f32, path: Option<PathBuf>, cx: &mut App) -> Result<()> 
     write_setting(path, &size.to_string())
 }
 
+/// pi Dark's own primary, before a Noctalia accent replaces it.
+const HIGHLIGHT_BLUE: u32 = 0x366ffb;
 const HIGHLIGHT_VIOLET: u32 = 0x8b5cf6;
 const HIGHLIGHT_EMERALD: u32 = 0x10b981;
 const HIGHLIGHT_AMBER: u32 = 0xd97706;
@@ -234,8 +236,9 @@ const HIGHLIGHT_SLATE: u32 = 0x64748b;
 
 /// Highlight colors: the Answer button, picked options, and the sidebar's
 /// open Inbox / Search sessions. "Theme" is the saved key for System.
-pub const HIGHLIGHTS: [(&str, Option<u32>); 6] = [
+pub const HIGHLIGHTS: [(&str, Option<u32>); 7] = [
     ("Theme", None),
+    ("Blue", Some(HIGHLIGHT_BLUE)),
     ("Violet", Some(HIGHLIGHT_VIOLET)),
     ("Emerald", Some(HIGHLIGHT_EMERALD)),
     ("Amber", Some(HIGHLIGHT_AMBER)),

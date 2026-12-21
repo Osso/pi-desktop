@@ -83,3 +83,21 @@ fn system_highlight_restores_theme_when_noctalia_disappears(cx: &mut gpui_kit::T
     tick(cx);
     cx.update(|cx| assert_eq!(cx.theme().primary, original));
 }
+
+#[gpui_kit::test]
+fn blue_overrides_the_noctalia_accent(cx: &mut gpui_kit::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("colors.json");
+    std::fs::write(&path, r##"{"mPrimary":"#e6b450","mOnPrimary":"#0b0e14"}"##).unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        super::super::follow_accent(path, cx);
+        let (blue, _) = super::super::find_highlight("Blue").unwrap();
+        cx.set_global(super::super::Highlight(blue));
+        for theme in [DARK, "Default Light"] {
+            super::super::switch_theme(theme, cx).unwrap();
+            assert_eq!(cx.theme().primary, gpui_kit::rgb(0x366ffb).into());
+            assert_eq!(cx.theme().primary_foreground, gpui_kit::white());
+        }
+    });
+}
