@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::super::ChatView;
-use super::super::row_menu::{RowTarget, agent_actions, session_actions};
+use super::super::row_menu::{RowAction, RowTarget, agent_actions, session_actions};
 use super::super::rpx;
 use super::{icon_button, unix_now};
 use crate::agents::{self, Agent};
@@ -87,12 +87,16 @@ impl ChatView {
         let id = SharedString::from(format!("session:{host}:{}", session.session_id));
         let open = self.is_open(host, &session.session_id);
         let busy = crate::server::session_busy(self.attached_turn(), host, session);
-        let actions = session_actions(
+        let mut actions = session_actions(
             session,
             open,
             self.session.main.is_running(),
             busy == Some(true),
         );
+        let unloading = self.hosts.is_unloading(host, &session.session_id);
+        if unloading {
+            actions.retain(|action| *action != RowAction::Unload);
+        }
         let menu = self.row_menu(
             RowTarget::Session {
                 host,
@@ -124,7 +128,11 @@ impl ChatView {
             .context_menu(menu)
             .into_any_element();
         }
-        let (trailing, turn_busy) = session_trailing(session, busy, unix_now());
+        let (trailing, turn_busy) = if unloading {
+            ("unloading…".into(), None)
+        } else {
+            session_trailing(session, busy, unix_now())
+        };
         let lead = match (open, session.is_live()) {
             (true, _) => self
                 .session_status(busy.unwrap_or_else(|| self.session.main.is_running()), cx)

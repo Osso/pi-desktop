@@ -509,10 +509,23 @@ impl Hosts {
         Ok(request_id)
     }
 
+    /// Whether an unload of the session is sent and not answered yet. Pi server
+    /// can take minutes: it may summarize the session first.
+    pub fn is_unloading(&self, ix: usize, session_id: &str) -> bool {
+        self.account_of(ix).pending.values().any(|(host, pending)| {
+            *host == Some(ix)
+                && matches!(pending, Pending::Unload { session_id: id } if id == session_id)
+        })
+    }
+
     pub fn unload_session(&mut self, ix: usize, session_id: &str) -> Result<(), String> {
+        if self.is_unloading(ix, session_id) {
+            return Ok(());
+        }
         self.on_host(ix, |host| {
             let command = host.worker_command("unload_session", session_id)?;
-            host.request(command, Pending::Unload);
+            let session_id = session_id.to_owned();
+            host.request(command, Pending::Unload { session_id });
             Ok(())
         })
     }

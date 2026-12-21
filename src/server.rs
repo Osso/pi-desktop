@@ -198,7 +198,9 @@ enum Pending {
         resume: Option<String>,
         open: bool,
     },
-    Unload,
+    Unload {
+        session_id: String,
+    },
     Stop {
         request_id: u64,
     },

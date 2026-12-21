@@ -220,6 +220,39 @@ fn session_menu_clicks_target_the_row_without_resuming_it(cx: &mut gpui_kit::Tes
 }
 
 #[gpui_kit::test]
+fn an_unloading_row_says_so_and_does_not_offer_unload_again(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let mut row = summary("running");
+        row.session_id = "s2".into();
+        chat.hosts.list[0].sessions.push(row);
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1100.)));
+    visual.update(|window, cx| window.right_click("session:0:s2".to_owned(), cx));
+    visual.run_until_parked();
+    let unload = visual.update(|window, _| window.find_by_label("Unload").bounds().center());
+    visual.simulate_click(unload, Default::default());
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds("thread-detail:session:0:s2:unloading…")
+            .is_some()
+    );
+    visual.update(|window, cx| window.right_click("session:0:s2".to_owned(), cx));
+    visual.run_until_parked();
+    visual.update(|window, _| {
+        window.find_by_label("Stop session");
+        assert!(window.try_find_by_label("Unload").is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn an_old_session_menu_cannot_change_or_stop_the_new_session(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::{submission_tests::switch_session_and_render, tests::open_chat};
     use gpui_kit::AppContext as _;

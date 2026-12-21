@@ -508,6 +508,8 @@ impl ChatView {
             RowAction::Unload => {
                 let result = self.hosts.unload_session(host, &session_id);
                 self.after_request(result, cx);
+                // The row shows that the unload is under way.
+                cx.notify();
             }
             RowAction::Restart => self.stop_then(host, session_id, AfterStop::Restart, cx),
             RowAction::Archive

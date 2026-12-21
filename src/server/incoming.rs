@@ -36,7 +36,7 @@ impl Host {
             Pending::LoginAction { id, start } => self.login_reply(id, start, data),
             Pending::DecideDeviceRequest { .. } => Vec::new(),
             Pending::Start { open, .. } => self.on_start_reply(data, open),
-            Pending::Stop { .. } | Pending::Unload => self.on_stop_reply(data),
+            Pending::Stop { .. } | Pending::Unload { .. } => self.on_stop_reply(data),
             Pending::Remove { session_id, .. } => {
                 self.sessions.retain(|s| s.session_id != session_id);
                 vec![HostEvent::Changed]
@@ -276,9 +276,15 @@ impl Host {
         } = failure;
         match pending {
             Pending::ListDirectory { path } => list_directory_failure(machine, path, code, text),
-            Pending::Unload => vec![HostEvent::Failed(format!(
-                "Could not unload the session on {machine}: {text}"
-            ))],
+            Pending::Unload { session_id } => {
+                let label = self
+                    .session(&session_id)
+                    .map_or(session_id, SessionSummary::label);
+                let reason = unload_refusal(text);
+                vec![HostEvent::Failed(format!(
+                    "Could not unload {label} on {machine}: {reason}"
+                ))]
+            }
             Pending::Stop { request_id } => vec![HostEvent::StopFailed {
                 request_id,
                 text: format!("Could not stop the session on {machine}: {text}"),
@@ -739,6 +745,17 @@ fn list_device_requests_failure(machine: &str, code: &str, text: &str) -> Vec<Ho
 }
 
 /// A failed directory listing reads as an empty directory.
+/// Pi server's reason for refusing an unload, in words.
+fn unload_refusal(text: &str) -> &str {
+    match text {
+        "active_goal (busy)" => "it has an active goal. Pause or complete the goal first.",
+        "pending_command (busy)" => {
+            "it has not finished an earlier command, or is already unloading. Try again shortly."
+        }
+        _ => text,
+    }
+}
+
 fn list_directory_failure(machine: &str, path: String, code: &str, text: &str) -> Vec<HostEvent> {
     // Typing passes through paths that do not exist yet.
     if !matches!(code, "not_found" | "not_a_directory") {

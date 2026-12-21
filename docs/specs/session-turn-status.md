@@ -14,6 +14,7 @@ The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to
 - [x] Hide unloaded sessions from the sidebar. Keep running and loading sessions visible even if the server still reports `unloaded: true`. Sidebar shortcuts (Ctrl+0–9 and Ctrl+PageDown / Ctrl+PageUp) use only the visible session rows. Unloaded sessions do not take a number or a step.
 - [x] In Search sessions (Ctrl+L), keep unloaded sessions selectable. Mute the unselected row and show `Unloaded` instead of `idle` or an idle age. Opening the session resumes it.
 - [x] The sidebar menu distinguishes **Stop turn** from **Stop session**. Offer **Unload** for idle server workers. Do not offer these actions while the session is loading.
+- [x] While Pi server answers an **Unload**, show `unloading…` on the row, do not offer **Unload** again and do not send it twice. A refusal names the session and says why in words. Pi server refuses to unload a session with an active goal (user decision 2026-12-21).
 - [x] Apply the unloaded-session filter only to sidebar rows and their shortcuts. Do not change Search, Inbox, or the session actions available outside the sidebar. Where available for an unloaded session, **Stop session** keeps the transcript available in Search, and **Archive** sends the session directly to the archive. Neither action resumes the worker.
 - [x] Use the attached client's turn state for the open session. If the summary still reports the prior turn as busy, show `idle` without an age until the idle timestamp arrives.
 - [x] For an attached session, use live child updates to determine its busy state in the sidebar, Ctrl+L, and the idle inbox, even before the full child list loads. A live update, including one that reports a child has finished, overrides the matching summary child. Summary children with no matching live update still count until the full list loads. Then use the full list instead of the summary.
@@ -45,6 +46,7 @@ The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to
 - `src/app/composer_card/tests/working_line.rs`: `reply_speed_appears_beside_the_live_and_settled_timers` and `measured_speed_follows_its_session_across_switches_and_restarts`. `src/app/tests/child_activity.rs` checks that a child does not inherit the parent's reading.
 - `src/app/tests/transcript.rs`: Thinking row duration and block speeds in live and restored headers.
 - `src/app/inbox/tests.rs`: `early_child_updates_drive_idle_status_before_the_full_list` covers early live updates, unmatched summary children, and the switch to the full list.
+- `src/server/tests/session_lists.rs`: `an_unload_is_sent_once_and_its_refusal_names_the_session_and_reason`. `src/app/row_menu/tests.rs`: `an_unloading_row_says_so_and_does_not_offer_unload_again`.
 - `src/server/tests.rs`, and `src/app/sidebar/tests.rs`, `src/app/sessions_view/tests.rs` and the tests in `src/picker.rs`.
 - Installed aso build `4be39b6`, private display: both views showed the idle and working tooltips. The Ctrl+L list rendered an unselected idle label dimmer than an unselected working label; the sidebar used its existing muted detail color for both unselected rows.
 

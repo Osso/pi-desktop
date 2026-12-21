@@ -231,6 +231,38 @@ fn delete_of_a_session_pi_already_removed_succeeds_and_archive_fails() {
 }
 
 #[test]
+fn an_unload_is_sent_once_and_its_refusal_names_the_session_and_reason() {
+    let mut row = session("s1", "/p", Some("rt-1"));
+    row["name"] = json!("Orchard");
+    let mut hosts = hub(json!({}), vec![on("aso", row)], vec![]);
+    let aso = ix(&hosts, "aso");
+    for (code, reason) in [
+        (
+            "active_goal",
+            "it has an active goal. Pause or complete the goal first.",
+        ),
+        (
+            "pending_command",
+            "it has not finished an earlier command, or is already unloading. Try again shortly.",
+        ),
+        ("turn_busy", "turn_busy (busy)"),
+    ] {
+        hosts.unload_session(aso, "s1").unwrap();
+        hosts.unload_session(aso, "s1").unwrap();
+        let commands = sent(&mut hosts);
+        assert_eq!(commands.len(), 1, "a repeated unload is not sent");
+        assert!(hosts.is_unloading(aso, "s1"));
+        let refused = json!({"type": "response", "id": commands[0]["id"],
+            "command": "unload_session", "success": false,
+            "error": {"code": "busy", "message": code}});
+        let events = hosts.receive(0, on("aso", refused));
+        let text = format!("Could not unload Orchard on aso: {reason}");
+        assert_eq!(events, [Event::Host(aso, HostEvent::Failed(text))]);
+        assert!(!hosts.is_unloading(aso, "s1"));
+    }
+}
+
+#[test]
 fn rename_and_archive_an_unloaded_session_without_waking_it() {
     let mut saved = session("old", "/p", None);
     saved["status"] = json!("ended");
