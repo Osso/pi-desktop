@@ -3,8 +3,8 @@
 
 use super::*;
 use base64::Engine as _;
-use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Enter, MoveDown, MoveUp, Paste};
+use gpui_kit::component::{Sizable, scroll::ScrollableElement as _};
 use std::sync::Arc;
 
 impl ChatView {
@@ -503,7 +503,7 @@ impl QuestionsPanel {
         source: Option<String>,
         hosts: &Hosts,
         cx: &Context<ChatView>,
-    ) -> Stateful<Div> {
+    ) -> impl IntoElement + use<> {
         let show_replies = !self.is_approval(hosts);
         let origin = self.inbox.map_or(image_view::LinkOrigin::Session, |host| {
             image_view::LinkOrigin::Inbox {
@@ -525,7 +525,6 @@ impl QuestionsPanel {
         div()
             .id("questions-scroll")
             .min_h_0()
-            .overflow_y_scroll()
             .child(
                 v_flex()
                     .gap_3()
@@ -539,6 +538,7 @@ impl QuestionsPanel {
                     })
                     .children(questions),
             )
+            .overflow_y_scrollbar()
     }
 
     fn render_actions(&self, cx: &Context<ChatView>) -> Div {
@@ -558,7 +558,7 @@ impl QuestionsPanel {
                     .truncate()
                     .text_xs()
                     .text_color(tokens::muted_text(cx))
-                    .child("1-9 or ↑↓ Enter pick  ·  Ctrl+Enter answer  ·  Esc close"),
+                    .child("1–9 pick  ·  ↑↓ Enter pick  ·  Ctrl+Enter answer  ·  Esc close"),
             )
             .child(Button::new("questions-cancel").label(dismiss).on_click(
                 cx.listener(|this, _, window, cx| this.finish_questions(false, window, cx)),
@@ -566,7 +566,7 @@ impl QuestionsPanel {
             .child(
                 Button::new("questions-submit")
                     .debug_selector(|| "question-submit".into())
-                    .label("Answer (Ctrl+Enter)")
+                    .label("Answer")
                     .primary()
                     .disabled(!self.form.is_complete())
                     .on_click(

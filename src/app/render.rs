@@ -186,12 +186,17 @@ impl ChatView {
     }
 
     /// Share only the space left after the header, composer and workflow bars.
-    fn chat_with_question(
-        &self,
+    fn body_with_questions(
+        &mut self,
         transcript: AnyElement,
-        question: AnyElement,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.inbox_list_only() {
+            return transcript;
+        }
+        let Some(question) = self.render_questions(cx) else {
+            return transcript;
+        };
         v_flex()
             .flex_1()
             .min_h_0()
@@ -283,13 +288,7 @@ impl Render for ChatView {
             return self.render_settings(window, cx).into_any_element();
         }
         self.settings = Default::default();
-        // Keep the transcript's answer draft, but don't show it on the Inbox list.
-        let questions = if self.inbox_list_only() {
-            None
-        } else {
-            self.render_questions(cx)
-        };
-        let questions_visible = questions.is_some();
+        let questions_visible = self.questions.is_some() && !self.inbox_list_only();
         let inbox_session = self.inbox_session().is_some();
         let show_composer = self.composer_visible();
         self.restore_focus_after_navigation(show_composer, window, cx);
@@ -302,11 +301,7 @@ impl Render for ChatView {
             .then(|| self.render_sidebar(window, cx));
         let diff_panel = self.diff.open.then(|| self.render_diff_panel(cx));
         let body_view = self.body_view();
-        let transcript = if let Some(question) = questions {
-            self.chat_with_question(transcript, question, cx)
-        } else {
-            transcript
-        };
+        let transcript = self.body_with_questions(transcript, cx);
         let bottom = self.render_bottom(show_composer, window, cx);
         let show_bottom = !body_view || inbox_session;
         let column = self.render_transcript_column(
