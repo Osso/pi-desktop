@@ -169,11 +169,6 @@ impl SessionSummary {
         Some(turn)
     }
 
-    /// Running, loading, or unloaded only because it was idle: the sidebar lists it.
-    pub fn is_open(&self) -> bool {
-        self.running || self.loading || self.unloaded
-    }
-
     /// A wake can retain the unloaded marker until the new worker is ready.
     pub fn is_unloaded(&self) -> bool {
         self.unloaded && !self.loading && !self.running

@@ -136,7 +136,7 @@ impl ChatView {
             selected: open && self.session.child.is_none() && !self.body_view(),
             active: open,
             lead,
-            muted: session.unloaded,
+            muted: false,
             turn_busy,
             reply_speed: open.then(|| self.session.footer.reply_speed()).flatten(),
             project: Some(project_image(self.project_icons.for_cwd(&session.cwd), cx)),
@@ -302,7 +302,7 @@ struct RowLook {
     /// The open session (or the shown agent): a brighter trailing text.
     active: bool,
     lead: Lead,
-    /// Terminal or unloaded session.
+    /// Terminal session.
     muted: bool,
     turn_busy: Option<bool>,
     /// The open session's last measured reply speed, e.g. `85 tok/s`.
@@ -331,7 +331,6 @@ pub(super) fn session_trailing(
     now: i64,
 ) -> (String, Option<bool>) {
     let (text, busy) = match (session.display_turn(), busy) {
-        _ if session.unloaded => (crate::picker::UNLOADED_LABEL.into(), None),
         (Some(turn), Some(busy)) => {
             let (label, busy) = turn_label(turn, busy, now);
             (label, Some(busy))

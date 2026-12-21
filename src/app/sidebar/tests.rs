@@ -183,13 +183,12 @@ fn running_sessions_keep_start_order_whatever_their_activity() {
     ];
     hosts[0].sessions = laptop;
     hosts[1].sessions = aso;
-    // Pi server unloaded an idle session, or is still loading a restored
-    // one: each keeps its place by start time.
+    // A waking session can still carry the unloaded marker.
     let unloaded = json!({"sessionId": "a-unloaded", "cwd": "/p", "owner": "external",
         "status": "ended", "unloaded": true,
         "sessionPath": "/s/--p--/2026-11-26T08-30-00-000Z_a-unloaded.jsonl"});
     let loading = json!({"sessionId": "a-loading", "cwd": "/p", "owner": "external",
-        "status": "ended", "loading": true,
+        "status": "ended", "loading": true, "unloaded": true,
         "sessionPath": "/s/--p--/2026-11-26T08-20-00-000Z_a-loading.jsonl"});
     for summary in [unloaded, loading] {
         hosts[1]
@@ -202,13 +201,7 @@ fn running_sessions_keep_start_order_whatever_their_activity() {
         .collect();
     assert_eq!(
         running,
-        [
-            (1, "a-new"),
-            (1, "a-unloaded"),
-            (1, "a-loading"),
-            (1, "a-old"),
-            (0, "l-new")
-        ]
+        [(1, "a-new"), (1, "a-loading"), (1, "a-old"), (0, "l-new")]
     );
     let rows = super::numbered_machine_rows(&hosts);
     let labels = |ix: usize| {
@@ -221,12 +214,11 @@ fn running_sessions_keep_start_order_whatever_their_activity() {
         labels(1),
         [
             ("a-new", Some(1)),
-            ("a-unloaded", Some(2)),
-            ("a-loading", Some(3)),
-            ("a-old", Some(4))
+            ("a-loading", Some(2)),
+            ("a-old", Some(3))
         ]
     );
-    assert_eq!(labels(0), [("l-new", Some(5))]);
+    assert_eq!(labels(0), [("l-new", Some(4))]);
 }
 
 #[test]
@@ -257,11 +249,13 @@ fn the_supervisor_is_always_number_zero() {
 }
 
 #[gpui_kit::test]
-fn unloaded_session_shows_its_status_and_opens_on_click(cx: &mut gpui_kit::TestAppContext) {
+fn unloading_removes_the_sidebar_row_without_removing_the_saved_session(
+    cx: &mut gpui_kit::TestAppContext,
+) {
     use crate::app::tests::{draw, open_chat};
     let (window, chat) = open_chat(cx);
     let saved = json!({"sessionId":"s2", "cwd":"/p", "owner":"external",
-        "status":"ended", "unloaded":true, "sessionPath":"/sessions/s2.jsonl"});
+        "status":"running", "name":"Orchard", "sessionPath":"/sessions/s2.jsonl"});
     chat.update(cx, |chat, cx| {
         chat.links.clear();
         chat.hosts.list[0]
@@ -270,17 +264,26 @@ fn unloaded_session_shows_its_status_and_opens_on_click(cx: &mut gpui_kit::TestA
         cx.notify();
     });
     draw(cx, window);
-    let mut visual = VisualTestContext::from_window(window, cx);
-    let at = visual
-        .debug_bounds("thread-detail:session:0:s2:Unloaded")
-        .unwrap()
-        .center();
-    visual.simulate_click(at, Default::default());
-    chat.update(cx, |chat, _| {
-        let sent = chat.hosts.take_outbox(0);
-        let mut starts = sent.iter().filter(|frame| frame["type"] == "start_session");
-        assert_eq!(starts.next().unwrap()["resumeSessionId"], "s2");
-        assert!(starts.next().is_none());
+    let label = "thread-label:session:0:s2:2  Orchard";
+    assert!(
+        VisualTestContext::from_window(window, cx)
+            .debug_bounds(label)
+            .is_some()
+    );
+    chat.update(cx, |chat, cx| {
+        let row = chat.hosts.list[0].sessions.last_mut().unwrap();
+        row.running = false;
+        row.unloaded = true;
+        cx.notify();
+    });
+    draw(cx, window);
+    assert!(
+        VisualTestContext::from_window(window, cx)
+            .debug_bounds(label)
+            .is_none()
+    );
+    chat.read_with(cx, |chat, _| {
+        assert!(chat.hosts.list[0].sessions.last().unwrap().is_unloaded())
     });
 }
 
