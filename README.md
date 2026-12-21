@@ -165,6 +165,8 @@ Client-side built-ins currently handled: `/model`, `/resume`, `/new`, `/fork`, `
 
 ## Tests
 
+In [`Cargo.toml`](Cargo.toml), the `dev` profile disables debug information and incremental compilation to limit disk use. The `test` profile inherits these settings. Release builds are unchanged.
+
 On Linux, run `PYTHONPATH=<desktop-control/scripts> python3 tests/pyrun-hover.py <pi-desktop-binary>` to check the collapsed Pyrun row on a private display. The test hovers the `import` preview and checks the visible finish time against a fixed UTC fixture. It does not use the open Desktop window.
 
 Run `python3 tests/signal-restart.py target/debug/pi-desktop` on Linux to check graceful shutdown and draft restoration on a private display with a disposable hub.
