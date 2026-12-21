@@ -180,15 +180,32 @@ impl ChatView {
             .pt_2()
             .flex()
             .flex_col()
+            .debug_selector(|| "chat-timeline".into())
             .child(self.render_timeline(cx))
             .into_any_element()
     }
 
-    /// What shows under the body. The inbox and the sessions list take the
-    /// full height: under them only the form of the inbox question being answered.
+    /// Share only the space left after the header, composer and workflow bars.
+    fn chat_with_question(
+        &self,
+        transcript: AnyElement,
+        question: AnyElement,
+        cx: &App,
+    ) -> AnyElement {
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .child(transcript)
+            .when(!self.body_view(), |el| {
+                el.children(self.render_working(cx).map(rows::column))
+            })
+            .child(v_flex().px_5().pt_2().max_h(relative(0.55)).child(question))
+            .into_any_element()
+    }
+
+    /// Controls below the transcript and any pending question.
     pub(super) fn render_bottom(
         &mut self,
-        questions: Option<AnyElement>,
         show_composer: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -196,13 +213,12 @@ impl ChatView {
         use crate::workflows::WidgetPlacement;
         let bottom = v_flex().gap_2();
         if self.body_view() {
-            return bottom
-                .children(questions)
-                .children(self.render_inbox_session(show_composer, window, cx));
+            return bottom.children(self.render_inbox_session(show_composer, window, cx));
         }
         let bottom = bottom
-            .children(self.render_working(cx).map(rows::column))
-            .children(questions)
+            .when(self.questions.is_none(), |el| {
+                el.children(self.render_working(cx).map(rows::column))
+            })
             .children(self.render_dialog(cx))
             .children(self.render_picker(cx))
             .children(self.render_widgets(WidgetPlacement::AboveEditor, cx))
@@ -271,7 +287,7 @@ impl Render for ChatView {
         let questions = if self.inbox_list_only() {
             None
         } else {
-            self.render_questions(window.viewport_size().height * 0.6, cx)
+            self.render_questions(cx)
         };
         let questions_visible = questions.is_some();
         let inbox_session = self.inbox_session().is_some();
@@ -286,8 +302,13 @@ impl Render for ChatView {
             .then(|| self.render_sidebar(window, cx));
         let diff_panel = self.diff.open.then(|| self.render_diff_panel(cx));
         let body_view = self.body_view();
-        let bottom = self.render_bottom(questions, show_composer, window, cx);
-        let show_bottom = !body_view || questions_visible || inbox_session;
+        let transcript = if let Some(question) = questions {
+            self.chat_with_question(transcript, question, cx)
+        } else {
+            transcript
+        };
+        let bottom = self.render_bottom(show_composer, window, cx);
+        let show_bottom = !body_view || inbox_session;
         let column = self.render_transcript_column(
             sessions_search,
             transcript,

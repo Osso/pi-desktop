@@ -382,13 +382,7 @@ impl ChatView {
         true
     }
 
-    /// `max_height` caps the questions' part of the panel, which scrolls past
-    /// it, so a long request keeps its buttons (and its end) on screen.
-    pub(super) fn render_questions(
-        &mut self,
-        max_height: Pixels,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(super) fn render_questions(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.read_question_inputs(cx);
         let panel = self.questions.as_ref()?;
         let form = &panel.form;
@@ -400,15 +394,11 @@ impl ChatView {
                 .id(&panel.focus)
                 .track_focus(&panel.focus)
                 .gap_3()
-                .when_some(source, |el, source| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .text_color(tokens::muted_text(cx))
-                            .child(source),
-                    )
-                })
-                .child(panel.render_scroll(max_height, &self.hosts, cx))
+                .min_h_0()
+                .w_full()
+                .max_w(rpx(composer_card::COMPOSER_WIDTH))
+                .mx_auto()
+                .child(panel.render_scroll(source, &self.hosts, cx))
                 .children(
                     panel
                         .image_error
@@ -509,7 +499,7 @@ impl QuestionsPanel {
 
     fn render_scroll(
         &self,
-        max_height: Pixels,
+        source: Option<String>,
         hosts: &Hosts,
         cx: &Context<ChatView>,
     ) -> Stateful<Div> {
@@ -533,9 +523,21 @@ impl QuestionsPanel {
             });
         div()
             .id("questions-scroll")
-            .max_h(max_height)
+            .min_h_0()
             .overflow_y_scroll()
-            .child(v_flex().gap_3().children(questions))
+            .child(
+                v_flex()
+                    .gap_3()
+                    .when_some(source, |el, source| {
+                        el.child(
+                            div()
+                                .text_xs()
+                                .text_color(tokens::muted_text(cx))
+                                .child(source),
+                        )
+                    })
+                    .children(questions),
+            )
     }
 
     fn render_actions(&self, cx: &Context<ChatView>) -> Div {
@@ -547,9 +549,12 @@ impl QuestionsPanel {
         h_flex()
             .gap_2()
             .justify_end()
+            .flex_none()
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_xs()
                     .text_color(tokens::muted_text(cx))
                     .child("1-9 or ↑↓ Enter pick  ·  Ctrl+Enter answer  ·  Esc close"),
@@ -559,6 +564,7 @@ impl QuestionsPanel {
             ))
             .child(
                 Button::new("questions-submit")
+                    .debug_selector(|| "question-submit".into())
                     .label("Answer (Ctrl+Enter)")
                     .primary()
                     .disabled(!self.form.is_complete())

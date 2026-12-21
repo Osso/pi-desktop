@@ -32,6 +32,27 @@ fn build_question_request(id: &str, questions: Value) -> Value {
 }
 
 #[gpui_kit::test]
+fn long_question_leaves_readable_chat_and_visible_actions(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(json!({"type":"message_end", "message":{"role":"assistant", "content":[{"type":"text", "text":"Explanation"}]}}), cx);
+        chat.apply_rpc(json!({"type":"extension_ui_request", "method":"setStatus", "statusKey":"goal", "statusText":"goal paused: waiting"}), cx);
+        let options = ["Apples", "Pears", "Plums"].map(|label| json!({"label":label,"description":"Long choice description. ".repeat(20)}));
+        chat.apply_rpc(build_question_request("q", json!([{"question":"Which fruit?", "options":options}])), cx);
+    });
+    let mut visual = VisualTestContext::from_window(window, cx);
+    for (width, height) in [(1107., 1082.), (900., 760.)] {
+        visual.simulate_resize(size(px(width), px(height)));
+        draw(&mut visual, window);
+        let timeline = visual.debug_bounds("chat-timeline").unwrap();
+        let submit = visual.debug_bounds("question-submit").unwrap();
+        assert!(timeline.size.height >= px(height * 0.2), "{timeline:?}");
+        assert!(submit.top() >= timeline.bottom() && submit.bottom() <= px(height));
+    }
+}
+
+#[gpui_kit::test]
 fn releasing_a_click_on_a_replacement_question_does_not_select_its_option(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
