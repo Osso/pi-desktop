@@ -8,8 +8,8 @@ Pi Desktop keeps each window’s unsent work across normal shutdown and a [Relea
 - [x] Store snapshots and copies of temporary pasted attachments under `~/.local/state/pi-desktop/` with file mode `0600`. Keep ordinary attachments by reference.
 - [x] Restore each saved window, its selection and its editable drafts without submitting them. Do not discard the snapshot before successful restoration.
 - [x] Do not start a stopped worker automatically.
-- [ ] Save unsent option selections, text and pasted images from the open question panel, whether it is a session or Inbox question. Skip empty drafts. Keep the selected option even if **Other** hides it.
-- [ ] Restore the editable answers without sending them, and only when the same question is pending for the same hub, machine, session and agent. A change from a live dialog to its equivalent Inbox entry does not prevent restoration. A different request neither receives nor consumes the draft.
+- [x] Save unsent option selections, text and pasted images from the open question panel, whether it is a session or Inbox question. Skip empty drafts. Keep the selected option even if **Other** hides it.
+- [x] Restore the editable answers without sending them, and only when the same question is pending for the same hub, machine, session and agent. A change from a live dialog to its equivalent Inbox entry does not prevent restoration. A different request neither receives nor consumes the draft.
 
 ## How it works
 

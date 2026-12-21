@@ -190,23 +190,25 @@ impl ChatView {
             .as_ref()
             .or(self.restart.target.as_ref())
             .map(key);
-        let agent = if self.session.selected.is_none() {
-            self.restart.agent.clone()
-        } else {
-            self.session
-                .child
-                .as_ref()
-                .map(|child| child.id.clone())
-                .or_else(|| self.session.pending_agent.clone())
-        };
         Ok(Snapshot {
             selected,
-            agent,
+            agent: self.restart_agent(),
             drafts,
             question: self
                 .capture_question_draft(cx)
                 .or_else(|| self.restart.question.clone()),
         })
+    }
+
+    fn restart_agent(&self) -> Option<String> {
+        if self.session.selected.is_none() {
+            return self.restart.agent.clone();
+        }
+        self.session
+            .child
+            .as_ref()
+            .map(|child| child.id.clone())
+            .or_else(|| self.session.pending_agent.clone())
     }
 
     fn restore_window(
