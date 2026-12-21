@@ -103,17 +103,18 @@ impl ChatView {
             panel.form.request = request.clone();
             return;
         }
-        let closed = self.questions.is_some();
-        let picker_closed =
-            self.picker.is_none() && !self.new_session_shown() && !self.inbox_list_only();
-        self.questions = wanted
-            .map(|(inbox, request)| QuestionsPanel::new(inbox, request, picker_closed, window, cx));
-        self.restore_question_draft(window, cx);
-        if self.questions.is_some() && picker_closed {
-            self.reveal_question(cx);
+        self.questions =
+            wanted.map(|(inbox, request)| QuestionsPanel::new(inbox, request, window, cx));
+        if self.picker.is_none() && !self.new_session_shown() && !self.inbox_list_only() {
+            self.focus_after_question_change(window, cx);
         }
-        // Pages that replace the transcript keep the keyboard when the form closes.
-        if closed && self.questions.is_none() && picker_closed && !self.body_view() {
+        self.restore_question_draft(window, cx);
+    }
+
+    fn focus_after_question_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.questions.is_some() {
+            self.focus_questions(window, cx);
+        } else if !self.body_view() {
             self.input.update(cx, |input, cx| input.focus(window, cx));
         }
     }
@@ -825,7 +826,6 @@ impl QuestionsPanel {
     fn new(
         inbox: Option<usize>,
         request: crate::questions::QuestionsRequest,
-        focus_first: bool,
         window: &mut Window,
         cx: &mut Context<ChatView>,
     ) -> Self {
@@ -844,9 +844,6 @@ impl QuestionsPanel {
                 })
             })
             .collect();
-        if let Some(first) = inputs.first().filter(|_| focus_first) {
-            first.update(cx, |input, cx| input.focus(window, cx));
-        }
         QuestionsPanel {
             form: QuestionsForm::new(request),
             focus: cx.focus_handle(),

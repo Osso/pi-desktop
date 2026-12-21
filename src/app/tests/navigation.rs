@@ -501,10 +501,6 @@ fn window_keys_work_after_the_focused_element_is_released(cx: &mut TestAppContex
     });
 }
 
-/// 2026-12-11: after a click in a reply (its text view took the keyboard) and
-/// a wheel scroll that took that reply out of the drawn rows, PageUp did
-/// nothing until a click in the composer. The keyboard stayed on a text view
-/// that was no longer drawn, so keys never reached the chat view.
 #[gpui_kit::test]
 fn page_keys_return_to_the_prompt_draft_and_workflow_cards(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
@@ -544,6 +540,7 @@ fn page_keys_return_to_the_prompt_draft_and_workflow_cards(cx: &mut TestAppConte
     });
 }
 
+/// A reply scrolled out of the drawn rows can still own the keyboard.
 #[gpui_kit::test]
 fn page_up_scrolls_after_the_focused_reply_scrolled_out_of_view(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
