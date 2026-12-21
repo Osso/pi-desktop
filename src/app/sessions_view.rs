@@ -193,10 +193,9 @@ impl SessionsView {
 }
 
 /// Every machine's sessions (its archived ones when `archived`) whose
-/// label, machine or directory contain every word of `query` (ignoring
-/// case), grouped by machine (this computer first, then hub order), then by directory in each
-/// machine. The directory with the newest started session is first in its
-/// machine, and the newest started session is first in its directory.
+/// label, machine or directory contain every word of `query` (ignoring case).
+/// Session-name prefixes come first. Within each rank, order by machine (this
+/// computer first, then hub order), then by directory and session start times.
 /// Start times never change, so activity does not reorder the list.
 fn session_entries(
     hosts: &[Host],
@@ -205,8 +204,9 @@ fn session_entries(
     archived: bool,
     attached_turn: Option<crate::server::AttachedTurn>,
 ) -> Vec<Entry> {
-    let query = query.to_lowercase();
+    let query = query.trim().to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
+    let mut prefixes = Vec::new();
     let mut entries = Vec::new();
     for ix in crate::server::shown_order(hosts) {
         let host = &hosts[ix];
@@ -218,7 +218,13 @@ fn session_entries(
         for (session, label) in sorted_matches(sessions, &host.label, &words) {
             let busy = crate::server::session_busy(attached_turn, ix, session);
             let (detail, turn_busy) = session_detail(session, archived, busy, now);
-            entries.push(Entry {
+            let name_matches_prefix = !query.is_empty() && label.to_lowercase().starts_with(&query);
+            let ranked = if name_matches_prefix {
+                &mut prefixes
+            } else {
+                &mut entries
+            };
+            ranked.push(Entry {
                 host: ix,
                 session_id: session.session_id.clone(),
                 label,
@@ -232,7 +238,8 @@ fn session_entries(
             });
         }
     }
-    entries
+    prefixes.append(&mut entries);
+    prefixes
 }
 
 /// Order matching sessions within one machine before building their display rows.

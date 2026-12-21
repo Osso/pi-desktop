@@ -15,6 +15,58 @@ fn host(id: &str, sessions: &[serde_json::Value]) -> Host {
 }
 
 #[gpui_kit::test]
+fn session_search_selects_a_name_prefix_before_other_hosts_and_directories(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    cx.update(crate::app::picker::bind_keys);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        let mut aso = host(
+            "aso",
+            &[
+                json!({"sessionId":"domain", "name":"Renew sakuin.org domain",
+                     "cwd":"/home/osso/claude", "status":"ended"}),
+            ],
+        );
+        aso.local = true;
+        let agent_server = host(
+            "agent-server",
+            &[
+                json!({"sessionId":"netns", "name":"netns pilot (Maintenance)",
+                       "cwd":"/home/osso/file-manager/src", "status":"ended"}),
+                json!({"sessionId":"maintenance", "name":"Maintenance",
+                       "cwd":"/syncthing/Sync/Projects/system/maintenance", "status":"running",
+                       "owner":"server", "turn":{"busy":true, "since":1}}),
+            ],
+        );
+        chat.hosts.list = vec![aso, agent_server];
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-l");
+    let result_ids = |cx: &mut gpui_kit::TestAppContext| {
+        chat.read_with(cx, |chat, cx| {
+            chat.filtered_entries(cx)
+                .into_iter()
+                .map(|entry| entry.session_id)
+                .collect::<Vec<_>>()
+        })
+    };
+    let unfiltered = ["domain", "netns", "maintenance"];
+    assert_eq!(result_ids(cx), unfiltered);
+
+    cx.simulate_keystrokes(window, "m a i n");
+    assert_eq!(result_ids(cx), ["maintenance", "domain", "netns"]);
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.selected_entry(cx).unwrap().session_id, "maintenance");
+    });
+
+    cx.simulate_keystrokes(window, "backspace backspace backspace backspace");
+    assert_eq!(result_ids(cx), unfiltered);
+}
+
+#[gpui_kit::test]
 fn a_session_action_click_cannot_target_a_replacement_search_row(
     cx: &mut gpui_kit::TestAppContext,
 ) {
