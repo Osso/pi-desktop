@@ -705,6 +705,50 @@ fn an_idle_rows_stop_ends_only_that_worker_without_opening_it(cx: &mut gpui_kit:
 }
 
 #[gpui_kit::test]
+fn an_idle_row_unloads_its_session_once_and_shows_a_refusal(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    use gpui_kit::component::WindowExt as _;
+    use serde_json::json;
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.hosts.list[0].sessions = vec![
+            listed("s1", Some((false, "2026-11-28T10:00:00Z")), json!({})),
+            listed("s2", Some((false, "2026-11-28T10:05:00Z")), json!({})),
+        ];
+        open_inbox(chat, cx);
+    });
+    draw(cx, window);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    for _ in 0..2 {
+        let unload = visual
+            .debug_bounds("inbox-unload-0-s2")
+            .expect("unload button")
+            .center();
+        visual.simulate_click(unload, Default::default());
+        visual.run_until_parked();
+    }
+    chat.update(&mut visual, |chat, cx| {
+        let sent = chat.hosts.take_outbox(0);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["type"], "unload_session");
+        assert_eq!(sent[0]["sessionId"], "s2");
+        assert!(chat.hosts.is_unloading(0, "s2"));
+        assert_eq!(chat.idle_sessions().len(), 2, "neither click dismissed it");
+        assert!(matches!(chat.view, super::View::Inbox { open: None }));
+        let refused = json!({"type": "response", "id": sent[0]["id"],
+            "command": "unload_session", "success": false,
+            "error": {"code": "busy", "message": "active_goal"}});
+        for event in chat.hosts.receive(0, refused) {
+            chat.on_hub_event(0, event, cx);
+        }
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| assert_eq!(window.notifications(cx).len(), 1));
+}
+
+#[gpui_kit::test]
 fn a_held_click_on_a_session_that_started_working_does_not_open_it(
     cx: &mut gpui_kit::TestAppContext,
 ) {

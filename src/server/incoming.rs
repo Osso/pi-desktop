@@ -281,7 +281,7 @@ impl Host {
                     .session(&session_id)
                     .map_or(session_id, SessionSummary::label);
                 let reason = unload_refusal(text);
-                vec![HostEvent::Failed(format!(
+                vec![HostEvent::SessionActionFailed(format!(
                     "Could not unload {label} on {machine}: {reason}"
                 ))]
             }

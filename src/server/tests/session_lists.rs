@@ -257,7 +257,10 @@ fn an_unload_is_sent_once_and_its_refusal_names_the_session_and_reason() {
             "error": {"code": "busy", "message": code}});
         let events = hosts.receive(0, on("aso", refused));
         let text = format!("Could not unload Orchard on aso: {reason}");
-        assert_eq!(events, [Event::Host(aso, HostEvent::Failed(text))]);
+        assert_eq!(
+            events,
+            [Event::Host(aso, HostEvent::SessionActionFailed(text))]
+        );
         assert!(!hosts.is_unloading(aso, "s1"));
     }
 }

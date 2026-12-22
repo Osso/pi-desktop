@@ -314,8 +314,12 @@ impl ChatView {
     }
 
     fn render_idle_row(&self, item: &IdleSession, now: i64, cx: &mut Context<Self>) -> AnyElement {
-        let (idle, _) = crate::picker::turn_label(item.turn, false, now);
         let (host, session_id) = (item.host, item.session_id.clone());
+        let idle = if self.hosts.is_unloading(host, &session_id) {
+            "unloading…".into()
+        } else {
+            crate::picker::turn_label(item.turn, false, now).0
+        };
         let key = format!("inbox-session-{host}-{session_id}");
         let selected = self.idle_row_is_selected(item);
         list_row(
@@ -401,8 +405,29 @@ impl ChatView {
     fn render_idle_actions(item: &IdleSession, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()
             .flex_none()
+            .child(Self::render_idle_unload(item, cx))
             .child(Self::render_idle_dismiss(item.clone(), cx))
             .child(Self::render_idle_stop(item, cx))
+    }
+
+    /// Stays in place while the unload runs, so a second click cannot reach
+    /// another button; `Hosts::unload_session` sends the request once.
+    fn render_idle_unload(item: &IdleSession, cx: &mut Context<Self>) -> impl IntoElement {
+        let (host, session_id) = (item.host, item.session_id.clone());
+        let name = format!("Unload {}", item.label);
+        super::sidebar::icon_button(("inbox-unload-session", host), Lucide::Moon, name, cx)
+            .debug_selector({
+                let session_id = session_id.clone();
+                move || format!("inbox-unload-{host}-{session_id}")
+            })
+            .tooltip(|window, cx| {
+                Tooltip::new("Unload session (frees its worker; opening it resumes it)")
+                    .build(window, cx)
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.unload_session(host, &session_id, cx);
+            }))
     }
 
     fn render_idle_dismiss(item: IdleSession, cx: &mut Context<Self>) -> impl IntoElement {

@@ -20,6 +20,7 @@ An idle session is a server worker on an online machine whose summary reports `t
 - [x] For the open session, Desktop's own turn and child-agent state replaces the hub's summary, which can lag. The session stops being listed as soon as its own turn starts, and it is listed as soon as that turn ends.
 - [x] The inbox, the sidebar and the sessions list take the working or idle state from one function (`server::session_busy`), so a session never shows as idle in one and working in another (user report 2026-12-19).
 - [x] Each idle row has Stop: it ends that session's worker (as the sidebar Stop does) without opening the session.
+- [x] Each idle row has Unload (user request 2026-12-22), with the rules of the [sidebar's Unload](session-turn-status.md#what-it-must-do). It does not open the session. The row shows `unloading…` until Pi server answers, and another click sends nothing. An unloaded session leaves the list.
 - [x] An opened idle session whose worker is gone closes its panel.
 - [x] Each idle row has Dismiss (user-approved 2026-12-11): the session leaves the list, the badge and Ctrl+I without stopping or opening it, and comes back once it works and goes idle again (a new `turn.since`). An open panel of that session returns to the list. Dismissing removes only temporary dismissals for sessions no machine lists any more.
 - [x] Right-click an idle row and select **Always ignore** to hide that session on that host from Idle sessions, the badge and Ctrl+I across turns and Desktop restarts, even if the session stops appearing in the host's list. This does not open or stop the session or hide its questions. The X button still dismisses only the current idle period.
@@ -35,7 +36,7 @@ Both actions save to `~/.config/pi-desktop/inbox-dismissed` (or `$XDG_CONFIG_HOM
 
 - `src/server/inbox.rs`: `Hosts::idle_sessions` filters and orders the listed sessions.
 - `src/app/inbox.rs`: the session panel and dismissal actions.
-- `src/app/inbox/list.rs`: rows, Stop, Dismiss, the Always ignore menu, Ctrl+I and the badge count.
+- `src/app/inbox/list.rs`: rows, Unload, Stop, Dismiss, the Always ignore menu, Ctrl+I and the badge count.
 - `src/server/dismissed.rs`: the saved dismissals.
 - `src/app.rs`: `InboxOpen`, `composer_visible`, and the return to the list after a prompt.
 
@@ -43,7 +44,7 @@ Both actions save to `~/.config/pi-desktop/inbox-dismissed` (or `$XDG_CONFIG_HOM
 
 - `src/server/tests.rs`: idle sessions of an offline machine are left out.
 - `src/app/inbox.rs`: prompt from the panel with the last reply shown (the already open session, and one that attaches first), a shell command from the panel, badge and Ctrl+I order with excluded sessions, Stop on one row, Dismiss until the next turn, and a held click on a session that started working.
-- `src/app/inbox/tests.rs`: choose Always ignore from the idle row menu and check the badge, questions and worker.
+- `src/app/inbox/tests.rs`: Unload on one row is sent once and a refusal shows a notification; choose Always ignore from the idle row menu and check the badge, questions and worker.
 - `src/server/dismissed.rs`: temporary and permanent dismissals survive a reload. Only temporary dismissals expire or get pruned. An unreadable file is an error.
 
 ## Known gaps (current cycle)

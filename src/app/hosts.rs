@@ -572,6 +572,15 @@ impl ChatView {
         self.after_request(stopped, cx);
     }
 
+    pub(super) fn unload_session(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
+        match self.hosts.unload_session(ix, session_id) {
+            Ok(()) => self.flush(cx),
+            Err(error) => self.session_action_errors.push(error),
+        }
+        // The row shows that the unload is under way.
+        cx.notify();
+    }
+
     /// Paint the snapshot before the hub's buffered live events.
     fn session_attached(
         &mut self,

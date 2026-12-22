@@ -505,12 +505,7 @@ impl ChatView {
             RowAction::SelectModel => self.request_model_picker("", cx),
             RowAction::StopTurn => self.abort(cx),
             RowAction::StopSession => self.stop_session(host, &session_id, cx),
-            RowAction::Unload => {
-                let result = self.hosts.unload_session(host, &session_id);
-                self.after_request(result, cx);
-                // The row shows that the unload is under way.
-                cx.notify();
-            }
+            RowAction::Unload => self.unload_session(host, &session_id, cx),
             RowAction::Restart => self.stop_then(host, session_id, AfterStop::Restart, cx),
             RowAction::Archive
                 if self.hosts.list[host]
