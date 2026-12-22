@@ -89,29 +89,11 @@ impl ChatView {
         let pages = Page::ALL.map(|(page, label, icon)| {
             SettingsPage::new(page, label).icon(Icon::new(icon).size(rpx(18.)))
         });
-        let pick = cx.listener(|this, page: &Page, window, cx| {
-            if matches!(this.view, View::Settings) && this.settings.page != *page {
-                this.settings = Settings {
-                    page: *page,
-                    ..Default::default()
-                };
-                this.root_focus.focus(window, cx);
-                cx.notify();
-            }
-        });
-        let done = Button::new("settings-close")
-            .debug_selector(|| "settings-close".into())
-            .label("Done")
-            .small()
-            .on_click(cx.listener(|this, _, window, cx| {
-                if matches!(this.view, View::Settings) {
-                    this.close_body_view(window, cx);
-                }
-            }));
+        let pick = cx.listener(|this, page: &Page, window, cx| this.pick_page(*page, window, cx));
         let panel = SettingsPanel::new(pages.into(), page, move |page, window, cx| {
             pick(&page, window, cx)
         })
-        .trailing(done)
+        .trailing(Self::settings_done(cx))
         .track_scroll(&self.settings.scroll)
         .children(content);
         div()
@@ -129,17 +111,44 @@ impl ChatView {
             // Recording a shortcut takes its keys, Escape too, before this.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    let shortcuts = this.settings.shortcuts.clone();
-                    let answered = shortcuts.is_some_and(|page| {
-                        page.update(cx, |page, cx| page.cancel_question(window, cx))
-                    });
-                    if !answered {
-                        this.close_body_view(window, cx);
-                    }
+                    this.on_settings_escape(window, cx);
                     cx.stop_propagation();
                 }
             }))
             .child(panel)
+    }
+
+    fn pick_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.view, View::Settings) && self.settings.page != page {
+            self.settings = Settings {
+                page,
+                ..Default::default()
+            };
+            self.root_focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn settings_done(cx: &mut Context<Self>) -> Button {
+        Button::new("settings-close")
+            .debug_selector(|| "settings-close".into())
+            .label("Done")
+            .small()
+            .on_click(cx.listener(|this, _, window, cx| {
+                if matches!(this.view, View::Settings) {
+                    this.close_body_view(window, cx);
+                }
+            }))
+    }
+
+    /// Escape answers an open question on the Shortcuts page with no, else closes Settings.
+    fn on_settings_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shortcuts = self.settings.shortcuts.clone();
+        let answered = shortcuts
+            .is_some_and(|page| page.update(cx, |page, cx| page.cancel_question(window, cx)));
+        if !answered {
+            self.close_body_view(window, cx);
+        }
     }
 
     fn shortcuts_page(&mut self, cx: &mut Context<Self>) -> Entity<ShortcutsPage> {
