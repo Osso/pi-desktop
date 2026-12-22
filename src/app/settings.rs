@@ -152,6 +152,26 @@ impl ChatView {
     }
 
     fn appearance_settings(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let current_brightness = theme::brightness(cx);
+        let brightness_choices = theme::BRIGHTNESS
+            .iter()
+            .map(|(name, _)| Choice {
+                label: (*name).into(),
+                selected: *name == current_brightness,
+                command: json!({"type": "select_brightness", "name": name}),
+            })
+            .collect();
+        let brightness = self.segmented("setting-brightness", brightness_choices, cx);
+        let rows = vec![
+            self.interface_size(p, cx),
+            self.theme_row(p, cx),
+            self.highlight(p, cx),
+            row(p, "Text brightness", "", brightness),
+        ];
+        group(p, None, rows)
+    }
+
+    fn theme_row(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let current_theme = Theme::global(cx);
         let current_theme_name = match current_theme.mode {
             ThemeMode::Light => current_theme.light_theme.name.clone(),
@@ -166,24 +186,8 @@ impl ChatView {
                 command: json!({"type": "select_theme", "name": theme.name.as_ref()}),
             })
             .collect();
-        let current_brightness = theme::brightness(cx);
-        let brightness_choices = theme::BRIGHTNESS
-            .iter()
-            .map(|(name, _)| Choice {
-                label: (*name).into(),
-                selected: *name == current_brightness,
-                command: json!({"type": "select_brightness", "name": name}),
-            })
-            .collect();
         let themes = self.segmented("setting-theme", theme_choices, cx);
-        let brightness = self.segmented("setting-brightness", brightness_choices, cx);
-        let rows = vec![
-            self.interface_size(p, cx),
-            row(p, "Theme", "", themes),
-            self.highlight(p, cx),
-            row(p, "Text brightness", "", brightness),
-        ];
-        group(p, None, rows)
+        row(p, "Theme", "", themes)
     }
 
     fn interface_size(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {

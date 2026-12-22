@@ -27,6 +27,15 @@ const SESSION_INDENT: f32 = 40.;
 /// Scope filter shortcuts separately from the inline rename field.
 const FILTER_CONTEXT: &str = "PiSessionsFilter";
 
+fn rename_tip(cx: &App) -> String {
+    let keys = [hint("rename", cx), hint("rename_selected", cx)];
+    let keys: Vec<_> = keys.into_iter().filter(|key| !key.is_empty()).collect();
+    if keys.is_empty() {
+        return "Rename".into();
+    }
+    format!("Rename ({})", keys.join(" or "))
+}
+
 fn session_keys_hint(archived: bool, cx: &App) -> String {
     let key = |id, what: &str| {
         let key = hint(id, cx);
@@ -333,14 +342,6 @@ impl ChatView {
     /// that runs can only be renamed.
     fn entry_actions(&self, entry: &Entry, cx: &mut Context<Self>) -> impl IntoElement {
         let rename = entry.key();
-        let rename_keys = [hint("rename", cx), hint("rename_selected", cx)];
-        let rename_keys = rename_keys.iter().filter(|key| !key.is_empty());
-        let rename_keys: Vec<&str> = rename_keys.map(|key| key.as_ref()).collect();
-        let rename_tip = if rename_keys.is_empty() {
-            "Rename".to_owned()
-        } else {
-            format!("Rename ({})", rename_keys.join(" or "))
-        };
         let button = |id: &'static str, icon, tip: String| {
             action_button(id, icon, tip, cx).debug_selector(|| id.to_owned())
         };
@@ -348,7 +349,7 @@ impl ChatView {
             .flex_none()
             .gap_1()
             .child(
-                button("entry-rename", Lucide::Pencil, rename_tip).on_click(cx.listener(
+                button("entry-rename", Lucide::Pencil, rename_tip(cx)).on_click(cx.listener(
                     move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.start_rename(Some(&rename), window, cx);
