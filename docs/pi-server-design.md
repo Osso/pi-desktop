@@ -33,7 +33,7 @@ Reuse `session-directory` for the host list, join by the actual Pi session ID to
 
 **VERIFIED:** the interactive TUI resume picker (`src/modes/interactive/interactive-mode.ts:5829–5885,5946–5985`) switches the current runtime to a saved transcript. `src/cli/control-command.ts:74–83` uses session health and SIGHUP for a runtime restart; this is not an attachment interface. There is no equivalent current generic RPC attach interface demonstrated by these paths.
 
-**VERIFIED:** Pi Desktop (`/syncthing/Sync/Projects/pi-desktop`) starts a local RPC child, reads/writes JSONL, and kills the child when its `Pi` handle drops (`src/pi.rs:1–67`). `src/app.rs:76–106` loads initial state; `src/app/sidebar.rs:133–137,322–419` lists/group sessions and uses new/switch commands. The current UI is a single-process client. Its RPC types, message renderer, agent view and question form can remain in use; process ownership and routing must move out of that client.
+**VERIFIED:** Pi Desktop (`/syncthing/Sync/Projects/apps/pi-desktop`) starts a local RPC child, reads/writes JSONL, and kills the child when its `Pi` handle drops (`src/pi.rs:1–67`). `src/app.rs:76–106` loads initial state; `src/app/sidebar.rs:133–137,322–419` lists/group sessions and uses new/switch commands. The current UI is a single-process client. Its RPC types, message renderer, agent view and question form can remain in use; process ownership and routing must move out of that client.
 
 ### 2.3 Existing remote transport
 
