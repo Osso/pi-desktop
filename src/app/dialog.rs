@@ -238,7 +238,7 @@ impl ChatView {
             .gap_1()
             .children(options.iter().enumerate().map(|(ix, option)| {
                 let selected = ix == panel.selected;
-                list_row(("dialog-option", ix), &palette, selected)
+                list_row(("dialog-option", ix), &palette, option.clone(), selected)
                     .debug_selector(move || format!("dialog-option-{ix}"))
                     .px_2()
                     .py_1()

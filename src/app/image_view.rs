@@ -681,6 +681,17 @@ impl ChatView {
                         .inset_0()
                         .occlude()
                         .bg(black().opacity(0.8))
+                        .role(Role::Button)
+                        .aria_label("Close image")
+                        // A press at its centre would hit the image. The viewer covers the
+                        // window, so nothing can cover the backdrop.
+                        .on_a11y_action(AccessibleAction::Click, {
+                            let chat = cx.entity().downgrade();
+                            move |_, window, cx| {
+                                chat.update(cx, |chat, cx| chat.close_image(window, cx))
+                                    .ok();
+                            }
+                        })
                         .on_click(cx.listener(|chat, _, window, cx| chat.close_image(window, cx))),
                 )
                 .child(content)

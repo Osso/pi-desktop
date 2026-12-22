@@ -691,8 +691,9 @@ impl ChatView {
             .map(|(ix, c)| {
                 let name = c.name.clone();
                 let id = SharedString::from(format!("command-suggestion-{name}"));
-                list_row(id, &palette, ix == highlighted)
+                list_row(id, &palette, format!("/{}", c.name), ix == highlighted)
                     .debug_selector(|| format!("command-suggestion-{}", c.name))
+                    .aria_description(c.description.clone())
                     .gap_3()
                     .px_1()
                     .cursor_pointer()

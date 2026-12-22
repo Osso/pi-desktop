@@ -149,7 +149,7 @@ impl ChatView {
             )
             .child(Self::render_machine_status(ix, host, cx))
             .when(online, |el| {
-                el.child(Self::render_machine_new_button(ix, cx))
+                el.child(self.render_machine_new_button(ix, cx))
             })
     }
 
@@ -190,8 +190,9 @@ impl ChatView {
             })
     }
 
-    fn render_machine_new_button(ix: usize, cx: &Context<Self>) -> impl IntoElement {
-        icon_button(("new-session-machine", ix), Lucide::SquarePen, cx)
+    fn render_machine_new_button(&self, ix: usize, cx: &Context<Self>) -> impl IntoElement {
+        let name = format!("New session on {}", self.hosts.list[ix].host_id);
+        icon_button(("new-session-machine", ix), Lucide::SquarePen, name, cx)
             .debug_selector(move || format!("new-session-machine-{ix}"))
             .tooltip(|window, cx| Tooltip::new("New session on this machine").build(window, cx))
             .on_click(cx.listener(move |this, _, window, cx| {

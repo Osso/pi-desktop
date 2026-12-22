@@ -599,11 +599,13 @@ impl ChatView {
             list_row(
                 ElementId::named_usize(row_namespace.clone(), item_index),
                 &palette,
+                item.label.clone(),
                 ix == selected,
             )
             .flex_col()
             .items_stretch()
             .debug_selector(|| format!("picker-row-{ix}"))
+            .aria_description(item.detail.clone())
             .px_2()
             .py_1p5()
             .text_sm()

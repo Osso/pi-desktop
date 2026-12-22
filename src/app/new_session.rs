@@ -507,6 +507,7 @@ impl ChatView {
             .child(
                 v_flex().gap_1().child(label("Machine")).child(
                     Select::new(&page.machines)
+                        .accessibility_label("Machine")
                         .small()
                         .disabled(starting)
                         .placeholder("No machine online"),
@@ -626,7 +627,7 @@ impl ChatView {
         let shown = contract_home(path, home);
         let clicked = shown.clone();
         let id = SharedString::from(format!("new-session-dir-{host:?}-{path}"));
-        list_row(id, &Palette::of(cx), selected)
+        list_row(id, &Palette::of(cx), shown.clone(), selected)
             .debug_selector(|| format!("new-session-dir-{path}"))
             .flex_none()
             .px_3()

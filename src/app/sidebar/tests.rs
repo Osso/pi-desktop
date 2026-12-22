@@ -739,3 +739,28 @@ fn parent_running_background_job_ends_when_the_child_completes(cx: &mut gpui_kit
         true,
     );
 }
+
+#[gpui_kit::test]
+fn a_session_row_tells_screen_readers_its_name_and_status(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    use gpui_kit::Role;
+    let (window, chat) = open_chat(cx);
+    let saved = json!({"sessionId":"s2", "cwd":"/p", "owner":"server", "status":"running",
+        "attachment":"rpc", "runtimeInstanceId":"r2", "name":"Orchard", "model":"openai/gpt-5"});
+    chat.update(cx, |chat, cx| {
+        chat.hosts.list[0]
+            .sessions
+            .push(SessionSummary::from_value(&saved).unwrap());
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut cx = VisualTestContext::from_window(window, cx);
+    cx.update(|window, _| {
+        let row = gpui_kit::base::test_support::find(window, &[], &"session:0:s2".into())
+            .expect("the session row");
+        assert_eq!(row.role(), Some(Role::ListBoxOption));
+        assert_eq!(row.label(), Some("2  Orchard"));
+        assert_eq!(row.selected(), Some(false));
+        assert!(row.description().unwrap().starts_with("gpt-5"));
+    });
+}

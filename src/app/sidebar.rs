@@ -307,7 +307,7 @@ impl ChatView {
         )
         .debug_selector(|| "sidebar-access-requests".into())
         .when(count > 0, |el| {
-            el.child(
+            el.aria_description(format!("{count} waiting")).child(
                 div()
                     .flex_none()
                     .text_color(tokens::awaiting_input(cx))
@@ -362,7 +362,7 @@ impl ChatView {
                                     cx,
                                 )
                                 .when(pending > 0, |el| {
-                                    el.child(
+                                    el.aria_description(format!("{pending} waiting")).child(
                                         div()
                                             .flex_none()
                                             .text_color(tokens::awaiting_input(cx))
@@ -474,11 +474,18 @@ fn hint_row(text: &'static str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A 20 px icon button inside a row.
-pub(super) fn icon_button(id: impl Into<ElementId>, icon: Lucide, cx: &App) -> Stateful<Div> {
+/// A 20 px icon button inside a row; `name` is its accessible name.
+pub(super) fn icon_button(
+    id: impl Into<ElementId>,
+    icon: Lucide,
+    name: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
     let theme = cx.theme();
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(name)
         .flex_none()
         .size(rpx(20.))
         .flex()
@@ -504,7 +511,8 @@ fn menu_button(
         true => cx.theme().foreground,
         false => tokens::muted_text(cx).opacity(0.85),
     };
-    list_row(id, &Palette::of(cx), active)
+    list_row(id, &Palette::of(cx), label, active)
+        .role(Role::Button)
         .h(rpx(28.))
         .px_2()
         .gap_2()

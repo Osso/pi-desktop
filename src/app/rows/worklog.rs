@@ -93,6 +93,9 @@ fn render_group_header(
                 div()
                     .id(("group-more", slot.group.start))
                     .debug_selector(|| format!("work-group:{label}"))
+                    .role(Role::Button)
+                    .aria_label(label.clone())
+                    .aria_expanded(expanded)
                     .cursor_pointer()
                     .hover(|el| el.text_color(theme.foreground.opacity(0.75)))
                     .on_click(rcx.toggle(slot.group.clone(), key))
@@ -369,7 +372,10 @@ fn render_entry_line(
     };
     let line = h_flex()
         .id(("work-entry", ix))
-        .debug_selector(move || format!("work-entry-{ix}"));
+        .debug_selector(move || format!("work-entry-{ix}"))
+        .role(Role::Button)
+        .aria_label(entry_name(&heading, &parts.preview))
+        .aria_expanded(expanded);
     with_entry_tooltip(line, ix, row, rcx)
         .gap_2()
         .px_1()
@@ -384,6 +390,14 @@ fn render_entry_line(
         .child(render_entry_icon(parts.icon, color))
         .child(render_entry_text(row, heading, &parts.preview, cx))
         .child(render_entry_meta(ix, row, meta, expanded, rcx, cx))
+}
+
+/// A line's accessible name: what [`render_entry_text`] shows.
+fn entry_name(heading: &str, preview: &str) -> String {
+    match preview {
+        "" => heading.to_owned(),
+        preview => format!("{heading} - {preview}"),
+    }
 }
 
 fn render_entry_icon(icon: Lucide, color: Hsla) -> Div {

@@ -101,6 +101,7 @@ impl ChatView {
             ),
         };
         let offer_id = self.update_offer.update_offer_id;
+        let name = SharedString::from(label.clone());
         let clickable = !matches!(self.update_offer.update_state, UpdateState::Installing(_));
         Some(
             div()
@@ -118,7 +119,9 @@ impl ChatView {
                         .child(Icon::new(Lucide::Download).size(rems(0.875)))
                         .child(label)
                         .when(clickable, |el| {
-                            el.cursor_pointer()
+                            el.role(Role::Button)
+                                .aria_label(name)
+                                .cursor_pointer()
                                 .hover(|el| el.bg(theme.accent))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if this.update_offer.update_offer_id != offer_id {

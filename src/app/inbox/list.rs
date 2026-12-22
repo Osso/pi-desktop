@@ -119,9 +119,10 @@ impl ChatView {
         };
         let (host, question_id) = (item.host, item.question_id);
         let id = SharedString::from(format!("inbox-question-{host}-{question_id}"));
-        list_row(id, &Palette::of(cx), selected)
+        list_row(id, &Palette::of(cx), item.title.clone(), selected)
             .flex_none()
             .debug_selector(|| format!("inbox-question-{host}-{question_id}"))
+            .aria_description(format!("{source} · {}", item.state.label()))
             .w_full()
             .px_2()
             .py_1()
@@ -317,29 +318,33 @@ impl ChatView {
         let (host, session_id) = (item.host, item.session_id.clone());
         let key = format!("inbox-session-{host}-{session_id}");
         let selected = self.idle_row_is_selected(item);
-        list_row(SharedString::from(key.clone()), &Palette::of(cx), selected)
-            .flex_none()
-            .debug_selector(move || key.clone())
-            .w_full()
-            .px_2()
-            .py_1()
-            .gap_2()
-            .items_start()
-            .cursor_pointer()
-            .on_click(
-                cx.listener(move |this, _, _, cx| this.open_idle_session(host, &session_id, cx)),
-            )
-            .child(
-                Icon::new(Lucide::MessageSquareReply)
-                    .size(rpx(14.))
-                    .mt(rpx(2.))
-                    .flex_none()
-                    .text_color(tokens::awaiting_input(cx)),
-            )
-            .child(Self::render_idle_label(item, &idle, cx))
-            .child(Self::render_idle_actions(item, cx))
-            .context_menu(Self::idle_menu(item.clone(), cx))
-            .into_any_element()
+        list_row(
+            SharedString::from(key.clone()),
+            &Palette::of(cx),
+            item.label.clone(),
+            selected,
+        )
+        .flex_none()
+        .debug_selector(move || key.clone())
+        .aria_description(format!("{} · {idle}", item.host_id))
+        .w_full()
+        .px_2()
+        .py_1()
+        .gap_2()
+        .items_start()
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, _, cx| this.open_idle_session(host, &session_id, cx)))
+        .child(
+            Icon::new(Lucide::MessageSquareReply)
+                .size(rpx(14.))
+                .mt(rpx(2.))
+                .flex_none()
+                .text_color(tokens::awaiting_input(cx)),
+        )
+        .child(Self::render_idle_label(item, &idle, cx))
+        .child(Self::render_idle_actions(item, cx))
+        .context_menu(Self::idle_menu(item.clone(), cx))
+        .into_any_element()
     }
 
     fn idle_menu(
@@ -397,16 +402,13 @@ impl ChatView {
         h_flex()
             .flex_none()
             .child(Self::render_idle_dismiss(item.clone(), cx))
-            .child(Self::render_idle_stop(
-                item.host,
-                item.session_id.clone(),
-                cx,
-            ))
+            .child(Self::render_idle_stop(item, cx))
     }
 
     fn render_idle_dismiss(item: IdleSession, cx: &mut Context<Self>) -> impl IntoElement {
         let (host, session_id) = (item.host, item.session_id.clone());
-        super::sidebar::icon_button(("inbox-dismiss-session", host), Lucide::X, cx)
+        let name = format!("Dismiss {}", item.label);
+        super::sidebar::icon_button(("inbox-dismiss-session", host), Lucide::X, name, cx)
             .debug_selector(move || format!("inbox-dismiss-{host}-{session_id}"))
             .tooltip(|window, cx| {
                 Tooltip::new("Dismiss (listed again after its next turn)").build(window, cx)
@@ -417,8 +419,10 @@ impl ChatView {
             }))
     }
 
-    fn render_idle_stop(host: usize, stop_id: String, cx: &mut Context<Self>) -> impl IntoElement {
-        super::sidebar::icon_button(("inbox-stop-session", host), Lucide::CircleStop, cx)
+    fn render_idle_stop(item: &IdleSession, cx: &mut Context<Self>) -> impl IntoElement {
+        let (host, stop_id) = (item.host, item.session_id.clone());
+        let name = format!("Stop {}", item.label);
+        super::sidebar::icon_button(("inbox-stop-session", host), Lucide::CircleStop, name, cx)
             .debug_selector({
                 let stop_id = stop_id.clone();
                 move || format!("inbox-stop-{host}-{stop_id}")

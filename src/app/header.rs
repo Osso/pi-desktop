@@ -54,6 +54,12 @@ fn render_pull_request_link(pr: crate::footer::PullRequest, cx: &App) -> Statefu
     let url = pr.url.clone();
     h_flex()
         .id("pull-request")
+        .role(Role::Link)
+        .aria_label(format!("Pull request #{}", pr.number))
+        .aria_description(format!(
+            "{}: {} passed, {} running, {} failed",
+            pr.state, pr.passed, pr.running, pr.failed
+        ))
         .flex_none()
         .gap_2()
         .text_xs()

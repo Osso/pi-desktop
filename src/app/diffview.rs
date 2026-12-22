@@ -229,6 +229,9 @@ impl ChatView {
             let theme = cx.theme();
             h_flex()
                 .id(id)
+                .role(Role::Tab)
+                .aria_label(label.clone())
+                .aria_selected(active)
                 .flex_none()
                 .h(rpx(24.))
                 .px_2()
@@ -427,6 +430,9 @@ impl ChatView {
                 let path = path.clone();
                 move || format!("diff-file:{path}")
             })
+            .role(Role::Button)
+            .aria_label(worklog::relative_path(file.path, cwd).to_string())
+            .aria_expanded(!collapsed)
             .h(rpx(34.))
             .px_2()
             .gap_2()

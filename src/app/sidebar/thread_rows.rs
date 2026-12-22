@@ -159,15 +159,20 @@ impl ChatView {
             )
             .when(open && session.is_live(), |row| {
                 row.child(
-                    icon_button(("stop-session", host), Lucide::CircleStop, cx)
-                        .tooltip(|window, cx| {
-                            Tooltip::new("Stop session (ends its worker; resume it later)")
-                                .build(window, cx)
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.stop_session(host, &stop_id, cx);
-                        })),
+                    icon_button(
+                        ("stop-session", host),
+                        Lucide::CircleStop,
+                        "Stop session",
+                        cx,
+                    )
+                    .tooltip(|window, cx| {
+                        Tooltip::new("Stop session (ends its worker; resume it later)")
+                            .build(window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.stop_session(host, &stop_id, cx);
+                    })),
                 )
             })
             .test_support()
@@ -358,6 +363,12 @@ fn thread_row(
     cx: &App,
 ) -> Stateful<Div> {
     let lead = render_thread_lead(&look.lead, cx);
+    let description = match &look.lead {
+        // The dot shows the status by colour only.
+        Lead::Status(status) => format!("{} · {trailing}", status.label),
+        _ => trailing.clone(),
+    };
+    let name = SharedString::from(label.clone());
     let detail = render_thread_detail(&id, &look, trailing, cx);
     let label = div()
         .flex_1()
@@ -365,7 +376,8 @@ fn thread_row(
         .truncate()
         .debug_selector(|| format!("thread-label:{id}:{label}"))
         .child(label);
-    list_row(id, &Palette::of(cx), look.selected)
+    list_row(id, &Palette::of(cx), name, look.selected)
+        .aria_description(description)
         .h(rpx(28.))
         .w_full()
         .px_2()

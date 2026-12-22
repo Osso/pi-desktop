@@ -81,6 +81,9 @@ impl ChatView {
         let expanded = self.workflow_display.expanded_workflows.contains(command);
         h_flex()
             .id(SharedString::from(format!("workflow-{command}")))
+            .role(Role::Button)
+            .aria_label(format!("{} details", command.to_uppercase()))
+            .aria_expanded(expanded)
             .items_start()
             .gap_2()
             .px_3()

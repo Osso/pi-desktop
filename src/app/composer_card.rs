@@ -550,6 +550,8 @@ impl ChatView {
         let child = self.session.child.as_ref().map(|c| c.id.clone());
         let id = SharedString::from(format!("composer-send:{owner:?}:{child:?}"));
         Self::primary_button(id, "composer-send")
+            .role(Role::Button)
+            .aria_label(tip)
             .key(&p, Tone::Accent, Look::Rest)
             .text_color(p.on_accent)
             .when(!enabled, |el| el.opacity(0.3))

@@ -94,9 +94,12 @@ impl ChatView {
     ) -> Stateful<Div> {
         let theme = cx.theme();
         let owner = self.composer.draft_owner.clone();
+        let name = file.file_name().unwrap_or(file.as_os_str()).to_owned();
         div()
             .id("remove-attachment")
             .debug_selector(|| format!("remove-attachment-{ix}"))
+            .role(Role::Button)
+            .aria_label(format!("Remove {}", name.to_string_lossy()))
             .absolute()
             .top_1()
             .right_1()

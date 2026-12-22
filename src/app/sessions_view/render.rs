@@ -189,8 +189,9 @@ impl ChatView {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let id = (SharedString::from(entry.session_id.clone()), entry.host);
-        list_row(id, &Palette::of(cx), is_selected)
+        list_row(id, &Palette::of(cx), entry.label.clone(), is_selected)
             .debug_selector(|| format!("session-entry-{}", entry.session_id))
+            .aria_description(entry_description(entry))
             .ml(rpx(SESSION_INDENT))
             .px_3()
             .py(rpx(1.))
@@ -396,6 +397,7 @@ impl ChatView {
             "Restore (Enter restores and opens)",
             cx,
         )
+        .aria_label(format!("Restore {}", entry.label))
         .debug_selector(|| format!("restore-session-{host}-{session_id}"))
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
@@ -409,7 +411,13 @@ impl ChatView {
     }
 }
 
-/// A row action: an icon with a tooltip.
+/// An entry's machine and directory, and that a worker runs it (its dot).
+fn entry_description(entry: &Entry) -> String {
+    let running = if entry.running { "Running · " } else { "" };
+    format!("{running}{} · {}", entry.machine, entry.cwd)
+}
+
+/// A row action: an icon with a tooltip, which is also its accessible name.
 fn action_button(
     id: impl Into<ElementId>,
     icon: Lucide,
@@ -417,11 +425,14 @@ fn action_button(
     cx: &App,
 ) -> Stateful<Div> {
     let tip = tip.into();
+    let name = tip.clone();
     let theme = cx.theme();
     let (muted, secondary, foreground) =
         (tokens::muted_text(cx), theme.secondary, theme.foreground);
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(name)
         .flex_none()
         .size(rpx(22.))
         .flex()
@@ -447,6 +458,9 @@ fn archived_toggle(on: bool, cx: &mut Context<ChatView>) -> impl IntoElement {
     );
     h_flex()
         .id("sessions-archived")
+        .role(Role::Button)
+        .aria_label("Archived sessions")
+        .aria_toggled(on.into())
         .flex_none()
         .h(rpx(26.))
         .px_2()
@@ -496,6 +510,9 @@ fn machine_header(
     h_flex()
         .id(id.clone())
         .debug_selector(|| id.to_string())
+        .role(Role::Button)
+        .aria_label(entry.machine.clone())
+        .aria_expanded(!folded)
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, window, cx| {
             this.focus_sessions_filter(window, cx);
@@ -552,6 +569,10 @@ fn project_header(
     h_flex()
         .id(id.clone())
         .debug_selector(|| id.to_string())
+        .role(Role::Button)
+        .aria_label(name.to_owned())
+        .aria_description(entry.cwd.clone())
+        .aria_expanded(!folded)
         .cursor_pointer()
         .on_click(on_click)
         .pl(rpx(PROJECT_INDENT))

@@ -320,18 +320,17 @@ pub(super) fn render_row(
         Row::Incoming(text) => render_incoming(ix, text, markdown, rcx, cx),
         Row::UserImage(image, key) => user_row(
             rcx.prompt_menu(
-                div().child(
+                div().child(clickable_image(
+                    ("user-image", ix),
+                    rcx.click_image(image),
                     img(image.clone())
-                        .id(("user-image", ix))
                         .debug_selector(move || format!("user-image-{ix}"))
-                        .cursor_pointer()
-                        .on_click(rcx.click_image(image))
                         .max_w(rpx(360.))
                         .max_h(rpx(280.))
                         .rounded(px(12.))
                         .border_1()
                         .border_color(cx.theme().border),
-                ),
+                )),
                 ix,
                 key.as_ref(),
             ),
@@ -385,6 +384,21 @@ fn markdown_or_plain(
     }
 }
 
+/// An image that opens in the viewer. `img` has no accessible role, so its wrapper is the button.
+pub(super) fn clickable_image(
+    id: impl Into<ElementId>,
+    open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    image: Img,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label("Open image")
+        .cursor_pointer()
+        .on_click(open)
+        .child(image)
+}
+
 /// A message from another agent or session: a user bubble that arrives
 /// collapsed to its sender and first line; a click shows it whole.
 fn render_incoming(
@@ -427,6 +441,9 @@ fn render_expanded_incoming(
             div()
                 .id(("incoming-collapse", ix))
                 .debug_selector(move || format!("incoming-collapse-{ix}"))
+                .role(Role::Button)
+                .aria_label("Collapse message")
+                .aria_expanded(true)
                 .flex_none()
                 .cursor_pointer()
                 .on_click(toggle)
@@ -470,6 +487,9 @@ fn render_collapsed_incoming(
         )
         .id(("incoming", ix))
         .debug_selector(move || format!("incoming-{ix}"))
+        .role(Role::Button)
+        .aria_label(format!("{sender} {preview}"))
+        .aria_expanded(false)
         .cursor_pointer()
         .on_click(toggle)
         .into_any_element()
@@ -559,7 +579,11 @@ fn render_custom(
         .bg(theme.secondary)
         .text_size(rems(0.8125))
         .when(expandable, |el| {
-            el.cursor_pointer().on_click(rcx.toggle(ix..ix + 1, key))
+            el.role(Role::Button)
+                .aria_label(format!("{} {}", card.label, card.summary))
+                .aria_expanded(expanded)
+                .cursor_pointer()
+                .on_click(rcx.toggle(ix..ix + 1, key))
         })
         .child(render_custom_header(card, expandable, expanded, cx))
         .when(expanded, |el| {
