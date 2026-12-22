@@ -210,6 +210,15 @@ impl Hosts {
         source
     }
 
+    /// The machine and ID of the session that asked an open question.
+    pub fn question_session(&self, host: usize, question_id: &str) -> Option<(usize, String)> {
+        let store = self.list.get(host)?;
+        let (machine, id) = self.question_source(store, store.questions.get(question_id)?);
+        let ix =
+            (self.list.iter()).position(|h| h.account == store.account && h.host_id == machine)?;
+        Some((ix, id.to_owned()))
+    }
+
     fn question_source<'a>(&'a self, host: &'a Host, q: &'a QuestionSummary) -> (&'a str, &'a str) {
         if let Some((machine, id)) = q.approval_root() {
             return (machine, id);

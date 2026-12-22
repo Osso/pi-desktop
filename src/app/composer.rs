@@ -342,7 +342,7 @@ impl ChatView {
     }
 
     /// Put `text` in front of `owner`'s draft when that draft next renders.
-    fn restore_to_draft(&mut self, owner: Option<Selected>, text: String) {
+    pub(super) fn restore_to_draft(&mut self, owner: Option<Selected>, text: String) {
         if text.is_empty() {
             return;
         }

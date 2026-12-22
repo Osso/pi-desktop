@@ -1,6 +1,8 @@
 //! The `ask_questions` panel: an inbox question or the open session's
 //! request, with option keys, one text input per question, and its answer.
 
+use super::hosts::Selected;
+use super::unsent_answers::UnsentAnswer;
 use super::*;
 use base64::Engine as _;
 use gpui_kit::component::input::{Enter, MoveDown, MovePageDown, MovePageUp, MoveUp, Paste};
@@ -74,7 +76,7 @@ impl ChatView {
 
     /// Rebuild the questions panel when the wanted request changed.
     pub(super) fn sync_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.clear_stale_inbox_selection();
+        let left_inbox = self.clear_stale_inbox_selection();
         let shown = self
             .questions
             .as_ref()
@@ -100,12 +102,57 @@ impl ChatView {
             panel.form.request = request.clone();
             return;
         }
-        self.questions =
-            wanted.map(|(inbox, request)| QuestionsPanel::new(inbox, request, window, cx));
+        let kept_answer = (left_inbox || self.shown_question_is_gone())
+            && self.keep_answer_of_closed_question(cx);
+        self.questions = wanted.map(|(inbox, request)| {
+            let owner = self.question_asker(inbox, &request);
+            QuestionsPanel::new(owner, inbox, request, window, cx)
+        });
         if self.picker.is_none() && !self.new_session_shown() && !self.inbox_list_only() {
-            self.focus_after_question_change(window, cx);
+            if kept_answer && self.questions.is_none() {
+                // The prompt box now holds the answer: a late Ctrl+Enter must not
+                // send it. Typing still goes there.
+                self.root_focus.focus(window, cx);
+            } else {
+                self.focus_after_question_change(window, cx);
+            }
         }
         self.restore_question_draft(window, cx);
+    }
+
+    /// Whether the form's question is no longer open, rather than out of view.
+    fn shown_question_is_gone(&self) -> bool {
+        let Some(panel) = &self.questions else {
+            return false;
+        };
+        let id = panel.form.request.id.as_str();
+        match panel.inbox {
+            Some(host) => self.hosts.question(host, id).is_none(),
+            None => {
+                panel.owner == self.session.selected
+                    && self
+                        .session
+                        .main
+                        .questions()
+                        .all(|request| request.id != id)
+            }
+        }
+    }
+
+    /// The session that asked; None for an approval, whose answer is no message.
+    fn question_asker(
+        &self,
+        inbox: Option<usize>,
+        request: &crate::questions::QuestionsRequest,
+    ) -> Option<Selected> {
+        if request.is_approval() {
+            return None;
+        }
+        let Some(host) = inbox else {
+            return self.session.selected.clone();
+        };
+        let (host, session_id) = self.hosts.question_session(host, &request.id)?;
+        Some(Selected { host, session_id })
     }
 
     fn focus_after_question_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -285,7 +332,7 @@ impl ChatView {
     }
 
     /// Copy the "Other"/free-text inputs into the form.
-    fn read_question_inputs(&mut self, cx: &App) {
+    pub(super) fn read_question_inputs(&mut self, cx: &App) {
         if let Some(panel) = self.questions.as_mut() {
             let mut number = 0;
             for (i, input) in panel.inputs.iter().enumerate() {
@@ -343,6 +390,11 @@ impl ChatView {
             return false;
         };
         let id = &panel.form.request.id;
+        if self.hosts.question(host, id).is_none() {
+            // The next render says that the question is gone and keeps the answer.
+            cx.notify();
+            return false;
+        }
         let cancel = !answered && panel.form.request.is_approval();
         let sent = match (answered, cancel) {
             (true, _) => self.hosts.answer_with_images(
@@ -357,6 +409,9 @@ impl ChatView {
         if let Err(error) = sent {
             self.notice(error, true, cx);
             return false;
+        }
+        if answered && let Some(answer) = UnsentAnswer::from_panel(panel, cx) {
+            self.sent_answers.insert((host, id.clone()), answer);
         }
         self.closed_questions
             .entry(host)
@@ -397,6 +452,12 @@ impl ChatView {
         } else {
             panel.form.cancel_response()
         };
+        if let Some(owner) = &panel.owner
+            && answered
+            && let Some(answer) = UnsentAnswer::from_panel(panel, cx)
+        {
+            self.sent_answers.insert((owner.host, id.clone()), answer);
+        }
         self.session.main.close_questions(id);
         // The server lists the live dialog until it receives the response.
         if let Some(selected) = &self.session.selected {
@@ -456,6 +517,8 @@ fn render_question_title(title: String, cx: &App) -> Div {
 
 /// The open `ask_questions` request with one text input per question.
 pub(super) struct QuestionsPanel {
+    /// The session that asked; None for an approval.
+    pub(super) owner: Option<Selected>,
     pub(super) form: QuestionsForm,
     /// Tracked by the whole panel: its option keys apply while it holds the keyboard.
     focus: FocusHandle,
@@ -824,6 +887,7 @@ impl QuestionsPanel {
     }
 
     fn new(
+        owner: Option<Selected>,
         inbox: Option<usize>,
         request: crate::questions::QuestionsRequest,
         window: &mut Window,
@@ -845,6 +909,7 @@ impl QuestionsPanel {
             })
             .collect();
         QuestionsPanel {
+            owner,
             form: QuestionsForm::new(request),
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),

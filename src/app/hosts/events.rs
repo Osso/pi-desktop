@@ -5,6 +5,11 @@ impl ChatView {
     pub(super) fn on_host_event(&mut self, ix: usize, event: HostEvent, cx: &mut Context<Self>) {
         let selected_here = self.session.selected.as_ref().is_some_and(|s| s.host == ix);
         match event {
+            HostEvent::Rpc(event) | HostEvent::LeftRpc(event)
+                if self.on_live_answer_response(ix, &event) =>
+            {
+                cx.notify();
+            }
             HostEvent::Rpc(event) => self.apply_selected_rpc(selected_here, event, cx),
             HostEvent::LeftRpc(response) => self.left_send_answered(&response),
             HostEvent::Online => self.host_online(ix, cx),
@@ -40,7 +45,12 @@ impl ChatView {
             HostEvent::Started { session_id, text } => {
                 self.open_started_session(ix, &session_id, text, cx);
             }
-            HostEvent::Answered { .. } => {}
+            HostEvent::Answered { question_id, .. } => {
+                self.sent_answers.remove(&(ix, question_id));
+            }
+            HostEvent::AnswerFailed { question_id, text } => {
+                self.listed_answer_failed(ix, &question_id, &text, cx);
+            }
             HostEvent::DesktopAlert {
                 kind,
                 session_id,

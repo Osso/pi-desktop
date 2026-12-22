@@ -971,3 +971,122 @@ fn image_answers_follow_the_question_on_live_and_inbox_routes(cx: &mut TestAppCo
         );
     }
 }
+
+fn prompt_text(chat: &Entity<ChatView>, cx: &TestAppContext) -> String {
+    chat.read_with(cx, |chat, cx| chat.input.read(cx).value().to_string())
+}
+
+fn shown_messages(cx: &mut TestAppContext, window: AnyWindowHandle) -> usize {
+    use gpui_kit::component::WindowExt as _;
+    cx.update_window(window, |_, window, cx| window.notifications(cx).len())
+        .unwrap()
+}
+
+/// An agent can withdraw its own question while the user types the answer.
+#[gpui_kit::test]
+fn an_answer_typed_for_a_withdrawn_live_question_moves_to_the_prompt_box(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let ask = json!({"type":"extension_ui_request", "method":"questions", "id":"first",
+        "questions":[{"question":"Which port?"}]});
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.session.main.apply(&ask);
+        cx.notify();
+    });
+    draw(cx, window);
+    cx.simulate_input(window, "use 8080");
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(json!({"type":"extension_ui_dismiss", "id":"first"}), cx);
+        cx.notify();
+    });
+    cx.simulate_keystrokes(window, "ctrl-enter");
+    draw(cx, window);
+    assert_eq!(prompt_text(&chat, cx), "Which port?\nuse 8080");
+    cx.simulate_keystrokes(window, "1");
+    assert_eq!(prompt_text(&chat, cx), "Which port?\nuse 80801");
+    assert_eq!(shown_messages(cx, window), 1);
+    chat.update(cx, |chat, _| {
+        assert!(chat.questions.is_none());
+        assert!(chat.hosts.take_outbox(0).is_empty(), "nothing was sent");
+    });
+}
+
+/// The withdrawal and the answer can cross on their way.
+#[gpui_kit::test]
+fn a_refused_live_answer_moves_to_the_prompt_box(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let ask = json!({"type":"extension_ui_request", "method":"questions", "id":"first",
+        "questions":[{"question":"Which port?"}]});
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.session.main.apply(&ask);
+        cx.notify();
+    });
+    draw(cx, window);
+    cx.simulate_input(window, "use 8080");
+    cx.simulate_keystrokes(window, "ctrl-enter");
+    let sent = chat
+        .update(cx, |chat, _| chat.hosts.take_outbox(0))
+        .remove(0);
+    let refusal = json!({"type":"response", "id":sent["id"], "command":"session_rpc", "success":false,
+        "error":{"code":"already_resolved", "message":"The question was withdrawn."}});
+    chat.update(cx, |chat, cx| {
+        for event in chat.hosts.receive(0, refusal) {
+            chat.on_hub_event(0, event, cx);
+        }
+    });
+    draw(cx, window);
+    assert_eq!(prompt_text(&chat, cx), "Which port?\nuse 8080");
+    assert_eq!(shown_messages(cx, window), 1);
+}
+
+/// The text goes to the session that asked, not to the open one.
+#[gpui_kit::test]
+fn an_answer_to_a_closed_inbox_question_moves_to_its_own_session(cx: &mut TestAppContext) {
+    for sent_first in [false, true] {
+        let (window, chat) = open_chat(cx);
+        let question = |state: &str| {
+            json!({"questionId":"release:q", "sessionId":"release", "createdAt":1, "state":state,
+                "review":"none", "questions":[{"question":"Notes?"}]})
+        };
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.hosts
+                .receive(0, build_listed_question_update(10, question("pending")));
+            chat.open_next_question(cx);
+        });
+        draw(cx, window);
+        cx.simulate_input(window, "ship it");
+        let reply = if sent_first {
+            cx.simulate_keystrokes(window, "ctrl-enter");
+            let sent = chat
+                .update(cx, |chat, _| chat.hosts.take_outbox(0))
+                .remove(0);
+            assert_eq!(sent["type"], "answer_question");
+            json!({"type":"response", "id":sent["id"], "command":"answer_question", "success":false,
+                "error":{"code":"already_resolved", "message":"Already resolved"}})
+        } else {
+            build_listed_question_update(11, question("cancelled"))
+        };
+        chat.update(cx, |chat, cx| {
+            for event in chat.hosts.receive(0, reply) {
+                chat.on_hub_event(0, event, cx);
+            }
+            cx.notify();
+        });
+        draw(cx, window);
+        assert_eq!(prompt_text(&chat, cx), "", "the open session's prompt box");
+        chat.read_with(cx, |chat, _| {
+            assert!(chat.questions.is_none());
+            let owner = super::hosts::Selected {
+                host: 0,
+                session_id: "release".into(),
+            };
+            assert_eq!(
+                chat.composer.composer_restores[&Some(owner)],
+                "Notes?\nship it"
+            );
+        });
+        assert_eq!(shown_messages(cx, window), 1);
+    }
+}

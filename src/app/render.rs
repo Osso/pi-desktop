@@ -96,11 +96,11 @@ impl ChatView {
         // gpui-kit does not tie the rem size to the theme's text size: without
         // this, every rem-based size stays at 16 px whatever the zoom.
         window.set_rem_size(cx.theme().font_size);
+        self.sync_questions(window, cx);
         for error in self.session_action_errors.drain(..) {
             log::warn!("{error}");
             window.push_notification(Notification::error(error), cx);
         }
-        self.sync_questions(window, cx);
         if !self.body_view() {
             // Opening or dismissing a hidden transcript dialog must not move keyboard focus.
             self.sync_dialog(window, cx);

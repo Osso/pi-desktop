@@ -123,6 +123,11 @@ pub enum HostEvent {
         question_id: String,
         delivery: String,
     },
+    /// The machine did not take an answer.
+    AnswerFailed {
+        question_id: String,
+        text: String,
+    },
     /// `list_directory` of `path` answered: its subdirectories' names, none
     /// when it failed (a partly typed path does not exist).
     Listed {

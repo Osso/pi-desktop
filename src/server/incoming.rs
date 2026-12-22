@@ -310,14 +310,16 @@ impl Host {
     }
 
     fn on_answer_failure(&mut self, question_id: String, code: &str, text: &str) -> Vec<HostEvent> {
-        let machine = &self.host_id;
         self.answering.remove(&question_id);
         if matches!(code, "already_resolved" | "not_found") {
             self.questions.remove(&question_id);
         }
         vec![
             HostEvent::Changed,
-            HostEvent::Failed(format!("The answer was not taken by {machine}: {text}")),
+            HostEvent::AnswerFailed {
+                question_id,
+                text: text.to_owned(),
+            },
         ]
     }
 

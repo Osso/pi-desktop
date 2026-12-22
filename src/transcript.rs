@@ -446,6 +446,10 @@ impl Transcript {
         self.questions.front()
     }
 
+    pub fn questions(&self) -> impl Iterator<Item = &QuestionsRequest> {
+        self.questions.iter()
+    }
+
     /// Whether the `ask_questions` call `tool_call_id` waits for an answer.
     pub fn asks_in_call(&self, tool_call_id: &str) -> bool {
         self.questions

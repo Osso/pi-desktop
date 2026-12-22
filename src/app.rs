@@ -43,6 +43,7 @@ mod submission_tests;
 mod summary_edit;
 mod temp_file;
 mod tools;
+mod unsent_answers;
 mod update;
 mod workflows;
 
@@ -136,6 +137,8 @@ pub struct ChatView {
     closed_questions: std::collections::HashMap<usize, std::collections::HashSet<String>>,
     /// Form for the transcript's active `ask_questions` request.
     questions: Option<QuestionsPanel>,
+    /// Answers on their way, by machine and request ID, in case it refuses them.
+    sent_answers: std::collections::HashMap<(usize, String), unsent_answers::UnsentAnswer>,
     scroller: Entity<MessageScrollerState>,
     input: Entity<TextareaState>,
     /// Model or session picker.
@@ -313,6 +316,7 @@ impl ChatView {
             sidebar: Default::default(),
             diff: Default::default(),
             closed_questions: Default::default(),
+            sent_answers: Default::default(),
             questions: None,
             scroller,
             input,
@@ -630,9 +634,10 @@ impl ChatView {
 
     /// Clear the Inbox selection when its question closes or leaves user
     /// review, or its session's worker is gone.
-    fn clear_stale_inbox_selection(&mut self) {
+    /// True when the open entry is gone from the Inbox.
+    fn clear_stale_inbox_selection(&mut self) -> bool {
         let View::Inbox { open } = &mut self.view else {
-            return;
+            return false;
         };
         let current = match open {
             Some(InboxOpen::Question(host, id)) => self
@@ -647,6 +652,7 @@ impl ChatView {
         if !current {
             *open = None;
         }
+        !current
     }
 }
 
