@@ -29,6 +29,7 @@ gpui_kit::assets::icon_assets!(
         ListEnd,
         MessageCircle,
         MessageCircleQuestionMark,
+        MessageSquareReply,
         Moon,
         Paperclip,
         Pause,
@@ -74,7 +75,7 @@ mod tests {
     use gpui_kit::AssetSource as _;
     use gpui_kit::assets::IconName;
 
-    const APP_ICONS: [IconName; 46] = [
+    const APP_ICONS: [IconName; 47] = [
         IconName::Bell,
         IconName::Keyboard,
         IconName::Sun,
@@ -117,6 +118,7 @@ mod tests {
         IconName::Zap,
         IconName::Bot,
         IconName::MessageCircleQuestionMark,
+        IconName::MessageSquareReply,
         IconName::Moon,
         IconName::Diff,
         IconName::Paperclip,
