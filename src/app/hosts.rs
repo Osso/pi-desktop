@@ -256,6 +256,10 @@ impl ChatView {
 
     fn start_failed(&mut self, ix: usize, text: String, cx: &mut Context<Self>) {
         self.session.loading = still_opening(self.session.loading, self.session.selected.as_ref());
+        if let Some(asleep) = self.session.waking.take_if(|target| target.host == ix) {
+            self.session.selected = Some(asleep);
+            self.session.worker_stopped = true;
+        }
         if !self.end_new_session_start(ix, text.clone(), cx) {
             self.notice(text, true, cx);
         }
@@ -381,6 +385,8 @@ impl ChatView {
         if !same_attaching {
             self.session.pending_command = None;
         }
+        let waking = |target: &Selected| target.host == ix && target.session_id == session_id;
+        self.session.waking = self.session.waking.take().filter(waking);
         self.session.pending_agent = None;
         // The chosen session shows in place of the inbox, the sessions
         // list or the New session page; a picker belonged to the previous one.
@@ -483,10 +489,73 @@ impl ChatView {
         }
     }
 
-    /// In place of the composer when the open session's worker stopped.
+    /// The open session when Pi server unloaded it: it takes prompts, which wake it.
+    fn sleeping_session(&self) -> Option<&SessionSummary> {
+        let open = self.session.selected.as_ref()?;
+        self.hosts.list[open.host]
+            .session(&open.session_id)
+            .filter(|session| {
+                self.session.worker_stopped && self.session.child.is_none() && session.is_unloaded()
+            })
+    }
+
+    /// The open session's worker stopped and nothing wakes it but Resume.
+    pub(super) fn needs_resume(&self) -> bool {
+        self.session.worker_stopped && self.sleeping_session().is_none()
+    }
+
+    /// Wake the open sleeping session. Its draft stays in place until the
+    /// session is attached, so a failed wake loses nothing.
+    pub(super) fn wake_to_submit(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.sleeping_session().is_none() {
+            return false;
+        }
+        self.session.waking = self.session.selected.clone();
+        self.resume_stopped(cx);
+        true
+    }
+
+    /// Submit the draft that woke the open session, once it is attached.
+    pub(super) fn submit_after_wake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let attached = self
+            .session
+            .selected
+            .as_ref()
+            .filter(|_| !self.session.loading)
+            .is_some_and(|open| self.hosts.list[open.host].attachment().is_some());
+        if attached && self.session.waking.is_some() {
+            self.session.waking = None;
+            self.submit(window, cx);
+        }
+    }
+
+    /// Above the composer of a sleeping session.
+    fn render_sleeping(session: &SessionSummary, cx: &App) -> AnyElement {
+        let text = match session.wakes_at_ms() {
+            Some(at) => format!(
+                "Sleeping until {}. A message wakes it earlier and cancels this plan.",
+                crate::picker::wake_time(at, super::sidebar::unix_now())
+            ),
+            None => "This session is unloaded. A message wakes it.".into(),
+        };
+        let note = div()
+            .debug_selector({
+                let text = text.clone();
+                move || format!("session-sleeping:{text}")
+            })
+            .text_sm()
+            .text_color(tokens::muted_text(cx))
+            .child(text);
+        super::rows::column(note).into_any_element()
+    }
+
+    /// Why the open session has no worker, with Resume unless it sleeps.
     pub(super) fn render_worker_stopped(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.session.worker_stopped || self.session.child.is_some() {
             return None;
+        }
+        if let Some(session) = self.sleeping_session() {
+            return Some(Self::render_sleeping(session, cx));
         }
         let card = super::header::panel(cx).child(
             h_flex()

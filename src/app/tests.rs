@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
-fn ok(id: &Value, command: &str, data: Value) -> Value {
+pub(super) fn ok(id: &Value, command: &str, data: Value) -> Value {
     json!({"type": "response", "id": id, "command": command, "success": true, "data": data})
 }
 

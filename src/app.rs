@@ -469,6 +469,9 @@ impl ChatView {
         if self.submit_handled_early(&typed, window, cx) {
             return;
         }
+        if self.wake_to_submit(cx) {
+            return;
+        }
         self.clear_submitted_draft(window, cx);
         if !self.run_submitted_command(&typed, cx) {
             self.submit_prompt(typed, cx);

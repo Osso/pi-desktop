@@ -29,8 +29,11 @@ pub(in crate::app) struct OpenSessionState {
     pub(in crate::app) attach_status_request: u64,
     /// First of the two filtered get_entries replies for the current history load.
     pub(in crate::app) pending_entries: Option<Vec<Value>>,
-    /// The open session's worker stopped: a Resume button replaces the composer.
+    /// The open session has no worker: a Resume button replaces the composer,
+    /// unless Pi server unloaded the session (see `ChatView::needs_resume`).
     pub(in crate::app) worker_stopped: bool,
+    /// The sleeping session being woken to submit its draft once it is attached.
+    pub(in crate::app) waking: Option<Selected>,
     pub(in crate::app) footer: crate::footer::Footer,
     /// When the running turn started (`agent_start`), for "Thinking... 12s".
     pub(in crate::app) run_started: Option<std::time::Instant>,

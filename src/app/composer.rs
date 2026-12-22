@@ -459,6 +459,7 @@ impl ChatView {
         if self.composer_pending()
             || (typed.is_empty() && self.composer.files.is_empty())
             || self.session.child.is_some()
+            || self.wake_to_submit(cx)
         {
             return;
         }

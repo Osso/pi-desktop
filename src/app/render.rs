@@ -113,6 +113,7 @@ impl ChatView {
         self.sync_summary_edit(window, cx);
         self.swap_draft(window, cx);
         self.apply_composer_restore(window, cx);
+        self.submit_after_wake(window, cx);
         self.finish_window_restore();
     }
 
@@ -233,7 +234,7 @@ impl ChatView {
             .children(self.render_widgets(WidgetPlacement::AboveEditor, cx))
             .children(self.render_above_composer(cx))
             .children(self.render_worker_stopped(cx));
-        let controls = match self.composer_visible() && !self.session.worker_stopped {
+        let controls = match self.composer_visible() && !self.needs_resume() {
             true => bottom.child(self.render_composer(window, cx)),
             false => bottom,
         }

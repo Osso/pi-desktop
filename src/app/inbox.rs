@@ -98,7 +98,7 @@ impl ChatView {
                         .child(reply)
                 }))
                 .children(self.render_worker_stopped(cx))
-                .when(show_composer && !self.session.worker_stopped, |el| {
+                .when(show_composer && !self.needs_resume(), |el| {
                     el.child(self.render_composer(window, cx))
                 })
                 .into_any_element(),

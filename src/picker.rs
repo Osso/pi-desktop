@@ -191,6 +191,21 @@ pub fn relative_age(then: i64, now: i64) -> String {
 
 pub const UNLOADED_LABEL: &str = "Unloaded";
 
+/// When a sleeping session wakes, in local time; with the date unless it is today.
+pub fn wake_time(wakes_at_ms: i64, now: i64) -> String {
+    let local = |at: Option<chrono::DateTime<chrono::Utc>>| {
+        at.unwrap_or_default().with_timezone(&chrono::Local)
+    };
+    let at = local(chrono::DateTime::from_timestamp_millis(wakes_at_ms));
+    let today = local(chrono::DateTime::from_timestamp(now, 0));
+    let format = if at.date_naive() == today.date_naive() {
+        "%H:%M"
+    } else {
+        "%Y-%m-%d %H:%M"
+    };
+    at.format(format).to_string()
+}
+
 /// A session row's turn detail. The attached client can see an event before the summary.
 /// `busy` comes from [`crate::server::session_busy`].
 pub fn turn_label(turn: SessionTurn, busy: bool, now: i64) -> (String, bool) {

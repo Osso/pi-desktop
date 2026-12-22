@@ -368,3 +368,109 @@ fn reconnects_back_off_to_a_minute() {
     let later = reconnect_delay(20);
     assert!(later >= Duration::from_secs(60) && later <= Duration::from_secs(75));
 }
+
+/// s1 is open when its worker ends; `fields` are what its summary then adds.
+fn open_ended_session(
+    cx: &mut gpui_kit::TestAppContext,
+    fields: serde_json::Value,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    gpui_kit::Entity<crate::app::ChatView>,
+) {
+    use serde_json::json;
+    let (window, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, _| chat.links.clear());
+    let mut session = json!({"sessionId":"s1", "cwd":"/p", "status":"ended", "owner":"server"});
+    let fields = fields.as_object().unwrap().clone();
+    session.as_object_mut().unwrap().extend(fields);
+    let update = json!({"type":"session_updated", "revision":2, "session":session});
+    crate::app::tests::apply_frame(&chat, cx, update);
+    crate::app::tests::draw(cx, window);
+    (window, chat)
+}
+
+/// Type "go" and send it; the frame that resumes s1.
+fn wake_with_message(
+    cx: &mut gpui_kit::TestAppContext,
+    window: gpui_kit::AnyWindowHandle,
+    chat: &gpui_kit::Entity<crate::app::ChatView>,
+) -> serde_json::Value {
+    cx.simulate_keystrokes(window, "g o enter");
+    let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    let resumes: Vec<_> = sent
+        .into_iter()
+        .filter(|frame| frame["type"] == "start_session")
+        .collect();
+    assert_eq!(resumes.len(), 1, "{resumes:?}");
+    assert_eq!(resumes[0]["resumeSessionId"], "s1");
+    resumes[0].clone()
+}
+
+#[gpui_kit::test]
+fn a_message_wakes_the_open_sleeping_session_and_is_sent_once(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{apply_frame, build_attach_reply, draw, ok};
+    use serde_json::json;
+    let wakes = "2099-01-02T12:00:00.000Z";
+    let (window, chat) =
+        open_ended_session(cx, json!({"unloaded":true, "scheduledResumeAt":wakes}));
+    let at = crate::server::unix_millis_of(&json!(wakes)).unwrap();
+    let text = format!(
+        "session-sleeping:Sleeping until {}. A message wakes it earlier and cancels this plan.",
+        crate::picker::wake_time(at, 0)
+    );
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    assert!(visual.debug_bounds(text.leak()).is_some());
+    let resume = wake_with_message(cx, window, &chat);
+    let session = json!({"sessionId":"s1", "cwd":"/p", "status":"running", "owner":"server",
+        "attachment":"rpc", "runtimeInstanceId":"r2"});
+    let started = json!({"session":session});
+    apply_frame(&chat, cx, ok(&resume["id"], "start_session", started));
+    draw(cx, window);
+    let sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert!(!sent.iter().any(|f| f["command"]["type"] == "prompt"));
+    let attach = sent.iter().find(|f| f["type"] == "attach_session").unwrap();
+    let snapshot = json!({"get_messages":{"messages":[]}});
+    apply_frame(&chat, cx, build_attach_reply(&attach["id"], "r2", snapshot));
+    draw(cx, window);
+    draw(cx, window);
+    chat.update(cx, |chat, cx| {
+        let sent = chat.hosts.take_outbox(0);
+        let prompts: Vec<_> = sent
+            .iter()
+            .filter(|f| f["command"]["type"] == "prompt")
+            .collect();
+        assert_eq!(prompts.len(), 1, "{sent:?}");
+        assert_eq!(prompts[0]["command"]["message"], "go");
+        assert_eq!(chat.input.read(cx).value(), "");
+    });
+}
+
+#[gpui_kit::test]
+fn a_failed_wake_keeps_the_message_and_the_sleeping_session(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{apply_frame, draw};
+    use serde_json::json;
+    let (window, chat) = open_ended_session(cx, json!({"unloaded":true}));
+    let resume = wake_with_message(cx, window, &chat);
+    draw(cx, window);
+    let failed = json!({"type":"response", "id":resume["id"], "command":"start_session",
+        "success":false, "error":{"code":"failed", "message":"no memory"}});
+    apply_frame(&chat, cx, failed);
+    draw(cx, window);
+    chat.read_with(cx, |chat, cx| {
+        assert!(chat.is_open(0, "s1"));
+        assert_eq!(chat.input.read(cx).value(), "go");
+        assert!(chat.composer_visible() && !chat.needs_resume());
+        assert!(chat.session.waking.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn a_stopped_worker_still_asks_to_resume(cx: &mut gpui_kit::TestAppContext) {
+    let (window, chat) = open_ended_session(cx, serde_json::json!({}));
+    cx.simulate_keystrokes(window, "g o enter");
+    chat.update(cx, |chat, _| {
+        assert!(chat.needs_resume());
+        let sent = chat.hosts.take_outbox(0);
+        assert!(!sent.iter().any(|f| f["type"] == "start_session"));
+    });
+}

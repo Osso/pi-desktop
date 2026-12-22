@@ -15,7 +15,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use super::{ChatView, sidebar};
-use crate::picker::{UNLOADED_LABEL, age, turn_label};
+use crate::picker::{UNLOADED_LABEL, age, turn_label, wake_time};
 use crate::server::{Host, SessionSummary};
 
 mod render;
@@ -277,6 +277,9 @@ fn session_detail(
     busy: Option<bool>,
     now: i64,
 ) -> (String, Option<bool>) {
+    let sleeping = session
+        .wakes_at_ms()
+        .map(|at| format!("Sleeping until {}", wake_time(at, now)));
     let state = match (
         archived,
         session.running,
@@ -284,7 +287,7 @@ fn session_detail(
         session.display_turn().zip(busy),
     ) {
         (true, _, _, _) => "archived",
-        _ if session.unloaded => UNLOADED_LABEL,
+        _ if session.unloaded => sleeping.as_deref().unwrap_or(UNLOADED_LABEL),
         (false, true, false, Some((turn, busy))) => {
             let (label, busy) = turn_label(turn, busy, now);
             return (label, Some(busy));

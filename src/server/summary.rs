@@ -96,6 +96,9 @@ pub struct SessionSummary {
     pub keep_open: bool,
     /// Pi server unloaded the idle session; a resume wakes it.
     pub unloaded: bool,
+    /// When Pi server resumes the session by itself (`schedule_resume`), in Unix
+    /// milliseconds; also present while the session is loaded.
+    pub scheduled_resume_ms: Option<i64>,
     /// Pi server is restoring the saved session; its worker is not ready yet.
     pub loading: bool,
     /// The managed project the session runs in; absent for ordinary paths.
@@ -153,6 +156,7 @@ impl SessionSummary {
             server_control: value["serverControl"].as_bool() == Some(true),
             keep_open: value["keepOpen"].as_bool() == Some(true),
             unloaded: value["unloaded"].as_bool() == Some(true),
+            scheduled_resume_ms: unix_millis_of(&value["scheduledResumeAt"]),
             loading: value["loading"].as_bool() == Some(true),
             project_id: text("projectId"),
         })
@@ -172,6 +176,11 @@ impl SessionSummary {
     /// A wake can retain the unloaded marker until the new worker is ready.
     pub fn is_unloaded(&self) -> bool {
         self.unloaded && !self.loading && !self.running
+    }
+
+    /// When an unloaded session wakes by itself, in Unix milliseconds.
+    pub fn wakes_at_ms(&self) -> Option<i64> {
+        self.scheduled_resume_ms.filter(|_| self.is_unloaded())
     }
 
     /// A server worker runs it: it can be attached and stopped.

@@ -31,7 +31,7 @@ impl ChatView {
         if !std::mem::take(&mut self.composer.focus_after_navigation) || !show_composer {
             return;
         }
-        if self.composer_pending() || self.session.worker_stopped {
+        if self.composer_pending() || self.needs_resume() {
             return;
         }
         if self.questions.is_some() || self.session.dialog.is_some() || self.picker.is_some() {
@@ -79,7 +79,7 @@ impl ChatView {
             return false;
         }
         let composer_shown = self.composer_visible()
-            && !self.session.worker_stopped
+            && !self.needs_resume()
             && !self.composer_pending()
             && self.questions.is_none()
             && self.session.dialog.is_none()
