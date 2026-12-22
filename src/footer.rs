@@ -124,7 +124,9 @@ impl Footer {
             event["command"].as_str(),
         ) {
             (Some(kind @ ("compaction_start" | "compaction_end")), _, _) => {
-                self.compacting = kind == "compaction_start";
+                // A summary made in the background is only put in place.
+                self.compacting =
+                    kind == "compaction_start" && event["appliesBackgroundResult"] != true;
                 false // The transcript also needs the notice.
             }
             (Some("extension_ui_request"), Some("setStatus"), _) => {

@@ -118,3 +118,18 @@ fn failed_responses_and_assistant_errors_become_error_notices() {
         ]
     );
 }
+
+#[test]
+fn applying_a_background_compaction_does_not_look_like_a_new_one() {
+    let mut transcript = Transcript::default();
+    transcript.apply(
+        &json!({"type":"compaction_start", "reason":"threshold", "appliesBackgroundResult":true}),
+    );
+    assert_eq!(
+        transcript.rows(),
+        &[Row::Notice {
+            text: "Background compaction applied".into(),
+            error: false
+        }]
+    );
+}

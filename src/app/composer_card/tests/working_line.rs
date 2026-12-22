@@ -15,6 +15,8 @@ fn compaction_is_visible_without_a_turn_and_restored_on_attach(cx: &mut gpui_kit
         assert_eq!(chat.working_text(None), label);
         chat.apply_rpc(json!({"type":"compaction_end","aborted":true}), cx);
         assert_eq!(chat.working_text(None), None);
+        chat.apply_rpc(json!({"type":"compaction_start","reason":"threshold","appliesBackgroundResult":true}), cx);
+        assert_eq!(chat.working_text(None), None);
         let status = |text| json!({"type":"extension_ui_request","method":"setStatus","statusKey":"background-compaction","statusText":text});
         chat.apply_rpc(status("compacting"), cx);
         assert_eq!(chat.working_text(None), label);

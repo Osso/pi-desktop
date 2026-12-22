@@ -4,7 +4,7 @@ The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to
 
 ## What it must do
 
-- [x] Show `Compacting context…` above the main composer during reported compaction, including while a send waits and when reattaching mid-compaction. Clear the label when compaction ends.
+- [x] Show `Compacting context…` above the main composer during reported compaction, including while a send waits and when reattaching mid-compaction. Clear the label when compaction ends. When `compaction_start` has `appliesBackgroundResult: true`, the summary was already made: show only the line `Background compaction applied`.
 - [x] On return to a session, show the original pending message without resending it if a reply can still arrive. Acceptance clears the pending message. If switching sessions cancels a send before dispatch, restore the message and attachments to the original session’s draft without resending it.
 - [x] If a prompt is rejected after you switch sessions, restore its text and attachments to the original draft without resending it. Keep the remote paths of copied files so you can send the draft again without attaching the files again.
 - [x] If the connection drops before acknowledgment, check the reconnect snapshot for confirmation. Show a confirmed prompt only in the transcript, not also in the draft. If the snapshot does not confirm the send, preserve its text and attachments in the original session’s draft. Do not resend it automatically.

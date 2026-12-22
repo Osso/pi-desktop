@@ -175,6 +175,9 @@ impl Transcript {
                 format!("Retries failed: {}", str_field(event, "finalError")),
                 true,
             ),
+            "compaction_start" if event["appliesBackgroundResult"] == true => {
+                self.push_notice("Background compaction applied", false)
+            }
             "compaction_start" => self.push_notice(
                 format!("Compacting context ({})", str_field(event, "reason")),
                 false,
