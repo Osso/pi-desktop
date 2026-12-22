@@ -36,7 +36,7 @@ gpui-kit = { version = "1.1", features = [
     "tree-sitter-yaml",
 ] }
 # Bevelled-metal controls shared by our GPUI apps.
-gpui-widgets = { git = "https://github.com/Osso/gpui-widgets", rev = "bdcc5c9ed2b35c54c3ae6610d4866e127d5164cc" }
+gpui-widgets = { git = "https://github.com/Osso/gpui-widgets", rev = "f9a9ad895ed1ac95af82f78efa8d2c75dcf30318" }
 log = "0.4.35"
 # Match TextView's Markdown parser so linkification skips code blocks and existing links.
 markdown = "1"
