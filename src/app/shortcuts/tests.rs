@@ -1,20 +1,17 @@
 use super::*;
 use crate::app::tests::{draw, open_chat};
 use gpui_kit::{AppContext as _, Focusable as _, TestAppContext};
+use gpui_widgets::shortcuts::{rebind, reset, reset_all};
 use serde_json::json;
-
-fn key(name: &'static str) -> Keystroke {
-    Keystroke::parse(name).unwrap()
-}
 
 #[gpui_kit::test]
 fn composer_dispatches_only_current_keys_and_keeps_text_input(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (window, chat) = open_chat(cx);
     cx.update(|cx| {
-        load_from(dir.path().join("shortcuts.json"), cx).unwrap();
-        rebind("pick_model", &key("ctrl-shift-m"), cx).unwrap();
-        rebind("all_sessions", &key("ctrl-shift-l"), cx).unwrap();
+        load_from(&dir.path().join("shortcuts.json"), cx).unwrap();
+        rebind("pick_model", "ctrl-shift-m", cx).unwrap();
+        rebind("all_sessions", "ctrl-shift-l", cx).unwrap();
     });
     chat.update(cx, |chat, _| {
         chat.links.clear();
@@ -22,11 +19,8 @@ fn composer_dispatches_only_current_keys_and_keeps_text_input(cx: &mut TestAppCo
     });
     draw(cx, window);
     cx.update_window(window, |_, window, cx| {
-        chat.read(cx)
-            .input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        let input = chat.read(cx).input.read(cx).focus_handle(cx);
+        input.focus(window, cx);
     })
     .unwrap();
     draw(cx, window);
@@ -51,22 +45,15 @@ fn composer_dispatches_only_current_keys_and_keeps_text_input(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-fn slot_keys_survive_reload_and_reset_together(cx: &mut TestAppContext) {
+fn agent_slot_keys_survive_reload_and_reset(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("shortcuts.json");
     let (window, chat) = open_chat(cx);
     cx.update(|cx| {
-        load_from(path.clone(), cx).unwrap();
-        rebind("agent_1", &key("ctrl-alt-j"), cx).unwrap();
-        rebind("session_1", &key("ctrl-alt-s"), cx).unwrap();
-        cx.remove_global::<Runtime>();
-        load_from(path.clone(), cx).unwrap();
-        assert_eq!(label_for("agent_1", cx), "Ctrl+Alt+J");
-        assert!(pressed(&key("ctrl-1"), cx).is_none());
-        assert!(matches!(
-            pressed(&key("ctrl-alt-s"), cx),
-            Some(Route::Session(1))
-        ));
+        load_from(&path, cx).unwrap();
+        rebind("agent_1", "ctrl-alt-j", cx).unwrap();
+        load_from(&path, cx).unwrap();
+        assert_eq!(hint("agent_1", cx), "Ctrl+Alt+J");
     });
     chat.update(cx, |chat, _| {
         chat.links.clear();
@@ -81,40 +68,63 @@ fn slot_keys_survive_reload_and_reset_together(cx: &mut TestAppContext) {
     });
     cx.update(|cx| {
         reset_all(cx).unwrap();
-        assert!(list(cx).iter().all(|entry| !entry.modified));
-        assert_eq!(label_for("agent_1", cx), "Alt+1");
-        assert_eq!(label_for("session_1", cx), "Ctrl+1");
+        assert_eq!(hint("agent_1", cx), "Alt+1");
     });
-    assert_eq!(fs::read_to_string(path).unwrap(), "{}");
 }
 
 #[gpui_kit::test]
-fn rejected_keys_and_failed_writes_leave_shortcuts_unchanged(cx: &mut TestAppContext) {
+fn a_file_with_one_key_for_each_action_is_converted_and_keeps_every_change(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shortcuts.json");
+    fs::write(&path, r#"{"rename": "f3", "zoom_in": "ctrl-alt-="}"#).unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        load_from(&path, cx).unwrap();
+        assert_eq!(hint("rename", cx), "F3");
+        assert_eq!(hint("zoom_in", cx), "Ctrl+Alt+=");
+        assert_eq!(hint("new_session", cx), "Ctrl+N");
+    });
+    let read = || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap();
+    let converted = json!({"rename": ["f3"], "zoom_in": ["ctrl-alt-="]});
+    assert_eq!(read(), converted);
+    cx.update(|cx| load_from(&path, cx).unwrap());
+    assert_eq!(read(), converted);
+}
+
+#[gpui_kit::test]
+fn an_unreadable_file_and_fixed_keys_leave_the_shortcuts_as_they_are(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("shortcuts.json");
     cx.update(|cx| {
         gpui_kit::init(cx);
         fs::write(&path, "bad data").unwrap();
-        assert!(load_from(path.clone(), cx).is_err());
-        assert!(rebind("pick_model", &key("ctrl-shift-m"), cx).is_err());
+        assert!(load_from(&path, cx).is_err());
+        assert!(rebind("pick_model", "ctrl-shift-m", cx).is_err());
+        assert_eq!(hint("pick_model", cx), "Ctrl+M");
         assert_eq!(fs::read_to_string(&path).unwrap(), "bad data");
         fs::remove_file(&path).unwrap();
-        load_from(path.clone(), cx).unwrap();
-        for name in [
-            "ctrl-p",
-            "ctrl-+",
-            "alt-1",
-            "x",
-            "shift-x",
-            "ctrl-enter",
-            "secondary-v",
-        ] {
-            let stroke = Keystroke::parse_with_os(name, cx.platform_info().os).unwrap();
-            assert!(rebind("pick_model", &stroke, cx).is_err(), "{name}");
+        load_from(&path, cx).unwrap();
+        for key in ["ctrl-enter", "escape", "ctrl-v"] {
+            assert!(rebind("pick_model", key, cx).is_err(), "{key}");
         }
         assert!(!path.exists());
-        fs::create_dir(&path).unwrap();
-        assert!(rebind("pick_model", &key("ctrl-shift-m"), cx).is_err());
-        assert_eq!(label_for("pick_model", cx), "Ctrl+M");
+    });
+}
+
+#[gpui_kit::test]
+fn a_tooltip_names_no_key_for_an_action_that_lost_its_key(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        load_from(&dir.path().join("shortcuts.json"), cx).unwrap();
+        assert_eq!(
+            with_key("Toggle diff", "toggle_diff", cx),
+            "Toggle diff (Ctrl+D)"
+        );
+        rebind("toggle_sidebar", "ctrl-d", cx).unwrap();
+        assert_eq!(with_key("Toggle diff", "toggle_diff", cx), "Toggle diff");
+        assert!(list(cx).iter().all(|(key, _)| !key.is_empty()));
     });
 }

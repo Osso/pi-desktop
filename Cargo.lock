@@ -2984,10 +2984,15 @@ dependencies = [
 [[package]]
 name = "gpui-widgets"
 version = "0.1.0"
-source = "git+https://github.com/Osso/gpui-widgets?rev=ba53f999d3a9479483a36f3e61591476e219a118#ba53f999d3a9479483a36f3e61591476e219a118"
+source = "git+https://github.com/Osso/gpui-widgets?rev=bde741c248feda98d08c52ee0dfe6aad513d1213#bde741c248feda98d08c52ee0dfe6aad513d1213"
 dependencies = [
+ "anyhow",
  "gpui-kit",
+ "serde",
+ "serde_json",
  "smallvec",
+ "tempfile",
+ "unicode-segmentation",
 ]
 
 [[package]]

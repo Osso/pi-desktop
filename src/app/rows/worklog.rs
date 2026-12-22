@@ -9,7 +9,7 @@ use gpui_widgets::Button;
 
 use super::super::tools;
 use super::{ROW_GAP, RowContext, column, recorded_time, rpx};
-use crate::app::shortcuts::label_for;
+use crate::app::shortcuts::with_key;
 use crate::theme::tokens;
 use crate::transcript::{Row, ToolRow, ToolStatus};
 use crate::worklog::{self, Slot, Tone};
@@ -120,12 +120,12 @@ fn entry_icon(tool: &ToolRow) -> Lucide {
 }
 
 fn background_tool_button(id: String, cx: &App) -> Button {
-    let key = label_for("background_tool", cx);
+    let tip = with_key("Run this tool in the background", "background_tool", cx);
     Button::new(id)
         .ghost()
         .xsmall()
         .label("Background")
-        .tooltip(format!("Run this tool in the background ({key})"))
+        .tooltip(tip)
 }
 
 /// Background on the open session's one running detachable call.

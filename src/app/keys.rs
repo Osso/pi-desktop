@@ -122,11 +122,7 @@ impl ChatView {
         {
             return true;
         }
-        self.select_slot(keystroke, cx)
-            || self.select_running_slot(keystroke, cx)
-            || self.on_model_key(keystroke, cx)
-            || self.on_page_key(keystroke, window, cx)
-            || self.type_into_composer(keystroke, window, cx)
+        self.on_page_key(keystroke, window, cx) || self.type_into_composer(keystroke, window, cx)
     }
 
     /// A key pressed while the keyboard is on a reply's text view that is no
@@ -163,7 +159,14 @@ impl ChatView {
             return false;
         }
         self.root_focus.focus(window, cx);
-        self.on_window_key(keystroke, window, cx)
+        if !self.on_window_key(keystroke, window, cx) {
+            // The bindings of this event were already looked up from the old focus.
+            let keystroke = keystroke.clone();
+            window.defer(cx, move |window, cx| {
+                window.dispatch_keystroke(keystroke, cx);
+            });
+        }
+        true
     }
 
     /// Esc after the window-level views: cancel the dialog, close the picker,

@@ -542,7 +542,7 @@ fn page_keys_return_to_the_prompt_draft_and_workflow_cards(cx: &mut TestAppConte
 
 /// A reply scrolled out of the drawn rows can still own the keyboard.
 #[gpui_kit::test]
-fn page_up_scrolls_after_the_focused_reply_scrolled_out_of_view(cx: &mut TestAppContext) {
+fn window_keys_work_after_the_focused_reply_scrolled_out_of_view(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         for i in 0..60 {
@@ -563,17 +563,20 @@ fn page_up_scrolls_after_the_focused_reply_scrolled_out_of_view(cx: &mut TestApp
             .clone()
             .expect("the last reply is drawn")
     });
-    cx.update_window(window, |_, window, cx| {
-        reply.read(cx).focus_handle().clone().focus(window, cx)
-    })
-    .unwrap();
-    chat.update(cx, |chat, cx| {
-        chat.scroller.update(cx, |scroller, cx| {
-            scroller.scroll_to_item(10, cx);
+    let leave_the_focused_reply = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            reply.read(cx).focus_handle().clone().focus(window, cx)
         })
-    });
-    draw(cx, window);
-    draw(cx, window);
+        .unwrap();
+        chat.update(cx, |chat, cx| {
+            chat.scroller.update(cx, |scroller, cx| {
+                scroller.scroll_to_item(10, cx);
+            })
+        });
+        draw(cx, window);
+        draw(cx, window);
+    };
+    leave_the_focused_reply(cx);
     let top = |cx: &mut TestAppContext| {
         chat.read_with(cx, |chat, cx| chat.scroller.read(cx).logical_scroll_top())
     };
@@ -585,4 +588,10 @@ fn page_up_scrolls_after_the_focused_reply_scrolled_out_of_view(cx: &mut TestApp
         (after.item_ix, after.offset_in_item) < (before.item_ix, before.offset_in_item),
         "PageUp scrolled up: before {before:?}, after {after:?}"
     );
+    leave_the_focused_reply(cx);
+    cx.simulate_keystrokes(window, "ctrl-l");
+    cx.run_until_parked();
+    chat.read_with(cx, |chat, _| {
+        assert!(chat.sessions_view().is_some(), "a shortcut runs too")
+    });
 }

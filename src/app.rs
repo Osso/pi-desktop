@@ -240,9 +240,6 @@ impl ChatView {
             .push(cx.intercept_keystrokes(move |event, window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     if matches!(this.view, View::Settings) {
-                        if this.capture_shortcut(&event.keystroke, window, cx) {
-                            cx.stop_propagation();
-                        }
                         return;
                     }
                     if !this.image_viewer.is_open()

@@ -250,20 +250,6 @@ impl ChatView {
             self.open_session(host, &session_id, cx);
         }
     }
-
-    /// Ctrl+1-9 opens that Running row; Ctrl+0 the Supervisor.
-    pub(super) fn select_running_slot(
-        &mut self,
-        keystroke: &Keystroke,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(super::shortcuts::Route::Session(slot)) = super::shortcuts::pressed(keystroke, cx)
-        else {
-            return false;
-        };
-        self.switch_running(RunningTarget::Number(*slot), cx);
-        true
-    }
 }
 
 pub(super) fn unix_now_ms() -> u64 {
@@ -447,8 +433,8 @@ impl ChatView {
                         cx,
                     )
                     .tooltip(|window, cx| {
-                        let key = super::shortcuts::label_for("toggle_settings", cx);
-                        Tooltip::new(format!("Settings ({key})")).build(window, cx)
+                        let tip = super::shortcuts::with_key("Settings", "toggle_settings", cx);
+                        Tooltip::new(tip).build(window, cx)
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx))),
                 ),

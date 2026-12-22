@@ -8,24 +8,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::ChatView;
-use crate::app::shortcuts::{self, Shortcut};
-
-/// Keyboard shortcuts that are not editable in Settings.
-pub(super) const FIXED_HOTKEYS: &[(&str, &str)] = &[
-    ("Enter", "Send (steer while a turn runs)"),
-    ("Shift+Enter", "New line"),
-    ("Escape", "Abort the turn / close a panel"),
-    (
-        "Escape Escape",
-        "Roll back to an earlier prompt (idle, empty composer)",
-    ),
-    ("Up / Down", "Recall earlier prompts (empty composer)"),
-    ("PageUp / PageDown", "Scroll the transcript"),
-    ("1-9, or Up/Down and Enter (questions)", "Pick an answer"),
-    ("Ctrl+Enter (questions)", "Send the answers"),
-    ("Ctrl+V", "Paste text or an image"),
-    ("Tab (pickers)", "Switch session scope"),
-];
+use crate::app::shortcuts;
 
 /// RPC commands whose responses this module handles.
 const HANDLED: &[&str] = &[
@@ -151,13 +134,8 @@ fn export_action(args: &str) -> Option<Builtin> {
     send(json!({"type": "export_html", "outputPath": args}))
 }
 
-fn hotkeys_text(shortcuts: &[Shortcut]) -> String {
-    let editable = shortcuts
-        .iter()
-        .map(|shortcut| (shortcut.key.as_str(), shortcut.label));
-    let lines = editable
-        .chain(FIXED_HOTKEYS.iter().copied())
-        .map(|(keys, what)| format!("  {keys} — {what}"));
+fn hotkeys_text(keys: &[(String, String)]) -> String {
+    let lines = keys.iter().map(|(key, what)| format!("  {key} — {what}"));
     std::iter::once("Keyboard shortcuts".to_owned())
         .chain(lines)
         .collect::<Vec<_>>()
@@ -367,8 +345,7 @@ impl ChatView {
 #[cfg(test)]
 mod tests {
     use super::{
-        Builtin, Shortcut, builtin_action, extension_list, hotkeys_text, model_list, tool_list,
-        trust_text,
+        Builtin, builtin_action, extension_list, hotkeys_text, model_list, tool_list, trust_text,
     };
     use serde_json::json;
 
@@ -443,20 +420,15 @@ mod tests {
     }
 
     #[test]
-    fn hotkeys_text_shows_edited_and_fixed_bindings() {
-        let text = hotkeys_text(&[Shortcut {
-            id: "pick_model",
-            group: "Models",
-            label: "Pick the model",
-            key: "Ctrl+Shift+M".into(),
-            modified: true,
-        }]);
-        assert!(
-            text.lines()
-                .any(|line| line == "  Ctrl+Shift+M — Pick the model")
+    fn hotkeys_text_lists_one_key_per_line() {
+        let text = hotkeys_text(&[
+            ("Ctrl+Shift+M".into(), "Pick the model".into()),
+            ("Shift+Enter".into(), "New line".into()),
+        ]);
+        assert_eq!(
+            text,
+            "Keyboard shortcuts\n  Ctrl+Shift+M — Pick the model\n  Shift+Enter — New line"
         );
-        assert!(text.lines().any(|line| line == "  Shift+Enter — New line"));
-        assert!(!text.lines().any(|line| line.starts_with("  Ctrl+M — ")));
     }
 
     #[gpui_kit::test]

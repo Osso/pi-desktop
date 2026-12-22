@@ -1,13 +1,13 @@
 //! Desktop and local Pi workers share these alert preferences.
 mod delivery;
-use super::{ChatView, Page, View, group, row, tokens};
+use super::{ChatView, Page, View};
 use anyhow::{Context as _, Result};
 pub(in crate::app) use delivery::send;
-use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::{
-    App, Context, Div, Global, InteractiveElement as _, ParentElement as _, Styled as _, div,
+    AnyElement, App, Context, Global, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, div,
 };
-use gpui_widgets::Switch;
+use gpui_widgets::{Palette, Switch, group, meta, row};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
 
@@ -72,17 +72,16 @@ fn preferences(cx: &mut App) -> Result<Preferences> {
     Ok(cx.global::<Notifications>().prefs)
 }
 
-pub(super) fn panel(cx: &mut Context<ChatView>) -> Div {
+pub(super) fn panel(p: &Palette, cx: &mut Context<ChatView>) -> Vec<AnyElement> {
     let prefs = match preferences(cx) {
         Ok(prefs) => prefs,
         Err(e) => {
-            return group(cx)
-                .p_4()
-                .text_color(cx.theme().danger)
-                .child(format!("Cannot load notification settings: {e:#}"));
+            let error = format!("Cannot load notification settings: {e:#}");
+            return vec![meta(error, p.danger).into_any_element()];
         }
     };
     let master = toggle(
+        p,
         "enabled",
         "Desktop notifications",
         prefs.enabled,
@@ -93,6 +92,7 @@ pub(super) fn panel(cx: &mut Context<ChatView>) -> Div {
     let disabled = !prefs.enabled;
     let rows = [
         toggle(
+            p,
             "questions",
             "Questions that need an answer",
             prefs.questions,
@@ -101,6 +101,7 @@ pub(super) fn panel(cx: &mut Context<ChatView>) -> Div {
             cx,
         ),
         toggle(
+            p,
             "completed",
             "Completed turns",
             prefs.completed,
@@ -109,6 +110,7 @@ pub(super) fn panel(cx: &mut Context<ChatView>) -> Div {
             cx,
         ),
         toggle(
+            p,
             "errors",
             "Failed turns",
             prefs.errors,
@@ -117,6 +119,7 @@ pub(super) fn panel(cx: &mut Context<ChatView>) -> Div {
             cx,
         ),
         toggle(
+            p,
             "sound",
             "Play a sound",
             prefs.sound,
@@ -125,28 +128,24 @@ pub(super) fn panel(cx: &mut Context<ChatView>) -> Div {
             cx,
         ),
     ];
-    let controls = group(cx).child(master).children(
-        rows.into_iter()
-            .map(|item| item.border_t_1().border_color(cx.theme().border)),
-    );
+    let rows = [master].into_iter().chain(rows).collect();
     let scope =
         "Muting notifications does not hide Inbox questions. Your desktop controls sound playback.";
-    v_flex().gap_3().child(controls).child(
-        div()
-            .text_sm()
-            .text_color(tokens::muted_text(cx))
-            .child(scope),
-    )
+    vec![
+        group(p, None, rows),
+        meta(scope, p.text_muted).into_any_element(),
+    ]
 }
 
 fn toggle(
+    p: &Palette,
     id: &'static str,
     label: &'static str,
     on: bool,
     disabled: bool,
     change: fn(&mut Preferences, bool),
     cx: &mut Context<ChatView>,
-) -> Div {
+) -> AnyElement {
     let set = cx.listener(move |chat, requested: &bool, _, cx| {
         if !matches!(chat.view, View::Settings) || chat.settings.page != Page::Notifications {
             return;
@@ -166,7 +165,9 @@ fn toggle(
         .accessibility_label(label)
         .on_change(move |on, _, window, cx| set(&on, window, cx));
     row(
+        p,
         label,
+        "",
         div()
             .id(id)
             .debug_selector(move || format!("notify-{id}"))
@@ -186,9 +187,11 @@ mod tests {
         let path = directory.path().join("notifications.json");
         let (window, chat) = open_chat(cx);
         cx.update(|cx| cx.set_global(Notifications::load(path.clone()).unwrap()));
-        chat.update(cx, |chat, cx| chat.toggle_settings(cx));
+        chat.update(cx, |chat, cx| {
+            chat.toggle_settings(cx);
+            chat.settings.page = super::Page::Notifications;
+        });
         for selector in [
-            "settings-Notifications",
             "notify-sound",
             "notify-questions",
             "notify-completed",

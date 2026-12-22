@@ -23,7 +23,7 @@ use super::hosts::Selected;
 use super::picker::ExternalEditor;
 use super::rpx;
 use crate::agents::LiveActivity;
-use crate::app::shortcuts::label_for;
+use crate::app::shortcuts::with_key;
 use crate::theme::tokens;
 
 /// Max width of the composer (T3 Code's `max-w-208`).
@@ -415,7 +415,7 @@ impl ChatView {
             .label(self.toolbar_model_label())
             .dropdown_caret(true)
             .text_color(muted)
-            .tooltip(format!("Pick a model ({})", label_for("pick_model", cx)))
+            .tooltip(with_key("Pick a model", "pick_model", cx))
             .on_click(cx.listener(|this, _, _, cx| this.request_composer_model_picker("", cx)))
     }
 

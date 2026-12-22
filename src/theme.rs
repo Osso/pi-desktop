@@ -264,6 +264,26 @@ pub fn highlight(cx: &App) -> &'static str {
     cx.try_global::<Highlight>().map_or("Theme", |h| h.0)
 }
 
+/// The accent that the highlight `name` gives: its own colour, else the desktop's, else the
+/// theme's.
+pub fn highlight_color(name: &str, cx: &App) -> gpui_kit::Hsla {
+    let own = find_highlight(name).and_then(|(_, rgb)| rgb);
+    let desktop = || cx.try_global::<ShellAccent>()?.0.map(|accent| accent.color);
+    if let Some(rgb) = own.or_else(desktop) {
+        return gpui_kit::rgb(rgb).into();
+    }
+    let theme = Theme::global(cx);
+    let config = if theme.mode.is_dark() {
+        &theme.dark_theme
+    } else {
+        &theme.light_theme
+    };
+    let primary = config.colors.primary.as_deref();
+    primary
+        .and_then(|color| gpui_kit::component::try_parse_color(color).ok())
+        .unwrap_or(theme.primary)
+}
+
 /// Color the current theme's primary slots with the chosen highlight.
 /// Unchanged colors are left alone, so it can run on every theme change.
 pub fn apply_highlight(cx: &mut App) {

@@ -242,9 +242,46 @@ impl ChatView {
         rows::column_of(composer_card::COMPOSER_WIDTH, controls)
     }
 
+    /// The keys that do nothing while an enlarged image covers the window.
+    fn bind_model_and_slot_actions(root: Div, cx: &mut Context<Self>) -> Div {
+        fn on<A: Action>(
+            root: Div,
+            cx: &mut Context<ChatView>,
+            run: fn(&mut ChatView, &A, &mut Context<ChatView>),
+        ) -> Div {
+            root.on_action(cx.listener(move |this, action: &A, _, cx| {
+                if !this.image_viewer.is_open() {
+                    run(this, action, cx);
+                }
+            }))
+        }
+        let root = on(root, cx, |this, _: &picker::PickModel, cx| {
+            this.request_composer_model_picker("", cx)
+        });
+        let root = on(root, cx, |this, _: &picker::NextModel, cx| {
+            this.cycle_model(false, cx)
+        });
+        let root = on(root, cx, |this, _: &picker::PreviousModel, cx| {
+            this.cycle_model(true, cx)
+        });
+        let root = on(root, cx, |this, _: &picker::ToggleTools, cx| {
+            this.toggle_all_tools(cx)
+        });
+        let root = on(root, cx, |this, _: &picker::ToggleThinking, cx| {
+            this.toggle_all_thinking(cx)
+        });
+        let root = on(root, cx, |this, action: &picker::OpenRunning, cx| {
+            this.switch_running(sidebar::RunningTarget::Number(action.0), cx)
+        });
+        on(root, cx, |this, action: &picker::ShowAgent, cx| {
+            this.select_slot(action.0, cx)
+        })
+    }
+
     /// The window-wide keyboard actions.
     pub(super) fn bind_chat_actions(root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_action(cx.listener(Self::cycle_thinking))
+        Self::bind_model_and_slot_actions(root, cx)
+            .on_action(cx.listener(Self::cycle_thinking))
             .on_action(cx.listener(Self::rename_from_keyboard))
             .on_action(cx.listener(|this, _: &picker::QueueFollowUp, window, cx| {
                 this.submit_follow_up(window, cx)

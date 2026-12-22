@@ -381,20 +381,15 @@ impl ChatView {
     }
 
     /// Alt+0 shows the main session, Alt+1-9 an agent slot, as in the TUI.
-    pub(super) fn select_slot(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let Some(super::shortcuts::Route::Agent(slot)) = super::shortcuts::pressed(keystroke, cx)
-        else {
-            return false;
-        };
-        let target = match *slot {
+    pub(super) fn select_slot(&mut self, slot: u64, cx: &mut Context<Self>) {
+        let target = match slot {
             0 => None,
             n => match self.agents.slot_target(n) {
                 Some(agent) => Some(agent.id.clone()),
-                None => return false,
+                None => return,
             },
         };
         self.open_agent_transcript(target, cx);
-        true
     }
 
     /// Recheck the child when a menu item is picked; the menu can outlive it.

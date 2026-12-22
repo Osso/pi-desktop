@@ -2,28 +2,31 @@
 //! auto-compaction belongs to the selected session.
 //! Clicks delivered after leaving Settings do not apply changes or close the new view.
 
-mod bindings;
 mod login;
 pub(super) mod notifications;
-mod size;
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry, h_flex};
-use gpui_kit::component::{Icon, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ActiveTheme as _, Icon, Theme, ThemeMode, ThemeRegistry};
 use gpui_kit::*;
-use gpui_widgets::{Button, Metal as _, Palette, list_row};
+use gpui_widgets::{
+    Palette, SettingsPage, ShortcutsPage, group, highlight_row, interface_size_row, row,
+    settings_panel,
+};
 use serde_json::{Value, json};
 
 use super::rpx;
 use super::{ChatView, View};
-use crate::theme::tokens;
+use crate::theme;
+
+/// Percent of the base text size.
+const INTERFACE_SIZES: [u16; 10] = [75, 90, 100, 110, 120, 125, 150, 175, 200, 225];
 
 #[derive(Default)]
 pub(super) struct Settings {
     page: Page,
     login_checked: bool,
-    bindings: Option<bindings::Editor>,
+    /// Made when its page is first shown.
+    shortcuts: Option<Entity<ShortcutsPage>>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -36,14 +39,12 @@ enum Page {
 }
 
 impl Page {
-    fn title(self) -> &'static str {
-        match self {
-            Self::General => "General",
-            Self::Appearance => "Appearance",
-            Self::Notifications => "Notifications",
-            Self::Shortcuts => "Shortcuts",
-        }
-    }
+    const ALL: [(Self, &str, Lucide); 4] = [
+        (Self::General, "General", Lucide::Zap),
+        (Self::Appearance, "Appearance", Lucide::Sun),
+        (Self::Notifications, "Notifications", Lucide::Bell),
+        (Self::Shortcuts, "Shortcuts", Lucide::Keyboard),
+    ];
 }
 
 impl ChatView {
@@ -58,7 +59,6 @@ impl ChatView {
             Some("select_brightness") => {
                 ("Text brightness", crate::theme::set_brightness(name, cx))
             }
-            Some("select_highlight") => ("Highlight", crate::theme::set_highlight(name, cx)),
             _ => {
                 self.send(command, cx);
                 self.send(json!({"type": "get_state"}), cx);
@@ -73,56 +73,40 @@ impl ChatView {
     }
 
     pub(super) fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let narrow = window.viewport_size().width < cx.theme().font_size * (610. / 16.);
         if window.focused(cx).is_none() || self.input.read(cx).focus_handle(cx).is_focused(window) {
             self.root_focus.focus(window, cx);
         }
+        let p = Palette::of(cx);
         let page = self.settings.page;
-        let body = match page {
-            Page::General => self.general_settings(cx),
-            Page::Appearance => self.appearance_settings(cx),
-            Page::Notifications => notifications::panel(cx),
-            Page::Shortcuts => self.shortcut_settings(window, cx),
+        let content = match page {
+            Page::General => vec![self.general_settings(&p, cx)],
+            Page::Appearance => vec![self.appearance_settings(&p, cx)],
+            Page::Notifications => notifications::panel(&p, cx),
+            Page::Shortcuts => vec![self.shortcuts_page(cx).into_any_element()],
         };
-        let done = Button::new("settings-close")
-            .debug_selector(|| "settings-close".into())
-            .label("Done")
-            .ghost()
-            .small()
-            .on_click(cx.listener(|this, _, window, cx| {
-                if matches!(this.view, View::Settings) {
-                    this.close_body_view(window, cx);
-                }
-            }));
-        let content = v_flex()
-            .w_full()
-            .max_w(rpx(600.))
-            .gap_5()
-            .pb_8()
-            .child(
-                h_flex()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(page.title()),
-                    )
-                    .child(done),
-            )
-            .child(body);
-        let scroll = div()
-            .id(("settings-scroll", page as usize))
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .h_full()
-            .overflow_y_scroll()
-            .child(h_flex().justify_center().items_start().p_5().child(content));
-        let root = if narrow { v_flex() } else { h_flex() };
-        root.size_full()
+        let pages = Page::ALL.map(|(page, label, icon)| {
+            SettingsPage::new(page, label).icon(Icon::new(icon).size(rpx(18.)))
+        });
+        let pick = cx.listener(|this, page: &Page, window, cx| {
+            if matches!(this.view, View::Settings) && this.settings.page != *page {
+                this.settings = Settings {
+                    page: *page,
+                    ..Default::default()
+                };
+                this.root_focus.focus(window, cx);
+                cx.notify();
+            }
+        });
+        let panel = settings_panel(
+            &p,
+            pages.into(),
+            page,
+            move |page, window, cx| pick(&page, window, cx),
+            content,
+        );
+        div()
+            .size_full()
             .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
             .track_focus(&self.root_focus)
             .key_context(super::picker::CHAT_CONTEXT)
             .on_action(
@@ -130,88 +114,44 @@ impl ChatView {
                     this.toggle_settings(cx)
                 }),
             )
-            .on_action(|_: &super::picker::ZoomIn, _, cx| crate::theme::zoom(1, cx))
-            .on_action(|_: &super::picker::ZoomOut, _, cx| crate::theme::zoom(-1, cx))
-            .child(self.settings_navigation(narrow, cx))
-            .child(scroll)
-    }
-
-    fn settings_navigation(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
-        let nav = if narrow {
-            h_flex().flex_wrap().border_b_1().w_full()
-        } else {
-            v_flex().w(rpx(210.)).h_full().border_r_1()
-        };
-        let items = [
-            (Page::General, Lucide::Zap),
-            (Page::Appearance, Lucide::Sun),
-            (Page::Notifications, Lucide::Bell),
-            (Page::Shortcuts, Lucide::Keyboard),
-        ];
-        let palette = Palette::of(cx);
-        nav.flex_none()
-            .bg(cx.theme().sidebar)
-            .border_color(cx.theme().border)
-            .p_3()
-            .gap_1()
-            .children(items.into_iter().map(|(page, icon)| {
-                let active = self.settings.page == page;
-                let theme = cx.theme();
-                list_row(page.title(), &palette, active)
-                    .tab_index(0)
-                    .focus_visible(|el| el.bg(theme.accent))
-                    .debug_selector(move || format!("settings-{}", page.title()).into())
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .text_sm()
-                    .cursor_pointer()
-                    .when(active, |item| item.font_weight(FontWeight::MEDIUM))
-                    .when(!active, |item| item.text_color(tokens::muted_text(cx)))
-                    .child(
-                        Icon::new(icon)
-                            .size(rpx(18.))
-                            .when(active, |icon| icon.text_color(palette.accent_text())),
-                    )
-                    .child(page.title())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if matches!(this.view, View::Settings) && this.settings.page != page {
-                            this.settings = Settings {
-                                page,
-                                ..Default::default()
-                            };
-                            this.root_focus.focus(window, cx);
-                            cx.notify();
-                        }
-                    }))
+            .on_action(|_: &super::picker::ZoomIn, _, cx| theme::zoom(1, cx))
+            .on_action(|_: &super::picker::ZoomOut, _, cx| theme::zoom(-1, cx))
+            // Recording a shortcut takes its keys, Escape too, before this.
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close_body_view(window, cx);
+                    cx.stop_propagation();
+                }
             }))
+            .child(panel)
     }
 
-    fn general_settings(&mut self, cx: &mut Context<Self>) -> Div {
+    fn shortcuts_page(&mut self, cx: &mut Context<Self>) -> Entity<ShortcutsPage> {
+        self.settings
+            .shortcuts
+            .get_or_insert_with(|| cx.new(ShortcutsPage::new))
+            .clone()
+    }
+
+    fn general_settings(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         if !self.settings.login_checked {
             self.settings.login_checked = true;
             login::refresh(cx);
         }
         let compaction = self.session.footer.auto_compaction();
         let compaction_choices = boolean_choices("set_auto_compaction", compaction);
-        let toggles = self.segmented("setting-compaction", compaction_choices, cx);
-        let control = if self.session.selected.is_some() {
-            toggles.into_any_element()
+        let compaction = if self.session.selected.is_some() {
+            let toggles = self.segmented("setting-compaction", compaction_choices, cx);
+            row(p, "Auto-compaction", "", toggles)
         } else {
-            div()
-                .text_sm()
-                .text_color(tokens::muted_text(cx))
-                .child("Open a session to change this setting.")
-                .into_any_element()
+            let detail = "Open a session to change this setting.";
+            row(p, "Auto-compaction", detail, div())
         };
-        let login = login::control(cx);
-        let compaction = row("Auto-compaction", control).when(login.is_some(), |item| {
-            item.border_t_1().border_color(cx.theme().border)
-        });
-        group(cx).children(login).child(compaction)
+        let rows = login::control(p, cx).into_iter().chain([compaction]);
+        group(p, None, rows.collect())
     }
 
-    fn appearance_settings(&self, cx: &mut Context<Self>) -> Div {
+    fn appearance_settings(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let current_theme = Theme::global(cx);
         let current_theme_name = match current_theme.mode {
             ThemeMode::Light => current_theme.light_theme.name.clone(),
@@ -226,19 +166,8 @@ impl ChatView {
                 command: json!({"type": "select_theme", "name": theme.name.as_ref()}),
             })
             .collect();
-        let theme = self.segmented("setting-theme", theme_choices, cx);
-        let current_highlight = crate::theme::highlight(cx);
-        let highlight_choices = crate::theme::HIGHLIGHTS
-            .iter()
-            .map(|(name, _)| Choice {
-                label: if *name == "Theme" { "System" } else { *name }.into(),
-                selected: *name == current_highlight,
-                command: json!({"type": "select_highlight", "name": name}),
-            })
-            .collect();
-        let highlight = self.segmented("setting-highlight", highlight_choices, cx);
-        let current_brightness = crate::theme::brightness(cx);
-        let brightness_choices = crate::theme::BRIGHTNESS
+        let current_brightness = theme::brightness(cx);
+        let brightness_choices = theme::BRIGHTNESS
             .iter()
             .map(|(name, _)| Choice {
                 label: (*name).into(),
@@ -246,21 +175,64 @@ impl ChatView {
                 command: json!({"type": "select_brightness", "name": name}),
             })
             .collect();
+        let themes = self.segmented("setting-theme", theme_choices, cx);
         let brightness = self.segmented("setting-brightness", brightness_choices, cx);
-        v_flex().gap_5().child(size::interface_size(cx)).child(
-            group(cx)
-                .child(row("Theme", theme))
-                .child(
-                    row("Highlight", highlight)
-                        .border_t_1()
-                        .border_color(cx.theme().border),
-                )
-                .child(
-                    row("Text brightness", brightness)
-                        .border_t_1()
-                        .border_color(cx.theme().border),
-                ),
+        let rows = vec![
+            self.interface_size(p, cx),
+            row(p, "Theme", "", themes),
+            self.highlight(p, cx),
+            row(p, "Text brightness", "", brightness),
+        ];
+        group(p, None, rows)
+    }
+
+    fn interface_size(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let pick = cx.listener(|this, percent: &u16, _, cx| {
+            this.apply_appearance("Interface size", cx, |cx| {
+                theme::set_interface_size_percent(*percent, cx)
+            })
+        });
+        interface_size_row(
+            p,
+            &INTERFACE_SIZES,
+            theme::interface_size_percent(cx),
+            cx.text_scale_factor(),
+            move |percent, window, cx| pick(&percent, window, cx),
         )
+    }
+
+    fn highlight(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let pick = cx.listener(|this, name: &&'static str, _, cx| {
+            this.apply_appearance("Highlight", cx, |cx| theme::set_highlight(name, cx))
+        });
+        let options = theme::HIGHLIGHTS.map(|(name, _)| {
+            let label = if name == "Theme" { "System" } else { name };
+            (name, label.into(), theme::highlight_color(name, cx))
+        });
+        highlight_row(
+            p,
+            "System follows the Noctalia colours.",
+            options,
+            theme::highlight(cx),
+            move |name, window, cx| pick(&name, window, cx),
+        )
+    }
+
+    /// Apply a setting of this computer, unless the click arrives after Settings closed.
+    fn apply_appearance(
+        &mut self,
+        setting: &str,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut App) -> anyhow::Result<()>,
+    ) {
+        if !matches!(self.view, View::Settings) {
+            return;
+        }
+        if let Err(err) = apply(cx) {
+            self.session_action_errors
+                .push(format!("{setting}: {err:#}"));
+        }
+        cx.notify();
     }
 
     fn segmented(&self, id: &'static str, options: Vec<Choice>, cx: &mut Context<Self>) -> Div {
@@ -287,24 +259,6 @@ impl ChatView {
     }
 }
 
-fn group(cx: &App) -> Div {
-    v_flex().w_full().rounded(rpx(14.)).plate(&Palette::of(cx))
-}
-
-fn row(label: &'static str, control: impl IntoElement) -> Div {
-    h_flex()
-        .flex_wrap()
-        .justify_between()
-        .gap_x_4()
-        .gap_y(rpx(10.))
-        .min_h(rpx(48.))
-        .px_4()
-        .py(rpx(10.))
-        .text_sm()
-        .child(label)
-        .child(control)
-}
-
 /// One option of a [`ChatView::segmented`] control and the command that selects it.
 struct Choice {
     label: SharedString,
@@ -326,14 +280,20 @@ fn boolean_choices(command: &str, current: Option<bool>) -> Vec<Choice> {
 #[cfg(test)]
 mod tests {
     use crate::app::tests::{draw, open_chat};
-    use gpui_kit::{TestAppContext, VisualTestContext, point};
+    use crate::app::{View, shortcuts};
+    use crate::theme;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        AnyWindowHandle, AppContext as _, ElementId, Entity, TestAppContext, VisualTestContext,
+        point,
+    };
     use serde_json::json;
 
     #[gpui_kit::test]
     fn dismissed_settings_controls_leave_the_inbox_and_session_unchanged(cx: &mut TestAppContext) {
-        use crate::app::{View, tests::click_before_repaint};
+        use crate::app::tests::click_before_repaint;
         let (window, chat) = open_chat(cx);
-        for selector in ["setting-compaction", "settings-close"] {
+        for selector in ["setting-compaction"] {
             chat.update(cx, |chat, cx| {
                 chat.links.clear();
                 chat.hosts.take_outbox(0);
@@ -401,5 +361,65 @@ mod tests {
                 json!({"type":"get_state"})
             ]
         );
+    }
+
+    fn settings_page(
+        cx: &mut TestAppContext,
+        index: usize,
+    ) -> (AnyWindowHandle, Entity<crate::app::ChatView>) {
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| chat.toggle_settings(cx));
+        click(cx, window, ("settings-page", index));
+        (window, chat)
+    }
+
+    fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) {
+        draw(cx, window);
+        cx.update_window(window, |_, window, cx| window.click(id, cx))
+            .unwrap();
+        draw(cx, window);
+    }
+
+    #[gpui_kit::test]
+    fn recording_a_shortcut_runs_nothing_and_escape_stops_it_before_it_closes_settings(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shortcuts.json");
+        let (window, chat) = settings_page(cx, 3);
+        cx.update(|cx| shortcuts::load_from(&path, cx).unwrap());
+        let in_settings = |cx: &mut TestAppContext| {
+            chat.read_with(cx, |chat, _| matches!(chat.view, View::Settings))
+        };
+        let field = ("toggle_settings", 0_usize);
+        click(cx, window, field);
+        cx.simulate_keystrokes(window, "escape");
+        assert!(in_settings(cx), "Escape stops the recording only");
+        click(cx, window, field);
+        cx.simulate_keystrokes(window, "ctrl-shift-j");
+        assert_eq!(
+            cx.update(|cx| shortcuts::hint("toggle_settings", cx)),
+            "Ctrl+Shift+J"
+        );
+        click(cx, window, field);
+        cx.simulate_keystrokes(window, "ctrl-shift-j");
+        assert!(in_settings(cx), "a recorded key does not run its action");
+        cx.simulate_keystrokes(window, "escape");
+        assert!(!in_settings(cx), "Escape closes Settings");
+        chat.read_with(cx, |chat, cx| {
+            assert!(chat.input.read(cx).value().is_empty())
+        });
+    }
+
+    #[gpui_kit::test]
+    fn appearance_offers_the_size_and_every_highlight(cx: &mut TestAppContext) {
+        let (window, _) = settings_page(cx, 1);
+        draw(cx, window);
+        cx.update_window(window, |_, window, _| {
+            assert!(window.try_find("size-larger").is_some());
+            let last = theme::HIGHLIGHTS.len() - 1;
+            assert!(window.try_find(("highlight", last)).is_some());
+        })
+        .unwrap();
     }
 }

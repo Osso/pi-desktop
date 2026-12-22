@@ -79,6 +79,8 @@ pub(super) fn open_test_window<V: Render>(
 ) -> (AnyWindowHandle, Entity<V>) {
     let opening = cx.update(|cx| {
         gpui_kit::init(cx);
+        gpui_widgets::input::bind_keys(cx);
+        super::shortcuts::bind_defaults(cx);
         gpui_kit::open_window(WindowOptions::default(), cx, build)
     });
     cx.run_until_parked();

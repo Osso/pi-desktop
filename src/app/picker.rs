@@ -56,9 +56,24 @@ actions!(
         ToggleInbox,
         NextQuestion,
         AllSessions,
-        ToggleSettings
+        ToggleSettings,
+        PickModel,
+        NextModel,
+        PreviousModel,
+        ToggleTools,
+        ToggleThinking
     ]
 );
+
+/// Open the Running row with this number; 0 is the Supervisor.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = pi_desktop, no_json)]
+pub struct OpenRunning(pub usize);
+
+/// Show the agent in this slot; 0 is the main session.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = pi_desktop, no_json)]
+pub struct ShowAgent(pub u64);
 
 /// Key contexts: deeper than gpui-kit's `Root`, whose Tab/Shift+Tab move focus.
 pub const CHAT_CONTEXT: &str = "PiChat";
@@ -206,26 +221,18 @@ impl ChatView {
         self.picker = Some(PickerState::Pending(picker));
     }
 
-    /// Window shortcuts for models and thinking; true when handled.
-    pub(super) fn on_model_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
-        use super::shortcuts::Route::*;
-        match super::shortcuts::pressed(keystroke, cx) {
-            Some(PickModel) => self.request_composer_model_picker("", cx),
-            Some(NextModel | PreviousModel) if self.session.child.is_some() => {
-                self.request_composer_model_picker("", cx);
-            }
-            Some(NextModel) => self.send(json!({"type": "cycle_model"}), cx),
-            Some(PreviousModel) => {
-                self.send(json!({"type": "cycle_model", "direction": "backward"}), cx)
-            }
-            Some(ToggleTools) => self.toggle_all_tools(cx),
-            Some(ToggleThinking) => self.toggle_all_thinking(cx),
-            _ => return false,
+    /// The next or previous model; a child agent has no cycle, so its picker opens.
+    pub(super) fn cycle_model(&mut self, backward: bool, cx: &mut Context<Self>) {
+        if self.session.child.is_some() {
+            self.request_composer_model_picker("", cx);
+        } else if backward {
+            self.send(json!({"type": "cycle_model", "direction": "backward"}), cx);
+        } else {
+            self.send(json!({"type": "cycle_model"}), cx);
         }
-        true
     }
 
-    fn toggle_all_tools(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_all_tools(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<_> = self
             .shown()
             .rows()
@@ -238,7 +245,7 @@ impl ChatView {
         self.toggle_all_expanded(ids, cx);
     }
 
-    fn toggle_all_thinking(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_all_thinking(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<_> = self
             .shown()
             .rows()
