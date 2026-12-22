@@ -513,14 +513,11 @@ impl ChatView {
         let started = self.session.run_started;
         // Preserve a held click across repaints of this turn, but not across turns or sessions.
         let id = SharedString::from(format!("composer-stop:{session:?}:{started:?}"));
-        Self::primary_button(id, "composer-stop")
-            .key(&p, Tone::Danger, Look::Rest)
-            .text_color(gpui_kit::white())
-            .cursor_pointer()
-            .hover(|el| el.key(&p, Tone::Danger, Look::Hover))
-            .tooltip(|window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new("Stop (Esc)").build(window, cx)
-            })
+        Button::new(id)
+            .debug_selector(|| "composer-stop".into())
+            .icon(Icon::new(Lucide::Square).text_color(p.danger))
+            .accessibility_label("Stop")
+            .tooltip("Stop (Esc)")
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.body_view()
                     && this.session.selected == session
@@ -531,7 +528,6 @@ impl ChatView {
                     this.abort(cx);
                 }
             }))
-            .child(Icon::new(Lucide::Square).size(rpx(14.)))
             .into_any_element()
     }
 
