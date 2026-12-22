@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -64,7 +65,17 @@ def build(tree, rev):
         if revision() != rev:
             sys.exit("HEAD changed during build")
         pending.rename(tree)
+    drop_old_output(tree.parent)
     print(tree, flush=True)
+
+
+def drop_old_output(trees):
+    """Keep this release tree and the one before it, and nothing Cargo cannot use again."""
+    # Each build compiles in a new source path, so Cargo never reuses the app's own output.
+    shutil.rmtree(TARGET / "release" / "build" / APP)
+    newest = sorted(trees.glob(f"{APP}-*"), key=lambda t: t.stat().st_mtime, reverse=True)
+    for old in newest[2:]:
+        shutil.rmtree(old)
 
 
 def client(*args, expected=None):
