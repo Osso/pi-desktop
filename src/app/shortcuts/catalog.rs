@@ -69,27 +69,30 @@ pub(super) fn shortcuts() -> Vec<Shortcut> {
 }
 
 pub(super) fn fixed() -> Vec<FixedKey> {
-    [
-        ("enter", "Send (steer while a turn runs)"),
-        ("shift-enter", "New line"),
-        ("escape", "Abort the turn or close a panel"),
+    let fixed: [(&'static [&'static str], &'static str); 10] = [
+        (&["enter"], "Send (steer while a turn runs)"),
+        (&["shift-enter"], "New line"),
+        (&["escape"], "Abort the turn or close a panel"),
         (
-            "escape escape",
+            &["escape escape"],
             "Roll back to an earlier prompt (idle, empty composer)",
         ),
-        ("up", "Recall an earlier prompt (empty composer)"),
-        ("down", "Recall a later prompt (empty composer)"),
-        ("pageup", "Scroll the transcript up"),
-        ("pagedown", "Scroll the transcript down"),
-        ("ctrl-enter", "Send the answers (questions)"),
-        ("ctrl-v", "Paste text or an image"),
-        ("tab", "Switch session scope (pickers)"),
-    ]
-    .into_iter()
-    .map(|(key, label)| FixedKey {
-        key,
-        group: "Context keys · fixed".into(),
-        label: label.into(),
-    })
-    .collect()
+        (&["up", "down"], "Recall earlier prompts (empty composer)"),
+        (&["pageup", "pagedown"], "Scroll the transcript"),
+        (
+            &["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+            "Pick an answer (questions)",
+        ),
+        (&["ctrl-enter"], "Send the answers (questions)"),
+        (&["ctrl-v"], "Paste text or an image"),
+        (&["tab"], "Switch session scope (pickers)"),
+    ];
+    fixed
+        .into_iter()
+        .map(|(keys, label)| FixedKey {
+            keys,
+            group: "Context keys · fixed".into(),
+            label: label.into(),
+        })
+        .collect()
 }

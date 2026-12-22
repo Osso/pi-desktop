@@ -232,6 +232,8 @@ impl ChatView {
             cx.new(|cx| MessageScrollerState::new(1, cx).with_alignment(ListAlignment::Bottom));
         let (input, subscription) = Self::create_prompt_input(window, cx);
         let mut view = Self::from_input_and_scroller(open, input, scroller, subscription, cx);
+        view.session_action_errors
+            .extend(shortcuts::take_load_error(cx));
         // The prompt box's own Up/Down/Tab bindings run before key listeners:
         // the suggestion keys are taken ahead of them here, and so are keys
         // that would reach no view (see `on_stray_focus_key`).

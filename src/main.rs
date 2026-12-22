@@ -164,9 +164,7 @@ fn main() {
         app::picker::bind_keys(cx);
         app::new_session::bind_keys(cx);
         gpui_widgets::input::bind_keys(cx);
-        if let Err(err) = app::shortcuts::load(cx) {
-            log::error!("load shortcuts: {err:#}");
-        }
+        app::shortcuts::load(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

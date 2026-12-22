@@ -9,8 +9,8 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{ActiveTheme as _, Icon, Theme, ThemeMode, ThemeRegistry};
 use gpui_kit::*;
 use gpui_widgets::{
-    Palette, SettingsPage, ShortcutsPage, group, highlight_row, interface_size_row, row,
-    settings_panel,
+    Button, Palette, SettingsPage, SettingsPanel, ShortcutsPage, group, highlight_row,
+    interface_size_row, row,
 };
 use serde_json::{Value, json};
 
@@ -27,6 +27,8 @@ pub(super) struct Settings {
     login_checked: bool,
     /// Made when its page is first shown.
     shortcuts: Option<Entity<ShortcutsPage>>,
+    /// Of the shown page; the next page starts with its own.
+    scroll: ScrollHandle,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -97,13 +99,21 @@ impl ChatView {
                 cx.notify();
             }
         });
-        let panel = settings_panel(
-            &p,
-            pages.into(),
-            page,
-            move |page, window, cx| pick(&page, window, cx),
-            content,
-        );
+        let done = Button::new("settings-close")
+            .debug_selector(|| "settings-close".into())
+            .label("Done")
+            .small()
+            .on_click(cx.listener(|this, _, window, cx| {
+                if matches!(this.view, View::Settings) {
+                    this.close_body_view(window, cx);
+                }
+            }));
+        let panel = SettingsPanel::new(pages.into(), page, move |page, window, cx| {
+            pick(&page, window, cx)
+        })
+        .trailing(done)
+        .track_scroll(&self.settings.scroll)
+        .children(content);
         div()
             .size_full()
             .bg(cx.theme().background)
@@ -119,7 +129,13 @@ impl ChatView {
             // Recording a shortcut takes its keys, Escape too, before this.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    this.close_body_view(window, cx);
+                    let shortcuts = this.settings.shortcuts.clone();
+                    let answered = shortcuts.is_some_and(|page| {
+                        page.update(cx, |page, cx| page.cancel_question(window, cx))
+                    });
+                    if !answered {
+                        this.close_body_view(window, cx);
+                    }
                     cx.stop_propagation();
                 }
             }))
@@ -129,7 +145,11 @@ impl ChatView {
     fn shortcuts_page(&mut self, cx: &mut Context<Self>) -> Entity<ShortcutsPage> {
         self.settings
             .shortcuts
-            .get_or_insert_with(|| cx.new(ShortcutsPage::new))
+            .get_or_insert_with(|| {
+                let page = cx.new(ShortcutsPage::new);
+                page.update(cx, |page, _| page.track_scroll(&self.settings.scroll));
+                page
+            })
             .clone()
     }
 
@@ -297,7 +317,7 @@ mod tests {
     fn dismissed_settings_controls_leave_the_inbox_and_session_unchanged(cx: &mut TestAppContext) {
         use crate::app::tests::click_before_repaint;
         let (window, chat) = open_chat(cx);
-        for selector in ["setting-compaction"] {
+        for selector in ["setting-compaction", "settings-close"] {
             chat.update(cx, |chat, cx| {
                 chat.links.clear();
                 chat.hosts.take_outbox(0);
@@ -408,6 +428,13 @@ mod tests {
         click(cx, window, field);
         cx.simulate_keystrokes(window, "ctrl-shift-j");
         assert!(in_settings(cx), "a recorded key does not run its action");
+        click(cx, window, field);
+        cx.simulate_keystrokes(window, "ctrl-n");
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "escape");
+        assert!(in_settings(cx), "Escape refuses to take the key first");
+        assert_eq!(cx.update(|cx| shortcuts::hint("new_session", cx)), "Ctrl+N");
+        draw(cx, window);
         cx.simulate_keystrokes(window, "escape");
         assert!(!in_settings(cx), "Escape closes Settings");
         chat.read_with(cx, |chat, cx| {

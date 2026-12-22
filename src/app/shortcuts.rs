@@ -10,19 +10,31 @@ use std::io::Write as _;
 use std::path::Path;
 
 use anyhow::{Context as _, Result};
-use gpui_kit::App;
+use gpui_kit::{App, Global};
 pub(crate) use gpui_widgets::shortcuts::hint;
 use gpui_widgets::shortcuts::{Shortcuts, glyph};
 use serde_json::Value;
 
-pub(crate) fn load(cx: &mut App) -> Result<()> {
+/// What was wrong with the saved shortcuts at startup, for the first window to show.
+struct LoadError(String);
+impl Global for LoadError {}
+
+pub(crate) fn load(cx: &mut App) {
     let path = crate::hub::config_dir()
         .map(|dir| dir.join("shortcuts.json"))
         .unwrap_or_default();
-    load_from(&path, cx)
+    if let Err(error) = load_from(&path, cx) {
+        cx.set_global(LoadError(format!("Shortcuts: {error:#}")));
+    }
 }
 
-/// Bind the keys with the changes saved in `path`. On an error the defaults are bound.
+pub(super) fn take_load_error(cx: &mut App) -> Option<String> {
+    cx.has_global::<LoadError>()
+        .then(|| cx.remove_global::<LoadError>().0)
+}
+
+/// Bind the keys with the changes saved in `path`. The error names what could not be used;
+/// everything else is bound.
 pub(crate) fn load_from(path: &Path, cx: &mut App) -> Result<()> {
     let converted = convert_single_keys(path);
     let installed = Shortcuts::new(catalog::shortcuts())
@@ -74,11 +86,11 @@ pub(crate) fn list(cx: &App) -> Vec<(String, String)> {
         .into_iter()
         .map(|shortcut| (hint(shortcut.id, cx).into(), shortcut.label.into()))
         .filter(|(key, _): &(String, String)| !key.is_empty());
-    let fixed = catalog::fixed()
-        .into_iter()
-        .map(|fixed| (glyph(fixed.key), fixed.label.into()));
-    let pick = ("1-9".into(), "Pick an answer (questions)".into());
-    editable.chain(fixed).chain([pick]).collect()
+    let fixed = catalog::fixed().into_iter().map(|fixed| {
+        let keys: Vec<_> = fixed.keys.iter().map(|key| glyph(key)).collect();
+        (keys.join(" / "), fixed.label.into())
+    });
+    editable.chain(fixed).collect()
 }
 
 #[cfg(test)]

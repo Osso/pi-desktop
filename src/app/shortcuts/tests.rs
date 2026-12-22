@@ -106,7 +106,7 @@ fn an_unreadable_file_and_fixed_keys_leave_the_shortcuts_as_they_are(cx: &mut Te
         assert_eq!(fs::read_to_string(&path).unwrap(), "bad data");
         fs::remove_file(&path).unwrap();
         load_from(&path, cx).unwrap();
-        for key in ["ctrl-enter", "escape", "ctrl-v"] {
+        for key in ["ctrl-enter", "escape", "ctrl-v", "5"] {
             assert!(rebind("pick_model", key, cx).is_err(), "{key}");
         }
         assert!(!path.exists());
