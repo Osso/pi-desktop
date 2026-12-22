@@ -15,7 +15,6 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 OPEN = 'devbox:a1b2c3d4-0000-4000-8000-000000000001'
-CLICKABLE = {'push button', 'button', 'toggle button', 'list item', 'link', 'page tab', 'menu item'}
 
 
 def start_display():
@@ -98,11 +97,12 @@ class App:
 def check(app):
     first, second = '1  Add rate limiting to the API', '2  Fix flaky checkout test'
     app.wait('session rows', lambda: app.find(first) and app.find(second))
-    elements = app.elements()
-    for role, name, node in sorted(elements, key=lambda e: e[:2]):
-        if node.get_n_actions():
-            print(f'  {role:16} {name}  [{node.get_description()}]')
-    unnamed = [role for role, name, node in elements if node.get_n_actions() and not name]
+    pressable = app.wait('the element list', lambda: [
+        (role, name, node.get_description())
+        for role, name, node in app.elements() if node.get_n_actions()])
+    for role, name, description in sorted(pressable):
+        print(f'  {role:16} {name}  [{description}]')
+    unnamed = [role for role, name, _ in pressable if not name]
     assert not unnamed, f'pressable elements without a name: {unnamed}'
 
     app.press(second)
