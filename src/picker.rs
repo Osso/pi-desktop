@@ -201,7 +201,7 @@ pub fn wake_time(wakes_at_ms: i64, now: i64) -> String {
     let format = if at.date_naive() == today.date_naive() {
         "%H:%M"
     } else {
-        "%Y-%m-%d %H:%M"
+        "%b %-d %H:%M"
     };
     at.format(format).to_string()
 }
