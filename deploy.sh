@@ -48,7 +48,8 @@ def build(tree, rev):
         source.mkdir()
         archive = Path(tmp) / "source.tar"
         subprocess.run(["git", "archive", "-o", archive, rev], check=True)
-        subprocess.run(["tar", "-xf", archive, "-C", source], check=True)
+        # -m: with the commit's file times, Cargo takes a later local build for this source.
+        subprocess.run(["tar", "-xmf", archive, "-C", source], check=True)
         subprocess.run(
             ["cargo", "build", "--release", "--locked"],
             cwd=source,
