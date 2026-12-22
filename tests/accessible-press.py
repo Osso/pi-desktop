@@ -27,17 +27,28 @@ def start_display():
         return server, ':' + pipe.readline().strip()
 
 
-def start_app(binary, home, display):
-    config = home / 'config/pi-desktop'
-    config.mkdir(parents=True)
-    (config / 'hub').write_text(os.uname().nodename + '\n')
-    env = {**os.environ, 'DISPLAY': display, 'HOME': str(home), 'LIBGL_ALWAYS_SOFTWARE': '1',
-           'PI_DESKTOP_PI': str(REPO / 'scripts/demo-hub.py')}
-    env.pop('WAYLAND_DISPLAY', None)
+def private_env(home):
+    """The environment for the bus, the services it starts and the app.
+
+    With the caller's runtime directory, a second accessibility bus replaces the socket of the
+    caller's own session.
+    """
+    outside = ('DISPLAY', 'WAYLAND_DISPLAY', 'AT_SPI_BUS_ADDRESS', 'DBUS_SESSION_BUS_ADDRESS')
+    env = {name: value for name, value in os.environ.items() if name not in outside}
+    env |= {'HOME': str(home), 'ACCESSIBLE_PRESS_HOME': str(home)}
     for name in ('CONFIG', 'DATA', 'STATE', 'CACHE', 'RUNTIME'):
         path = home / name.lower()
-        path.mkdir(mode=0o700, exist_ok=True)
+        path.mkdir(mode=0o700)
         env['XDG_RUNTIME_DIR' if name == 'RUNTIME' else f'XDG_{name}_HOME'] = str(path)
+    return env
+
+
+def start_app(binary, home, display):
+    config = home / 'config/pi-desktop'
+    config.mkdir()
+    (config / 'hub').write_text(os.uname().nodename + '\n')
+    env = {**os.environ, 'DISPLAY': display, 'LIBGL_ALWAYS_SOFTWARE': '1',
+           'PI_DESKTOP_PI': str(REPO / 'scripts/demo-hub.py')}
     return subprocess.Popen([binary, '--session', OPEN], env=env, start_new_session=True)
 
 
@@ -127,27 +138,32 @@ def check(app):
     print('ok: row behind a dialog')
 
 
-def main(binary):
+def main(binary, home):
     server, display = start_display()
+    subprocess.run(['busctl', '--user', '--address=' + os.environ['DBUS_SESSION_BUS_ADDRESS'],
+                    'set-property', 'org.a11y.Bus', '/org/a11y/bus', 'org.a11y.Status',
+                    'IsEnabled', 'b', 'true'], check=True)
+    app = start_app(binary, home, display)
+    try:
+        import gi
+        gi.require_version('Atspi', '2.0')
+        from gi.repository import Atspi
+        check(App(Atspi, app.pid, display))
+    finally:
+        os.killpg(app.pid, signal.SIGKILL)
+        app.wait()
+        server.terminate()
+        server.wait()
+
+
+def run_on_private_bus():
     with tempfile.TemporaryDirectory(prefix='accessible-press-') as home:
-        subprocess.run(['busctl', '--user', '--address=' + os.environ['DBUS_SESSION_BUS_ADDRESS'],
-                        'set-property', 'org.a11y.Bus', '/org/a11y/bus', 'org.a11y.Status',
-                        'IsEnabled', 'b', 'true'], check=True)
-        app = start_app(binary, Path(home), display)
-        try:
-            import gi
-            gi.require_version('Atspi', '2.0')
-            from gi.repository import Atspi
-            check(App(Atspi, app.pid, display))
-        finally:
-            os.killpg(app.pid, signal.SIGKILL)
-            app.wait()
-            server.terminate()
-            server.wait()
+        command = ['dbus-run-session', '--', sys.executable, *sys.argv]
+        return subprocess.run(command, env=private_env(Path(home))).returncode
 
 
 if __name__ == '__main__':
-    if os.environ.get('ACCESSIBLE_PRESS_BUS') != 'private':
-        os.environ['ACCESSIBLE_PRESS_BUS'] = 'private'
-        os.execvp('dbus-run-session', ['dbus-run-session', '--', sys.executable, *sys.argv])
-    main(os.path.abspath(sys.argv[1]))
+    if home := os.environ.get('ACCESSIBLE_PRESS_HOME'):
+        main(os.path.abspath(sys.argv[1]), Path(home))
+    else:
+        sys.exit(run_on_private_bus())
