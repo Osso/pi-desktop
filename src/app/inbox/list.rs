@@ -6,22 +6,12 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Palette, list_row};
 
 use super::super::rpx;
 use super::{ChatView, IdleDismissal, InboxOpen, View};
 use crate::server::{IdleSession, InboxItem, InboxState};
 use crate::theme::tokens;
-
-fn style_row(row: Stateful<Div>, selected: bool, cx: &App) -> Stateful<Div> {
-    let theme = cx.theme();
-    let row = row.flex_none().border_1().border_color(transparent_black());
-    if selected {
-        row.bg(theme.primary.opacity(0.18))
-            .border_color(theme.primary)
-    } else {
-        row.hover(|el| el.bg(theme.accent))
-    }
-}
 
 impl ChatView {
     pub(in crate::app) fn render_inbox_view(
@@ -128,19 +118,16 @@ impl ChatView {
             None => format!("{} · {}", item.host_id, item.session),
         };
         let (host, question_id) = (item.host, item.question_id);
-        h_flex()
-            .id(SharedString::from(format!(
-                "inbox-question-{host}-{question_id}"
-            )))
+        let id = SharedString::from(format!("inbox-question-{host}-{question_id}"));
+        list_row(id, &Palette::of(cx), selected)
+            .flex_none()
             .debug_selector(|| format!("inbox-question-{host}-{question_id}"))
             .w_full()
             .px_2()
             .py_1()
             .gap_2()
             .items_start()
-            .rounded_md()
             .cursor_pointer()
-            .map(|el| style_row(el, selected, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this.inbox_shown() {
                     this.open_inbox_entry(InboxOpen::Question(host, question_id.clone()), cx);
@@ -329,17 +316,16 @@ impl ChatView {
         let (idle, _) = crate::picker::turn_label(item.turn, false, now);
         let (host, session_id) = (item.host, item.session_id.clone());
         let key = format!("inbox-session-{host}-{session_id}");
-        h_flex()
-            .id(SharedString::from(key.clone()))
+        let selected = self.idle_row_is_selected(item);
+        list_row(SharedString::from(key.clone()), &Palette::of(cx), selected)
+            .flex_none()
             .debug_selector(move || key.clone())
             .w_full()
             .px_2()
             .py_1()
             .gap_2()
             .items_start()
-            .rounded_md()
             .cursor_pointer()
-            .map(|el| style_row(el, self.idle_row_is_selected(item), cx))
             .on_click(
                 cx.listener(move |this, _, _, cx| this.open_idle_session(host, &session_id, cx)),
             )

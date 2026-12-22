@@ -7,12 +7,14 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Palette, list_row};
 
 use super::super::rpx;
 use super::{
     ChatView, Entry, Group, Removal, SessionsView, folded_flags, is_machine_folded,
     is_project_folded, project_name,
 };
+use crate::app::field::field;
 use crate::app::shortcuts::label_for;
 use crate::picker::turn_tooltip;
 use crate::theme::tokens;
@@ -166,32 +168,17 @@ impl ChatView {
         archived: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let theme = cx.theme();
-        let (accent, primary, primary_hover, primary_foreground) = (
-            theme.accent,
-            theme.primary,
-            theme.primary_hover,
-            theme.primary_foreground,
-        );
-        h_flex()
-            .id((SharedString::from(entry.session_id.clone()), entry.host))
+        let id = (SharedString::from(entry.session_id.clone()), entry.host);
+        list_row(id, &Palette::of(cx), is_selected)
             .debug_selector(|| format!("session-entry-{}", entry.session_id))
             .ml(rpx(SESSION_INDENT))
             .px_3()
             .py(rpx(1.))
             .gap_2()
-            .rounded_md()
             .text_sm()
             .cursor_pointer()
-            // The highlight color, as the sidebar's selected row.
-            .map(|el| match is_selected {
-                true => el
-                    .bg(primary)
-                    .text_color(primary_foreground)
-                    .hover(|el| el.bg(primary_hover)),
-                false => el
-                    .when(entry.muted, |el| el.text_color(tokens::muted_text(cx)))
-                    .hover(|el| el.bg(accent)),
+            .when(entry.muted && !is_selected, |el| {
+                el.text_color(tokens::muted_text(cx))
             })
             .on_click(cx.listener(move |this, _, window, cx| {
                 if this
@@ -254,11 +241,11 @@ impl ChatView {
     }
 
     fn render_entry_detail(entry: &Entry, is_selected: bool, cx: &App) -> Stateful<Div> {
-        let primary_foreground = cx.theme().primary_foreground;
+        let foreground = cx.theme().foreground;
         let muted = tokens::muted_text(cx);
         let detail_color = match (is_selected, entry.turn_busy) {
-            (true, Some(false)) => primary_foreground.opacity(0.65),
-            (true, _) => primary_foreground.opacity(0.8),
+            (true, Some(false)) => foreground.opacity(0.65),
+            (true, _) => foreground.opacity(0.8),
             (false, Some(false)) => muted.opacity(0.8),
             (false, _) => muted,
         };
@@ -309,12 +296,11 @@ impl ChatView {
             .flex_1()
             .min_w_0()
             .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .key_context(FILTER_CONTEXT)
-                    .child(Input::new(&view.filter).small()),
-            )
+            .child(div().flex_1().key_context(FILTER_CONTEXT).child(field(
+                Input::new(&view.filter).small(),
+                &view.filter,
+                cx,
+            )))
             .child(archived_toggle(view.archived, cx))
             .child(
                 div()

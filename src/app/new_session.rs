@@ -13,14 +13,13 @@
 //! previous view (a start keeps going and opens the session). A Cancel click
 //! delivered after the page closes leaves the current view alone.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IndexPath, Sizable as _};
+use gpui_kit::component::{IndexPath, Sizable as _};
 use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Button, Palette, list_row};
 
 use super::{ChatView, View};
 use crate::new_session::{CwdError, Start, contract_home, default_machine, expand_home};
@@ -439,7 +438,6 @@ impl ChatView {
             Button::new(SharedString::from(format!("start-project-{ix}-{id}")))
                 .debug_selector(|| format!("start-project-{ix}-{id}"))
                 .small()
-                .outline()
                 .label(format!("Start in {id}"))
                 .disabled(self.new_session_starting())
                 .on_click(cx.listener(move |this, _, _, cx| this.start_in_project(ix, &id, cx)))
@@ -471,8 +469,7 @@ impl ChatView {
         let can_create = machine.is_some_and(Host::is_online) && !starting;
         // `~/…` cannot start where the home directory is unknown: say so as it is typed.
         let note = self.new_session_note(page, machine, &typed, home.as_deref());
-        let theme = cx.theme();
-        let (accent, muted) = (theme.accent, tokens::muted_text(cx));
+        let muted = tokens::muted_text(cx);
         let label = |text: &'static str| {
             div()
                 .text_xs()
@@ -483,14 +480,7 @@ impl ChatView {
         let highlight = page.highlighted_index(&found);
         let host = page.host;
         let rows = found.iter().enumerate().map(|(ix, path)| {
-            Self::render_directory_row(
-                host,
-                path,
-                home.as_deref(),
-                highlight == Some(ix),
-                accent,
-                cx,
-            )
+            Self::render_directory_row(host, path, home.as_deref(), highlight == Some(ix), cx)
         });
         let status = match machine.filter(|_| starting) {
             Some(host) => h_flex()
@@ -532,7 +522,11 @@ impl ChatView {
                         }
                     }))
                     .child(label("Directory"))
-                    .child(Input::new(&page.path).small().disabled(starting)),
+                    .child(super::field::field(
+                        Input::new(&page.path).small().disabled(starting),
+                        &page.path,
+                        cx,
+                    )),
             )
             .children(note.map(|note| {
                 div()
@@ -627,31 +621,22 @@ impl ChatView {
         path: &str,
         home: Option<&str>,
         selected: bool,
-        accent: Hsla,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let shown = contract_home(path, home);
         let clicked = shown.clone();
-        div()
-            .id(SharedString::from(format!(
-                "new-session-dir-{host:?}-{path}"
-            )))
+        let id = SharedString::from(format!("new-session-dir-{host:?}-{path}"));
+        list_row(id, &Palette::of(cx), selected)
             .debug_selector(|| format!("new-session-dir-{path}"))
             .flex_none()
             .px_3()
             .py_1()
-            .rounded_md()
             .text_sm()
-            .truncate()
             .cursor_pointer()
-            .map(|el| match selected {
-                true => el.bg(accent),
-                false => el.hover(|el| el.bg(accent.opacity(0.5))),
-            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.pick_directory(host, clicked.clone(), window, cx);
             }))
-            .child(shown)
+            .child(div().min_w_0().truncate().child(shown))
     }
 }
 

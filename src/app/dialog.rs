@@ -4,11 +4,11 @@
 //! Keys: ↑/↓ or 1-9 pick a `select` option, Enter answers, Esc cancels;
 //! y/n answer a `confirm`; Ctrl+Enter submits an `editor`.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Button, Palette, list_row};
 use serde_json::Value;
 
 use super::{ChatView, image_view::LinkOrigin, selectable_text};
@@ -174,9 +174,11 @@ impl ChatView {
                 dialog_text("message", message).into_any_element()
             }
             (DialogKind::Input { secret, .. }, Some(TextEntry::Input(input))) => {
-                dialog_input(input, *secret).into_any_element()
+                super::field::field(dialog_input(input, *secret), input, cx).into_any_element()
             }
-            (_, Some(TextEntry::Editor(editor))) => Textarea::new(editor).into_any_element(),
+            (_, Some(TextEntry::Editor(editor))) => {
+                super::field::field(Textarea::new(editor), editor, cx).into_any_element()
+            }
             _ => div().into_any_element(),
         };
         let (answer, cancel) = match panel.dialog.kind {
@@ -231,22 +233,16 @@ impl ChatView {
         options: &[String],
         cx: &Context<Self>,
     ) -> AnyElement {
-        let theme = cx.theme();
+        let palette = Palette::of(cx);
         v_flex()
             .gap_1()
             .children(options.iter().enumerate().map(|(ix, option)| {
                 let selected = ix == panel.selected;
-                div()
-                    .id(("dialog-option", ix))
+                list_row(("dialog-option", ix), &palette, selected)
                     .debug_selector(move || format!("dialog-option-{ix}"))
                     .px_2()
                     .py_1()
-                    .rounded_md()
                     .cursor_pointer()
-                    .when(selected, |el| {
-                        el.bg(theme.accent).text_color(theme.accent_foreground)
-                    })
-                    .hover(|el| el.bg(theme.accent))
                     .child(option_label(ix, option))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(panel) = this.session.dialog.as_mut() {

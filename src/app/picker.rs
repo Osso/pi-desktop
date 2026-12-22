@@ -18,6 +18,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Palette, list_row};
 use serde_json::{Value, json};
 
 use super::{ChatView, rpx};
@@ -581,49 +582,48 @@ impl ChatView {
         let theme = cx.theme();
         let filtered = panel.picker.filtered();
         let selected = panel.picker.selected();
+        let palette = Palette::of(cx);
         // Tree gutters line up only in a monospace font.
         let mono = matches!(panel.picker.kind, PickerKind::Tree { .. });
         let count = format!("{} of {}", filtered.len().min(selected + 1), filtered.len());
         let panel_id = panel.filter.entity_id();
         let row_namespace = SharedString::from(format!("picker-row-{panel_id}"));
         let rows = filtered.enumerate().map(|(ix, (item_index, item))| {
-            div()
-                .id(ElementId::named_usize(row_namespace.clone(), item_index))
-                .debug_selector(|| format!("picker-row-{ix}"))
-                .px_2()
-                .py_1p5()
-                .rounded_md()
-                .text_sm()
-                .cursor_pointer()
-                .when(ix == selected, |el| {
-                    el.bg(theme.accent).text_color(theme.accent_foreground)
-                })
-                .when(ix != selected, |el| {
-                    el.hover(|el| el.bg(theme.accent.opacity(0.5)))
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if let Some(PickerState::Open(panel)) = this.picker.as_mut()
-                        && panel.filter.entity_id() == panel_id
-                        && panel.picker.select_displayed(ix, item_index)
-                    {
-                        this.choose_picked(window, cx);
-                    }
-                }))
-                .child(
+            list_row(
+                ElementId::named_usize(row_namespace.clone(), item_index),
+                &palette,
+                ix == selected,
+            )
+            .flex_col()
+            .items_stretch()
+            .debug_selector(|| format!("picker-row-{ix}"))
+            .px_2()
+            .py_1p5()
+            .text_sm()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if let Some(PickerState::Open(panel)) = this.picker.as_mut()
+                    && panel.filter.entity_id() == panel_id
+                    && panel.picker.select_displayed(ix, item_index)
+                {
+                    this.choose_picked(window, cx);
+                }
+            }))
+            .child(
+                div()
+                    .truncate()
+                    .when(mono, |el| el.font_family(theme.mono_font_family.clone()))
+                    .child(item.label.clone()),
+            )
+            .when(!item.detail.is_empty(), |el| {
+                el.child(
                     div()
+                        .text_xs()
+                        .text_color(tokens::muted_text(cx))
                         .truncate()
-                        .when(mono, |el| el.font_family(theme.mono_font_family.clone()))
-                        .child(item.label.clone()),
+                        .child(item.detail.clone()),
                 )
-                .when(!item.detail.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .text_color(tokens::muted_text(cx))
-                            .truncate()
-                            .child(item.detail.clone()),
-                    )
-                })
+            })
         });
         let keys = match panel.picker.kind {
             PickerKind::Session(_) => "↑↓ move  ·  Enter or click open  ·  Tab scope  ·  Esc close",
@@ -640,7 +640,11 @@ impl ChatView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(panel.picker.title()),
                 )
-                .child(Input::new(&panel.filter))
+                .child(super::field::field(
+                    Input::new(&panel.filter),
+                    &panel.filter,
+                    cx,
+                ))
                 .child(
                     div()
                         .id("picker-items")

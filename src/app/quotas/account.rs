@@ -75,7 +75,6 @@ impl ChatView {
             !editor.is_some_and(|e| e.busy),
         )
         .small()
-        .outline()
         .on_click(cx.listener(move |this, _, window, cx| {
             this.toggle_account_editor(key.clone(), window, cx);
         }));

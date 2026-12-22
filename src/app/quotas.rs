@@ -2,10 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_widgets::{Button, Metal as _, Palette};
 mod account;
 mod project_move;
 mod usage;
@@ -454,7 +454,6 @@ impl ChatView {
                             machine.is_online(),
                         )
                         .small()
-                        .outline()
                         .on_click(
                             cx.listener(move |this, _, _, cx| {
                                 this.refresh_machine_limits(host, cx)
@@ -490,7 +489,6 @@ impl ChatView {
             let new_project =
                 quota_button(format!("quota-new-project-{host}"), "New project", true)
                     .small()
-                    .outline()
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_new_project(host, cx)));
             return h_flex().child(new_project).into_any_element();
         }
@@ -631,7 +629,6 @@ impl ChatView {
                 panel.is_some_and(|p| !p.busy),
             )
             .small()
-            .outline()
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(panel) = this.quotas.panels.get_mut(&key) {
                     panel.editing = !panel.editing;
@@ -676,7 +673,6 @@ impl ChatView {
         if conflict {
             let key = (host, id.clone());
             let reload = quota_button(format!("quota-reload-{host}-{id}"), "Reload limits", true)
-                .outline()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(panel) = this.quotas.panels.get_mut(&key)
                         && !panel.busy
@@ -882,10 +878,10 @@ fn quota_editor_field<'a>(
 ) -> AnyElement {
     let field = field.into();
     let editor = match field.input {
-        Some(input) => Input::new(input)
-            .small()
-            .disabled(!editable)
-            .into_any_element(),
+        Some(input) => {
+            super::field::field(Input::new(input).small().disabled(!editable), input, cx)
+                .into_any_element()
+        }
         None => muted("Read-only", cx).into_any_element(),
     };
     v_flex()
@@ -956,15 +952,10 @@ fn quota_headings(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A bordered box that sets the new-project form apart from the project
+/// A plate that sets the new-project form apart from the project
 /// table.
 fn card(cx: &App) -> Div {
-    v_flex()
-        .flex_none()
-        .overflow_hidden()
-        .rounded_lg()
-        .border_1()
-        .border_color(cx.theme().border)
+    v_flex().flex_none().rounded_lg().plate(&Palette::of(cx))
 }
 
 fn project_count_text(count: usize) -> String {

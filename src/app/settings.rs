@@ -8,13 +8,11 @@ pub(super) mod notifications;
 mod size;
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _, Theme, ThemeMode, ThemeRegistry, h_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry, h_flex};
 use gpui_kit::component::{Icon, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Button, Metal as _, Palette, list_row};
 use serde_json::{Value, json};
 
 use super::rpx;
@@ -150,6 +148,7 @@ impl ChatView {
             (Page::Notifications, Lucide::Bell),
             (Page::Shortcuts, Lucide::Keyboard),
         ];
+        let palette = Palette::of(cx);
         nav.flex_none()
             .bg(cx.theme().sidebar)
             .border_color(cx.theme().border)
@@ -158,29 +157,21 @@ impl ChatView {
             .children(items.into_iter().map(|(page, icon)| {
                 let active = self.settings.page == page;
                 let theme = cx.theme();
-                h_flex()
-                    .id(page.title())
+                list_row(page.title(), &palette, active)
                     .tab_index(0)
                     .focus_visible(|el| el.bg(theme.accent))
                     .debug_selector(move || format!("settings-{}", page.title()).into())
-                    .rounded_lg()
                     .gap_3()
                     .px_3()
                     .py_2()
                     .text_sm()
                     .cursor_pointer()
-                    .when(active, |item| {
-                        item.bg(theme.primary.opacity(0.16))
-                            .font_weight(FontWeight::MEDIUM)
-                    })
-                    .when(!active, |item| {
-                        item.text_color(tokens::muted_text(cx))
-                            .hover(|item| item.bg(theme.accent))
-                    })
+                    .when(active, |item| item.font_weight(FontWeight::MEDIUM))
+                    .when(!active, |item| item.text_color(tokens::muted_text(cx)))
                     .child(
                         Icon::new(icon)
                             .size(rpx(18.))
-                            .when(active, |icon| icon.text_color(theme.primary)),
+                            .when(active, |icon| icon.text_color(palette.accent_text())),
                     )
                     .child(page.title())
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -272,68 +263,32 @@ impl ChatView {
         )
     }
 
-    /// A segmented control: one bordered group whose selected option is filled.
-    fn segmented(
-        &self,
-        id: &'static str,
-        options: Vec<Choice>,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let border = cx.theme().border;
-        h_flex()
-            .id(id)
-            .flex_wrap()
-            .p(rpx(2.))
-            .gap(rpx(2.))
-            .rounded_lg()
-            .border_1()
-            .border_color(border)
-            .children(
-                options.into_iter().enumerate().map(|(index, option)| {
-                    Self::render_choice(format!("{id}-{index}"), option, cx)
-                }),
-            )
-    }
-
-    fn render_choice(id: String, option: Choice, cx: &mut Context<Self>) -> Stateful<Div> {
-        let theme = cx.theme();
-        let selected_bg = theme.secondary_active;
-        let foreground = theme.foreground;
-        let muted = tokens::muted_text(cx);
-        let hover = theme.accent;
-        div()
-            .id(SharedString::from(id.clone()))
-            .debug_selector(|| id)
-            .tab_index(0)
-            .focus_visible(move |el| el.bg(hover))
-            .h(rpx(22.))
-            .px_2()
-            .flex()
-            .items_center()
-            .rounded_md()
-            .text_xs()
-            .cursor_pointer()
-            .map(|item| {
-                if option.selected {
-                    item.bg(selected_bg).text_color(foreground)
-                } else {
-                    item.text_color(muted).hover(|item| item.bg(hover))
-                }
-            })
-            .child(option.label)
-            .on_click(
-                cx.listener(move |this, _, _, cx| this.change_setting(option.command.clone(), cx)),
-            )
+    fn segmented(&self, id: &'static str, options: Vec<Choice>, cx: &mut Context<Self>) -> Div {
+        let picked = options.iter().position(|option| option.selected);
+        let commands: Vec<_> = options
+            .iter()
+            .map(|option| option.command.clone())
+            .collect();
+        let labels = options.into_iter().map(|option| option.label).enumerate();
+        let pick = cx.listener(move |this, index: &Option<usize>, _, cx| {
+            if let Some(command) = index.and_then(|index| commands.get(index)) {
+                this.change_setting(command.clone(), cx);
+            }
+        });
+        gpui_widgets::segmented(
+            id,
+            &Palette::of(cx),
+            labels.map(|(index, label)| (Some(index), label)),
+            picked,
+            move |index, window, cx| pick(&index, window, cx),
+        )
+        .flex_wrap()
+        .debug_selector(|| id.into())
     }
 }
 
 fn group(cx: &App) -> Div {
-    v_flex()
-        .w_full()
-        .rounded(rpx(14.))
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().sidebar)
+    v_flex().w_full().rounded(rpx(14.)).plate(&Palette::of(cx))
 }
 
 fn row(label: &'static str, control: impl IntoElement) -> Div {
@@ -371,14 +326,14 @@ fn boolean_choices(command: &str, current: Option<bool>) -> Vec<Choice> {
 #[cfg(test)]
 mod tests {
     use crate::app::tests::{draw, open_chat};
-    use gpui_kit::{TestAppContext, VisualTestContext};
+    use gpui_kit::{TestAppContext, VisualTestContext, point};
     use serde_json::json;
 
     #[gpui_kit::test]
     fn dismissed_settings_controls_leave_the_inbox_and_session_unchanged(cx: &mut TestAppContext) {
         use crate::app::{View, tests::click_before_repaint};
         let (window, chat) = open_chat(cx);
-        for selector in ["setting-compaction-1", "settings-close"] {
+        for selector in ["setting-compaction", "settings-close"] {
             chat.update(cx, |chat, cx| {
                 chat.links.clear();
                 chat.hosts.take_outbox(0);
@@ -386,10 +341,11 @@ mod tests {
                 cx.notify();
             });
             draw(cx, window);
-            let at = VisualTestContext::from_window(window, cx)
+            let bounds = VisualTestContext::from_window(window, cx)
                 .debug_bounds(selector)
-                .expect(selector)
-                .center();
+                .expect(selector);
+            // The right side: Off, of On and Off.
+            let at = bounds.origin + point(bounds.size.width * 0.75, bounds.size.height / 2.);
             click_before_repaint(cx, window, &chat, at, |chat, cx| {
                 chat.view = View::Inbox { open: None };
                 cx.notify();
@@ -423,10 +379,11 @@ mod tests {
             visual.debug_bounds("composer-effort-Low").is_none(),
             "the settings page replaces the composer"
         );
-        let at = visual
-            .debug_bounds("setting-compaction-1")
-            .expect("auto-compaction Off")
-            .center();
+        let bounds = visual
+            .debug_bounds("setting-compaction")
+            .expect("auto-compaction");
+        // The right side: Off, of On and Off.
+        let at = bounds.origin + point(bounds.size.width * 0.75, bounds.size.height / 2.);
         visual.simulate_click(at, Default::default());
         let frames = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
         let commands: Vec<_> = frames

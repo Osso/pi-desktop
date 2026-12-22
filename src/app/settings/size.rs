@@ -1,12 +1,12 @@
 //! The local interface size, applied on top of the desktop text scale.
 
-use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::{
     Anchor, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Styled as _, WeakEntity, div,
 };
+use gpui_widgets::Button;
 
 use super::super::{ChatView, View, shortcuts};
 use crate::theme::{self, tokens};
@@ -15,17 +15,13 @@ const PRESETS: [u16; 10] = [75, 90, 100, 110, 120, 125, 150, 175, 200, 225];
 const SUBTITLE: &str = "Applies on top of system scaling";
 
 pub(super) fn interface_size(cx: &mut Context<ChatView>) -> impl IntoElement {
-    let theme = cx.theme();
-    h_flex()
-        .w_full()
+    super::group(cx)
+        .flex_row()
+        .items_center()
         .justify_between()
         .gap_3()
         .px_4()
         .py(super::rpx(10.))
-        .rounded(super::rpx(14.))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.sidebar)
         .child(
             v_flex()
                 .min_w_0()
@@ -57,7 +53,6 @@ fn preset_dropdown(cx: &Context<ChatView>) -> impl IntoElement {
     let current = theme::interface_size_percent(cx);
     Button::new("setting-interface-size")
         .debug_selector(move || format!("setting-interface-size-{current}"))
-        .outline()
         .small()
         .label(format!("{current}%"))
         .accessibility_label(format!("Interface size: {current}%"))

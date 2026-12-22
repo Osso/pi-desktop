@@ -104,6 +104,25 @@ fn fast_selector_follows_session_status_and_preserves_the_draft(cx: &mut gpui_ki
     assert!(visual.debug_bounds("composer-fast-off").is_none());
 }
 
+#[gpui_kit::test]
+fn typing_goes_on_in_the_composer_after_a_toolbar_button_is_clicked(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{click, draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| chat.links.clear());
+    draw(cx, window);
+    cx.simulate_input(window, "winter");
+    let queued = chat.read_with(cx, |chat, _| chat.composer.enter_queues);
+    click(cx, window, "composer-enter-mode");
+    draw(cx, window);
+    cx.simulate_input(window, " garden");
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.composer.enter_queues, !queued, "the click counted");
+        assert_eq!(chat.input.read(cx).value(), "winter garden");
+    });
+}
+
 #[test]
 fn thinking_levels_read_as_titles() {
     assert_eq!(level_title("medium"), "Medium");

@@ -26,6 +26,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Palette, list_row};
 
 use super::ChatView;
 use super::row_menu::StopThen;
@@ -505,8 +506,7 @@ pub(super) fn icon_button(id: impl Into<ElementId>, icon: Lucide, cx: &App) -> S
 }
 
 /// A sidebar menu button (`SidebarMenuButton size="sm"`): icon and label;
-/// `active` (its view is shown) fills it with the highlight. gpui allows one
-/// `hover` per element, so both looks are chosen here.
+/// `active`: its view is shown.
 fn menu_button(
     id: &'static str,
     icon: Lucide,
@@ -514,30 +514,17 @@ fn menu_button(
     active: bool,
     cx: &App,
 ) -> Stateful<Div> {
-    let theme = cx.theme();
-    let (fg, bg, hover_fg, hover_bg) = if active {
-        let fg = theme.primary_foreground;
-        (fg, theme.primary, fg, theme.primary_hover)
-    } else {
-        let fg = tokens::muted_text(cx).opacity(0.85);
-        (
-            fg,
-            gpui::transparent_black(),
-            theme.foreground,
-            theme.accent,
-        )
+    let color = match active {
+        true => cx.theme().foreground,
+        false => tokens::muted_text(cx).opacity(0.85),
     };
-    h_flex()
-        .id(id)
+    list_row(id, &Palette::of(cx), active)
         .h(rpx(28.))
         .px_2()
         .gap_2()
-        .rounded_lg()
         .cursor_pointer()
         .text_xs()
-        .text_color(fg)
-        .bg(bg)
-        .hover(move |el| el.bg(hover_bg).text_color(hover_fg))
+        .text_color(color)
         .child(Icon::new(icon).size(rpx(14.)))
         .child(div().flex_1().truncate().child(label))
 }

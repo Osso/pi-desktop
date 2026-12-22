@@ -9,6 +9,7 @@ mod composer;
 mod composer_card;
 mod dialog;
 mod diffview;
+mod field;
 mod footer;
 mod header;
 mod hosts;
@@ -49,14 +50,13 @@ use questions_panel::QuestionsPanel;
 use quotas::ProjectQuotas as QuotaState;
 
 use crate::theme::tokens;
-use gpui_kit::component::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::Button;
 use serde_json::{Value, json};
 
 use crate::agents::Agents;

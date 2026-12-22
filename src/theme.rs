@@ -1,5 +1,5 @@
 //! The shared `pi-theme` palette and fonts, with pi-desktop's appearance settings
-//! and [`tokens`] for colors without gpui-kit theme slots (status dots, stop button).
+//! and [`tokens`] for colors without gpui-kit theme slots (status dots).
 
 use std::path::PathBuf;
 
@@ -404,7 +404,6 @@ pub mod tokens {
     const PENDING_APPROVAL_LIGHT: u32 = 0xbb4d00ff;
     const ERROR_DARK: u32 = 0xffa1ad80;
     const ERROR_LIGHT: u32 = 0xc70036ff;
-    const STOP: u32 = 0xff2056e6;
 
     /// `dark` on a dark theme, else `light` (RGBA hex).
     fn by_mode(cx: &App, dark: u32, light: u32) -> Hsla {
@@ -449,10 +448,6 @@ pub mod tokens {
     /// Failed work entries (`rose-300/50`; light `rose-700`) and failed agents.
     pub fn error(cx: &App) -> Hsla {
         by_mode(cx, ERROR_DARK, ERROR_LIGHT)
-    }
-    /// The composer's stop button (`rose-500/90`).
-    pub fn stop() -> Hsla {
-        rgba(STOP).into()
     }
 }
 

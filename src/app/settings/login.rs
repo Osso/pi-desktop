@@ -1,8 +1,9 @@
 //! The managed service is the only login launcher. Do not start or stop the current window.
 use super::{ChatView, Page, View, row};
 use anyhow::{Context as _, Result, bail, ensure};
-use gpui_kit::component::{ActiveTheme as _, switch::Switch};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Context, Div, Global, ParentElement as _, Styled as _, div};
+use gpui_widgets::Switch;
 use std::process::{Command, Output};
 
 const LABEL: &str = "Open Pi Desktop at login";
@@ -92,17 +93,19 @@ pub(super) fn control(cx: &mut Context<ChatView>) -> Option<Div> {
             div().text_color(cx.theme().danger).child(message.clone()),
         )),
         Login::Ready(enabled) => {
+            let enabled = *enabled;
+            let change = cx.listener(|chat, enabled: &bool, _, cx| {
+                if matches!(chat.view, View::Settings)
+                    && chat.settings.page == Page::General
+                    && matches!(cx.global::<Login>(), Login::Ready(_))
+                {
+                    update(Some(*enabled), cx);
+                }
+            });
             let switch = Switch::new("startup")
-                .checked(*enabled)
+                .checked(enabled)
                 .accessibility_label(LABEL)
-                .on_change(cx.listener(|chat, enabled: &bool, _, cx| {
-                    if matches!(chat.view, View::Settings)
-                        && chat.settings.page == Page::General
-                        && matches!(cx.global::<Login>(), Login::Ready(_))
-                    {
-                        update(Some(*enabled), cx);
-                    }
-                }));
+                .on_change(move |on, _, window, cx| change(&on, window, cx));
             Some(row(LABEL, switch))
         }
     }

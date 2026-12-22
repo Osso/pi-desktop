@@ -7,8 +7,8 @@ use std::thread;
 use futures::channel::oneshot;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::{ActiveTheme as _, h_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Palette, list_row};
 use serde_json::{Value, json};
 
 use super::ChatView;
@@ -684,23 +684,18 @@ impl ChatView {
             .suggestion
             .unwrap_or(0)
             .min(suggestions.len().saturating_sub(1));
+        let palette = Palette::of(cx);
         let lines: Vec<AnyElement> = suggestions
             .iter()
             .enumerate()
             .map(|(ix, c)| {
                 let name = c.name.clone();
-                h_flex()
-                    .id(SharedString::from(format!("command-suggestion-{name}")))
+                let id = SharedString::from(format!("command-suggestion-{name}"));
+                list_row(id, &palette, ix == highlighted)
                     .debug_selector(|| format!("command-suggestion-{}", c.name))
                     .gap_3()
                     .px_1()
-                    .rounded_sm()
                     .cursor_pointer()
-                    // The highlight color, as the sidebar's open entries.
-                    .map(|el| match ix == highlighted {
-                        true => el.bg(theme.primary).hover(|el| el.bg(theme.primary_hover)),
-                        false => el.hover(|el| el.bg(theme.accent)),
-                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.pick_suggestion(&name, window, cx)
                     }))
@@ -708,16 +703,13 @@ impl ChatView {
                         div()
                             .flex_none()
                             .font_family(theme.mono_font_family.clone())
-                            .text_color(match ix == highlighted {
-                                true => theme.primary_foreground,
-                                false => theme.foreground,
-                            })
+                            .text_color(theme.foreground)
                             .child(format!("/{}", c.name)),
                     )
                     .child(
                         div()
                             .text_color(match ix == highlighted {
-                                true => theme.primary_foreground.opacity(0.8),
+                                true => theme.foreground.opacity(0.8),
                                 false => tokens::muted_text(cx),
                             })
                             .truncate()

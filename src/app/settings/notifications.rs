@@ -3,10 +3,11 @@ mod delivery;
 use super::{ChatView, Page, View, group, row, tokens};
 use anyhow::{Context as _, Result};
 pub(in crate::app) use delivery::send;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, switch::Switch, v_flex};
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::{
     App, Context, Div, Global, InteractiveElement as _, ParentElement as _, Styled as _, div,
 };
+use gpui_widgets::Switch;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
 
@@ -146,23 +147,24 @@ fn toggle(
     change: fn(&mut Preferences, bool),
     cx: &mut Context<ChatView>,
 ) -> Div {
+    let set = cx.listener(move |chat, requested: &bool, _, cx| {
+        if !matches!(chat.view, View::Settings) || chat.settings.page != Page::Notifications {
+            return;
+        }
+        let state = cx.global_mut::<Notifications>();
+        let mut next = state.prefs;
+        change(&mut next, *requested);
+        if let Err(e) = state.save(next) {
+            chat.session_action_errors
+                .push(format!("Save notification settings: {e:#}"));
+        }
+        cx.refresh_windows();
+    });
     let switch = Switch::new(id)
         .checked(on)
         .disabled(disabled)
         .accessibility_label(label)
-        .on_change(cx.listener(move |chat, requested: &bool, _, cx| {
-            if !matches!(chat.view, View::Settings) || chat.settings.page != Page::Notifications {
-                return;
-            }
-            let state = cx.global_mut::<Notifications>();
-            let mut next = state.prefs;
-            change(&mut next, *requested);
-            if let Err(e) = state.save(next) {
-                chat.session_action_errors
-                    .push(format!("Save notification settings: {e:#}"));
-            }
-            cx.refresh_windows();
-        }));
+        .on_change(move |on, _, window, cx| set(&on, window, cx));
     row(
         label,
         div()

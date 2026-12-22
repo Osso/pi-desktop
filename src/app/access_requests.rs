@@ -1,9 +1,9 @@
 //! Review pending devices without opening a session on their machine.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
+use gpui_widgets::Button;
 
 use super::{ChatView, View, rows, sidebar};
 use crate::picker::relative_age;
@@ -183,7 +183,7 @@ fn access_button(
     let button = Button::new(SharedString::from(id.clone()));
     match decision {
         DeviceDecision::Approve => button.label("Approve").primary(),
-        DeviceDecision::Deny => button.label("Deny").outline(),
+        DeviceDecision::Deny => button.label("Deny"),
     }
     .tab_stop(true)
     .disabled(busy)

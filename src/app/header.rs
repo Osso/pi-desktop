@@ -5,11 +5,10 @@
 //! the composer.
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::base::Selectable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Button, Metal as _, Palette};
 
 use super::ChatView;
 use super::rpx;
@@ -149,7 +148,6 @@ impl ChatView {
                 el.child(
                     Button::new("show-main")
                         .label("Main session")
-                        .outline()
                         .xsmall()
                         .tooltip(label_for("agent_0", cx))
                         .on_click(cx.listener(|this, _, _, cx| this.select_main(cx))),
@@ -158,7 +156,6 @@ impl ChatView {
             .child(
                 Button::new("toggle-diff")
                     .icon(Icon::new(Lucide::Diff).size(rpx(12.)))
-                    .outline()
                     .xsmall()
                     .selected(diff_open)
                     .tooltip(format!(
@@ -255,7 +252,6 @@ impl ChatView {
             let shown = (self.session.selected.clone(), url.to_owned());
             Button::new("ship-pr")
                 .label("Ship PR")
-                .outline()
                 .xsmall()
                 .tooltip("/ship: CI green, merge, deploy, smoke test")
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -398,15 +394,7 @@ fn place_line(machine: String, cwd: String, branch: Option<String>, cx: &App) ->
 
 /// A floating card above the composer: pickers, dialogs, questions, suggestions.
 pub(super) fn panel(cx: &App) -> Div {
-    let theme = cx.theme();
-    v_flex()
-        .p_3()
-        .gap_2()
-        .rounded_lg()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.popover)
-        .shadow_md()
+    v_flex().p_3().gap_2().rounded_lg().plate(&Palette::of(cx))
 }
 
 #[cfg(test)]

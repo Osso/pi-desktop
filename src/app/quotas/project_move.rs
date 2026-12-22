@@ -170,7 +170,6 @@ impl ChatView {
                 h_flex().child(
                     quota_button("project-move-cancel".into(), "Cancel", true)
                         .small()
-                        .outline()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.view = View::Transcript;
                             cx.notify();

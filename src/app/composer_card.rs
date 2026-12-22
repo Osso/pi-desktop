@@ -7,15 +7,15 @@ mod attachments;
 mod selectors;
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
     Enter, IndentInline, MoveDown, MovePageDown, MovePageUp, MoveUp, Paste, Textarea,
 };
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Button, Look, Metal as _, Palette, Tone};
 use serde_json::json;
 
 use super::ChatView;
@@ -275,17 +275,10 @@ impl ChatView {
         } else {
             h_flex()
         };
-        let theme = cx.theme();
         v_flex()
             .w_full()
             .rounded(px(20.))
-            .border_1()
-            .border_color(if focused {
-                theme.ring.opacity(0.45)
-            } else {
-                theme.border
-            })
-            .bg(theme.group_box)
+            .well(&Palette::of(cx), focused)
             .child(
                 v_flex()
                     .px_4()
@@ -469,6 +462,7 @@ impl ChatView {
             )
         };
         Button::new("composer-enter-mode")
+            .debug_selector(|| "composer-enter-mode".into())
             .ghost()
             .small()
             .icon(Icon::new(icon))
@@ -514,15 +508,16 @@ impl ChatView {
     }
 
     fn render_stop(&self, cx: &Context<Self>) -> AnyElement {
+        let p = Palette::of(cx);
         let session = self.session.selected.clone();
         let started = self.session.run_started;
         // Preserve a held click across repaints of this turn, but not across turns or sessions.
         let id = SharedString::from(format!("composer-stop:{session:?}:{started:?}"));
         Self::primary_button(id, "composer-stop")
-            .bg(tokens::stop())
+            .key(&p, Tone::Danger, Look::Rest)
             .text_color(gpui_kit::white())
             .cursor_pointer()
-            .hover(|el| el.bg(tokens::stop().opacity(1.0)))
+            .hover(|el| el.key(&p, Tone::Danger, Look::Hover))
             .tooltip(|window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new("Stop (Esc)").build(window, cx)
             })
@@ -552,19 +547,19 @@ impl ChatView {
     }
 
     fn render_send(&self, enabled: bool, cx: &Context<Self>) -> AnyElement {
-        let theme = cx.theme();
+        let p = Palette::of(cx);
         let tip = self.send_tooltip();
         // A repaint between press and release must not transfer the click to another recipient.
         let owner = self.session.selected.clone();
         let child = self.session.child.as_ref().map(|c| c.id.clone());
         let id = SharedString::from(format!("composer-send:{owner:?}:{child:?}"));
         Self::primary_button(id, "composer-send")
-            .bg(theme.primary.opacity(0.9))
-            .text_color(theme.primary_foreground)
+            .key(&p, Tone::Accent, Look::Rest)
+            .text_color(p.on_accent)
             .when(!enabled, |el| el.opacity(0.3))
             .when(enabled, |el| {
                 el.cursor_pointer()
-                    .hover(|el| el.bg(theme.primary))
+                    .hover(|el| el.key(&p, Tone::Accent, Look::Hover))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if !this.body_view()
                             && this.composer_targets(owner.as_ref(), child.as_deref())

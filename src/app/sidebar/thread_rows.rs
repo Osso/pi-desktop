@@ -5,9 +5,10 @@ use std::collections::HashMap;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::{Palette, list_row};
 
 use super::super::ChatView;
 use super::super::row_menu::{RowAction, RowTarget, agent_actions, session_actions};
@@ -364,15 +365,14 @@ fn thread_row(
         .truncate()
         .debug_selector(|| format!("thread-label:{id}:{label}"))
         .child(label);
-    h_flex()
-        .id(id)
+    list_row(id, &Palette::of(cx), look.selected)
         .h(rpx(28.))
         .w_full()
         .px_2()
         .gap_1p5()
-        .rounded_md()
         .text_xs()
-        .map(|el| style_thread_row(el, &look, cx))
+        .text_color(thread_text(&look, cx))
+        .when(look.selected, |el| el.font_weight(FontWeight::MEDIUM))
         .children(look.project)
         .children(lead)
         .child(label)
@@ -400,21 +400,11 @@ fn render_thread_lead(lead: &Lead, cx: &App) -> Option<AnyElement> {
     }
 }
 
-fn style_thread_row(el: Stateful<Div>, look: &RowLook, cx: &App) -> Stateful<Div> {
-    let theme = cx.theme();
-
-    if look.muted && !look.selected {
-        el.text_color(tokens::muted_text(cx).opacity(0.7))
-            .hover(|el| el.bg(theme.accent))
-    } else if look.selected {
-        // The highlight color, as the open Inbox and Search sessions.
-        el.bg(theme.primary)
-            .text_color(theme.primary_foreground)
-            .font_weight(FontWeight::MEDIUM)
-            .hover(|el| el.bg(theme.primary_hover))
-    } else {
-        el.text_color(tokens::muted_text(cx))
-            .hover(|el| el.bg(theme.accent).text_color(theme.foreground))
+fn thread_text(look: &RowLook, cx: &App) -> Hsla {
+    match (look.selected, look.muted) {
+        (true, _) => cx.theme().foreground,
+        (false, true) => tokens::muted_text(cx).opacity(0.7),
+        (false, false) => tokens::muted_text(cx),
     }
 }
 
@@ -426,8 +416,8 @@ fn render_thread_detail(id: &str, look: &RowLook, trailing: String, cx: &App) ->
         .flex_none()
         .text_size(rems(0.75))
         .text_color(match (look.selected, look.active, look.turn_busy) {
-            (true, _, Some(false)) => theme.primary_foreground.opacity(0.65),
-            (true, _, _) => theme.primary_foreground.opacity(0.8),
+            (true, _, Some(false)) => theme.foreground.opacity(0.65),
+            (true, _, _) => theme.foreground.opacity(0.8),
             (false, true, None | Some(true)) => theme.foreground.opacity(0.72),
             _ => tokens::muted_text(cx).opacity(0.6),
         })

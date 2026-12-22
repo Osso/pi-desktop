@@ -1,9 +1,9 @@
 //! Child agents: pick the main session or a child agent (sidebar, Alt+0-9),
 //! read its transcript, and steer it. The sidebar lists them (`app/sidebar.rs`).
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Sizable as _, h_flex};
+use gpui_kit::component::h_flex;
 use gpui_kit::*;
+use gpui_widgets::Button;
 use serde_json::{Value, json};
 
 use super::ChatView;

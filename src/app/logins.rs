@@ -4,12 +4,12 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::Button;
 
 use super::login_callback::LoginCallback;
 use super::{ChatView, View};
@@ -565,7 +565,11 @@ impl ChatView {
             .child(
                 div()
                     .debug_selector(move || selector.clone())
-                    .child(Input::new(input).disabled(panel.busy)),
+                    .child(super::field::field(
+                        Input::new(input).disabled(panel.busy),
+                        input,
+                        cx,
+                    )),
             )
             .child(flow_button(
                 "submit",
@@ -663,7 +667,7 @@ fn start_button(host: usize, login: &Login, busy: bool, cx: &mut Context<ChatVie
 }
 
 fn logout_button(host: usize, login: &Login, busy: bool, cx: &mut Context<ChatView>) -> Button {
-    let button = login_button("logout", "Log out", host, login, busy).outline();
+    let button = login_button("logout", "Log out", host, login, busy);
     let id = login.id.clone();
     button.on_click(
         cx.listener(move |this, _, _, cx| this.set_logout_confirmation(host, &id, true, cx)),
@@ -687,11 +691,11 @@ fn logout_confirmation(host: usize, login: &Login, cx: &mut Context<ChatView>) -
                         })),
                 )
                 .child(
-                    login_button("cancel-logout", "Cancel", host, login, false)
-                        .outline()
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                    login_button("cancel-logout", "Cancel", host, login, false).on_click(
+                        cx.listener(move |this, _, _, cx| {
                             this.set_logout_confirmation(host, &cancel_id, false, cx)
-                        })),
+                        }),
+                    ),
                 ),
         )
 }
@@ -722,7 +726,6 @@ fn flow_button(
 ) -> Button {
     let id = login.id.clone();
     login_button(action, label, host, login, busy)
-        .outline()
         .on_click(cx.listener(move |this, _, _, cx| perform(this, host, &id, cx)))
 }
 

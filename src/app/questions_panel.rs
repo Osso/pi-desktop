@@ -4,10 +4,7 @@
 use super::*;
 use base64::Engine as _;
 use gpui_kit::component::input::{Enter, MoveDown, MovePageDown, MovePageUp, MoveUp, Paste};
-use gpui_kit::component::{
-    Sizable,
-    scroll::{Scrollbar, ScrollbarMode},
-};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use std::sync::Arc;
 
 impl ChatView {
@@ -686,7 +683,11 @@ impl QuestionsPanel {
             .capture_action(
                 cx.listener(move |this, _: &Paste, _, cx| this.paste_answer_image(qi, cx)),
             )
-            .child(Textarea::new(&self.inputs[qi]))
+            .child(super::field::field(
+                Textarea::new(&self.inputs[qi]),
+                &self.inputs[qi],
+                cx,
+            ))
     }
 
     fn answer_images(&self, qi: usize, cx: &Context<ChatView>) -> Div {
@@ -780,11 +781,10 @@ impl QuestionsPanel {
         let button = Button::new(("question-option", qi * 16 + oi))
             .label(super::dialog::option_label(oi, &option.label))
             .on_click(cx.listener(move |this, _, _, cx| this.choose(qi, &label, cx)));
-        // The outline variant draws `selected` like hover: a picked
-        // option is a filled button with a check instead.
+        // A picked option is an accent key with a check.
         let button = match self.form.is_selected(qi, &option.label) {
             true => button.primary().icon(IconName::Check),
-            false => button.outline(),
+            false => button,
         };
         // The keyboard's option (Up/Down) carries a focus ring.
         div()
@@ -792,7 +792,7 @@ impl QuestionsPanel {
             .rounded_lg()
             .border_2()
             .border_color(match highlighted {
-                true => cx.theme().ring,
+                true => cx.theme().primary,
                 false => gpui_kit::transparent_black(),
             })
             .child(button)

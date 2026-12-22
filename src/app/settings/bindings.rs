@@ -1,8 +1,9 @@
 //! Search and record shortcuts without dispatching the key to the chat.
 use super::*;
-use crate::app::{builtins::FIXED_HOTKEYS, shortcuts};
+use crate::app::{builtins::FIXED_HOTKEYS, field::field, shortcuts};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_widgets::kbd;
 
 pub(super) struct Editor {
     search: Entity<InputState>,
@@ -116,7 +117,10 @@ impl ChatView {
         }
         for &(key, label) in FIXED_HOTKEYS {
             if matches(label, key) {
-                add("Context keys · fixed", row(label, keycap(key, cx)));
+                add(
+                    "Context keys · fixed",
+                    row(label, kbd(&Palette::of(cx), key)),
+                );
             }
         }
         let hint = editor
@@ -164,18 +168,8 @@ fn search_bar(search: &Entity<InputState>, modified: bool, cx: &mut Context<Chat
         .on_click(cx.listener(ChatView::confirm_reset_shortcuts));
     h_flex()
         .gap_3()
-        .child(div().flex_1().min_w_0().child(input))
+        .child(div().flex_1().min_w_0().child(field(input, search, cx)))
         .when(modified, |el| el.child(reset))
-}
-
-fn keycap(key: &str, cx: &App) -> Div {
-    div()
-        .rounded_sm()
-        .px_1()
-        .text_xs()
-        .font_family(cx.theme().mono_font_family.clone())
-        .bg(cx.theme().foreground.opacity(0.08))
-        .child(key.to_string())
 }
 
 fn shortcut_row(
@@ -201,7 +195,9 @@ fn shortcut_row(
         .when(recording, |el| {
             el.border_color(primary).text_sm().child("Press keys…")
         })
-        .when(!recording, |el| el.child(keycap(&shortcut.key, cx)))
+        .when(!recording, |el| {
+            el.child(kbd(&Palette::of(cx), &shortcut.key))
+        })
         .on_click(cx.listener(move |this, _, window, cx| {
             if let Some(editor) = &mut this.settings.bindings {
                 editor.error = None;

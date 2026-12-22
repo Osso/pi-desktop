@@ -2982,6 +2982,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui-widgets"
+version = "0.1.0"
+source = "git+https://github.com/Osso/gpui-widgets?rev=ba53f999d3a9479483a36f3e61591476e219a118#ba53f999d3a9479483a36f3e61591476e219a118"
+dependencies = [
+ "gpui-kit",
+ "smallvec",
+]
+
+[[package]]
 name = "gpui_bench_metrics"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5521,6 +5530,7 @@ dependencies = [
  "gethostname",
  "gpui-kit",
  "gpui-pre-reqwest",
+ "gpui-widgets",
  "log",
  "markdown",
  "pi-theme",

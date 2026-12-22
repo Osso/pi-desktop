@@ -4,10 +4,10 @@
 //! with its edits in order. The header's diff button toggles the panel.
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::Button;
 
 use super::ChatView;
 use super::header::HEADER_HEIGHT;
@@ -321,7 +321,6 @@ impl ChatView {
                     .child(
                         Button::new("diff-stacked")
                             .icon(Icon::new(Lucide::Rows3))
-                            .outline()
                             .xsmall()
                             .selected(!split)
                             .tooltip("Stacked diff view")
@@ -330,7 +329,6 @@ impl ChatView {
                     .child(
                         Button::new("diff-split")
                             .icon(Icon::new(Lucide::Columns2))
-                            .outline()
                             .xsmall()
                             .selected(split)
                             .tooltip("Split diff view")

@@ -675,11 +675,11 @@ impl ChatView {
     ) {
         let view = cx.entity().downgrade();
         let field = input.clone();
-        window.open_alert_dialog(cx, move |dialog, _, _| {
+        window.open_alert_dialog(cx, move |dialog, _, cx| {
             let (view, field, session_id) = (view.clone(), field.clone(), session_id.clone());
             dialog
                 .title("Rename session")
-                .description(Input::new(&field))
+                .description(super::field::field(Input::new(&field), &field, cx))
                 .show_cancel(true)
                 .ok_text(RowAction::Rename.label())
                 .on_ok(move |_, _, cx| {
