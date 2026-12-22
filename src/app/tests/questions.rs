@@ -1028,8 +1028,11 @@ fn a_refused_live_answer_moves_to_the_prompt_box(cx: &mut TestAppContext) {
     let sent = chat
         .update(cx, |chat, _| chat.hosts.take_outbox(0))
         .remove(0);
-    let refusal = json!({"type":"response", "id":sent["id"], "command":"session_rpc", "success":false,
-        "error":{"code":"already_resolved", "message":"The question was withdrawn."}});
+    // The hub accepts the envelope; the worker's own response inside refuses.
+    let error = "This question is no longer open: it was withdrawn or answered elsewhere";
+    let refusal = json!({"type":"response", "id":sent["id"], "command":"session_rpc", "success":true,
+        "data":{"response":{"id":"first", "type":"response", "command":"extension_ui_response",
+            "success":false, "error":error}}});
     chat.update(cx, |chat, cx| {
         for event in chat.hosts.receive(0, refusal) {
             chat.on_hub_event(0, event, cx);
@@ -1046,8 +1049,10 @@ fn an_answer_to_a_closed_inbox_question_moves_to_its_own_session(cx: &mut TestAp
     for sent_first in [false, true] {
         let (window, chat) = open_chat(cx);
         let question = |state: &str| {
-            json!({"questionId":"release:q", "sessionId":"release", "createdAt":1, "state":state,
-                "review":"none", "questions":[{"question":"Notes?"}]})
+            json!({"questionId":"release:q", "sessionId":"release", "originSessionId":"release",
+                "agentId":null, "toolCallId":"toolu_1", "blocking":false,
+                "questions":[{"question":"Notes?"}], "createdAt":"2026-12-22T10:44:28.720Z",
+                "state":state, "review":"none", "answerable":state == "pending"})
         };
         chat.update(cx, |chat, cx| {
             chat.links.clear();
@@ -1064,7 +1069,7 @@ fn an_answer_to_a_closed_inbox_question_moves_to_its_own_session(cx: &mut TestAp
                 .remove(0);
             assert_eq!(sent["type"], "answer_question");
             json!({"type":"response", "id":sent["id"], "command":"answer_question", "success":false,
-                "error":{"code":"already_resolved", "message":"Already resolved"}})
+                "error":{"code":"not_found", "message":"Question not found"}})
         } else {
             build_listed_question_update(11, question("cancelled"))
         };
@@ -1088,5 +1093,55 @@ fn an_answer_to_a_closed_inbox_question_moves_to_its_own_session(cx: &mut TestAp
             );
         });
         assert_eq!(shown_messages(cx, window), 1);
+    }
+}
+
+/// The server lists a live question too, and the two notices of its
+/// withdrawal arrive in either order.
+#[gpui_kit::test]
+fn a_withdrawn_live_question_that_is_also_listed_closes_once(cx: &mut TestAppContext) {
+    for dismissed_first in [true, false] {
+        let (window, chat) = open_chat(cx);
+        let listed = |state: &str| {
+            json!({"questionId":"s1:first", "sessionId":"s1", "originSessionId":"s1",
+                "agentId":null, "toolCallId":"toolu_1", "blocking":false,
+                "questions":[{"question":"Tea?"}], "createdAt":"2026-12-22T10:44:28.720Z",
+                "state":state, "review":"none", "answerable":state == "pending"})
+        };
+        let ask = json!({"type":"extension_ui_request", "method":"questions", "id":"first",
+            "toolCallId":"toolu_1", "questions":[{"question":"Tea?"}]});
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.hosts
+                .receive(0, build_listed_question_update(10, listed("pending")));
+            chat.session.main.apply(&ask);
+            cx.notify();
+        });
+        draw(cx, window);
+        cx.simulate_input(window, "green");
+        for dismiss in [dismissed_first, !dismissed_first] {
+            chat.update(cx, |chat, cx| {
+                if dismiss {
+                    chat.apply_rpc(json!({"type":"extension_ui_dismiss", "id":"first"}), cx);
+                } else {
+                    let update = build_listed_question_update(11, listed("cancelled"));
+                    for event in chat.hosts.receive(0, update) {
+                        chat.on_hub_event(0, event, cx);
+                    }
+                }
+                cx.notify();
+            });
+            draw(cx, window);
+        }
+        assert_eq!(
+            prompt_text(&chat, cx),
+            "Tea?\ngreen",
+            "dismissed first: {dismissed_first}"
+        );
+        assert_eq!(shown_messages(cx, window), 1);
+        chat.read_with(cx, |chat, _| {
+            assert!(chat.questions.is_none());
+            assert_eq!(chat.hosts.inbox_count(), 0);
+        });
     }
 }
