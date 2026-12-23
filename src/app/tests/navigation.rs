@@ -630,6 +630,20 @@ fn window_keys_work_after_the_focused_reply_scrolled_out_of_view(cx: &mut TestAp
         "PageUp scrolled up: before {before:?}, after {after:?}"
     );
     leave_the_focused_reply(cx);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    visual.simulate_modifiers_change(gpui_kit::Modifiers {
+        platform: true,
+        ..Default::default()
+    });
+    visual.simulate_modifiers_change(Default::default());
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(
+            chat.input.read(cx).value(),
+            "",
+            "a tap of Super types nothing"
+        )
+    });
+    leave_the_focused_reply(cx);
     cx.simulate_keystrokes(window, "ctrl-l");
     cx.run_until_parked();
     chat.read_with(cx, |chat, _| {

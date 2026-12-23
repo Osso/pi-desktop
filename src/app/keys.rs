@@ -163,7 +163,14 @@ impl ChatView {
             // The bindings of this event were already looked up from the old focus.
             let keystroke = keystroke.clone();
             window.defer(cx, move |window, cx| {
-                window.dispatch_keystroke(keystroke, cx);
+                // Not `dispatch_keystroke`: it types the name of a key without a character,
+                // as "platform" for a tap of Super.
+                let event = KeyDownEvent {
+                    keystroke,
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                window.dispatch_event(gpui_kit::PlatformInput::KeyDown(event), cx);
             });
         }
         true
