@@ -22,10 +22,12 @@ NETWORK_RULES = [{"id": 3, "rootRef": "aso/s1", "port": 443, "protocol": "tcp",
 
 def authsudo_grants(frame):
     """s1 is granted and s2 is not; s3 has no authsudo daemon, s4 replies
-    malformed data and s5 reports the opposite of the requested change."""
-    assert frame["id"] == {"list": "7", "grant": "8", "revoke": "8"}[frame["action"]]
+    malformed data and s5 reports the opposite of the requested change. s6 is
+    a server without the config access actions; s7 cannot read the grant."""
+    assert frame["id"] == {"list": "7", "grant": "8", "revoke": "8",
+                           "list_config_access": "16", "revoke_config_access": "17"}[frame["action"]]
     assert set(frame) == {"id", "type", "sessionId", "action", "source"}
-    session_id, action = frame["sessionId"], frame["action"]
+    session_id, action = frame["sessionId"], frame["action"].removesuffix("_config_access")
     if session_id == "s1":
         reply(frame, data={"status": "ok", "granted": action != "revoke"})
     elif session_id == "s2":
@@ -41,6 +43,10 @@ def authsudo_grants(frame):
         # The requested change does not take effect.
         granted = {"list": False, "grant": False, "revoke": True}[action]
         reply(frame, data={"status": "ok", "granted": granted})
+    elif session_id == "s6":
+        reply(frame, error={"code": "invalid_request", "message": "Unknown action"})
+    elif session_id == "s7":
+        reply(frame, error={"code": "grant_failed", "message": "Could not read the grant"})
     else:
         reply(frame, error={"code": "not_found", "message": "Session metadata not found"})
 

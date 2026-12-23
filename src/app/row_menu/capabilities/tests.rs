@@ -468,6 +468,54 @@ fn authsudo_on_this_computer_shows_its_state_and_toggles_it() {
     );
 }
 
+/// User decision 2026-12-22: show config-guard access and offer only its
+/// revoke. An unknown state is never shown as no access.
+#[test]
+fn config_guard_access_can_be_revoked_but_not_added() {
+    let dir = tempfile::tempdir().unwrap();
+    let hosts = machines();
+    let item = |host, config_access| {
+        let lookups = Lookups {
+            config_access,
+            ..Lookups::default()
+        };
+        items(&hosts, row(host, "s1"), dir.path(), &lookups)
+            .into_iter()
+            .find(|item| item.label.starts_with("Config-guard access"))
+    };
+    let not_active = "Authsudo needs an active local main session (not_allowed)";
+    for (lookup, label) in [
+        (None, "Config-guard access (checking…)"),
+        (Some(Ok(Some(false))), "Config-guard access (none)"),
+        (
+            Some(Err("Could not read the grant (grant_failed)".into())),
+            "Config-guard access (check failed)",
+        ),
+        (
+            Some(Err(not_active.into())),
+            "Config-guard access (needs active local session)",
+        ),
+    ] {
+        assert_eq!(shown(&[item(0, lookup).unwrap()]), [(label, false, false)]);
+    }
+    assert_eq!(item(0, Some(Ok(None))), None);
+    assert_eq!(item(1, None), None);
+    let granted = item(0, Some(Ok(Some(true)))).unwrap();
+    assert_eq!(
+        (granted.label.as_str(), granted.checked),
+        ("Config-guard access", true)
+    );
+    let action = granted.action.unwrap();
+    assert_eq!(
+        action.frames(),
+        [
+            json!({"id": "17", "type": "session_grants", "source": "authsudo",
+            "action": "revoke_config_access", "sessionId": "s1"})
+        ]
+    );
+    assert_eq!(action.notice().0, "Config-guard access revoked for s1 name");
+}
+
 #[test]
 fn authsudo_of_an_ended_local_session_can_be_revoked_but_not_granted() {
     let dir = tempfile::tempdir().unwrap();
@@ -498,7 +546,7 @@ fn session_grants_list_each_grant_with_its_revoke_and_revoke_all() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = machines();
     let grants_item =
-        |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[8].clone();
+        |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[9].clone();
     let scope = grant(
         "Secrets Broker: mysql-gc:prod (Production)",
         Revoke::Scope("mysql-gc:prod".into()),
@@ -548,7 +596,7 @@ fn session_grants_list_each_grant_with_its_revoke_and_revoke_all() {
 fn session_grants_without_grants_are_disabled_with_the_reason() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = machines();
-    let label = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[8].clone();
+    let label = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[9].clone();
     let disabled = |text: &str| (text.to_owned(), false, Vec::new());
     let state = |item: CapabilityItem| (item.label, item.action.is_some(), item.submenu);
     assert_eq!(

@@ -30,6 +30,40 @@ pub(crate) fn change_frame(session_id: &str, enable: bool) -> Value {
         "action": if enable { "grant" } else { "revoke" }, "source": "authsudo"})
 }
 
+/// Whether the session may edit guarded config files, or `None` when this
+/// computer has no authd, or its authd or Pi server does not know the request.
+pub(crate) async fn fetch_config_access(
+    session_id: &str,
+    executor: &gpui_kit::BackgroundExecutor,
+) -> anyhow::Result<Option<bool>> {
+    parse_config_access(request_at(config_access_frame(session_id), None, executor).await)
+}
+
+fn config_access_frame(session_id: &str) -> Value {
+    json!({"id": "16", "type": "session_grants", "sessionId": session_id,
+        "action": "list_config_access", "source": "authsudo"})
+}
+
+pub(crate) fn revoke_config_access_frame(session_id: &str) -> Value {
+    json!({"id": "17", "type": "session_grants", "sessionId": session_id,
+        "action": "revoke_config_access", "source": "authsudo"})
+}
+
+fn parse_config_access(reply: anyhow::Result<Value>) -> anyhow::Result<Option<bool>> {
+    match reply {
+        Err(error) if error.to_string().ends_with("(invalid_request)") => Ok(None),
+        reply => parse_list(&reply?),
+    }
+}
+
+pub(crate) fn check_config_access_revoked(reply: &Value) -> anyhow::Result<()> {
+    match parse_list(reply)? {
+        None => bail!("config-guard access is not available"),
+        Some(false) => Ok(()),
+        Some(true) => bail!("config-guard access was not revoked"),
+    }
+}
+
 fn parse_list(reply: &Value) -> anyhow::Result<Option<bool>> {
     match reply["status"].as_str() {
         Some("unavailable") => Ok(None),
@@ -104,6 +138,34 @@ mod tests {
         for session_id in ["s1", "s2"] {
             check_change(&send(change_frame(session_id, true)).unwrap(), true).unwrap();
             check_change(&send(change_frame(session_id, false)).unwrap(), false).unwrap();
+        }
+    }
+
+    #[test]
+    fn config_access_is_hidden_only_when_the_server_cannot_report_it() {
+        let list = |id| parse_config_access(send(config_access_frame(id)));
+        assert_eq!(list("s1").unwrap(), Some(true));
+        assert_eq!(list("s2").unwrap(), Some(false));
+        assert_eq!(list("s3").unwrap(), None);
+        // s6 is an older Pi server; s7 cannot read the grant.
+        assert_eq!(list("s6").unwrap(), None);
+        assert_eq!(
+            list("s7").unwrap_err().to_string(),
+            "Could not read the grant (grant_failed)"
+        );
+    }
+
+    #[test]
+    fn a_config_access_revoke_needs_the_server_to_report_no_access() {
+        let revoke =
+            |id| check_config_access_revoked(&send(revoke_config_access_frame(id)).unwrap());
+        revoke("s1").unwrap();
+        for (id, message) in [
+            ("s3", "config-guard access is not available"),
+            ("s4", "Invalid authsudo reply"),
+            ("s5", "config-guard access was not revoked"),
+        ] {
+            assert_eq!(revoke(id).unwrap_err().to_string(), message);
         }
     }
 
