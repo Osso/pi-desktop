@@ -422,9 +422,21 @@ impl ChatView {
                             .children(machines),
                     ),
             )
+            .child(self.render_bottom_panel(cx))
+            .into_any_element()
+    }
+
+    /// The fixed area below the scrolling sessions: an offered update and Settings.
+    fn render_bottom_panel(&self, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .flex_none()
+            .py_2()
+            .gap_1()
+            .border_t_1()
+            .border_color(cx.theme().border)
             .children(self.render_update(cx))
             .child(
-                div().p_2().child(
+                div().px_2().child(
                     menu_button(
                         "sidebar-settings",
                         Lucide::Settings,
@@ -439,7 +451,6 @@ impl ChatView {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx))),
                 ),
             )
-            .into_any_element()
     }
 
     pub(super) fn is_open(&self, host: usize, session_id: &str) -> bool {
