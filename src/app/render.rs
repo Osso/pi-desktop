@@ -228,14 +228,15 @@ impl ChatView {
     fn render_pending_steers(&self, cx: &App) -> Option<Div> {
         let steers = self.pending_steers();
         (!steers.is_empty()).then(|| {
-            v_flex()
+            let bubbles = v_flex()
                 .gap_2()
                 .debug_selector(|| "pending-steers".into())
                 .children(
                     steers
                         .into_iter()
                         .map(|text| rows::pending_bubble(text, cx)),
-                )
+                );
+            rows::column(bubbles)
         })
     }
 
