@@ -72,10 +72,15 @@ impl ChatView {
             "detach_agent_tool" => self.child_background_reply(event, cx),
             "get_agent_messages" => self.child_loaded(event, cx),
             "get_agents" => self.on_agent_list(event, cx),
-            "steer_agent" | "call_tool" => {
+            "steer_agent" => {
+                if let Some(error) = response_error(event) {
+                    self.report_unsent_steer(error, cx);
+                }
+            }
+            "call_tool" => {
                 if let Some(error) = response_error(event) {
                     self.notice(format!("{command} failed: {error}"), true, cx);
-                } else if command == "call_tool" {
+                } else {
                     let (text, error) = tool_result_text(&event["data"]["result"]);
                     self.notice(text, error, cx);
                 }

@@ -138,7 +138,10 @@ impl ChatView {
                 message,
             }),
             Err(error) => {
-                self.notice(error, true, cx);
+                match message.agent {
+                    Some(_) => self.report_unsent_steer(&error, cx),
+                    None => self.notice(error, true, cx),
+                }
                 self.restore_submission(message);
             }
         }

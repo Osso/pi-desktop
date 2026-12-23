@@ -251,7 +251,7 @@ impl ChatView {
 
     /// pi answered a send after its session was left: a rejection returns the
     /// text and files to that session's draft.
-    pub(super) fn left_send_answered(&mut self, response: &Value) {
+    pub(super) fn left_send_answered(&mut self, response: &Value, cx: &mut Context<Self>) {
         let Some(ix) = self
             .composer
             .left_sends
@@ -265,6 +265,10 @@ impl ChatView {
             self.hold_steer(&send);
             self.release_submission_files(send);
         } else {
+            if send.message.agent.is_some() {
+                let reason = response["error"].as_str().unwrap_or("unknown error");
+                self.report_unsent_steer(reason, cx);
+            }
             self.restore_left_send(send);
         }
     }

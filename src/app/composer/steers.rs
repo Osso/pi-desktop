@@ -87,11 +87,14 @@ impl ChatView {
         for steer in unread {
             self.restore_to_draft(steer.owner, steer.text);
         }
-        self.notice(
-            "The agent ended before it read your message. The text is back in the prompt box."
-                .into(),
-            true,
-            cx,
-        );
+        self.report_unsent_steer("it ended before it read the message", cx);
+    }
+
+    /// A window notification: the next read of a child's transcript removes notices from it.
+    pub(in crate::app) fn report_unsent_steer(&mut self, reason: &str, cx: &mut Context<Self>) {
+        self.session_action_errors.push(format!(
+            "The agent did not get your message: {reason}. The text is back in the prompt box."
+        ));
+        cx.notify();
     }
 }

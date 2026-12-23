@@ -11,7 +11,7 @@ impl ChatView {
                 cx.notify();
             }
             HostEvent::Rpc(event) => self.apply_selected_rpc(selected_here, event, cx),
-            HostEvent::LeftRpc(response) => self.left_send_answered(&response),
+            HostEvent::LeftRpc(response) => self.left_send_answered(&response, cx),
             HostEvent::Online => self.host_online(ix, cx),
             HostEvent::Offline { attached } => {
                 self.clear_login_panels(ix);

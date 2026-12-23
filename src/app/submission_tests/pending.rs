@@ -270,14 +270,34 @@ fn a_child_that_ends_without_reading_a_message_returns_its_text(cx: &mut TestApp
     chat.update(cx, |chat, cx| {
         report_child(chat, 2, "completed", cx);
         load_child_prompts(chat, &["read this"], cx);
-        assert!(
-            chat.shown().rows().iter().any(|row| matches!(row,
-            crate::transcript::Row::Notice { text, error: true } if text.contains("ended before")))
-        );
+        assert!(chat.session_action_errors[0].contains("ended before"));
     });
     draw(cx, window);
     assert!(!pending_is_visible(cx, window));
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "never read");
+    });
+}
+
+#[gpui_kit::test]
+fn a_refused_message_to_a_child_keeps_its_text_and_reports_the_reason(cx: &mut TestAppContext) {
+    let (window, chat) = open_helper(cx, &[]);
+    submit_text(cx, window, &chat, "stop the build");
+    chat.update(cx, |chat, cx| {
+        let sent = chat.hosts.take_outbox(0).pop().expect("steer sent");
+        chat.apply_rpc(
+            json!({"type": "response", "command": "steer_agent", "id": sent["command"]["id"],
+                "success": false, "error": "owned by foreman build"}),
+            cx,
+        );
+        report_child(chat, 2, "running", cx);
+        load_child_prompts(chat, &[], cx);
+        assert_eq!(chat.session_action_errors.len(), 1);
+        assert!(chat.session_action_errors[0].contains("owned by foreman build"));
+    });
+    draw(cx, window);
+    assert!(!pending_is_visible(cx, window));
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "stop the build");
     });
 }
