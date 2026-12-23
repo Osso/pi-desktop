@@ -8,6 +8,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_widgets::dp;
 
 use super::ChatView;
 use crate::theme::tokens;
@@ -105,18 +106,18 @@ impl ChatView {
         let clickable = !matches!(self.update_offer.update_state, UpdateState::Installing(_));
         Some(
             div()
-                .px_2()
                 .child(
                     h_flex()
                         .id(("sidebar-update", offer_id))
                         .debug_selector(|| "sidebar-update".to_owned())
-                        .gap_2()
-                        .px_2()
+                        // Lines up with the shared Settings row below.
+                        .gap(dp(10.))
+                        .px(dp(11.))
                         .py_1()
                         .rounded_md()
                         .text_sm()
                         .text_color(theme.primary)
-                        .child(Icon::new(Lucide::Download).size(rems(0.875)))
+                        .child(Icon::new(Lucide::Download).size(dp(18.)))
                         .child(label)
                         .when(clickable, |el| {
                             el.role(Role::Button)
@@ -138,7 +139,7 @@ impl ChatView {
                 )
                 .children(error.map(|err| {
                     div()
-                        .px_2()
+                        .px(dp(11.))
                         .text_xs()
                         .text_color(tokens::error(cx))
                         .child(err)

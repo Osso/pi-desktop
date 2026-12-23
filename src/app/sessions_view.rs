@@ -354,8 +354,7 @@ impl ChatView {
             return true;
         }
         if matches!(self.view, super::View::Settings) {
-            self.view = super::View::Transcript;
-            cx.notify();
+            self.close_settings(cx);
             return true;
         }
         if self.access_requests_shown() {

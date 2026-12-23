@@ -5,16 +5,14 @@
 mod login;
 pub(super) mod notifications;
 
-use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::{ActiveTheme as _, Icon, Theme, ThemeMode, ThemeRegistry};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry};
 use gpui_kit::*;
 use gpui_widgets::{
-    Button, Palette, SettingsPage, SettingsPanel, ShortcutsPage, group, highlight_row,
-    interface_size_row, row,
+    Palette, SettingsPage, SettingsPanel, ShortcutsPage, group, highlight_row, interface_size_row,
+    row,
 };
 use serde_json::{Value, json};
 
-use super::rpx;
 use super::{ChatView, View};
 use crate::theme;
 
@@ -41,11 +39,11 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [(Self, &str, Lucide); 4] = [
-        (Self::General, "General", Lucide::Zap),
-        (Self::Appearance, "Appearance", Lucide::Sun),
-        (Self::Notifications, "Notifications", Lucide::Bell),
-        (Self::Shortcuts, "Shortcuts", Lucide::Keyboard),
+    const ALL: [(Self, &str, &str); 4] = [
+        (Self::General, "General", "sliders-horizontal"),
+        (Self::Appearance, "Appearance", "sun"),
+        (Self::Notifications, "Notifications", "bell"),
+        (Self::Shortcuts, "Shortcuts", "keyboard"),
     ];
 }
 
@@ -86,14 +84,19 @@ impl ChatView {
             Page::Notifications => notifications::panel(&p, cx),
             Page::Shortcuts => vec![self.shortcuts_page(cx).into_any_element()],
         };
-        let pages = Page::ALL.map(|(page, label, icon)| {
-            SettingsPage::new(page, label).icon(Icon::new(icon).size(rpx(18.)))
-        });
+        let pages = Page::ALL.map(|(page, label, icon)| SettingsPage::new(page, label, icon));
         let pick = cx.listener(|this, page: &Page, window, cx| this.pick_page(*page, window, cx));
         let panel = SettingsPanel::new(pages.into(), page, move |page, window, cx| {
             pick(&page, window, cx)
         })
-        .trailing(Self::settings_done(cx))
+        .done(
+            "Done",
+            cx.listener(|this, _, window, cx| {
+                if matches!(this.view, View::Settings) {
+                    this.close_body_view(window, cx);
+                }
+            }),
+        )
         .track_scroll(&self.settings.scroll)
         .children(content);
         div()
@@ -129,16 +132,13 @@ impl ChatView {
         }
     }
 
-    fn settings_done(cx: &mut Context<Self>) -> Button {
-        Button::new("settings-close")
-            .debug_selector(|| "settings-close".into())
-            .label("Done")
-            .small()
-            .on_click(cx.listener(|this, _, window, cx| {
-                if matches!(this.view, View::Settings) {
-                    this.close_body_view(window, cx);
-                }
-            }))
+    /// Leave Settings; a recording or a question on the Shortcuts page ends with it.
+    pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
+        self.view = View::Transcript;
+        if let Some(shortcuts) = &self.settings.shortcuts {
+            shortcuts.update(cx, |page, cx| page.clear(cx));
+        }
+        cx.notify();
     }
 
     /// Escape answers an open question on the Shortcuts page with no, else closes Settings.
@@ -326,7 +326,8 @@ mod tests {
     fn dismissed_settings_controls_leave_the_inbox_and_session_unchanged(cx: &mut TestAppContext) {
         use crate::app::tests::click_before_repaint;
         let (window, chat) = open_chat(cx);
-        for selector in ["setting-compaction", "settings-close"] {
+        let off = ElementId::from(("setting-compaction", 1_usize));
+        for selector in [off, "settings-done".into()] {
             chat.update(cx, |chat, cx| {
                 chat.links.clear();
                 chat.hosts.take_outbox(0);
@@ -334,19 +335,19 @@ mod tests {
                 cx.notify();
             });
             draw(cx, window);
-            let bounds = VisualTestContext::from_window(window, cx)
-                .debug_bounds(selector)
-                .expect(selector);
-            // The right side: Off, of On and Off.
-            let at = bounds.origin + point(bounds.size.width * 0.75, bounds.size.height / 2.);
-            click_before_repaint(cx, window, &chat, at, |chat, cx| {
+            let bounds = cx
+                .update_window(window, |_, window, _| {
+                    window.find(selector.clone()).bounds()
+                })
+                .unwrap();
+            click_before_repaint(cx, window, &chat, bounds.center(), |chat, cx| {
                 chat.view = View::Inbox { open: None };
                 cx.notify();
             });
             chat.update(cx, |chat, _| {
                 let frames = chat.hosts.take_outbox(0);
-                assert!(frames.is_empty(), "{selector} sent {frames:?}");
-                assert!(chat.inbox_shown(), "{selector} closed the inbox");
+                assert!(frames.is_empty(), "{selector:?} sent {frames:?}");
+                assert!(chat.inbox_shown(), "{selector:?} closed the inbox");
             });
         }
     }
@@ -449,6 +450,29 @@ mod tests {
         chat.read_with(cx, |chat, cx| {
             assert!(chat.input.read(cx).value().is_empty())
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_sidebar_row_its_key_and_done_open_and_close_settings(cx: &mut TestAppContext) {
+        let (window, chat) = settings_page(cx, 3);
+        let in_settings = |cx: &mut TestAppContext| {
+            chat.read_with(cx, |chat, _| matches!(chat.view, View::Settings))
+        };
+        // Leave a question open: the key belongs to New session.
+        click(cx, window, ("toggle_settings", 0_usize));
+        cx.simulate_keystrokes(window, "ctrl-n");
+        click(cx, window, "settings-done");
+        assert!(!in_settings(cx), "Done closes");
+        click(cx, window, "sidebar-settings");
+        assert!(in_settings(cx), "the row opens");
+        cx.simulate_keystrokes(window, "escape");
+        assert!(!in_settings(cx), "closing dropped the open question");
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-,");
+        assert!(in_settings(cx), "the key opens");
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-,");
+        assert!(!in_settings(cx), "the key closes");
     }
 
     #[gpui_kit::test]

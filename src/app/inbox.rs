@@ -45,10 +45,11 @@ impl ChatView {
 
     /// Ctrl+, and the sidebar's Settings entry.
     pub(super) fn toggle_settings(&mut self, cx: &mut Context<Self>) {
-        self.view = match self.view {
-            View::Settings => View::Transcript,
-            _ => View::Settings,
-        };
+        if matches!(self.view, View::Settings) {
+            self.close_settings(cx);
+            return;
+        }
+        self.view = View::Settings;
         cx.notify();
     }
 

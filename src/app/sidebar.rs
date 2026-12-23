@@ -26,7 +26,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_widgets::{Palette, list_row};
+use gpui_widgets::{Palette, list_row, settings_entry, sidebar_footer};
 
 use super::ChatView;
 use super::row_menu::StopThen;
@@ -428,29 +428,12 @@ impl ChatView {
 
     /// The fixed area below the scrolling sessions: an offered update and Settings.
     fn render_bottom_panel(&self, cx: &mut Context<Self>) -> Div {
-        v_flex()
-            .flex_none()
-            .py_2()
-            .gap_1()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .children(self.render_update(cx))
-            .child(
-                div().px_2().child(
-                    menu_button(
-                        "sidebar-settings",
-                        Lucide::Settings,
-                        "Settings",
-                        matches!(self.view, super::View::Settings),
-                        cx,
-                    )
-                    .tooltip(|window, cx| {
-                        let tip = super::shortcuts::with_key("Settings", "toggle_settings", cx);
-                        Tooltip::new(tip).build(window, cx)
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx))),
-                ),
-            )
+        let p = Palette::of(cx);
+        let key = gpui_widgets::shortcuts::hint("toggle_settings", cx);
+        sidebar_footer(&p).children(self.render_update(cx)).child(
+            settings_entry(&p, "Settings", key, false)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx))),
+        )
     }
 
     pub(super) fn is_open(&self, host: usize, session_id: &str) -> bool {

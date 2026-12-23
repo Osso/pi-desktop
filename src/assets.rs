@@ -49,13 +49,16 @@ gpui_kit::assets::icon_assets!(
     ]
 );
 
-/// [`ExtraIcons`] first, then gpui-kit's default [`Assets`].
+/// [`ExtraIcons`] first, then the shared widgets' icons and gpui-kit's default [`Assets`].
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match ExtraIcons.load(path)? {
-            Some(bytes) => Ok(Some(bytes)),
+        if let Some(bytes) = ExtraIcons.load(path)? {
+            return Ok(Some(bytes));
+        }
+        match gpui_widgets::icon_asset(path) {
+            Some(bytes) => Ok(Some(Cow::Borrowed(bytes))),
             None => Assets.load(path),
         }
     }
