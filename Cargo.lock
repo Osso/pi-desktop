@@ -2984,7 +2984,7 @@ dependencies = [
 [[package]]
 name = "gpui-widgets"
 version = "0.1.0"
-source = "git+https://github.com/Osso/gpui-widgets?rev=3be12693c9c6027b7f3c8892f6af4d85bdf50321#3be12693c9c6027b7f3c8892f6af4d85bdf50321"
+source = "git+https://github.com/Osso/gpui-widgets?rev=43744a209b5a32ce26023dcbb761283d9353961d#43744a209b5a32ce26023dcbb761283d9353961d"
 dependencies = [
  "anyhow",
  "gpui-kit",
@@ -3641,7 +3641,7 @@ dependencies = [
  "tokio",
  "tower-service",
  "tracing",
- "windows-registry 0.6.1",
+ "windows-registry 0.4.0",
 ]
 
 [[package]]
