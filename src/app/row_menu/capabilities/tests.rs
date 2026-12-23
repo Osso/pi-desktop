@@ -250,9 +250,10 @@ fn session_flags_toggle_independently_and_keep_remote_state_visible() {
         ("keepOpen", "Keep open", "13", "set_keep_open"),
     ];
     for (enabled, ..) in flags {
-        let session =
-            SessionSummary::from_value(&json!({"sessionId":"s1", "cwd":"/p", "projectId":"beta", "deployEligible":true, (enabled):true}))
-                .unwrap();
+        let session = SessionSummary::from_value(
+            &json!({"sessionId":"s1", "cwd":"/p", "deployEligible":true, (enabled):true}),
+        )
+        .unwrap();
         for host in &mut hosts.list {
             host.sessions[0] = session.clone();
         }
