@@ -425,6 +425,9 @@ impl ChatView {
             && host.open_session_id() == Some(session_id)
         {
             self.select_main(cx);
+            // The click took the keyboard, and no attach follows to give it back.
+            self.composer.focus_after_navigation = true;
+            cx.notify();
             return;
         }
         self.leave_session(cx);

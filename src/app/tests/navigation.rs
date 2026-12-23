@@ -369,6 +369,47 @@ fn sidebar_switch_restores_the_composer_keyboard(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn sidebar_click_in_the_open_session_keeps_the_composer_keyboard(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let (window, chat) = open_chat(cx);
+    let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+    switch_to_browser(&mut cx, window, &chat, json!([]));
+    chat.update(&mut cx, |chat, cx| {
+        chat.apply_agent_list(
+            &[
+                json!({"id": "cedar", "displayName": "Cedar", "agentType": "implement",
+                "lifecycle": "running"}),
+            ],
+            cx,
+        );
+        cx.notify();
+    });
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("p".into()));
+    for (row, text) in [
+        ("session:0:s2", "p"),
+        ("live-agent:0:s2:cedar", "pp"),
+        ("session:0:s2", "ppp"),
+    ] {
+        draw(&mut cx, window);
+        let center = match cx.debug_bounds(row) {
+            Some(bounds) => bounds.center(),
+            None => cx.update(|window, _| window.find(row).bounds().center()),
+        };
+        cx.simulate_click(center, Default::default());
+        cx.run_until_parked();
+        draw(&mut cx, window);
+        cx.simulate_keystrokes("secondary-v");
+        chat.read_with(&cx, |chat, cx| {
+            assert_eq!(
+                chat.input.read(cx).value(),
+                text,
+                "paste after a click on {row}"
+            )
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn sidebar_switch_gives_an_attached_dialog_the_keyboard(cx: &mut TestAppContext) {
     use gpui_kit::Focusable as _;
     let (window, chat) = open_chat(cx);

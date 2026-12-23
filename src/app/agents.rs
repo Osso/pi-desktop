@@ -382,8 +382,7 @@ impl ChatView {
         if target != self.session.pending_agent {
             self.session.pending_agent = None;
         }
-        self.composer.focus_after_navigation |=
-            !matches!(self.view, super::View::Transcript) || self.picker.is_some();
+        self.composer.focus_after_navigation = true;
         self.view = super::View::Transcript;
         self.picker = None;
         self.select_agent(target, cx);
