@@ -32,6 +32,7 @@ fn submit_text(
 fn pending_is_visible(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle) -> bool {
     let mut visual = VisualTestContext::from_window(window, cx);
     visual.debug_bounds("pending-submission").is_some()
+        || visual.debug_bounds("pending-steers").is_some()
 }
 
 fn fixture_file(dir: &Path, name: &str) -> PathBuf {

@@ -33,6 +33,8 @@ pub(in crate::app) struct ComposerState {
     pub(in crate::app) sending: Vec<super::Submission>,
     /// Sends of sessions left before pi answered: a rejection returns them to their draft.
     pub(in crate::app) left_sends: Vec<super::Submission>,
+    /// Steers a child agent accepted but its transcript does not show yet, oldest first.
+    pub(in crate::app) steered: Vec<super::Steered>,
     /// Keep lost receipts separate from editable drafts until the session reattaches.
     pub(super) interrupted: std::collections::HashMap<Selected, super::InterruptedPrompt>,
     pub(in crate::app) next_submission: u64,

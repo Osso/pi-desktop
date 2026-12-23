@@ -315,6 +315,13 @@ impl Transcript {
         })
     }
 
+    /// How many typed prompts are exactly `text`.
+    pub fn count_prompts(&self, text: &str) -> usize {
+        self.typed_prompts()
+            .filter(|prompt| *prompt == text)
+            .count()
+    }
+
     /// True between `agent_start` and `agent_settled`.
     pub fn is_running(&self) -> bool {
         self.running

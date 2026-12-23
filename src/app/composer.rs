@@ -17,8 +17,10 @@ use crate::theme::tokens;
 
 pub(super) mod restart;
 mod state;
+mod steers;
 pub(super) use state::{ComposerState, Draft};
 use state::{merge_attachments, switch_draft};
+use steers::Steered;
 
 /// Messages pi holds until the agent can take them (`queue_update`).
 #[derive(Debug, Default)]
@@ -145,14 +147,6 @@ impl ChatView {
             merge_attachments(message.files, std::mem::take(&mut self.composer.files));
     }
 
-    fn matching_prompts(&self, text: &str) -> usize {
-        self.session
-            .main
-            .typed_prompts()
-            .filter(|prompt| *prompt == text)
-            .count()
-    }
-
     pub(super) fn interrupt_submissions(&mut self) {
         for send in std::mem::take(&mut self.composer.sending) {
             let Some(owner) = send.owner.clone().filter(|_| send.message.agent.is_none()) else {
@@ -160,7 +154,7 @@ impl ChatView {
                 continue;
             };
             // The composer permits only one outstanding main prompt per session.
-            let previous_matches = self.matching_prompts(&send.text);
+            let previous_matches = self.session.main.count_prompts(&send.text);
             self.composer.interrupted.insert(
                 owner,
                 InterruptedPrompt {
@@ -178,7 +172,9 @@ impl ChatView {
         let Some(pending) = self.composer.interrupted.remove(owner) else {
             return;
         };
-        if has_history && self.matching_prompts(&pending.send.text) > pending.previous_matches {
+        if has_history
+            && self.session.main.count_prompts(&pending.send.text) > pending.previous_matches
+        {
             self.release_submission_files(pending.send);
         } else {
             self.restore_left_send(pending.send);
@@ -187,6 +183,7 @@ impl ChatView {
 
     fn confirm_submission(&mut self, ix: usize) {
         let send = self.composer.sending.remove(ix);
+        self.hold_steer(&send);
         self.release_submission_files(send);
     }
 
@@ -265,6 +262,7 @@ impl ChatView {
         };
         let send = self.composer.left_sends.remove(ix);
         if response["success"] == true {
+            self.hold_steer(&send);
             self.release_submission_files(send);
         } else {
             self.restore_left_send(send);

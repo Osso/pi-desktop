@@ -228,6 +228,10 @@ impl ChatView {
     }
 
     fn render_submitting(&self, cx: &App) -> Option<AnyElement> {
+        // A child's transcript shows its pending messages as bubbles.
+        if self.session.child.is_some() && !self.body_view() {
+            return None;
+        }
         let mut messages = self.pending_prompts().peekable();
         messages.peek()?;
         let muted = tokens::muted_text(cx);

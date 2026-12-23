@@ -225,10 +225,25 @@ impl ChatView {
             .into_any_element()
     }
 
+    fn render_pending_steers(&self, cx: &App) -> Option<Div> {
+        let steers = self.pending_steers();
+        (!steers.is_empty()).then(|| {
+            v_flex()
+                .gap_2()
+                .debug_selector(|| "pending-steers".into())
+                .children(
+                    steers
+                        .into_iter()
+                        .map(|text| rows::pending_bubble(text, cx)),
+                )
+        })
+    }
+
     fn conversation_controls(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         use crate::workflows::WidgetPlacement;
         let bottom = v_flex()
             .gap_2()
+            .children(self.render_pending_steers(cx))
             .children(self.render_working(cx))
             .children(self.render_questions(cx))
             .children(self.render_widgets(WidgetPlacement::AboveEditor, cx))

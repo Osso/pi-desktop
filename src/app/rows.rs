@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -527,6 +528,23 @@ fn user_bubble(content: AnyElement, cx: &App) -> Div {
         .text_sm()
         .line_height(rpx(22.75))
         .child(content)
+}
+
+/// A message typed to a child agent that its transcript does not show yet.
+pub(super) fn pending_bubble(text: String, cx: &App) -> AnyElement {
+    let label = h_flex()
+        .justify_end()
+        .gap_1()
+        .text_xs()
+        .text_color(tokens::muted_text(cx))
+        .child(Spinner::new().xsmall())
+        .child("Waiting for the agent to read it");
+    let bubble = user_bubble(text.into_any_element(), cx).text_color(tokens::pending_prompt(cx));
+    v_flex()
+        .gap_1()
+        .child(user_row(bubble))
+        .child(label)
+        .into_any_element()
 }
 
 /// A `[Supervisor]` line as the TUI draws it: the bold label, the message,

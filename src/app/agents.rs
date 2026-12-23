@@ -172,7 +172,12 @@ impl ChatView {
         } else if let Some(messages) = event["data"]["messages"].as_array() {
             let splices = Self::load_child_messages(child, &self.agents, &event["data"], messages);
             let reveal = child.reveal_call.take();
+            self.drop_received_steers();
             self.sync_rows(splices, cx);
+            let ended = self.shown_agent().is_some_and(|agent| !agent.is_active());
+            if ended && !reload {
+                self.return_unread_steers(cx);
+            }
             if let Some(call) = reveal {
                 self.reveal_job_call(call, cx);
             }
