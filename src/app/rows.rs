@@ -18,6 +18,7 @@ use gpui_kit::*;
 
 use super::ChatView;
 use super::child_background::ChildToolTarget;
+use super::composer::Pending;
 use super::image_view::{LinkOrigin, with_image_links};
 use super::rpx;
 use crate::theme::tokens;
@@ -530,17 +531,30 @@ fn user_bubble(content: AnyElement, cx: &App) -> Div {
         .child(content)
 }
 
-/// A message typed to a child agent that its transcript does not show yet.
-pub(super) fn pending_bubble(text: String, cx: &App) -> AnyElement {
+/// A sent message that the transcript does not show yet. A long one scrolls.
+pub(super) fn pending_bubble(ix: usize, kind: Pending, text: String, cx: &App) -> AnyElement {
+    let label_text = match kind {
+        Pending::Steer => "Waiting for the agent to read it",
+        Pending::FollowUp => "Sent when this turn ends",
+    };
     let label = h_flex()
         .justify_end()
         .gap_1()
         .text_xs()
         .text_color(tokens::muted_text(cx))
-        .child(Spinner::new().xsmall())
-        .child("Waiting for the agent to read it");
-    let bubble = user_bubble(text.into_any_element(), cx).text_color(tokens::pending_prompt(cx));
+        .when(kind == Pending::Steer, |el| {
+            el.child(Spinner::new().xsmall())
+        })
+        .child(label_text);
+    let content = div()
+        .id(("pending-message", ix))
+        .debug_selector(move || format!("pending-message-{ix}"))
+        .max_h(rpx(160.))
+        .overflow_y_scroll()
+        .child(text);
+    let bubble = user_bubble(content.into_any_element(), cx).text_color(tokens::pending_prompt(cx));
     v_flex()
+        .flex_none()
         .gap_1()
         .child(user_row(bubble))
         .child(label)

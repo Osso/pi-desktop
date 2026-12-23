@@ -1,5 +1,6 @@
 //! The window render: row context, timeline, body, bottom panel and window actions.
 
+use super::composer::Pending;
 use super::*;
 use gpui_kit::component::{WindowExt as _, notification::Notification};
 
@@ -225,18 +226,30 @@ impl ChatView {
             .into_any_element()
     }
 
-    fn render_pending_steers(&self, cx: &App) -> Option<Div> {
-        let steers = self.pending_steers();
-        (!steers.is_empty()).then(|| {
-            let bubbles = v_flex()
-                .gap_2()
-                .debug_selector(|| "pending-steers".into())
-                .children(
-                    steers
-                        .into_iter()
-                        .map(|text| rows::pending_bubble(text, cx)),
-                );
-            rows::column(bubbles)
+    /// The messages the shown agent has not read, at the end of its transcript.
+    fn render_pending_messages(&self, window: &Window, cx: &App) -> Option<Div> {
+        let (name, messages): (_, Vec<_>) = match self.session.child {
+            Some(_) => {
+                let steers = self.pending_steers().into_iter();
+                let steers = steers.map(|text| (Pending::Steer, text));
+                ("pending-steers", steers.collect())
+            }
+            None => ("queued-messages", self.composer.queue.pending().collect()),
+        };
+        (!messages.is_empty()).then(|| {
+            let bubbles = messages
+                .into_iter()
+                .enumerate()
+                .map(|(ix, (kind, text))| rows::pending_bubble(ix, kind, text, cx));
+            rows::column(
+                v_flex()
+                    .id(name)
+                    .debug_selector(|| name.into())
+                    .gap_2()
+                    .max_h(window.viewport_size().height * 0.4)
+                    .overflow_y_scroll()
+                    .children(bubbles),
+            )
         })
     }
 
@@ -244,11 +257,11 @@ impl ChatView {
         use crate::workflows::WidgetPlacement;
         let bottom = v_flex()
             .gap_2()
-            .children(self.render_pending_steers(cx))
+            .children(self.render_pending_messages(window, cx))
             .children(self.render_working(cx))
             .children(self.render_questions(cx))
             .children(self.render_widgets(WidgetPlacement::AboveEditor, cx))
-            .children(self.render_above_composer(cx))
+            .children(self.render_suggestions(cx))
             .children(self.render_worker_stopped(cx));
         let controls = match self.composer_visible() && !self.needs_resume() {
             true => bottom.child(self.render_composer(window, cx)),

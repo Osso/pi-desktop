@@ -1,12 +1,12 @@
-//! Above the composer: slash-command suggestions and the pending steering and
-//! follow-up queue. Alt+Enter queues a follow-up, as in the TUI.
+//! Above the composer: slash-command suggestions, and the pending steering and
+//! follow-up queue as bubbles at the end of the transcript. Alt+Enter queues a follow-up, as in the TUI.
 
 use std::process::Command;
 use std::thread;
 
 use futures::channel::oneshot;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::TextareaState;
-use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
 use gpui_widgets::{Palette, list_row};
 use serde_json::{Value, json};
@@ -22,6 +22,13 @@ pub(super) use state::{ComposerState, Draft};
 use state::{merge_attachments, switch_draft};
 use steers::Steered;
 
+/// When the agent takes a message it has not read yet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Pending {
+    Steer,
+    FollowUp,
+}
+
 /// Messages pi holds until the agent can take them (`queue_update`).
 #[derive(Debug, Default)]
 pub(super) struct Queue {
@@ -30,6 +37,15 @@ pub(super) struct Queue {
 }
 
 impl Queue {
+    /// Every held message, in the order the agent takes them.
+    pub(super) fn pending(&self) -> impl Iterator<Item = (Pending, String)> {
+        let steering = self.steering.iter().map(|text| (Pending::Steer, text));
+        let follow_up = self.follow_up.iter().map(|text| (Pending::FollowUp, text));
+        steering
+            .chain(follow_up)
+            .map(|(kind, text)| (kind, text.clone()))
+    }
+
     /// The queue a `queue_update` event reports.
     fn from_update(event: &Value) -> Self {
         Self {
@@ -661,7 +677,7 @@ impl ChatView {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    pub(super) fn render_above_composer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_suggestions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.summary.edit.is_some() {
             return None;
         }
@@ -669,19 +685,6 @@ impl ChatView {
         let text = self.input.read(cx).value();
         // A trailing space ends completion: `/loop ` shows no suggestions.
         let suggestions = self.composer.commands.suggestions(text.trim_start());
-        let queued = self
-            .composer
-            .queue
-            .steering
-            .iter()
-            .map(|t| ("steer", t.as_str()))
-            .chain(
-                self.composer
-                    .queue
-                    .follow_up
-                    .iter()
-                    .map(|t| ("follow-up", t.as_str())),
-            );
         let highlighted = self
             .composer
             .suggestion
@@ -721,16 +724,6 @@ impl ChatView {
                     )
                     .into_any_element()
             })
-            .chain(queued.map(|(kind, text)| {
-                h_flex()
-                    .gap_1()
-                    .text_color(tokens::muted_text(cx))
-                    .child(div().truncate().child(format!(
-                        "{kind}: {}",
-                        text.lines().next().unwrap_or_default()
-                    )))
-                    .into_any_element()
-            }))
             .collect();
         if lines.is_empty() {
             return None;

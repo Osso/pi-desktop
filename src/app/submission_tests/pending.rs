@@ -301,3 +301,34 @@ fn a_refused_message_to_a_child_keeps_its_text_and_reports_the_reason(cx: &mut T
         assert_eq!(chat.input.read(cx).value(), "stop the build");
     });
 }
+
+#[gpui_kit::test]
+fn held_messages_of_the_main_session_show_as_bubbles_outside_the_child_view(
+    cx: &mut TestAppContext,
+) {
+    let (window, chat) = open_helper(cx, &[]);
+    chat.update(cx, |chat, cx| {
+        chat.select_main(cx);
+        chat.session.main.set_running(true);
+        chat.apply_rpc(
+            json!({"type": "queue_update", "steering": ["line\n".repeat(60)],
+                "followUp": ["then publish"]}),
+            cx,
+        );
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let steer = visual.debug_bounds("pending-message-0").expect("the steer");
+    let follow_up = visual
+        .debug_bounds("pending-message-1")
+        .expect("the follow-up");
+    assert!(steer.bottom() < follow_up.top());
+    assert!(steer.size.height > follow_up.size.height * 4.);
+    assert!(steer.size.height <= gpui_kit::px(160.), "{steer:?}");
+
+    chat.update(cx, |chat, cx| chat.select_agent(Some("helper".into()), cx));
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert!(visual.debug_bounds("pending-message-0").is_none());
+}
