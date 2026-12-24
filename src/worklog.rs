@@ -131,14 +131,26 @@ pub fn affected_range(rows: &[Row], range: Range<usize>) -> Range<usize> {
     start..end.max(start)
 }
 
+/// A call that has not started does not read as running.
+fn not_started_heading(tool: &ToolRow) -> Option<&'static str> {
+    if tool.status != ToolStatus::Pending {
+        return None;
+    }
+    match tool.name.as_str() {
+        "bash" => Some("Run command"),
+        "edit" => Some("Edit"),
+        "write" => Some("Write"),
+        _ => None,
+    }
+}
+
 /// The entry's heading, as T3 Code's past-tense activity labels.
 pub fn heading(tool: &ToolRow) -> String {
-    let pending = tool.status == ToolStatus::Pending;
-    let running = pending || tool.status == ToolStatus::Running;
+    if let Some(label) = not_started_heading(tool) {
+        return label.to_owned();
+    }
+    let running = matches!(tool.status, ToolStatus::Pending | ToolStatus::Running);
     let label = match (tool.name.as_str(), running) {
-        ("bash", _) if pending => "Run command",
-        ("edit", _) if pending => "Edit",
-        ("write", _) if pending => "Write",
         ("bash", true) => "Running command",
         ("bash", false) => "Ran command",
         ("read", _) => "Read",
