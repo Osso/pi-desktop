@@ -507,6 +507,23 @@ fn question_title(qi: usize, count: usize, header: Option<&str>) -> String {
     }
 }
 
+/// The longest first paragraph that reads as a heading.
+const MAX_LEAD_CHARS: usize = 200;
+
+/// The first paragraph, shown with emphasis, and the text after it. A long
+/// first paragraph or a code block gets no emphasis.
+fn split_lead(text: &str) -> (Option<&str>, Option<&str>) {
+    let text = text.trim();
+    let (lead, details) = match text.split_once("\n\n") {
+        Some((lead, details)) => (lead, Some(details)),
+        None => (text, None),
+    };
+    if lead.contains("```") || lead.chars().count() > MAX_LEAD_CHARS {
+        return (None, Some(text));
+    }
+    (Some(lead), details)
+}
+
 fn render_question_title(title: String, cx: &App) -> Div {
     div()
         .text_xs()
@@ -693,10 +710,15 @@ impl QuestionsPanel {
             .options
             .iter()
             .enumerate()
-            .map(|(oi, option)| self.render_option(qi, oi, option, cx));
+            .map(|(oi, option)| self.render_described_option(qi, oi, option, view, origin, cx));
+        let described = question.options.iter().any(|o| o.description.is_some());
+        let options = match described {
+            true => v_flex().gap_2().children(options),
+            false => h_flex().flex_wrap().gap_2().children(options),
+        };
         // One question needs no box inside the panel's own.
         v_flex()
-            .gap_1()
+            .gap_2()
             .when(count > 1, |el| {
                 el.p_3()
                     .rounded_md()
@@ -716,8 +738,7 @@ impl QuestionsPanel {
                         .child("Choose any"),
                 )
             })
-            .child(h_flex().flex_wrap().gap_2().children(options))
-            .children(self.render_descriptions(qi, question, view, origin, cx))
+            .child(options)
             .child(self.answer_input(qi, cx))
             .when(!self.images[qi].is_empty(), |row| {
                 row.child(self.answer_images(qi, cx))
@@ -792,44 +813,47 @@ impl QuestionsPanel {
         view: &WeakEntity<ChatView>,
         origin: &image_view::LinkOrigin,
     ) -> Div {
+        let (lead, details) = split_lead(&question.question);
+        let id = format!("question-{}-{qi}", self.form.request.id);
         // Selectable, so the text can be copied.
-        div()
+        v_flex()
+            .gap_2()
             .text_sm()
-            .font_weight(FontWeight::SEMIBOLD)
             .debug_selector(move || format!("question-text-{qi}"))
-            .child(selectable_text(
-                format!("question-{}-{qi}", self.form.request.id),
-                &question.question,
-                view,
-                origin,
-            ))
+            .children(lead.map(|lead| {
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(selectable_text(format!("{id}-lead"), lead, view, origin))
+            }))
+            .children(details.map(|details| {
+                div()
+                    .debug_selector(move || format!("question-details-{qi}"))
+                    .child(selectable_text(id.clone(), details, view, origin))
+            }))
     }
 
-    fn render_descriptions(
+    /// The option's key with its description under it.
+    fn render_described_option(
         &self,
         qi: usize,
-        question: &crate::questions::Question,
+        oi: usize,
+        option: &crate::questions::Choice,
         view: &WeakEntity<ChatView>,
         origin: &image_view::LinkOrigin,
-        cx: &App,
-    ) -> Vec<Div> {
-        question
-            .options
-            .iter()
-            .filter_map(|o| o.description.as_ref().map(|d| format!("{}: {d}", o.label)))
-            .enumerate()
-            .map(|(di, d)| {
+        cx: &Context<ChatView>,
+    ) -> Div {
+        let id = format!("question-{}-{qi}-{oi}", self.form.request.id);
+        v_flex()
+            .gap_1()
+            .child(h_flex().child(self.render_option(qi, oi, option, cx)))
+            .children(option.description.as_ref().map(|description| {
                 div()
+                    .debug_selector(move || format!("question-description-{qi}-{oi}"))
+                    .pl_3()
                     .text_xs()
                     .text_color(tokens::muted_text(cx))
-                    .child(selectable_text(
-                        format!("question-{}-{qi}-{di}", self.form.request.id),
-                        &d,
-                        view,
-                        origin,
-                    ))
-            })
-            .collect()
+                    .child(selectable_text(id, description, view, origin))
+            }))
     }
 
     fn render_option(

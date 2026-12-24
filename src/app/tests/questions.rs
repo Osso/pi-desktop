@@ -36,7 +36,7 @@ fn full_question_scrolls_with_history_and_keeps_the_answer(cx: &mut TestAppConte
     use gpui_kit::{ScrollDelta, ScrollEvent, point, px, size};
     let (window, chat) = open_chat(cx);
     let mut visual = VisualTestContext::from_window(window, cx);
-    visual.simulate_resize(size(px(940.), px(680.)));
+    visual.simulate_resize(size(px(940.), px(740.)));
     chat.update(&mut visual, |chat, cx| {
         for i in 0..55 {
             chat.apply_rpc(json!({"type":"message_end", "message":{"role":"user", "content":format!("history {i}")}}), cx);
@@ -455,6 +455,55 @@ fn an_empty_inbox_does_not_display_the_sessions_question(cx: &mut TestAppContext
             "ab"
         )
     });
+}
+
+/// The report: a long question was bold from start to end, and the option
+/// descriptions were a separate list that repeated the labels.
+#[gpui_kit::test]
+fn a_question_separates_its_details_and_describes_each_option_under_its_key(
+    cx: &mut TestAppContext,
+) {
+    let (window, chat) = open_chat(cx);
+    let long = "Several sentences of context before the choice. ".repeat(6);
+    let questions = json!([
+        {"question": "Merge the fix?\n\nWhy: it stops false failures.\n\nRisk: low.",
+         "options": [{"label": "Yes", "description": "I merge it."},
+                     {"label": "No", "description": "It stays open."}]},
+        {"question": "Ship it?", "options": [{"label": "Yes"}, {"label": "No"}]},
+        {"question": long, "options": []}]);
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(build_question_request("q", questions), cx);
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let mut bounds = |id: &'static str| visual.debug_bounds(id);
+
+    assert!(bounds("question-details-0").unwrap().top() > bounds("question-text-0").unwrap().top());
+    assert!(
+        bounds("question-details-1").is_none(),
+        "a short question is all lead"
+    );
+    assert_eq!(
+        bounds("question-details-2").unwrap().top(),
+        bounds("question-text-2").unwrap().top(),
+        "a long paragraph has no lead"
+    );
+    let rows = [
+        "question-choice-0-0",
+        "question-description-0-0",
+        "question-choice-0-1",
+        "question-description-0-1",
+    ]
+    .map(|id| bounds(id).unwrap());
+    assert!(
+        rows.windows(2)
+            .all(|pair| pair[0].bottom() <= pair[1].top())
+    );
+    assert_eq!(
+        bounds("question-choice-1-0").unwrap().top(),
+        bounds("question-choice-1-1").unwrap().top(),
+        "options without descriptions share a line"
+    );
 }
 
 /// The report: a question's text could not be copied. A drag over it
