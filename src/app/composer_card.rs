@@ -39,6 +39,18 @@ fn working_label(tool: Option<&str>) -> String {
     }
 }
 
+/// The first line of `title`, short enough to keep the timer after it in view.
+fn waiting_label(title: &str) -> String {
+    const TITLE_MAX_CHARS: usize = 60;
+    let line = title.trim().lines().next().unwrap_or_default();
+    let mut label = format!("Waiting for your input: {line}");
+    if let Some((cut, _)) = line.char_indices().nth(TITLE_MAX_CHARS) {
+        label.truncate(label.len() - line.len() + cut);
+        label.push('…');
+    }
+    label
+}
+
 fn working_line(cx: &App) -> Div {
     h_flex()
         .debug_selector(|| "working-line".into())
@@ -213,6 +225,10 @@ impl ChatView {
             return Some((working_label(tool), secs));
         }
         let turn_secs = self.session.run_started?.elapsed().as_secs();
+        if let Some(dialog) = self.session.main.active_dialog() {
+            let label = format!("{} · Turn:", waiting_label(&dialog.title));
+            return Some((label, turn_secs));
+        }
         if let Some(message) = &self.session.working_message {
             return Some((message.clone(), turn_secs));
         }

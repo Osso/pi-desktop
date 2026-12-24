@@ -441,6 +441,73 @@ fn sidebar_switch_gives_an_attached_dialog_the_keyboard(cx: &mut TestAppContext)
     );
 }
 
+/// The report: a turn that waited for a password showed "Running grep…" and
+/// grep, which had not started, with a growing timer.
+#[gpui_kit::test]
+fn a_secret_dialog_is_shown_after_a_reattach_and_named_in_the_working_line(
+    cx: &mut TestAppContext,
+) {
+    let (window, chat) = open_chat(cx);
+    let call =
+        |id: &str, name: &str| json!({"type": "toolCall", "id": id, "name": name, "arguments": {}});
+    let attached = || crate::server::HostEvent::Attached {
+        session_id: "s1".into(),
+        read_only: false,
+        dialogs: vec![
+            json!({"type": "extension_ui_request", "id": "d1", "method": "input",
+            "title": "Grid passphrase\nsecond line", "secret": true}),
+        ],
+        history: json!({"messages": [
+            {"role": "user", "timestamp": 1000, "content": "renew"},
+            {"role": "assistant", "timestamp": 2000, "content": [
+                call("ask", "ask_secret"), call("read", "read"), call("grep", "grep")]}
+        ], "toolCallStarts": {"ask": 2000}}),
+        agents: json!({"agents": []}),
+    };
+    let state = json!({"type": "response", "command": "get_state", "success": true,
+        "data": {"isStreaming": true}});
+    let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+    for attach in ["first", "again"] {
+        chat.update(&mut cx, |chat, cx| {
+            chat.on_hub_event(0, crate::server::Event::Host(0, attached()), cx);
+            chat.apply_rpc(state.clone(), cx);
+            cx.notify();
+        });
+        draw(&mut cx, window);
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("dialog-title").is_some(),
+            "{attach} attach shows the dialog"
+        );
+        chat.read_with(&cx, |chat, _| {
+            assert!(chat.session.dialog.is_some());
+            let dialog = chat.session.main.active_dialog().expect("dialog");
+            assert!(matches!(
+                dialog.kind,
+                crate::dialog::DialogKind::Input { secret: true, .. }
+            ));
+            assert_eq!(
+                chat.working_status().unwrap().0,
+                "Waiting for your input: Grid passphrase · Turn:"
+            );
+            let grep = chat.session.main.rows().iter().find_map(|row| match row {
+                crate::transcript::Row::Tool(tool) if tool.id == "grep" => Some(tool),
+                _ => None,
+            });
+            let grep = grep.expect("grep row");
+            assert_eq!(grep.status, crate::transcript::ToolStatus::Pending);
+            assert_eq!(crate::worklog::elapsed_ms(grep, 9_000_000), None);
+        });
+    }
+    chat.update(&mut cx, |chat, cx| {
+        chat.apply_rpc(json!({"type": "extension_ui_dismiss", "id": "d1"}), cx);
+        assert_eq!(
+            chat.working_status().unwrap().0,
+            "Running ask_secret... · Turn:"
+        );
+    });
+}
+
 /// The report: a click on a running session in the sessions list only
 /// selected it. It now opens it, and the list closes.
 #[gpui_kit::test]

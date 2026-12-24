@@ -133,8 +133,12 @@ pub fn affected_range(rows: &[Row], range: Range<usize>) -> Range<usize> {
 
 /// The entry's heading, as T3 Code's past-tense activity labels.
 pub fn heading(tool: &ToolRow) -> String {
-    let running = matches!(tool.status, ToolStatus::Pending | ToolStatus::Running);
+    let pending = tool.status == ToolStatus::Pending;
+    let running = pending || tool.status == ToolStatus::Running;
     let label = match (tool.name.as_str(), running) {
+        ("bash", _) if pending => "Run command",
+        ("edit", _) if pending => "Edit",
+        ("write", _) if pending => "Write",
         ("bash", true) => "Running command",
         ("bash", false) => "Ran command",
         ("read", _) => "Read",
@@ -632,6 +636,8 @@ mod tests {
             (heading(&bash), preview(&bash, cwd)),
             ("Running command".into(), "cargo test".into())
         );
+        let not_started = tool("bash", json!({}), ToolStatus::Pending);
+        assert_eq!(heading(&not_started), "Run command");
         let spawn = tool(
             "spawn_agent",
             json!({"displayName": "fix-ci", "agentType": "implement"}),
