@@ -821,18 +821,7 @@ impl Hosts {
                 events
             }
             Pending::ListQuestions => {
-                self.accounts[account].question_error = None;
-                for (ix, questions) in self.group_by_host(account, &data["questions"]) {
-                    let host = &mut self.list[ix];
-                    host.questions = parse_questions(questions);
-                    host.questions_revision = None;
-                }
-                for (ix, prompts) in self.group_by_host(account, &data["secretPrompts"]) {
-                    self.list[ix].secret_prompts = prompts
-                        .into_iter()
-                        .filter_map(SecretPrompt::from_value)
-                        .collect();
-                }
+                self.replace_hub_questions(account, data);
                 vec![Event::Changed]
             }
             other => {
@@ -840,6 +829,21 @@ impl Hosts {
                 log::warn!("{hub}: hub response for a machine command {other:?}");
                 Vec::new()
             }
+        }
+    }
+
+    fn replace_hub_questions(&mut self, account: usize, data: &Value) {
+        self.accounts[account].question_error = None;
+        for (ix, questions) in self.group_by_host(account, &data["questions"]) {
+            let host = &mut self.list[ix];
+            host.questions = parse_questions(questions);
+            host.questions_revision = None;
+        }
+        for (ix, prompts) in self.group_by_host(account, &data["secretPrompts"]) {
+            self.list[ix].secret_prompts = prompts
+                .into_iter()
+                .filter_map(SecretPrompt::from_value)
+                .collect();
         }
     }
 
