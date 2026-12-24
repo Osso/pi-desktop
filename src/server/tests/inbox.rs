@@ -610,3 +610,47 @@ fn answers_go_to_the_origin_machine_without_attaching() {
     );
     assert!(hosts.inbox().is_empty());
 }
+
+#[test]
+fn password_prompts_come_from_the_question_list_and_a_new_list_replaces_them() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let prompt = |session: &str, dialog: &str, at: &str| {
+        json!({"sessionId": session, "dialogId": dialog, "title": "Grid passphrase\nsecond line",
+            "createdAt": at})
+    };
+    let refresh = |hosts: &mut Hosts, data: Value| {
+        hosts.receive(
+            0,
+            on(
+                "aso",
+                json!({"type": "resync_required", "scope": "questions"}),
+            ),
+        );
+        let request = sent(hosts).remove(0);
+        hosts.receive(0, ok(&request["id"], "list_questions", data));
+    };
+    refresh(
+        &mut hosts,
+        json!({"revision": 4, "questions": [], "secretPrompts": [
+            prompt("s1", "later", "2026-12-24T10:01:00Z"),
+            prompt("s2", "earlier", "2026-12-24T10:00:00Z"),
+            {"sessionId": "s3", "title": "no dialog id"},
+        ]}),
+    );
+    let rows: Vec<_> = hosts
+        .secret_prompts()
+        .into_iter()
+        .map(|item| (item.host_id, item.prompt.dialog_id, item.prompt.title))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("aso".into(), "earlier".into(), "Grid passphrase".into()),
+            ("aso".into(), "later".into(), "Grid passphrase".into()),
+        ]
+    );
+    assert_eq!(hosts.inbox_count(), 0, "not a question to answer");
+    // An older server sends no `secretPrompts`.
+    refresh(&mut hosts, json!({"revision": 5, "questions": []}));
+    assert_eq!(hosts.secret_prompts(), []);
+}

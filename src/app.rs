@@ -86,10 +86,12 @@ enum View {
     NewSession(Box<new_session::NewSessionPage>),
 }
 
-/// An inbox entry whose panel is open: a question's form, or an idle
-/// session's last reply and prompt box. Each holds the machine index and id.
+/// An inbox entry, with its machine index and id. A question's form and an
+/// idle session's last reply open in the inbox; a password prompt (session,
+/// dialog) opens its session instead, where the password is typed.
 #[derive(Clone, Debug, PartialEq)]
 enum InboxOpen {
+    Secret(usize, String, String),
     Question(usize, String),
     Session(usize, String),
 }
@@ -591,7 +593,7 @@ impl ChatView {
     fn inbox_open(&self) -> Option<(usize, &str)> {
         match self.inbox_entry()? {
             InboxOpen::Question(host, id) => Some((*host, id)),
-            InboxOpen::Session(..) => None,
+            InboxOpen::Session(..) | InboxOpen::Secret(..) => None,
         }
     }
 
@@ -650,6 +652,8 @@ impl ChatView {
             Some(InboxOpen::Session(host, id)) => self.hosts.list[*host]
                 .session(id)
                 .is_some_and(|s| s.is_live()),
+            // It never opens in the inbox.
+            Some(InboxOpen::Secret(..)) => false,
             None => true,
         };
         if !current {

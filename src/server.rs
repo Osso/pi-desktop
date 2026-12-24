@@ -344,6 +344,8 @@ pub struct Host {
     pub archived: Vec<SessionSummary>,
     /// Open questions by id; kept while offline.
     pub questions: BTreeMap<String, QuestionSummary>,
+    /// Open password prompts; kept while offline.
+    pub secret_prompts: Vec<SecretPrompt>,
     /// Questions with an `answer_question` in flight.
     answering: HashSet<String>,
     pub device_requests: Vec<DeviceRequest>,
@@ -392,6 +394,7 @@ impl Host {
             sessions: Vec::new(),
             archived: Vec::new(),
             questions: BTreeMap::new(),
+            secret_prompts: Vec::new(),
             answering: HashSet::new(),
             device_requests: Vec::new(),
             logins: LoginList::default(),
@@ -851,15 +854,15 @@ mod summary;
 pub use accounts::{Account, Hosts, shown_order};
 pub use device_requests::{DeviceDecision, DeviceRequest};
 pub use dismissed::DismissedSessions;
-pub use inbox::{IdleSession, InboxItem, InboxState};
+pub use inbox::{IdleSession, InboxItem, InboxState, SecretPromptItem};
 pub use logins::{Login, LoginAction, LoginFlow, LoginList};
 pub use project_move::{ProjectMovePlan, ProjectMoveRequest};
 pub use quotas::{AccountQuota, ProjectQuota, ProjectQuotaList, QuotaLimits};
 #[cfg(test)]
 pub use summary::FolderAction;
 pub use summary::{
-    AttachedTurn, DiskSpace, Load, QuestionSummary, SessionMove, SessionSummary, SessionTurn,
-    session_busy,
+    AttachedTurn, DiskSpace, Load, QuestionSummary, SecretPrompt, SessionMove, SessionSummary,
+    SessionTurn, session_busy,
 };
 use summary::{SessionIdSource, short_id};
 pub(crate) use summary::{unix_millis_of, unix_seconds_of};

@@ -1006,3 +1006,54 @@ fn a_dismissed_idle_session_returns_after_its_next_turn(cx: &mut gpui_kit::TestA
         );
     });
 }
+
+#[gpui_kit::test]
+fn a_password_prompt_row_opens_its_session_and_ctrl_i_goes_on_from_there(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use super::{InboxOpen, View};
+    use crate::app::tests::{draw, open_chat};
+    use serde_json::json;
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.hosts.list[0].sessions = vec![
+            listed("s1", Some((true, "2026-12-24T10:00:00Z")), json!({})),
+            listed("s2", Some((true, "2026-12-24T10:00:00Z")), json!({})),
+        ];
+        chat.hosts.list[0].secret_prompts = crate::server::SecretPrompt::from_value(&json!({
+            "sessionId": "s2", "dialogId": "d1", "title": "Grid passphrase",
+            "createdAt": "2026-12-24T10:00:00Z"}))
+        .into_iter()
+        .collect();
+        chat.hosts.receive(0, json!({"type":"question_updated", "revision":10,
+            "question":{"questionId":"q", "sessionId":"s1", "state":"pending", "questions":[{"question":"Target?"}]}}));
+        assert_eq!(chat.inbox_badge_count(), 2);
+        chat.view = View::Inbox { open: None };
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut cx = gpui_kit::VisualTestContext::from_window(window, cx);
+    let at = cx
+        .debug_bounds("inbox-secret-0-s2-d1")
+        .expect("password prompt row")
+        .center();
+    cx.simulate_click(at, Default::default());
+    chat.update(&mut cx, |chat, cx| {
+        assert!(matches!(chat.view, View::Transcript));
+        assert!(chat.is_open(0, "s2"));
+        chat.open_next_question(cx);
+        assert_eq!(
+            chat.inbox_entry(),
+            Some(&InboxOpen::Question(0, "q".into()))
+        );
+        chat.open_next_question(cx);
+        assert!(matches!(chat.view, View::Transcript), "wraps to the prompt");
+        let sent = chat.hosts.take_outbox(0);
+        assert!(
+            sent.iter()
+                .any(|f| f["type"] == "attach_session" && f["sessionId"] == "s2")
+        );
+        assert!(sent.iter().all(|f| f["type"] != "answer_question"));
+    });
+}

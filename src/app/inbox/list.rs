@@ -10,8 +10,17 @@ use gpui_widgets::{Palette, list_row};
 
 use super::super::rpx;
 use super::{ChatView, IdleDismissal, InboxOpen, View};
-use crate::server::{IdleSession, InboxItem, InboxState};
+use crate::server::{IdleSession, InboxItem, InboxState, SecretPromptItem};
 use crate::theme::tokens;
+
+/// What a question's or a password prompt's row shows.
+struct WaitingRow {
+    key: String,
+    icon: Lucide,
+    title: String,
+    source: String,
+    state: InboxState,
+}
 
 impl ChatView {
     pub(in crate::app) fn render_inbox_view(
@@ -25,19 +34,23 @@ impl ChatView {
         let escalated_unavailable = self.hosts.question_store_offline();
         let list_error = self.hosts.question_error();
         let idle = self.idle_sessions();
-        let empty = items.is_empty() && idle.is_empty();
+        let secrets = self.hosts.secret_prompts();
+        let empty = secrets.is_empty() && items.is_empty() && idle.is_empty();
         if self.inbox_list_only() {
-            self.sync_inbox_cursor(&items, &idle);
+            self.sync_inbox_cursor();
         }
         let now = super::sidebar::unix_now();
         let idle_rows: Vec<AnyElement> = idle
             .iter()
             .map(|item| self.render_idle_row(item, now, cx))
             .collect();
-        let rows: Vec<_> = items
+        let mut rows: Vec<_> = secrets
             .into_iter()
-            .map(|item| self.render_question_row(item, cx))
+            .map(|item| self.render_secret_row(item, cx))
             .collect();
+        for item in items {
+            rows.push(self.render_question_row(item, cx));
+        }
         let list = v_flex()
             .id("inbox-view")
             .size_full()
@@ -87,42 +100,59 @@ impl ChatView {
         )
     }
 
-    fn sync_inbox_cursor(&mut self, items: &[InboxItem], idle: &[IdleSession]) {
-        let current = match &self.inbox_cursor {
-            Some(InboxOpen::Question(host, id)) => items
-                .iter()
-                .any(|q| q.host == *host && q.question_id == *id),
-            Some(InboxOpen::Session(host, id)) => {
-                idle.iter().any(|s| s.host == *host && s.session_id == *id)
-            }
-            None => false,
-        };
-        if !current {
-            self.inbox_cursor = items
-                .first()
-                .map(|q| InboxOpen::Question(q.host, q.question_id.clone()))
-                .or_else(|| {
-                    idle.first()
-                        .map(|s| InboxOpen::Session(s.host, s.session_id.clone()))
-                });
+    fn sync_inbox_cursor(&mut self) {
+        let entries = self.inbox_entries();
+        if !(self.inbox_cursor.as_ref()).is_some_and(|cursor| entries.contains(cursor)) {
+            self.inbox_cursor = entries.into_iter().next();
             self.inbox_scroll.set_offset(Default::default());
         }
     }
 
     fn render_question_row(&self, item: InboxItem, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let selected = matches!(self.highlighted_inbox_entry(), Some(InboxOpen::Question(host,id)) if *host == item.host && *id == item.question_id);
-        let unavailable = matches!(item.state, InboxState::Offline | InboxState::Unavailable);
         let source = match &item.agent_id {
             Some(agent) => format!("{} · {} · {agent}", item.host_id, item.session),
             None => format!("{} · {}", item.host_id, item.session),
         };
-        let (host, question_id) = (item.host, item.question_id);
-        let id = SharedString::from(format!("inbox-question-{host}-{question_id}"));
-        list_row(id, &Palette::of(cx), item.title.clone(), selected)
+        let row = WaitingRow {
+            key: format!("inbox-question-{}-{}", item.host, item.question_id),
+            icon: Lucide::MessageCircleQuestionMark,
+            title: item.title,
+            source,
+            state: item.state,
+        };
+        self.render_waiting_row(InboxOpen::Question(item.host, item.question_id), row, cx)
+    }
+
+    fn render_secret_row(&self, item: SecretPromptItem, cx: &mut Context<Self>) -> AnyElement {
+        let (host, prompt) = (item.host, item.prompt);
+        let row = WaitingRow {
+            key: format!(
+                "inbox-secret-{host}-{}-{}",
+                prompt.session_id, prompt.dialog_id
+            ),
+            icon: Lucide::KeyRound,
+            title: prompt.title,
+            source: format!("{} · {}", item.host_id, item.session),
+            state: item.state,
+        };
+        let entry = InboxOpen::Secret(host, prompt.session_id, prompt.dialog_id);
+        self.render_waiting_row(entry, row, cx)
+    }
+
+    fn render_waiting_row(
+        &self,
+        entry: InboxOpen,
+        row: WaitingRow,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let selected = self.highlighted_inbox_entry() == Some(&entry);
+        let unavailable = matches!(row.state, InboxState::Offline | InboxState::Unavailable);
+        let id = SharedString::from(row.key.clone());
+        list_row(id, &Palette::of(cx), row.title.clone(), selected)
             .flex_none()
-            .debug_selector(|| format!("inbox-question-{host}-{question_id}"))
-            .aria_description(format!("{source} · {}", item.state.label()))
+            .debug_selector(move || row.key)
+            .aria_description(format!("{} · {}", row.source, row.state.label()))
             .w_full()
             .px_2()
             .py_1()
@@ -130,12 +160,12 @@ impl ChatView {
             .items_start()
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
-                if this.inbox_shown() {
-                    this.open_inbox_entry(InboxOpen::Question(host, question_id.clone()), cx);
+                if this.inbox_shown() && this.inbox_entries().contains(&entry) {
+                    this.open_inbox_entry(entry.clone(), cx);
                 }
             }))
             .child(
-                Icon::new(Lucide::MessageCircleQuestionMark)
+                Icon::new(row.icon)
                     .size(rpx(14.))
                     .mt(rpx(2.))
                     .flex_none()
@@ -156,16 +186,16 @@ impl ChatView {
                                 true => tokens::muted_text(cx),
                                 false => theme.foreground,
                             })
-                            .child(item.title),
+                            .child(row.title),
                     )
                     .child(
                         h_flex()
                             .gap_1()
                             .text_size(rems(0.75))
                             .text_color(tokens::muted_text(cx).opacity(0.85))
-                            .child(div().min_w_0().truncate().child(source))
+                            .child(div().min_w_0().truncate().child(row.source))
                             .child(div().flex_none().child("·"))
-                            .child(div().flex_none().child(item.state.label())),
+                            .child(div().flex_none().child(row.state.label())),
                     ),
             )
             .into_any_element()
@@ -240,7 +270,7 @@ impl ChatView {
                 div()
                     .text_sm()
                     .text_color(tokens::muted_text(cx))
-                    .child("No questions or idle sessions.")
+                    .child("No questions, password prompts or idle sessions.")
             }),
         ]
         .into_iter()
@@ -253,13 +283,17 @@ impl ChatView {
         self.hosts.idle_sessions(self.attached_turn())
     }
 
-    /// The sidebar badge: open questions and idle sessions.
+    /// The sidebar badge: password prompts, open questions and idle sessions.
     pub(in crate::app) fn inbox_badge_count(&self) -> usize {
-        self.hosts.inbox_count() + self.idle_sessions().len()
+        self.hosts.secret_prompts().len() + self.hosts.inbox_count() + self.idle_sessions().len()
     }
 
-    /// Every inbox entry in list order: questions, then idle sessions.
+    /// Every inbox entry in list order: password prompts, questions, then
+    /// idle sessions.
     fn inbox_entries(&self) -> Vec<InboxOpen> {
+        let secrets = self.hosts.secret_prompts().into_iter().map(|item| {
+            InboxOpen::Secret(item.host, item.prompt.session_id, item.prompt.dialog_id)
+        });
         let questions = self
             .hosts
             .inbox()
@@ -269,16 +303,16 @@ impl ChatView {
             .idle_sessions()
             .into_iter()
             .map(|item| InboxOpen::Session(item.host, item.session_id));
-        questions.chain(sessions).collect()
+        secrets.chain(questions).chain(sessions).collect()
     }
 
     /// Ctrl+I: open the next inbox entry in the main panel, cycling from the
     /// open one.
     pub(in crate::app) fn open_next_question(&mut self, cx: &mut Context<Self>) {
         let entries = self.inbox_entries();
-        let next = self
-            .inbox_entry()
-            .and_then(|open| entries.iter().position(|entry| entry == open))
+        let next = entries
+            .iter()
+            .rposition(|entry| self.is_open_inbox_entry(entry))
             .and_then(|ix| entries.get(ix + 1))
             .or_else(|| entries.first())
             .cloned();
@@ -291,8 +325,23 @@ impl ChatView {
         }
     }
 
-    /// Show `entry`'s panel; an idle session is opened (attached) first.
+    /// A password prompt is open while its session's transcript shows.
+    fn is_open_inbox_entry(&self, entry: &InboxOpen) -> bool {
+        match entry {
+            InboxOpen::Secret(host, session_id, _) => {
+                matches!(self.view, View::Transcript) && self.is_open(*host, session_id)
+            }
+            _ => self.inbox_entry() == Some(entry),
+        }
+    }
+
+    /// Show `entry`'s panel; an idle session is opened (attached) first. A
+    /// password prompt shows in its session, which replaces the inbox.
     fn open_inbox_entry(&mut self, entry: InboxOpen, cx: &mut Context<Self>) {
+        if let InboxOpen::Secret(host, session_id, _) = &entry {
+            self.open_session(*host, session_id, cx);
+            return;
+        }
         if let InboxOpen::Session(host, session_id) = &entry {
             self.open_session(*host, session_id, cx);
             // The prompt box takes the keyboard once the session shows.

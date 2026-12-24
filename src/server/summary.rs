@@ -290,6 +290,28 @@ impl QuestionSummary {
     }
 }
 
+/// An open password prompt of a session: only where it is, never its value.
+/// The session's own dialog answers it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SecretPrompt {
+    pub session_id: String,
+    pub dialog_id: String,
+    pub title: String,
+    /// Unix milliseconds.
+    pub created_at_ms: Option<i64>,
+}
+
+impl SecretPrompt {
+    pub fn from_value(value: &Value) -> Option<Self> {
+        Some(Self {
+            session_id: inventory_id(&value["sessionId"])?.to_owned(),
+            dialog_id: inventory_id(&value["dialogId"])?.to_owned(),
+            title: label_line(value["title"].as_str()?).to_owned(),
+            created_at_ms: unix_millis_of(&value["createdAt"]),
+        })
+    }
+}
+
 /// Milliseconds since the Unix epoch, from either Pi timestamp format.
 pub(crate) fn unix_millis_of(value: &Value) -> Option<i64> {
     match value {

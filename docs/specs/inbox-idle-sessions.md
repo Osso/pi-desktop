@@ -1,4 +1,4 @@
-# Idle sessions in the inbox
+# Password prompts and idle sessions in the inbox
 
 The inbox lists running server sessions that wait for a prompt, under the questions, so one place keeps every session moving. The user approved this behavior on 2026-12-05.
 
@@ -6,12 +6,14 @@ An idle session is a server worker on an online machine whose summary reports `t
 
 ## What it must do
 
+- [x] List open password prompts (`ask_secret`) of every machine above the questions, oldest first, with the first line of the title, the machine and the session (user decision 2026-12-24). They count in the sidebar Inbox badge. A click, Enter or Ctrl+I opens the prompt's session, where the password is typed. The Inbox never takes or sends the password. The rows come from `secretPrompts` in the `list_questions` reply; a server without that list shows none.
+- [ ] Add and remove these rows as soon as a prompt opens or closes, without a new list.
 - [x] List idle sessions under the questions, idle longest first (oldest `turn.since`), with the session label, the machine and the idle time.
 - [x] Count idle sessions in the sidebar Inbox badge with the open questions.
 - [x] Alt+I toggles the Inbox like the sidebar Inbox button. The shortcut is editable in Settings → Shortcuts.
-- [x] When the user enters the Inbox list, select its first row, if any. In the list, plain Up and Down move the visible selection through both groups (questions first, then idle sessions) and scroll to keep the selected row in view.
+- [x] When the user enters the Inbox list, select its first row, if any. In the list, plain Up and Down move the visible selection through both groups (password prompts, questions, then idle sessions) and scroll to keep the selected row in view.
 - [x] Enter opens the selected row as a click on that row would. It does not submit an answer or a prompt, or dismiss an item.
-- [x] Ctrl+I steps through the questions, then the idle sessions, and wraps.
+- [x] Ctrl+I steps through the password prompts, the questions, then the idle sessions, and wraps.
 - [x] While a session has a pending question in the Inbox, exclude that source session from the idle list, the idle-session count in the badge, and the idle-session stops in Ctrl+I. When its last pending Inbox question clears, apply the usual idle eligibility and dismissal rules again. This exclusion does not change how the Inbox shows, counts, or cycles through questions.
 - [x] As soon as a child agent is working, exclude its session from the idle list, the idle-session count in the badge, and the idle-session stops in Ctrl+I. This applies even if only a child background job is active. When no child agent is working, apply the usual idle eligibility and dismissal rules again. Do not change the display, badge count, or Ctrl+I order of open questions.
 - [x] A click on an idle row opens that session (it attaches) and shows, in the inbox, the machine and session, its last assistant reply and the prompt box, which takes the keyboard. A held click on a row whose session started working, or is gone, opens nothing.
@@ -34,7 +36,7 @@ Both actions save to `~/.config/pi-desktop/inbox-dismissed` (or `$XDG_CONFIG_HOM
 
 ## Implementation inventory
 
-- `src/server/inbox.rs`: `Hosts::idle_sessions` filters and orders the listed sessions.
+- `src/server/inbox.rs`: `Hosts::secret_prompts` orders the password prompts; `Hosts::idle_sessions` filters and orders the listed sessions.
 - `src/app/inbox.rs`: the session panel and dismissal actions.
 - `src/app/inbox/list.rs`: rows, Unload, Stop, Dismiss, the Always ignore menu, Ctrl+I and the badge count.
 - `src/server/dismissed.rs`: the saved dismissals.
@@ -44,7 +46,8 @@ Both actions save to `~/.config/pi-desktop/inbox-dismissed` (or `$XDG_CONFIG_HOM
 
 - `src/server/tests.rs`: idle sessions of an offline machine are left out.
 - `src/app/inbox.rs`: prompt from the panel with the last reply shown (the already open session, and one that attaches first), a shell command from the panel, badge and Ctrl+I order with excluded sessions, Stop on one row, Dismiss until the next turn, and a held click on a session that started working.
-- `src/app/inbox/tests.rs`: Unload on one row is sent once and a refusal shows a notification; choose Always ignore from the idle row menu and check the badge, questions and worker.
+- `src/server/tests/inbox.rs`: password prompts from the question list, their order, and an older server without them.
+- `src/app/inbox/tests.rs`: a password prompt row opens its session, and Ctrl+I goes on from there; Unload on one row is sent once and a refusal shows a notification; choose Always ignore from the idle row menu and check the badge, questions and worker.
 - `src/server/dismissed.rs`: temporary and permanent dismissals survive a reload. Only temporary dismissals expire or get pruned. An unreadable file is an error.
 
 ## Known gaps (current cycle)

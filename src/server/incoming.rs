@@ -89,6 +89,7 @@ impl Host {
             return Vec::new();
         }
         self.questions = parse_questions(data["questions"].as_array().into_iter().flatten());
+        self.secret_prompts = parse_list(&data["secretPrompts"], SecretPrompt::from_value);
         vec![HostEvent::Changed]
     }
 

@@ -827,6 +827,12 @@ impl Hosts {
                     host.questions = parse_questions(questions);
                     host.questions_revision = None;
                 }
+                for (ix, prompts) in self.group_by_host(account, &data["secretPrompts"]) {
+                    self.list[ix].secret_prompts = prompts
+                        .into_iter()
+                        .filter_map(SecretPrompt::from_value)
+                        .collect();
+                }
                 vec![Event::Changed]
             }
             other => {

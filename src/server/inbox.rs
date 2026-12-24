@@ -17,6 +17,17 @@ pub struct InboxItem {
     pub state: InboxState,
 }
 
+/// An open password prompt in the merged inbox.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SecretPromptItem {
+    /// Index into [`Hosts::list`].
+    pub host: usize,
+    pub host_id: String,
+    pub session: String,
+    pub prompt: SecretPrompt,
+    pub state: InboxState,
+}
+
 /// A server worker that finished its turn and waits for a prompt, listed in
 /// the inbox under the questions.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +90,34 @@ impl Hosts {
                 &b.question_id,
             ))
         });
+        items
+    }
+
+    /// Open password prompts from every machine, oldest first; those of an
+    /// unreachable machine stay as last known.
+    pub fn secret_prompts(&self) -> Vec<SecretPromptItem> {
+        let mut items: Vec<_> = self
+            .list
+            .iter()
+            .enumerate()
+            .flat_map(|(ix, host)| {
+                host.secret_prompts
+                    .iter()
+                    .map(move |prompt| SecretPromptItem {
+                        host: ix,
+                        host_id: host.host_id.clone(),
+                        session: host
+                            .session(&prompt.session_id)
+                            .map_or_else(|| short_id(&prompt.session_id), SessionSummary::label),
+                        prompt: prompt.clone(),
+                        state: match host.is_online() {
+                            true => InboxState::Waiting,
+                            false => InboxState::Offline,
+                        },
+                    })
+            })
+            .collect();
+        items.sort_by_key(|item| item.prompt.created_at_ms);
         items
     }
 
