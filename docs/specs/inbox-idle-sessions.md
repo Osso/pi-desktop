@@ -7,7 +7,7 @@ An idle session is a server worker on an online machine whose summary reports `t
 ## What it must do
 
 - [x] List open password prompts (`ask_secret`) of every machine above the questions, oldest first, with the first line of the title, the machine and the session (user decision 2026-12-24). They count in the sidebar Inbox badge. A click, Enter or Ctrl+I opens the prompt's session, where the password is typed. The Inbox never takes or sends the password. The rows come from `secretPrompts` in the `list_questions` reply; a server without that list shows none.
-- [ ] Add and remove these rows as soon as a prompt opens or closes, without a new list.
+- [x] Add and remove these rows as soon as a prompt opens or closes: `secret_prompts_updated` carries the full list of the hub's online machines and replaces the old one, unless its `revision` is not newer.
 - [x] List idle sessions under the questions, idle longest first (oldest `turn.since`), with the session label, the machine and the idle time.
 - [x] Count idle sessions in the sidebar Inbox badge with the open questions.
 - [x] Alt+I toggles the Inbox like the sidebar Inbox button. The shortcut is editable in Settings → Shortcuts.
@@ -46,7 +46,7 @@ Both actions save to `~/.config/pi-desktop/inbox-dismissed` (or `$XDG_CONFIG_HOM
 
 - `src/server/tests.rs`: idle sessions of an offline machine are left out.
 - `src/app/inbox.rs`: prompt from the panel with the last reply shown (the already open session, and one that attaches first), a shell command from the panel, badge and Ctrl+I order with excluded sessions, Stop on one row, Dismiss until the next turn, and a held click on a session that started working.
-- `src/server/tests/inbox.rs`: password prompts from the question list, their order, and an older server without them.
+- `src/server/tests/inbox.rs`: password prompts from the question list, their order, an older server without them, and updates that replace them on every machine.
 - `src/app/inbox/tests.rs`: a password prompt row opens its session, and Ctrl+I goes on from there; Unload on one row is sent once and a refusal shows a notification; choose Always ignore from the idle row menu and check the badge, questions and worker.
 - `src/server/dismissed.rs`: temporary and permanent dismissals survive a reload. Only temporary dismissals expire or get pruned. An unreadable file is an error.
 

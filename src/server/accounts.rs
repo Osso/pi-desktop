@@ -725,6 +725,7 @@ impl Hosts {
                 events.push(Event::Changed);
                 events
             }
+            Some("secret_prompts_updated") => self.on_secret_prompts_updated(account, &message),
             _ => match self.route(account, &message) {
                 Some(ix) => {
                     let events = self.list[ix].receive(message);
@@ -839,12 +840,30 @@ impl Hosts {
             host.questions = parse_questions(questions);
             host.questions_revision = None;
         }
+        self.replace_secret_prompts(account, data);
+    }
+
+    /// The hub's prompts of all its machines: an update carries no `hostId` of
+    /// its own, and a machine without an entry has none open.
+    fn replace_secret_prompts(&mut self, account: usize, data: &Value) {
         for (ix, prompts) in self.group_by_host(account, &data["secretPrompts"]) {
             self.list[ix].secret_prompts = prompts
                 .into_iter()
                 .filter_map(SecretPrompt::from_value)
                 .collect();
         }
+    }
+
+    /// The hub numbers these updates with its own machine's question changes.
+    fn on_secret_prompts_updated(&mut self, account: usize, message: &Value) -> Vec<Event> {
+        let Some(hub) = self.route(account, message) else {
+            return Vec::new();
+        };
+        if !incoming::accept_revision(&mut self.list[hub].questions_revision, message) {
+            return Vec::new();
+        }
+        self.replace_secret_prompts(account, message);
+        vec![Event::Changed]
     }
 
     fn on_hub_failure(&mut self, account: usize, pending: Pending, error: &Value) -> Vec<Event> {

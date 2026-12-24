@@ -654,3 +654,47 @@ fn password_prompts_come_from_the_question_list_and_a_new_list_replaces_them() {
     refresh(&mut hosts, json!({"revision": 5, "questions": []}));
     assert_eq!(hosts.secret_prompts(), []);
 }
+
+#[test]
+fn a_prompt_update_of_the_hub_replaces_the_prompts_of_all_its_machines() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let prompt = |host: &str, dialog: &str, at: &str| {
+        on(
+            host,
+            json!({"sessionId": "s1", "dialogId": dialog, "title": "Password", "createdAt": at}),
+        )
+    };
+    let own = prompt("agent-server", "own", "2026-12-24T10:00:00Z");
+    let spoke = prompt("aso", "spoke", "2026-12-24T10:01:00Z");
+    let update = |hosts: &mut Hosts, revision: u64, prompts: Value| {
+        hosts.receive(
+            0,
+            json!({"type": "secret_prompts_updated", "revision": revision, "secretPrompts": prompts}),
+        );
+        let open: Vec<_> = hosts
+            .secret_prompts()
+            .into_iter()
+            .map(|item| format!("{} {}", item.host_id, item.prompt.dialog_id))
+            .collect();
+        open
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(
+        update(&mut hosts, 10, json!([own, spoke])),
+        ["agent-server own", "aso spoke"]
+    );
+    assert_eq!(update(&mut hosts, 11, json!([spoke])), ["aso spoke"]);
+    assert_eq!(
+        update(&mut hosts, 10, json!([own, spoke])),
+        ["aso spoke"],
+        "a late older update"
+    );
+    // A question update of the hub's machine uses the same numbers.
+    let next = question("q1", "s1", "none", "2026-12-24T10:02:00Z");
+    hosts.receive(
+        0,
+        json!({"type": "question_updated", "revision": 12, "question": next}),
+    );
+    assert_eq!(update(&mut hosts, 13, json!([])), none);
+    assert_eq!(hosts.inbox_count(), 1, "the question stays");
+}

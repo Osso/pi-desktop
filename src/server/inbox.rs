@@ -94,7 +94,7 @@ impl Hosts {
     }
 
     /// Open password prompts from every machine, oldest first; those of an
-    /// unreachable machine stay as last known.
+    /// unreachable hub stay as last known (a hub lists only online machines).
     pub fn secret_prompts(&self) -> Vec<SecretPromptItem> {
         let mut items: Vec<_> = self
             .list

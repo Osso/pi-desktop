@@ -779,7 +779,7 @@ fn accept_snapshot(current: &mut Option<u64>, data: &Value) -> bool {
 }
 
 /// Apply an event's revision: false when it is not newer than the snapshot.
-fn accept_revision(current: &mut Option<u64>, message: &Value) -> bool {
+pub(super) fn accept_revision(current: &mut Option<u64>, message: &Value) -> bool {
     match (message["revision"].as_u64(), *current) {
         (Some(revision), Some(seen)) if revision <= seen => false,
         (Some(revision), _) => {

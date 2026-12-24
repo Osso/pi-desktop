@@ -344,7 +344,7 @@ pub struct Host {
     pub archived: Vec<SessionSummary>,
     /// Open questions by id; kept while offline.
     pub questions: BTreeMap<String, QuestionSummary>,
-    /// Open password prompts; kept while offline.
+    /// Open password prompts; kept while the hub is unreachable.
     pub secret_prompts: Vec<SecretPrompt>,
     /// Questions with an `answer_question` in flight.
     answering: HashSet<String>,
