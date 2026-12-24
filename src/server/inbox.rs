@@ -217,7 +217,7 @@ impl Hosts {
                 .request
                 .questions
                 .first()
-                .map(|first| first.question.clone())
+                .map(|first| first_paragraph(&first.question))
                 .unwrap_or_default(),
             created_at_ms: q.created_at_ms,
             state,
@@ -368,4 +368,15 @@ impl Hosts {
                 None => *ix == host && q.pending_from_main_session(session_id),
             })
     }
+}
+
+/// The first paragraph of a text on one line.
+fn first_paragraph(text: &str) -> String {
+    let lines: Vec<_> = text
+        .trim()
+        .lines()
+        .map(str::trim)
+        .take_while(|line| !line.is_empty())
+        .collect();
+    lines.join(" ")
 }

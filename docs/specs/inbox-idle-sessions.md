@@ -8,6 +8,7 @@ An idle session is a server worker on an online machine whose summary reports `t
 
 - [x] List open password prompts (`ask_secret`) of every machine above the questions, oldest first, with the first line of the title, the machine and the session (user decision 2026-12-24). They count in the sidebar Inbox badge. A click, Enter or Ctrl+I opens the prompt's session, where the password is typed. The Inbox never takes or sends the password. The rows come from `secretPrompts` in the `list_questions` reply; a server without that list shows none.
 - [x] Add and remove these rows as soon as a prompt opens or closes: `secret_prompts_updated` carries the full list of the hub's online machines and replaces the old one, unless its `revision` is not newer.
+- [x] A question row shows only the first paragraph of the question, on one line.
 - [x] List idle sessions under the questions, idle longest first (oldest `turn.since`), with the session label, the machine and the idle time.
 - [x] Count idle sessions in the sidebar Inbox badge with the open questions.
 - [x] Alt+I toggles the Inbox like the sidebar Inbox button. The shortcut is editable in Settings → Shortcuts.

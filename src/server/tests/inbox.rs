@@ -698,3 +698,20 @@ fn a_prompt_update_of_the_hub_replaces_the_prompts_of_all_its_machines() {
     assert_eq!(update(&mut hosts, 13, json!([])), none);
     assert_eq!(hosts.inbox_count(), 1, "the question stays");
 }
+
+/// The report: a row showed a blank line and the cut start of the next paragraph.
+#[test]
+fn an_inbox_row_shows_the_first_paragraph_of_its_question_on_one_line() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let mut item = question("q1", "s1", "none", "2026-11-26T10:00:00Z");
+    item["questions"][0]["question"] =
+        json!("Merge the fix,\nand deploy it?\n\nWhy: it is needed.");
+    hosts.receive(
+        0,
+        on(
+            "aso",
+            json!({"type":"question_updated", "revision":8, "question":item}),
+        ),
+    );
+    assert_eq!(hosts.inbox()[0].title, "Merge the fix, and deploy it?");
+}
