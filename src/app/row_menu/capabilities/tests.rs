@@ -112,7 +112,6 @@ fn a_remote_main_session_lists_tools_and_the_capabilities_kept_on_its_machine() 
             ("Browser use (set on agent-server)", false, false),
             ("WARP access (set on agent-server)", false, false),
             ("Pi server control (set on agent-server)", false, false),
-            ("Keep open (set on agent-server)", false, false),
             ("authsudo (set on agent-server)", false, false),
             ("Session grants (only for sessions on aso)", false, false),
         ]
@@ -131,7 +130,6 @@ fn a_remote_main_session_lists_tools_and_the_capabilities_kept_on_its_machine() 
             ("Browser use (set on agent-server)", false, false),
             ("WARP access (set on agent-server)", false, false),
             ("Pi server control (set on agent-server)", false, false),
-            ("Keep open (set on agent-server)", false, false),
             ("authsudo (set on agent-server)", false, false),
             ("Session grants (only for sessions on aso)", false, false),
         ]
@@ -185,7 +183,7 @@ fn the_tools_item_is_disabled_with_its_reason_or_absent() {
     );
     assert_eq!(first(tools(0, &Lookups::default())), here);
     // A second account's machine has no tools item; its first item is computer use.
-    assert_eq!(tools(2, &Lookups::default()).len(), 8);
+    assert_eq!(tools(2, &Lookups::default()).len(), 7);
     let agent = RowTarget::Agent {
         owner: Selected {
             host: 1,
@@ -247,7 +245,6 @@ fn session_flags_toggle_independently_and_keep_remote_state_visible() {
             "15",
             "set_journal_access",
         ),
-        ("keepOpen", "Keep open", "13", "set_keep_open"),
     ];
     for (enabled, ..) in flags {
         let session = SessionSummary::from_value(
@@ -274,6 +271,42 @@ fn session_flags_toggle_independently_and_keep_remote_state_visible() {
             assert!(remote.action.is_none());
         }
     }
+}
+
+/// User request 2026-12-24: Keep open is not a capability.
+#[test]
+fn keep_open_is_a_row_menu_setting_and_not_a_capability() {
+    let mut hosts = machines();
+    for host in &mut hosts.list {
+        host.sessions[1].keep_open = true;
+    }
+    let read =
+        |hosts: &Hosts, host, id| Capabilities::read_for_row(hosts, &row(host, id), None).unwrap();
+    let capabilities = read(&hosts, 0, "s1").items(&Lookups::default());
+    assert!(!capabilities.iter().any(|i| i.label.contains("Keep open")));
+    for (id, checked, notice) in [
+        ("s1", false, "Keep open turned on for s1 name"),
+        ("s2", true, "Keep open turned off for s2 name"),
+    ] {
+        let item = read(&hosts, 0, id).keep_open_item();
+        assert_eq!((item.label.as_str(), item.checked), ("Keep open", checked));
+        let action = item.action.unwrap();
+        assert_eq!(
+            action.frames(),
+            [json!({"id":"13", "type":"set_keep_open", "sessionId":id, "enabled":!checked})]
+        );
+        assert_eq!(action.notice().0, notice);
+    }
+    let remote = read(&hosts, 2, "s2").keep_open_item();
+    assert_eq!(remote.label, "Keep open (set on agent-server)");
+    assert!(remote.checked && remote.action.is_none());
+    hosts.accounts[0].hub_host_id = Some("agent-server".into());
+    hosts.accounts[0].status = crate::server::Status::Online;
+    hosts.list[1].status = crate::server::Status::Online;
+    let action = read(&hosts, 1, "s1").keep_open_item().action;
+    assert!(
+        matches!(action, Some(CapabilityAction::SetFlag { hub: Some(hub), .. }) if hub == "agent-server")
+    );
 }
 
 #[test]
@@ -325,14 +358,13 @@ fn session_flags_on_primary_use_direct_stdio_without_a_tools_grant() {
     .unwrap();
     let menu = Capabilities::read_for_row(&hosts, &row(1, "s1"), None).unwrap();
     let entries = menu.items(&Lookups::default());
-    for (item, name) in entries[2..9].iter().zip([
+    for (item, name) in entries[2..8].iter().zip([
         "local network",
         "browser use",
         "WARP access",
         "Pi server control",
         "deployment access",
         "journal access",
-        "Keep open",
     ]) {
         let action = item.action.as_ref().unwrap();
         assert!(
@@ -430,7 +462,7 @@ fn signed_hub_grant_toggle_keeps_its_destination_and_session() {
 fn authsudo_on_this_computer_shows_its_state_and_toggles_it() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = machines();
-    let item = |id, lookups: &Lookups| items(&hosts, row(0, id), dir.path(), lookups)[7].clone();
+    let item = |id, lookups: &Lookups| items(&hosts, row(0, id), dir.path(), lookups)[6].clone();
     fn state(item: &CapabilityItem) -> Vec<(&str, bool, bool)> {
         shown(std::slice::from_ref(item))
     }
@@ -521,7 +553,7 @@ fn config_guard_access_can_be_revoked_but_not_added() {
 fn authsudo_of_an_ended_local_session_can_be_revoked_but_not_granted() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = ended_hosts();
-    let item = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[7].clone();
+    let item = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[6].clone();
     let not_granted = item(&with_authsudo(Some(false)));
     assert_eq!(
         shown(std::slice::from_ref(&not_granted)),
@@ -547,7 +579,7 @@ fn session_grants_list_each_grant_with_its_revoke_and_revoke_all() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = machines();
     let grants_item =
-        |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[9].clone();
+        |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[8].clone();
     let scope = grant(
         "Secrets Broker: mysql-gc:prod (Production)",
         Revoke::Scope("mysql-gc:prod".into()),
@@ -597,7 +629,7 @@ fn session_grants_list_each_grant_with_its_revoke_and_revoke_all() {
 fn session_grants_without_grants_are_disabled_with_the_reason() {
     let dir = tempfile::tempdir().unwrap();
     let hosts = machines();
-    let label = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[9].clone();
+    let label = |lookups: &Lookups| items(&hosts, row(0, "s1"), dir.path(), lookups)[8].clone();
     let disabled = |text: &str| (text.to_owned(), false, Vec::new());
     let state = |item: CapabilityItem| (item.label, item.action.is_some(), item.submenu);
     assert_eq!(
@@ -722,10 +754,6 @@ fn each_capability_click_sends_its_local_server_command() {
                     json!({"id":"12", "type":"set_server_control", "sessionId":"s2", "enabled":true})
                 ]
             ),
-            (
-                "Keep open".to_owned(),
-                vec![json!({"id":"13", "type":"set_keep_open", "sessionId":"s2", "enabled":true})]
-            ),
             ("authsudo".to_owned(), vec![authsudo("grant")]),
             (
                 "Secrets Broker: mysql-gc:prod".to_owned(),
@@ -744,7 +772,7 @@ fn each_capability_click_sends_its_local_server_command() {
     with_grants.authsudo = Some(Ok(Some(true)));
     let actions = clicks(0, "s2", &with_grants);
     assert_eq!(
-        actions[6],
+        actions[5],
         ("authsudo".to_owned(), vec![authsudo("revoke")])
     );
     assert_eq!(

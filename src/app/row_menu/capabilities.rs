@@ -288,13 +288,15 @@ impl Capabilities {
                 items.push(self.flag_item(flag, allowed));
             }
         }
-        items.extend([
-            self.flag_item(KEEP_OPEN, self.keep_open),
-            self.authsudo_item(&lookups.authsudo),
-        ]);
+        items.push(self.authsudo_item(&lookups.authsudo));
         items.extend(self.config_access_item(&lookups.config_access));
         items.push(self.grants_item(&lookups.grants));
         items
+    }
+
+    /// Not a capability: the row menu shows it beside the submenu.
+    pub(super) fn keep_open_item(&self) -> CapabilityItem {
+        self.flag_item(KEEP_OPEN, self.keep_open)
     }
 
     fn remote_execution_item(&self, lookup: &Lookup<Change>) -> Option<CapabilityItem> {
@@ -541,7 +543,7 @@ fn read_remote_execution(
     Some(item)
 }
 
-fn menu_item(item: CapabilityItem) -> PopupMenuItem {
+pub(super) fn menu_item(item: CapabilityItem) -> PopupMenuItem {
     let entry = PopupMenuItem::new(item.label).checked(item.checked);
     match item.action {
         Some(action) => entry.on_click(move |_, window, cx| action.run(window, cx)),
@@ -578,7 +580,12 @@ impl CapabilityAction {
                 enable,
                 ..
             } => {
-                let state = if *enable { "allowed" } else { "disabled" };
+                let state = match (*flag, *enable) {
+                    (KEEP_OPEN, true) => "turned on",
+                    (KEEP_OPEN, false) => "turned off",
+                    (_, true) => "allowed",
+                    (_, false) => "disabled",
+                };
                 let label = match *flag {
                     DEPLOYMENTS => "Deployments",
                     JOURNAL_ACCESS => "Journal access",

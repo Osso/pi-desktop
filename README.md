@@ -72,7 +72,7 @@ The [account quota spec](docs/specs/project-quotas.md#account-disk-quota) requir
 
 Right-click a session or agent row in the sidebar to open its menu without selecting the row. Each section shows only the actions available for that row:
 
-1. **Settings:** **Rename**, **Select model**, **Thinking level**, then **Capabilities**. Agent rows with model settings show **Select model** and **Thinking level** only.
+1. **Settings:** **Rename**, **Select model**, **Thinking level**, **Capabilities**, then **Keep open** (Pi server does not unload the idle session). Agent rows with model settings show **Select model** and **Thinking level** only.
 2. **Lifecycle:** **Stop turn**, **Stop session**, **Unload**, **Restart**, **Archive**, then **Delete** for sessions. Agent rows that can be closed show **Close** here instead.
 3. **Move:** **Move to project…** and **Move to machine…** appear in a separate final section when available.
 

@@ -14,7 +14,7 @@
 //! other online machines; picking one asks pi for the plan (`move_session`
 //! dry run), asks to confirm it with the target and the folder action, then
 //! moves the session and opens it on the target. A main session row lists
-//! its permissions in the Capabilities submenu.
+//! its permissions in the Capabilities submenu, followed by Keep open.
 
 mod capabilities;
 
@@ -35,7 +35,7 @@ use super::move_session::move_targets;
 use crate::agents::Agent;
 use crate::remote_grants;
 use crate::server::{Host, SessionSummary};
-use capabilities::{Capabilities, Lookups};
+use capabilities::{Capabilities, Lookups, menu_item};
 
 /// How long a Restart, Archive or Delete waits for the worker to stop.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -252,7 +252,7 @@ impl RowMenuItems {
         let moves_start = rest.partition_point(|a| !matches!(a, MoveProject | MoveTo));
         let (actions, moves) = rest.split_at(moves_start);
         let menu = self.append_items(menu, settings, window, cx);
-        let mut menu = self.append_capabilities(menu, window, cx);
+        let mut menu = self.append_session_settings(menu, window, cx);
         if !settings.is_empty() && !actions.is_empty() {
             menu = menu.separator();
         }
@@ -306,7 +306,8 @@ impl RowMenuItems {
         })
     }
 
-    fn append_capabilities(
+    /// Capabilities and Keep open, for a main session row.
+    fn append_session_settings(
         &self,
         menu: PopupMenu,
         window: &mut Window,
@@ -315,12 +316,14 @@ impl RowMenuItems {
         let Some(capabilities) = self.read_capabilities(cx) else {
             return menu;
         };
+        let keep_open = menu_item(capabilities.keep_open_item());
         menu.submenu("Capabilities", window, cx, move |menu, window, cx| {
             if capabilities.needs_lookup() {
                 Self::look_up_capabilities(capabilities.clone(), window, cx);
             }
             capabilities.append(menu, &Lookups::default(), window, cx)
         })
+        .item(keep_open)
     }
 
     fn read_capabilities(&self, cx: &App) -> Option<Capabilities> {

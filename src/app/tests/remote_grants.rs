@@ -32,7 +32,9 @@ fn session_popup_separates_settings_actions_and_moves(cx: &mut TestAppContext) {
         let step = y("Unload") - y("Stop session");
         assert!(step > gpui_kit::px(0.));
         assert_eq!(y("Capabilities") - y("Rename"), step);
-        assert!(y("Stop session") - y("Capabilities") > step);
+        let keep_open = y("Keep open (set on agent-server)");
+        assert_eq!(keep_open - y("Capabilities"), step);
+        assert!(y("Stop session") - keep_open > step);
         assert_eq!(y("Delete") - y("Unload"), step * 3.);
         assert!(y("Move to machine…") - y("Delete") > step);
     });
