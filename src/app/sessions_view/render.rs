@@ -83,7 +83,13 @@ impl ChatView {
             .enumerate()
             .map(|(ix, hidden)| {
                 // Keep one child per match for scroll indexing, even if only its headers show.
-                let group = v_flex().children(self.entry_headers(&entries, ix, cx));
+                // Its id tells apart the headers of a machine or project listed at two ranks.
+                let (host, session_id) = entries[ix].key();
+                let group = v_flex()
+                    .id(SharedString::from(format!(
+                        "session-group-{host}-{session_id}"
+                    )))
+                    .children(self.entry_headers(&entries, ix, cx));
                 if hidden {
                     group
                 } else {

@@ -137,6 +137,16 @@ def check(app):
     app.wait('the row works again', lambda: app.selected(second))
     print('ok: row behind a dialog')
 
+    def laptops():
+        return sum(name == 'laptop' for _, name, _ in app.elements())
+
+    before = laptops()
+    app.key('ctrl+l')
+    app.key('d')
+    app.wait('a machine listed at two search ranks has two headers',
+             lambda: laptops() == before + 2)
+    print('ok: repeated machine header')
+
 
 def main(binary, home):
     server, display = start_display()
