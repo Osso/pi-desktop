@@ -61,20 +61,6 @@ fn working_line(cx: &App) -> Div {
         .text_color(tokens::muted_text(cx).opacity(0.85))
 }
 
-/// T3 Code's `formatWorkingTimer`: `12s`, `3m 5s`, `3m`, `1h 2m`, `1h`.
-fn working_timer(secs: u64) -> String {
-    if secs < 60 {
-        return format!("{secs}s");
-    }
-    let (hours, minutes, seconds) = (secs / 3600, secs % 3600 / 60, secs % 60);
-    match (hours, minutes, seconds) {
-        (0, m, 0) => format!("{m}m"),
-        (0, m, s) => format!("{m}m {s}s"),
-        (h, 0, _) => format!("{h}h"),
-        (h, m, _) => format!("{h}h {m}m"),
-    }
-}
-
 /// "Medium" for "medium", "XHigh" for "xhigh".
 pub(super) fn level_title(level: &str) -> String {
     match level {
@@ -180,7 +166,9 @@ impl ChatView {
 
     fn working_text(&self, active: Option<&(String, u64)>) -> Option<String> {
         let timer = match active {
-            Some((label, secs)) => Some(format!("{label} {}", working_timer(*secs))),
+            Some((label, secs)) => {
+                Some(format!("{label} {}", crate::worklog::working_timer(*secs)))
+            }
             None => self.worked_status(),
         };
         if self.session.child.is_some() {
@@ -208,7 +196,10 @@ impl ChatView {
             return None;
         }
         let secs = self.session.last_run_secs?;
-        Some(format!("Worked for {}", working_timer(secs)))
+        Some(format!(
+            "Worked for {}",
+            crate::worklog::working_timer(secs)
+        ))
     }
 
     /// The shown transcript's working line and seconds: a child agent's from

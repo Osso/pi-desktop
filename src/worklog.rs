@@ -282,6 +282,20 @@ pub fn timing_tooltip(start: Option<u64>, finish: Option<u64>) -> Option<impl Fn
     })
 }
 
+/// T3 Code's `formatWorkingTimer`: `12s`, `3m 5s`, `3m`, `1h 2m`, `1h`.
+pub fn working_timer(secs: u64) -> String {
+    if secs < 60 {
+        return format!("{secs}s");
+    }
+    let (hours, minutes, seconds) = (secs / 3600, secs % 3600 / 60, secs % 60);
+    match (hours, minutes, seconds) {
+        (0, m, 0) => format!("{m}m"),
+        (0, m, s) => format!("{m}m {s}s"),
+        (h, 0, _) => format!("{h}h"),
+        (h, m, _) => format!("{h}h {m}m"),
+    }
+}
+
 /// `0.4s`, `12.5s`, `3m 5s`, `1h 2m`.
 pub fn format_elapsed(ms: u64) -> String {
     let secs = ms / 1000;

@@ -389,6 +389,7 @@ impl ChatView {
         let waking = |target: &Selected| target.host == ix && target.session_id == session_id;
         self.session.waking = self.session.waking.take().filter(waking);
         self.session.pending_agent = None;
+        self.leave_new_session_start();
         // The chosen session shows in place of the inbox, the sessions
         // list or the New session page; a picker belonged to the previous one.
         self.view = super::View::Transcript;

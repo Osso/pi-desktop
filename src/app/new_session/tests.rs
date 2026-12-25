@@ -764,3 +764,60 @@ fn the_form_keeps_its_place_whatever_the_number_of_suggestions(cx: &mut TestAppC
         visual.debug_bounds("new-session-cancel").unwrap().origin
     );
 }
+
+#[gpui_kit::test]
+fn a_start_left_with_cancel_or_escape_does_not_open_its_session(cx: &mut TestAppContext) {
+    use crate::app::View;
+    use crate::app::tests::{draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    cx.update(crate::app::picker::bind_keys);
+    let start = |cx: &mut TestAppContext, cwd: &str| {
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.open_new_session_page(Some(0), window, cx);
+            })
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_input(window, cwd);
+        cx.simulate_keystrokes(window, "enter");
+        draw(cx, window);
+        take_only_start(&chat, cx)
+    };
+    let answer = |cx: &mut TestAppContext, request: &Value, id: &str| {
+        let session =
+            json!({"sessionId": id, "cwd": "/work", "status": "running", "owner": "server"});
+        chat.update(cx, |chat, cx| {
+            let reply = ok(&request["id"], "start_session", json!({"session": session}));
+            for event in chat.hosts.receive(0, reply) {
+                chat.on_hub_event(0, event, cx);
+            }
+            assert!(chat.hosts.list[0].session(id).is_some(), "listed");
+        });
+    };
+
+    let first = start(cx, "/work/one");
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    let cancel = visual.debug_bounds("new-session-cancel").unwrap().center();
+    visual.simulate_click(cancel, Default::default());
+    chat.read_with(cx, |chat, _| assert!(matches!(chat.view, View::Transcript)));
+
+    // The late answer does not end the wait of a second start either.
+    let second = start(cx, "/work/two");
+    answer(cx, &first, "one");
+    chat.read_with(cx, |chat, _| {
+        assert!(chat.is_open(0, "s1"));
+        assert_eq!(chat.new_session_start_host(), Some(0));
+    });
+    cx.simulate_keystrokes(window, "escape");
+    answer(cx, &second, "two");
+    chat.read_with(cx, |chat, _| {
+        assert!(matches!(chat.view, View::Transcript));
+        assert!(chat.is_open(0, "s1"));
+    });
+
+    let third = start(cx, "/work/three");
+    answer(cx, &third, "three");
+    chat.read_with(cx, |chat, _| assert!(chat.is_open(0, "three")));
+}

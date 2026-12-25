@@ -151,7 +151,7 @@ impl Host {
                     "start_session answered without a session".into(),
                 )];
             }
-            log::warn!("resume of the previous session answered without a session");
+            log::warn!("the start of a session the user left answered without a session");
             return Vec::new();
         };
         let started = open.then(|| HostEvent::Started {
@@ -727,10 +727,10 @@ fn verb_failure(pending: &Pending, machine: &str, text: &str) -> Vec<HostEvent> 
     vec![HostEvent::Failed(message)]
 }
 
-/// A failed `start_session`: a resume of the previous session only logs.
+/// A failed `start_session`: one the user left only logs.
 fn start_failure(machine: &str, open: bool, text: &str) -> Vec<HostEvent> {
     if !open {
-        log::warn!("Could not resume the previous session on {machine}: {text}");
+        log::warn!("Could not start a session the user left on {machine}: {text}");
         return Vec::new();
     }
     vec![HostEvent::StartFailed(format!(

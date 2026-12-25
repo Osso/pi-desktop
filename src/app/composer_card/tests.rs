@@ -1,4 +1,5 @@
-use super::{level_title, working_timer};
+use super::level_title;
+use crate::worklog::working_timer;
 
 #[test]
 fn working_timer_matches_t3_code() {

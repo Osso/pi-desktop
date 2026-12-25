@@ -331,7 +331,8 @@ impl ChatView {
 
     /// Once a second while the shown transcript works (a turn of the main
     /// session, a busy child agent): advance "Thinking..." and the elapsed
-    /// time of running tool calls; while the hub is down, its retry countdown.
+    /// time of running tool calls; while the hub is down, its retry countdown;
+    /// while a new session starts, the time it takes.
     fn tick(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -343,7 +344,9 @@ impl ChatView {
                         let splices = timer_row_updates(this.shown().rows());
                         this.refresh_rows(splices, cx);
                         cx.notify();
-                    } else if this.links.iter().any(|link| link.retry_at.is_some()) {
+                    } else if this.links.iter().any(|link| link.retry_at.is_some())
+                        || this.new_session_start_host().is_some()
+                    {
                         // The hub error counts down to the next attempt.
                         cx.notify();
                     }

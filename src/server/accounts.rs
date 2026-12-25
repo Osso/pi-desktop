@@ -451,6 +451,19 @@ impl Hosts {
         }
     }
 
+    /// The user left the New session page: its pending start on machine `ix`
+    /// goes on, but the session does not open.
+    pub fn leave_new_starts(&mut self, ix: usize) {
+        let account = self.list[ix].account;
+        for (target, pending) in self.accounts[account].pending.values_mut() {
+            if *target == Some(ix)
+                && let Pending::Start { resume: None, open } = pending
+            {
+                *open = false;
+            }
+        }
+    }
+
     pub fn start_session(
         &mut self,
         ix: usize,

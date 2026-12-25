@@ -8,10 +8,13 @@
 //! computer's disk, or with `list_directory` on another machine). ↑/↓
 //! highlight; Tab, or Enter on a highlighted folder, completes it with a
 //! trailing `/`; a click picks. Enter otherwise, or Create, starts the
-//! session: the page waits with a spinner and takes no input until it
+//! session: the page waits with a spinner and takes only Cancel until it
 //! opens, or shows why it did not start. Esc or Cancel returns to the
-//! previous view (a start keeps going and opens the session). A Cancel click
+//! previous view; a start keeps going, but its session then only appears in
+//! the sidebar. A Cancel click
 //! delivered after the page closes leaves the current view alone.
+
+use std::time::Instant;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
@@ -22,7 +25,9 @@ use gpui_kit::*;
 use gpui_widgets::{Button, Palette, list_row};
 
 use super::{ChatView, View};
-use crate::new_session::{CwdError, Start, contract_home, default_machine, expand_home};
+use crate::new_session::{
+    CwdError, Start, contract_home, default_machine, expand_home, waiting_text,
+};
 use crate::server::{Host, ProjectQuotaList};
 use crate::theme::tokens;
 
@@ -257,6 +262,7 @@ impl ChatView {
 
     /// Esc or Cancel: back to the view the page replaced.
     pub(super) fn close_new_session_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_new_session_start();
         let Some(page) = self.new_session_page_mut() else {
             return;
         };
@@ -267,7 +273,14 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Whether the page waits for its session to start: it takes no input.
+    /// The session the page waits for, if any, must not open once it starts.
+    pub(super) fn leave_new_session_start(&mut self) {
+        if let Some(host) = self.new_session_start_host() {
+            self.hosts.leave_new_starts(host);
+        }
+    }
+
+    /// Whether the page waits for its session to start: it takes no input but Cancel.
     fn new_session_starting(&self) -> bool {
         self.new_session_page()
             .is_some_and(|page| page.start.is_waiting())
@@ -296,7 +309,7 @@ impl ChatView {
     /// The machine the page waits on, if it does.
     pub(super) fn new_session_start_host(&self) -> Option<usize> {
         match self.new_session_page()?.start {
-            Start::Waiting(host) => Some(host),
+            Start::Waiting { host, .. } => Some(host),
             Start::Idle => None,
         }
     }
@@ -396,7 +409,10 @@ impl ChatView {
         match result {
             Ok(()) => {
                 if let Some(page) = self.new_session_page_mut() {
-                    page.start = Start::Waiting(ix);
+                    page.start = Start::Waiting {
+                        host: ix,
+                        since: Instant::now(),
+                    };
                     page.error = None;
                 }
                 self.flush(cx);
@@ -482,14 +498,17 @@ impl ChatView {
         let rows = found.iter().enumerate().map(|(ix, path)| {
             Self::render_directory_row(host, path, home.as_deref(), highlight == Some(ix), cx)
         });
-        let status = match machine.filter(|_| starting) {
-            Some(host) => h_flex()
+        let status = match page.start {
+            Start::Waiting { host, since } => h_flex()
                 .gap_2()
                 .text_sm()
                 .text_color(muted)
                 .child(Spinner::new().small().color(muted))
-                .child(format!("Starting session on {}…", host.host_id)),
-            None => h_flex()
+                .child(waiting_text(
+                    &self.hosts.list[host].host_id,
+                    since.elapsed().as_secs(),
+                )),
+            Start::Idle => h_flex()
                 .text_xs()
                 .text_color(muted)
                 .child("↑↓ move  ·  Tab complete  ·  Enter create  ·  Esc cancel"),
@@ -562,7 +581,6 @@ impl ChatView {
                                     .label("Cancel")
                                     .ghost()
                                     .small()
-                                    .disabled(starting)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.close_new_session_page(window, cx)
                                     })),

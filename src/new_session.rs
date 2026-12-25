@@ -7,10 +7,13 @@
 //! none; it reads a `cwd` of exactly `~` as its own home, so a bare `~`
 //! still starts there.
 
-use std::{borrow::Cow, collections::HashSet};
+use std::{borrow::Cow, collections::HashSet, time::Instant};
 
 /// Suggestions shown at once.
 pub const MAX_SUGGESTIONS: usize = 50;
+
+/// A start that takes this long is reported as slow.
+const SLOW_START_SECS: u64 = 15;
 
 /// The machine selected first: the one whose New session button was clicked,
 /// then this computer, then the hub. Offline machines are skipped.
@@ -89,30 +92,46 @@ pub fn without_trailing_slashes(mut cwd: String) -> String {
     cwd
 }
 
-/// The page's Create: idle, or waiting for machine `.0` to start the
-/// session. While it waits, the page shows a spinner and takes no input;
-/// the session opens on `HostEvent::Started`, which replaces the page.
+/// The page's Create: idle, or waiting since `since` for machine `host` to
+/// start the session. While it waits, the page shows a spinner and takes no
+/// input but Cancel; the session opens on `HostEvent::Started`, which replaces the page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Start {
     #[default]
     Idle,
-    Waiting(usize),
+    Waiting {
+        host: usize,
+        since: Instant,
+    },
 }
 
 impl Start {
     pub fn is_waiting(self) -> bool {
-        matches!(self, Start::Waiting(_))
+        matches!(self, Start::Waiting { .. })
     }
 
     /// End a wait on machine `host` (its start failed or it went offline):
     /// true when one ended. A wait on another machine continues.
     pub fn end_on(&mut self, host: usize) -> bool {
-        let ended = *self == Start::Waiting(host);
+        let ended = matches!(self, Start::Waiting { host: waited, .. } if *waited == host);
         if ended {
             *self = Start::Idle;
         }
         ended
     }
+}
+
+/// The waiting line for a start on `machine` that began `secs` seconds ago.
+pub fn waiting_text(machine: &str, secs: u64) -> String {
+    let slow = if secs >= SLOW_START_SECS {
+        "  ·  taking longer than usual"
+    } else {
+        ""
+    };
+    format!(
+        "Starting session on {machine}… {}{slow}",
+        crate::worklog::working_timer(secs)
+    )
 }
 
 /// Typed text that is a path (`/…` or `~…`): completed from its directory.
@@ -255,13 +274,26 @@ mod tests {
         let mut start = Start::default();
         assert!(!start.is_waiting());
         assert!(!start.end_on(1), "nothing waits");
-        start = Start::Waiting(1);
+        let waiting = Start::Waiting {
+            host: 1,
+            since: Instant::now(),
+        };
+        start = waiting;
         assert!(start.is_waiting());
         assert!(!start.end_on(0), "another machine's failure");
-        assert_eq!(start, Start::Waiting(1));
+        assert_eq!(start, waiting);
         assert!(start.end_on(1));
         assert_eq!(start, Start::Idle);
         assert!(!start.end_on(1), "a second failure ends nothing");
+    }
+
+    #[test]
+    fn the_waiting_line_counts_and_then_says_the_start_is_slow() {
+        assert_eq!(waiting_text("aso", 14), "Starting session on aso… 14s");
+        assert_eq!(
+            waiting_text("aso", 65),
+            "Starting session on aso… 1m 5s  ·  taking longer than usual"
+        );
     }
 
     #[test]
