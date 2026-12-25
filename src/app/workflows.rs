@@ -51,6 +51,27 @@ impl ChatView {
         }
     }
 
+    /// A paused goal's status shows only why it was paused, so ask for the
+    /// goal itself: Edit needs it.
+    pub(super) fn request_paused_goal_text(&mut self, cx: &mut Context<Self>) {
+        let paused = self
+            .workflow_status("goal")
+            .is_some_and(|status| WorkflowStatus::parse("goal", status).paused);
+        if paused {
+            self.send(serde_json::json!({"type": "get_state"}), cx);
+        }
+    }
+
+    /// The text Edit puts after `/goal set` or `/mission set`. None when the
+    /// goal is paused and the server did not report its text.
+    fn workflow_objective(&self, command: &str) -> Option<&str> {
+        let status = WorkflowStatus::parse(command, self.workflow_status(command)?);
+        if command == "goal" && status.paused {
+            return self.session.footer.goal_objective();
+        }
+        Some(status.text)
+    }
+
     /// A card's Edit and Pause/Resume act only while the session and the
     /// status it was drawn for are still current: a click that lands before
     /// the repaint must not reach another session or a changed goal.
@@ -98,7 +119,7 @@ impl ChatView {
             .child(workflow_expand_button(command, expanded, cx))
             .child(workflow_title(command, cx))
             .child(workflow_text(&status, expanded))
-            .child(workflow_edit_button(command, &status, shown.clone(), cx))
+            .child(workflow_edit_button(command, shown.clone(), cx))
             .child(workflow_toggle_button(command, &status, shown, cx))
             .into_any_element()
     }
@@ -195,16 +216,9 @@ fn workflow_text(status: &WorkflowStatus<'_>, expanded: bool) -> Div {
 
 fn workflow_edit_button(
     command: &'static str,
-    status: &WorkflowStatus<'_>,
     shown: (Option<super::hosts::Selected>, String),
     cx: &Context<ChatView>,
 ) -> Div {
-    // A paused status shows the pause reason, not the objective.
-    let edit_text = if status.paused {
-        format!("/{command} set ")
-    } else {
-        format!("/{command} set {}", status.text)
-    };
     div()
         .debug_selector(move || format!("workflow-edit-{command}"))
         .child(
@@ -218,7 +232,12 @@ fn workflow_edit_button(
                 if !this.workflow_card_current(command, &shown) {
                     return;
                 }
-                let text = edit_text.clone();
+                let Some(objective) = this.workflow_objective(command) else {
+                    let text = "The server did not report the text of the paused goal.";
+                    this.notice(text.into(), true, cx);
+                    return;
+                };
+                let text = format!("/{command} set {objective}");
                 this.input.update(cx, |input, cx| {
                     super::composer::set_value_at_end(input, text, window, cx);
                     input.focus(window, cx);
@@ -261,7 +280,8 @@ fn workflow_toggle_button(
 }
 
 /// A `goal` / `mission` footer status: `goal: <objective>` or
-/// `goal paused: <reason>` (the goal extension's `goalFooterStatus`).
+/// `goal paused: <reason>` (the goal extension's `goalFooterStatus`). A paused
+/// mission keeps its objective: `mission paused: <objective>`.
 #[derive(Debug, PartialEq)]
 struct WorkflowStatus<'a> {
     paused: bool,
@@ -397,6 +417,59 @@ mod tests {
                 check_workflow_click(cx, command, action, selector, changed);
             }
         }
+    }
+
+    /// Click Edit on a card with `status_text`, after the server answered
+    /// `get_state` with `state` when that is given. Returns the draft.
+    fn draft_after_edit(
+        cx: &mut gpui_kit::TestAppContext,
+        command: &str,
+        selector: &'static str,
+        status_text: &str,
+        state: Option<serde_json::Value>,
+    ) -> String {
+        use crate::app::tests::{click_before_repaint, draw, open_chat};
+        use serde_json::json;
+        let (window, chat) = open_chat(cx);
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.hosts.take_outbox(0);
+            chat.apply_rpc(json!({"type":"extension_ui_request", "id":"s", "method":"setStatus", "statusKey":command, "statusText":status_text}), cx);
+            let asked = chat.hosts.take_outbox(0).iter().any(|frame| frame["command"]["type"] == "get_state");
+            assert_eq!(asked, command == "goal", "only a paused goal needs get_state");
+            if let Some(data) = state {
+                chat.apply_rpc(json!({"type":"response", "command":"get_state", "success":true, "data":data}), cx);
+            }
+            cx.notify();
+        });
+        draw(cx, window);
+        let at = gpui_kit::VisualTestContext::from_window(window, cx)
+            .debug_bounds(selector)
+            .expect("edit button")
+            .center();
+        click_before_repaint(cx, window, &chat, at, |_, _| {});
+        chat.read_with(cx, |chat, cx| chat.input.read(cx).value().to_string())
+    }
+
+    #[gpui_kit::test]
+    fn edit_fills_the_text_of_a_paused_mission_or_goal(cx: &mut gpui_kit::TestAppContext) {
+        use serde_json::json;
+        let mission = "mission paused: Improve the platform: security and bug fixes";
+        assert_eq!(
+            draft_after_edit(cx, "mission", "workflow-edit-mission", mission, None),
+            "/mission set Improve the platform: security and bug fixes"
+        );
+        let goal = "goal paused: Waiting for the user";
+        let state = json!({"goal": {"objective": "Ship it", "paused": true, "pauseReason": "Waiting for the user", "mission": false}});
+        assert_eq!(
+            draft_after_edit(cx, "goal", "workflow-edit-goal", goal, Some(state)),
+            "/goal set Ship it"
+        );
+        // An older worker reports no goal text: the reason must not become the goal.
+        assert_eq!(
+            draft_after_edit(cx, "goal", "workflow-edit-goal", goal, Some(json!({}))),
+            ""
+        );
     }
 
     fn check_workflow_click(

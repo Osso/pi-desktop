@@ -102,6 +102,9 @@ pub struct Footer {
     thinking: Option<String>,
     /// Thinking levels the model offers, lowest first.
     thinking_levels: Vec<String>,
+    /// The goal's own text from `get_state`: a paused goal's status shows only
+    /// the pause reason. None until the server reports it for this status.
+    goal_objective: Option<String>,
     /// `get_state` compaction setting, for the settings panel.
     auto_compaction: Option<bool>,
     pub compacting: bool,
@@ -157,6 +160,9 @@ impl Footer {
     }
 
     fn set_extension_status(&mut self, key: &str, text: Option<&str>) {
+        if key == GOAL_STATUS_KEY {
+            self.goal_objective = None;
+        }
         if let Some(text) = text.map(sanitize).filter(|text| !text.is_empty()) {
             self.statuses.insert(key.to_owned(), text);
         } else {
@@ -184,6 +190,7 @@ impl Footer {
                 self.set_extension_status(key, text.as_str());
             }
         }
+        self.goal_objective = data["goal"]["objective"].as_str().map(str::to_owned);
     }
 
     /// Time an assistant reply over its whole provider request, as the TUI
@@ -255,6 +262,10 @@ impl Footer {
     /// The goal extension's status (`goal` key), shown under the transcript.
     pub fn goal(&self) -> Option<&str> {
         self.statuses.get(GOAL_STATUS_KEY).map(String::as_str)
+    }
+
+    pub fn goal_objective(&self) -> Option<&str> {
+        self.goal_objective.as_deref()
     }
 
     /// The branch's pull request, shown in the header.

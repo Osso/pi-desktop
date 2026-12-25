@@ -32,6 +32,9 @@ impl ChatView {
                     self.sync_rows(splices, cx);
                 }
             }
+            if event["method"] == "setStatus" && event["statusKey"] == "goal" {
+                self.request_paused_goal_text(cx);
+            }
             return true;
         }
         self.record_reply_speed(event, crate::app::sidebar::unix_now_ms());
