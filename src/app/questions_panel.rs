@@ -542,6 +542,43 @@ fn is_drag(event: &ClickEvent) -> bool {
     (click.up.position - click.down.position).magnitude() > 4.
 }
 
+/// The metal of one option; an accent edge marks a picked or highlighted one.
+fn option_box(picked: bool, highlighted: bool, p: &Palette) -> Div {
+    let hovered = p.clone();
+    h_flex()
+        .max_w_full()
+        .items_start()
+        .gap(rpx(10.))
+        .px(rpx(10.))
+        .py(rpx(7.))
+        .rounded(rpx(7.))
+        .cursor_pointer()
+        .map(|row| match picked {
+            true => row.selected_bar(p),
+            false => row
+                .key(p, Tone::Neutral, Look::Rest)
+                .hover(move |row| row.key(&hovered, Tone::Neutral, Look::Hover)),
+        })
+        .when(picked || highlighted, |row| row.border_color(p.accent))
+}
+
+/// The label with its description below.
+fn option_text(label: &str, description: Option<Div>, p: &Palette) -> Div {
+    v_flex()
+        .min_w_0()
+        .flex_1()
+        .gap(rpx(2.))
+        .child(option_title(label, p))
+        .children(description)
+}
+
+fn option_description(text: impl IntoElement, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .text_color(tokens::muted_text(cx))
+        .child(text)
+}
+
 /// The digit that picks the option, or a check once it is picked.
 fn option_mark(oi: usize, picked: bool, p: &Palette) -> Div {
     let cap = h_flex()
@@ -901,19 +938,14 @@ impl QuestionsPanel {
         cx: &Context<ChatView>,
     ) -> Stateful<Div> {
         let p = Palette::of(cx);
-        let hovered = p.clone();
-        let accent = cx.theme().primary;
         let picked = self.form.is_selected(qi, &option.label);
         let label = option.label.clone();
         let description = option.description.as_ref().map(|description| {
             let id = format!("question-{}-{qi}-{oi}", self.form.request.id);
-            div()
+            option_description(selectable_text(id, description, view, origin), cx)
                 .debug_selector(move || format!("question-description-{qi}-{oi}"))
-                .text_xs()
-                .text_color(tokens::muted_text(cx))
-                .child(selectable_text(id, description, view, origin))
         });
-        h_flex()
+        option_box(picked, self.cursor == Some((qi, oi)), &p)
             .id(("question-option", qi * 16 + oi))
             .debug_selector(move || format!("question-choice-{qi}-{oi}"))
             .role(Role::Button)
@@ -921,22 +953,7 @@ impl QuestionsPanel {
             .aria_toggled(picked.into())
             .focusable()
             .tab_stop(true)
-            .max_w_full()
-            .items_start()
-            .gap(rpx(10.))
-            .px(rpx(10.))
-            .py(rpx(7.))
-            .rounded(rpx(7.))
-            .cursor_pointer()
-            .key(&p, Tone::Neutral, Look::Rest)
-            .when(picked, |row| row.selected_bar(&p))
-            .when(!picked, |row| {
-                row.hover(move |row| row.key(&hovered, Tone::Neutral, Look::Hover))
-            })
-            .when(picked || self.cursor == Some((qi, oi)), |row| {
-                row.border_color(accent)
-            })
-            .focus_visible(move |row| row.border_color(accent))
+            .focus_visible(|row| row.border_color(p.accent))
             // The answer field keeps the keyboard.
             .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_click(cx.listener(move |this, event, _, cx| {
@@ -945,14 +962,7 @@ impl QuestionsPanel {
                 }
             }))
             .child(option_mark(oi, picked, &p))
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .flex_1()
-                    .gap(rpx(2.))
-                    .child(option_title(&option.label, &p))
-                    .children(description),
-            )
+            .child(option_text(&option.label, description, &p))
     }
 
     /// Free text and started Other answers keep navigation keys and digits.
