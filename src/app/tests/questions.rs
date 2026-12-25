@@ -488,17 +488,18 @@ fn a_question_separates_its_details_and_describes_each_option_under_its_key(
         bounds("question-text-2").unwrap().top(),
         "a long paragraph has no lead"
     );
-    let rows = [
+    let [first, first_text, second, second_text] = [
         "question-choice-0-0",
         "question-description-0-0",
         "question-choice-0-1",
         "question-description-0-1",
     ]
     .map(|id| bounds(id).unwrap());
-    assert!(
-        rows.windows(2)
-            .all(|pair| pair[0].bottom() <= pair[1].top())
-    );
+    for (option, text) in [(first, first_text), (second, second_text)] {
+        assert!(option.contains(&text.origin) && option.bottom() >= text.bottom());
+    }
+    assert!(first.bottom() <= second.top());
+    assert_eq!(first.size.width, second.size.width);
     assert_eq!(
         bounds("question-choice-1-0").unwrap().top(),
         bounds("question-choice-1-1").unwrap().top(),
@@ -539,6 +540,45 @@ fn a_question_text_can_be_selected_and_copied(cx: &mut TestAppContext) {
     assert_eq!(
         copied.as_deref(),
         Some("Load the extension via vivaldi://extensions?")
+    );
+}
+
+/// The description is part of the option: a click on it picks the option, and
+/// a drag over it only selects its text. The answer field keeps the keyboard.
+#[gpui_kit::test]
+fn a_click_on_a_description_picks_its_option_and_a_drag_copies_it(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let questions = json!([{"question": "Reply?", "options": [
+        {"label": "Now (Recommended)", "description": "Thank you for the report"},
+        {"label": "Later", "description": "Post nothing"}]}]);
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(build_question_request("q", questions), cx);
+    });
+    draw(cx, window);
+    let mut cx = VisualTestContext::from_window(window, cx);
+    let picked = |cx: &VisualTestContext, label: &str| {
+        chat.read_with(cx, |chat, _| {
+            chat.questions.as_ref().unwrap().form.is_selected(0, label)
+        })
+    };
+    let text = cx.debug_bounds("question-description-0-0").unwrap();
+    let start = gpui::point(text.left() + gpui::px(1.), text.center().y);
+    let end = gpui::point(text.right() - gpui::px(1.), text.center().y);
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(end, gpui::MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    assert!(!picked(&cx, "Now (Recommended)"));
+    cx.simulate_keystrokes("secondary-c");
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some("Thank you for the report"));
+
+    cx.simulate_click(start, Default::default());
+    assert!(
+        picked(&cx, "Now (Recommended)"),
+        "the full label is the answer"
     );
 }
 

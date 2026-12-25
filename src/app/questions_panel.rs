@@ -5,8 +5,10 @@ use super::hosts::Selected;
 use super::unsent_answers::UnsentAnswer;
 use super::*;
 use base64::Engine as _;
+use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Enter, MoveDown, MovePageDown, MovePageUp, MoveUp, Paste};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_widgets::{Look, Metal as _, Palette, Tone};
 use std::sync::Arc;
 
 impl ChatView {
@@ -532,6 +534,60 @@ fn render_question_title(title: String, cx: &App) -> Div {
         .child(title)
 }
 
+/// A press that moved selected text of the option instead of picking it.
+fn is_drag(event: &ClickEvent) -> bool {
+    let ClickEvent::Mouse(click) = event else {
+        return false;
+    };
+    (click.up.position - click.down.position).magnitude() > 4.
+}
+
+/// The digit that picks the option, or a check once it is picked.
+fn option_mark(oi: usize, picked: bool, p: &Palette) -> Div {
+    let cap = h_flex()
+        .flex_none()
+        .justify_center()
+        .size(rpx(20.))
+        .rounded(rpx(4.))
+        .text_xs();
+    if picked {
+        return cap
+            .key(p, Tone::Accent, Look::Rest)
+            .text_color(p.on_accent)
+            .child(Icon::new(IconName::Check).size(rpx(13.)));
+    }
+    let digit = (oi < 9).then(|| (oi + 1).to_string());
+    cap.bg(p.sunken)
+        .text_color(p.text_secondary)
+        .children(digit)
+}
+
+/// The label; the asker's "(Recommended)" ending shows as a tag.
+fn option_title(label: &str, p: &Palette) -> Div {
+    let (name, recommended) = split_recommended(label);
+    h_flex()
+        .flex_wrap()
+        .gap_x(rpx(8.))
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .child(div().min_w_0().child(name.to_owned()))
+        .when(recommended, |title| {
+            title.child(
+                div()
+                    .text_xs()
+                    .text_color(p.accent_text())
+                    .child("Recommended"),
+            )
+        })
+}
+
+fn split_recommended(label: &str) -> (&str, bool) {
+    match label.strip_suffix("(Recommended)") {
+        Some(name) if !name.trim().is_empty() => (name.trim_end(), true),
+        _ => (label, false),
+    }
+}
+
 /// The open `ask_questions` request with one text input per question.
 pub(super) struct QuestionsPanel {
     /// The session that asked; None for an approval.
@@ -710,11 +766,13 @@ impl QuestionsPanel {
             .options
             .iter()
             .enumerate()
-            .map(|(oi, option)| self.render_described_option(qi, oi, option, view, origin, cx));
+            .map(|(oi, option)| self.render_option(qi, oi, option, view, origin, cx));
         let described = question.options.iter().any(|o| o.description.is_some());
         let options = match described {
-            true => v_flex().gap_2().children(options),
-            false => h_flex().flex_wrap().gap_2().children(options),
+            true => v_flex()
+                .gap(rpx(6.))
+                .children(options.map(|row| row.w_full())),
+            false => h_flex().flex_wrap().gap(rpx(6.)).children(options),
         };
         // One question needs no box inside the panel's own.
         v_flex()
@@ -832,8 +890,8 @@ impl QuestionsPanel {
             }))
     }
 
-    /// The option's key with its description under it.
-    fn render_described_option(
+    /// One option as one target: its digit, its label and its description.
+    fn render_option(
         &self,
         qi: usize,
         oi: usize,
@@ -841,48 +899,60 @@ impl QuestionsPanel {
         view: &WeakEntity<ChatView>,
         origin: &image_view::LinkOrigin,
         cx: &Context<ChatView>,
-    ) -> Div {
-        let id = format!("question-{}-{qi}-{oi}", self.form.request.id);
-        v_flex()
-            .gap_1()
-            .child(h_flex().child(self.render_option(qi, oi, option, cx)))
-            .children(option.description.as_ref().map(|description| {
-                div()
-                    .debug_selector(move || format!("question-description-{qi}-{oi}"))
-                    .pl_3()
-                    .text_xs()
-                    .text_color(tokens::muted_text(cx))
-                    .child(selectable_text(id, description, view, origin))
-            }))
-    }
-
-    fn render_option(
-        &self,
-        qi: usize,
-        oi: usize,
-        option: &crate::questions::Choice,
-        cx: &Context<ChatView>,
-    ) -> Div {
+    ) -> Stateful<Div> {
+        let p = Palette::of(cx);
+        let hovered = p.clone();
+        let accent = cx.theme().primary;
+        let picked = self.form.is_selected(qi, &option.label);
         let label = option.label.clone();
-        let highlighted = self.cursor == Some((qi, oi));
-        let button = Button::new(("question-option", qi * 16 + oi))
-            .label(super::dialog::option_label(oi, &option.label))
-            .on_click(cx.listener(move |this, _, _, cx| this.choose(qi, &label, cx)));
-        // A picked option is an accent key with a check.
-        let button = match self.form.is_selected(qi, &option.label) {
-            true => button.primary().icon(IconName::Check),
-            false => button,
-        };
-        // The keyboard's option (Up/Down) carries a focus ring.
-        div()
+        let description = option.description.as_ref().map(|description| {
+            let id = format!("question-{}-{qi}-{oi}", self.form.request.id);
+            div()
+                .debug_selector(move || format!("question-description-{qi}-{oi}"))
+                .text_xs()
+                .text_color(tokens::muted_text(cx))
+                .child(selectable_text(id, description, view, origin))
+        });
+        h_flex()
+            .id(("question-option", qi * 16 + oi))
             .debug_selector(move || format!("question-choice-{qi}-{oi}"))
-            .rounded_lg()
-            .border_2()
-            .border_color(match highlighted {
-                true => cx.theme().primary,
-                false => gpui_kit::transparent_black(),
+            .role(Role::Button)
+            .aria_label(super::dialog::option_label(oi, &option.label))
+            .aria_toggled(picked.into())
+            .focusable()
+            .tab_stop(true)
+            .max_w_full()
+            .items_start()
+            .gap(rpx(10.))
+            .px(rpx(10.))
+            .py(rpx(7.))
+            .rounded(rpx(7.))
+            .cursor_pointer()
+            .key(&p, Tone::Neutral, Look::Rest)
+            .when(picked, |row| row.selected_bar(&p))
+            .when(!picked, |row| {
+                row.hover(move |row| row.key(&hovered, Tone::Neutral, Look::Hover))
             })
-            .child(button)
+            .when(picked || self.cursor == Some((qi, oi)), |row| {
+                row.border_color(accent)
+            })
+            .focus_visible(move |row| row.border_color(accent))
+            // The answer field keeps the keyboard.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_click(cx.listener(move |this, event, _, cx| {
+                if !is_drag(event) {
+                    this.choose(qi, &label, cx);
+                }
+            }))
+            .child(option_mark(oi, picked, &p))
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .gap(rpx(2.))
+                    .child(option_title(&option.label, &p))
+                    .children(description),
+            )
     }
 
     /// Free text and started Other answers keep navigation keys and digits.
@@ -958,7 +1028,7 @@ impl QuestionsPanel {
                 let placeholder = if q.options.is_empty() {
                     "Answer"
                 } else {
-                    "Other"
+                    "Other: write your own answer"
                 };
                 // Shift+Enter adds a line; Enter stays the form's key.
                 cx.new(|cx| {
