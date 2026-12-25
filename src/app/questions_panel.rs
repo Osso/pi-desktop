@@ -480,7 +480,7 @@ impl ChatView {
             .inbox
             .map(|host| self.inbox_source(host, &form.request.id));
         Some(
-            header::panel(cx)
+            question_card(cx)
                 .id(&panel.focus)
                 .track_focus(&panel.focus)
                 .gap_3()
@@ -498,6 +498,15 @@ impl ChatView {
                 .into_any_element(),
         )
     }
+}
+
+/// A flat card, slightly lighter than the page. Its answers carry the lines.
+fn question_card(cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex().p_3().rounded_lg().bg(theme
+        .colors
+        .background
+        .blend(theme.foreground.opacity(0.045)))
 }
 
 fn question_title(qi: usize, count: usize, header: Option<&str>) -> String {
