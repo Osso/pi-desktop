@@ -786,8 +786,8 @@ fn a_start_left_with_cancel_or_escape_does_not_open_its_session(cx: &mut TestApp
         take_only_start(&chat, cx)
     };
     let answer = |cx: &mut TestAppContext, request: &Value, id: &str| {
-        let session =
-            json!({"sessionId": id, "cwd": "/work", "status": "running", "owner": "server"});
+        let session = json!({"sessionId": id, "cwd": "/work", "status": "running", "owner": "server",
+            "attachment": "rpc", "runtimeInstanceId": "r"});
         chat.update(cx, |chat, cx| {
             let reply = ok(&request["id"], "start_session", json!({"session": session}));
             for event in chat.hosts.receive(0, reply) {
