@@ -542,7 +542,8 @@ fn is_drag(event: &ClickEvent) -> bool {
     (click.up.position - click.down.position).magnitude() > 4.
 }
 
-/// One flat list row; only a pointed-at, highlighted or picked option has a tint.
+/// One flat answer with a bar at its left; only a pointed-at, highlighted or
+/// picked answer has a tint.
 fn option_row(picked: bool, highlighted: bool, p: &Palette) -> Div {
     let hover = p.hover;
     h_flex()
@@ -550,14 +551,12 @@ fn option_row(picked: bool, highlighted: bool, p: &Palette) -> Div {
         .items_start()
         .gap(rpx(8.))
         .px(rpx(8.))
-        .py(rpx(5.))
-        .rounded(rpx(6.))
-        // Holds the place of the keyboard focus edge.
-        .border_1()
-        .border_color(gpui_kit::transparent_black())
+        .py(rpx(3.))
+        .border_l_2()
+        .border_color(p.text.opacity(0.22))
         .cursor_pointer()
         .map(|row| match (picked, highlighted) {
-            (true, _) => row.bg(p.accent.opacity(0.14)),
+            (true, _) => row.bg(p.accent.opacity(0.14)).border_color(p.accent),
             (false, true) => row.bg(hover),
             (false, false) => row.hover(move |row| row.bg(hover)),
         })
@@ -804,7 +803,7 @@ impl QuestionsPanel {
         let described = question.options.iter().any(|o| o.description.is_some());
         let options = match described {
             true => v_flex()
-                .gap(rpx(6.))
+                .gap(rpx(10.))
                 .children(options.map(|row| row.w_full())),
             false => h_flex().flex_wrap().gap(rpx(6.)).children(options),
         };
