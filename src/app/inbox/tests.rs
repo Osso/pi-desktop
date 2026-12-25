@@ -242,7 +242,7 @@ fn a_rooted_spoke_approval_shows_on_the_root_and_answers_its_storage_host(
     use serde_json::json;
 
     const QUESTION: &str = "worker:approval-7";
-    for close in [false, true] {
+    for (close, authsudo) in [(false, false), (true, false), (false, true), (true, true)] {
         let (window, chat) = open_chat(cx);
         chat.update(cx, |chat, cx| {
             chat.links.clear();
@@ -251,7 +251,7 @@ fn a_rooted_spoke_approval_shows_on_the_root_and_answers_its_storage_host(
             chat.hosts.receive(0, json!({
                 "type":"question_updated", "hostId":"aso", "revision":10,
                 "question":{"questionId":QUESTION, "sessionId":"worker", "toolCallId":"approval-7",
-                            "rootRef":"agent-server/s1", "state":"pending", "review":"none",
+                            "rootRef":"agent-server/s1", "state":"pending", "review":"none", "authsudo":authsudo,
                             "questions":[{"question":"Unlock?", "options":[{"label":"Allow once"}, {"label":"Deny"}]}]}
             }));
             chat.hosts.take_outbox(0);
