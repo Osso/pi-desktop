@@ -8,7 +8,7 @@ use base64::Engine as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Enter, MoveDown, MovePageDown, MovePageUp, MoveUp, Paste};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
-use gpui_widgets::{Look, Metal as _, Palette, Tone};
+use gpui_widgets::Palette;
 use std::sync::Arc;
 
 impl ChatView {
@@ -542,24 +542,25 @@ fn is_drag(event: &ClickEvent) -> bool {
     (click.up.position - click.down.position).magnitude() > 4.
 }
 
-/// The metal of one option; an accent edge marks a picked or highlighted one.
-fn option_box(picked: bool, highlighted: bool, p: &Palette) -> Div {
-    let hovered = p.clone();
+/// One flat list row; only a pointed-at, highlighted or picked option has a tint.
+fn option_row(picked: bool, highlighted: bool, p: &Palette) -> Div {
+    let hover = p.hover;
     h_flex()
         .max_w_full()
         .items_start()
-        .gap(rpx(10.))
-        .px(rpx(10.))
-        .py(rpx(7.))
-        .rounded(rpx(7.))
+        .gap(rpx(8.))
+        .px(rpx(8.))
+        .py(rpx(5.))
+        .rounded(rpx(6.))
+        // Holds the place of the keyboard focus edge.
+        .border_1()
+        .border_color(gpui_kit::transparent_black())
         .cursor_pointer()
-        .map(|row| match picked {
-            true => row.selected_bar(p),
-            false => row
-                .key(p, Tone::Neutral, Look::Rest)
-                .hover(move |row| row.key(&hovered, Tone::Neutral, Look::Hover)),
+        .map(|row| match (picked, highlighted) {
+            (true, _) => row.bg(p.accent.opacity(0.14)),
+            (false, true) => row.bg(hover),
+            (false, false) => row.hover(move |row| row.bg(hover)),
         })
-        .when(picked || highlighted, |row| row.border_color(p.accent))
 }
 
 /// The label with its description below.
@@ -581,22 +582,18 @@ fn option_description(text: impl IntoElement, cx: &App) -> Div {
 
 /// The digit that picks the option, or a check once it is picked.
 fn option_mark(oi: usize, picked: bool, p: &Palette) -> Div {
-    let cap = h_flex()
+    let mark = h_flex()
         .flex_none()
         .justify_center()
         .size(rpx(20.))
-        .rounded(rpx(4.))
         .text_xs();
     if picked {
-        return cap
-            .key(p, Tone::Accent, Look::Rest)
-            .text_color(p.on_accent)
-            .child(Icon::new(IconName::Check).size(rpx(13.)));
+        return mark
+            .text_color(p.accent_text())
+            .child(Icon::new(IconName::Check).size(rpx(14.)));
     }
     let digit = (oi < 9).then(|| (oi + 1).to_string());
-    cap.bg(p.sunken)
-        .text_color(p.text_secondary)
-        .children(digit)
+    mark.text_color(p.text_muted).children(digit)
 }
 
 /// The label; the asker's "(Recommended)" ending shows as a tag.
@@ -612,7 +609,7 @@ fn option_title(label: &str, p: &Palette) -> Div {
             title.child(
                 div()
                     .text_xs()
-                    .text_color(p.accent_text())
+                    .text_color(p.text_muted)
                     .child("Recommended"),
             )
         })
@@ -945,7 +942,7 @@ impl QuestionsPanel {
             option_description(selectable_text(id, description, view, origin), cx)
                 .debug_selector(move || format!("question-description-{qi}-{oi}"))
         });
-        option_box(picked, self.cursor == Some((qi, oi)), &p)
+        option_row(picked, self.cursor == Some((qi, oi)), &p)
             .id(("question-option", qi * 16 + oi))
             .debug_selector(move || format!("question-choice-{qi}-{oi}"))
             .role(Role::Button)
