@@ -194,7 +194,7 @@ impl SessionsView {
 
 /// Every machine's sessions (its archived ones when `archived`) whose
 /// label, machine or directory contain every word of `query` (ignoring case).
-/// Session-name prefixes come first. Within each rank, order by machine (this
+/// Better session-name matches come first (see [`name_rank`]). Within each rank, order by machine (this
 /// computer first, then hub order), then by directory and session start times.
 /// Start times never change, so activity does not reorder the list.
 fn session_entries(
@@ -206,7 +206,7 @@ fn session_entries(
 ) -> Vec<Entry> {
     let query = query.trim().to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
-    let (mut prefixes, mut entries) = (Vec::new(), Vec::new());
+    let mut entries = Vec::new();
     for ix in crate::server::shown_order(hosts) {
         let host = &hosts[ix];
         let sessions = if archived {
@@ -217,11 +217,8 @@ fn session_entries(
         for (session, label) in sorted_matches(sessions, &host.label, &words) {
             let busy = crate::server::session_busy(attached_turn, ix, session);
             let (detail, turn_busy) = session_detail(session, archived, busy, now);
-            let prefix = !query.is_empty()
-                && session.name.is_some()
-                && label.to_lowercase().starts_with(&query);
-            let group = if prefix { &mut prefixes } else { &mut entries };
-            group.push(Entry {
+            let rank = name_rank(session.name.as_deref(), &query, &words);
+            let entry = Entry {
                 host: ix,
                 session_id: session.session_id.clone(),
                 label,
@@ -232,11 +229,28 @@ fn session_entries(
                 offline: !host.is_online(),
                 detail,
                 turn_busy,
-            });
+            };
+            entries.push((rank, entry));
         }
     }
-    prefixes.extend(entries);
-    prefixes
+    entries.sort_by_key(|(rank, _)| *rank);
+    entries.into_iter().map(|(_, entry)| entry).collect()
+}
+
+/// How well a session's own name matches the lowercase `query` (0 is best): it
+/// starts with the query, it contains every word, or only the first message,
+/// machine or directory completes the match.
+fn name_rank(name: Option<&str>, query: &str, words: &[&str]) -> u8 {
+    let Some(name) = name.map(str::to_lowercase) else {
+        return if words.is_empty() { 0 } else { 2 };
+    };
+    if name.starts_with(query) {
+        0
+    } else if words.iter().all(|word| name.contains(word)) {
+        1
+    } else {
+        2
+    }
 }
 
 /// Order matching sessions within one machine before building their display rows.

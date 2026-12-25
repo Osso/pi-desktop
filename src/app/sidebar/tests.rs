@@ -764,3 +764,28 @@ fn a_session_row_tells_screen_readers_its_name_and_status(cx: &mut gpui_kit::Tes
         assert!(row.description().unwrap().starts_with("gpt-5"));
     });
 }
+
+#[gpui_kit::test]
+fn the_inbox_row_stays_in_place_while_the_sidebar_scrolls(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(gpui_kit::size(px(1200.), px(160.)));
+    draw(cx, window);
+    let inbox = visual.debug_bounds("sidebar-inbox").unwrap();
+    let logins = visual.debug_bounds("sidebar-logins").unwrap();
+
+    chat.update(cx, |chat, cx| {
+        assert!(chat.sidebar.scroll.max_offset().y >= px(20.));
+        chat.sidebar
+            .scroll
+            .set_offset(gpui_kit::point(px(0.), px(-20.)));
+        cx.notify();
+    });
+    draw(cx, window);
+    assert_eq!(visual.debug_bounds("sidebar-inbox").unwrap(), inbox);
+    assert_eq!(
+        visual.debug_bounds("sidebar-logins").unwrap().top(),
+        logins.top() - px(20.)
+    );
+}

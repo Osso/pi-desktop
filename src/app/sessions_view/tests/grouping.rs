@@ -282,3 +282,36 @@ fn an_offline_machine_starts_folded_and_a_click_unfolds_it() {
     toggled.insert(("laptop".to_owned(), None));
     assert_eq!(shown(&toggled), ["a1", "l1"]);
 }
+
+#[test]
+fn a_session_name_match_comes_before_directory_matches() {
+    let session = |id: &str, name: &str, cwd: &str| json!({"sessionId": id, "name": name, "cwd": cwd, "status": "ended"});
+    let hosts = [
+        host(
+            "aso",
+            &[
+                session("enpass", "Enpass", "/Projects/desktop-apps/enpass"),
+                session(
+                    "email",
+                    "Email Client",
+                    "/Projects/desktop-apps/email-client",
+                ),
+            ],
+        ),
+        host(
+            "agent-server",
+            &[
+                session("pi-desktop", "Pi Desktop", "/home/osso/pi-desktop/src"),
+                session("prefix", "Desk lamp", "/home/osso/lamp"),
+            ],
+        ),
+    ];
+    let ids = |query| {
+        session_entries(&hosts, query, 0, false, None)
+            .into_iter()
+            .map(|entry| entry.session_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids("desk"), ["prefix", "pi-desktop", "email", "enpass"]);
+    assert_eq!(ids("Desktop pi")[0], "pi-desktop");
+}

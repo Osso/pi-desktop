@@ -11,6 +11,7 @@ An idle session is a server worker on an online machine whose summary reports `t
 - [x] A question row shows only the first paragraph of the question, on one line.
 - [x] List idle sessions under the questions, idle longest first (oldest `turn.since`), with the session label, the machine and the idle time.
 - [x] Count idle sessions in the sidebar Inbox badge with the open questions.
+- [x] Keep the Inbox row and its count at the top of the sidebar while the rows below it scroll (user request 2026-12-25).
 - [x] Alt+I toggles the Inbox like the sidebar Inbox button. The shortcut is editable in Settings → Shortcuts.
 - [x] When the user enters the Inbox list, select its first row, if any. In the list, plain Up and Down move the visible selection through both groups (password prompts, questions, then idle sessions) and scroll to keep the selected row in view.
 - [x] Enter opens the selected row as a click on that row would. It does not submit an answer or a prompt, or dismiss an item.

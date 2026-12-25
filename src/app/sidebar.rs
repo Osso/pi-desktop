@@ -1,6 +1,6 @@
-//! The left sidebar, after T3 Code's `Sidebar.tsx`: the wordmark, a search
-//! row (the session picker over every machine), the questions inbox
-//! (`app/inbox.rs`), then the hub's machines (hub first) with their status
+//! The left sidebar, after T3 Code's `Sidebar.tsx`: the questions inbox
+//! (`app/inbox.rs`) fixed at the top, then the scrolling rows: search (the
+//! session picker over every machine) and the other pages, the hub's machines (hub first) with their status
 //! (online, offline, unknown) and their running sessions (numbered for
 //! Ctrl+1-9, the Supervisor Ctrl+0, each with its active agents: the open one's live list, the
 //! others' from their summaries), and a Settings entry. Ctrl+L
@@ -317,6 +317,28 @@ impl ChatView {
         .on_click(cx.listener(|this, _, _, cx| this.toggle_access_requests(cx)))
     }
 
+    /// The Inbox row, fixed above the scrolling rows so its count always shows.
+    fn render_inbox_entry(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let pending = self.inbox_badge_count();
+        menu_button(
+            "sidebar-inbox",
+            Lucide::Inbox,
+            "Inbox",
+            self.inbox_shown(),
+            cx,
+        )
+        .debug_selector(|| "sidebar-inbox".into())
+        .when(pending > 0, |el| {
+            el.aria_description(format!("{pending} waiting")).child(
+                div()
+                    .flex_none()
+                    .text_color(tokens::awaiting_input(cx))
+                    .child(pending.to_string()),
+            )
+        })
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_inbox_view(window, cx)))
+    }
+
     pub(super) fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let running = numbered_machine_rows(&self.hosts.list);
         let previous = self.sidebar.shown_block.take();
@@ -330,7 +352,6 @@ impl ChatView {
         ) {
             self.sidebar.reveal_open_block(window);
         }
-        let pending = self.inbox_badge_count();
         let theme = cx.theme();
         v_flex()
             .w(rems(SIDEBAR_WIDTH))
@@ -340,6 +361,14 @@ impl ChatView {
             .border_color(theme.border)
             .bg(theme.sidebar)
             .text_color(theme.sidebar_foreground)
+            .child(
+                div()
+                    .flex_none()
+                    .p_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(self.render_inbox_entry(cx)),
+            )
             .child(
                 v_flex()
                     .id("sidebar-scroll")
@@ -353,26 +382,6 @@ impl ChatView {
                             .pt_2()
                             .pb_1()
                             .gap_0p5()
-                            .child(
-                                menu_button(
-                                    "sidebar-inbox",
-                                    Lucide::Inbox,
-                                    "Inbox",
-                                    self.inbox_shown(),
-                                    cx,
-                                )
-                                .when(pending > 0, |el| {
-                                    el.aria_description(format!("{pending} waiting")).child(
-                                        div()
-                                            .flex_none()
-                                            .text_color(tokens::awaiting_input(cx))
-                                            .child(pending.to_string()),
-                                    )
-                                })
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| this.toggle_inbox_view(window, cx),
-                                )),
-                            )
                             .child(self.render_access_requests_entry(cx))
                             .child(
                                 menu_button(
