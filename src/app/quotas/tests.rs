@@ -1067,3 +1067,53 @@ fn project_move_cancel_never_moves(cx: &mut TestAppContext) {
     assert!(!visible(cx, window, "confirm-project-move"));
     assert!(sent(&chat, cx).is_empty());
 }
+
+/// The report: Allison's machine showed the server's system disk, but her
+/// projects are on a disk of her own.
+#[gpui_kit::test]
+fn an_account_with_its_own_disk_shows_that_disk(cx: &mut TestAppContext) {
+    let (window, chat, secondary) = account_quota_page(cx);
+    chat.update(cx, |chat, _| {
+        chat.hosts.list[secondary].disk = Some(crate::server::DiskSpace {
+            available_bytes: 1_398_550_000_000,
+            total_bytes: 3_935_760_000_000,
+        });
+    });
+    let show = |cx: &mut TestAppContext, space: Value| {
+        click(cx, window, "quota-refresh-0");
+        let list = only_request(&chat, cx, "list_project_quotas");
+        let data = json!({
+            "projects": quotas_data()["projects"].clone(),
+            "accountQuotas": [{"user": "allison", "uid": 1001,
+                "diskUsedBytes": 48_920_000_000u64, "diskMaxBytes": 1_900_000_000_000u64,
+                "memoryCurrentBytes": 1, "memoryWorkingBytes": 1,
+                "memoryHighBytes": null, "memoryMaxBytes": null,
+                "dataDisk": {"mount": "/home/allison/Projects", "space": space}}]});
+        reply(&chat, cx, &list, data);
+    };
+    let system_disk = "quota-space-2-1398.55 GB free of 3935.76 GB";
+    assert!(visible(cx, window, system_disk), "no own disk reported");
+
+    show(
+        cx,
+        json!({"totalBytes": 2000398934016u64, "freeBytes": 1137564307456u64}),
+    );
+    let own_disk = "quota-space-2-1137.56 GB free of 2000.40 GB";
+    assert!(visible(cx, window, own_disk));
+    assert!(!visible(cx, window, system_disk));
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let data = visual.debug_bounds("quota-account-data-2-allison").unwrap();
+    let home = visual.debug_bounds("quota-account-2-allison").unwrap();
+    assert!(data.bottom() <= home.top(), "the own disk comes first");
+    assert!(visible(cx, window, "quota-account-edit-0-allison"));
+
+    show(cx, Value::Null);
+    let unmounted = "quota-account-data-unmounted-2-allison";
+    assert!(visible(cx, window, unmounted));
+    assert!(visible(
+        cx,
+        window,
+        "quota-space-2-Projects disk not mounted"
+    ));
+    assert!(!visible(cx, window, system_disk));
+}

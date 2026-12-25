@@ -429,7 +429,7 @@ impl SessionMove {
     }
 }
 
-/// Space on the hub's home filesystem, independent of account and project limits.
+/// Space on one filesystem, independent of account and project limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiskSpace {
     pub available_bytes: u64,
@@ -438,8 +438,13 @@ pub struct DiskSpace {
 
 impl DiskSpace {
     pub(super) fn from_value(value: &Value) -> Option<Self> {
-        let total_bytes = value["totalBytes"].as_u64()?;
-        let available_bytes = value["availableBytes"].as_u64()?;
+        Self::new(
+            value["totalBytes"].as_u64()?,
+            value["availableBytes"].as_u64()?,
+        )
+    }
+
+    pub(super) fn new(total_bytes: u64, available_bytes: u64) -> Option<Self> {
         (total_bytes > 0 && available_bytes <= total_bytes).then_some(Self {
             available_bytes,
             total_bytes,

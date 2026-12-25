@@ -77,6 +77,34 @@ pub enum ProjectQuotaList {
     Unavailable,
 }
 
+/// A disk of its own that holds an account's projects, beside its home.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DataDisk {
+    pub mount: String,
+    /// None while the disk is not mounted.
+    pub space: Option<DiskSpace>,
+}
+
+impl DataDisk {
+    /// None for malformed data; `Some(None)` for an account without such a disk.
+    fn parse(data: &Value) -> Option<Option<Self>> {
+        if data.is_null() {
+            return Some(None);
+        }
+        let space = match &data["space"] {
+            Value::Null => None,
+            space => Some(DiskSpace::new(
+                space["totalBytes"].as_u64()?,
+                space["freeBytes"].as_u64()?,
+            )?),
+        };
+        Some(Some(Self {
+            mount: data["mount"].as_str()?.to_owned(),
+            space,
+        }))
+    }
+}
+
 /// One account's disk and RAM use and limits, from the hub's
 /// `accountQuotas` (the unit-style quota of a Linux login user).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +114,7 @@ pub struct AccountQuota {
     pub disk_used_bytes: u64,
     /// No hard limit when the hub reports null.
     pub disk_max_bytes: Option<u64>,
+    pub data_disk: Option<DataDisk>,
     pub memory_current_bytes: u64,
     pub memory_working_bytes: u64,
     pub memory_high_bytes: Option<u64>,
@@ -98,6 +127,7 @@ impl AccountQuota {
         Some(Self {
             user: user.to_owned(),
             uid: display_uid(&data["uid"])?,
+            data_disk: DataDisk::parse(&data["dataDisk"])?,
             disk_used_bytes: data["diskUsedBytes"].as_u64()?,
             disk_max_bytes: optional_limit(data.get("diskMaxBytes")?)?,
             memory_current_bytes: data["memoryCurrentBytes"].as_u64()?,

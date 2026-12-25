@@ -61,6 +61,26 @@ pub(super) fn account_cell(
     )
 }
 
+/// Use of an account's own disk; its size is the only limit.
+pub(super) fn data_disk_cell(
+    host: usize,
+    user: &str,
+    mount: &str,
+    space: crate::server::DiskSpace,
+    cx: &App,
+) -> AnyElement {
+    let used = space.total_bytes - space.available_bytes;
+    let limit = Some(space.total_bytes);
+    let mount = mount.to_owned();
+    usage_cell(
+        host,
+        user,
+        Reading::disk("data-disk", used, limit),
+        move || format!("{mount} · {}", disk_detail(used, limit)),
+        cx,
+    )
+}
+
 impl Reading {
     fn disk(name: &'static str, used: u64, limit: Option<u64>) -> Self {
         Self {

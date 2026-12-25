@@ -414,6 +414,7 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
             uid: "1001".into(),
             disk_used_bytes: 107374182400,
             disk_max_bytes: Some(214748364800),
+            data_disk: None,
             memory_current_bytes: 37048320,
             memory_working_bytes: 29040640,
             memory_high_bytes: Some(6442450944),
@@ -432,6 +433,7 @@ fn account_quotas_parse_beside_projects_and_clear_on_unavailable() {
             uid: "1001".into(),
             disk_used_bytes: 1,
             disk_max_bytes: None,
+            data_disk: None,
             memory_current_bytes: 37048320,
             memory_working_bytes: 29040640,
             memory_high_bytes: Some(6442450944),
@@ -722,4 +724,29 @@ fn account_quotas_clear_on_disconnect_and_refuse_offline() {
         .unwrap_err();
     assert_eq!(error, "The hub agent-server is unreachable: link lost");
     assert!(sent(&mut hosts).is_empty());
+}
+
+#[test]
+fn an_account_row_reports_its_own_disk() {
+    let mut hosts = hub(json!({}), vec![], vec![]);
+    let hub_ix = ix(&hosts, "agent-server");
+    let mut read = |data_disk: Value| {
+        let mut data = account_data(1_900_000_000_000);
+        data["accountQuotas"][0]["dataDisk"] = data_disk;
+        list_reply(&mut hosts, hub_ix, data);
+        hosts.list[hub_ix].account_quotas.clone()
+    };
+    let mount = "/home/allison/Projects";
+    let rows = read(json!({"mount": mount,
+        "space": {"totalBytes": 2000398934016u64, "freeBytes": 1137564307456u64}}));
+    let space = rows[0].data_disk.as_ref().unwrap().space.unwrap();
+    assert_eq!(space.total_bytes, 2000398934016);
+    assert_eq!(space.available_bytes, 1137564307456);
+
+    let rows = read(json!({"mount": mount, "space": null}));
+    let disk = rows[0].data_disk.as_ref().unwrap();
+    assert_eq!((disk.mount.as_str(), disk.space), (mount, None));
+
+    let rows = read(json!({"mount": mount, "space": {"totalBytes": 1, "freeBytes": 2}}));
+    assert!(rows.is_empty(), "more free than total is malformed");
 }

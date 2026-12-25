@@ -468,8 +468,16 @@ impl ChatView {
 
     fn machine_disk_label(&self, host: usize, cx: &App) -> Option<AnyElement> {
         let machine = &self.hosts.list[host];
-        let disk = machine.disk.filter(|_| machine.is_online())?;
-        let text = usage::machine_disk_text(disk);
+        if !machine.is_online() {
+            return None;
+        }
+        let text = match self.login_data_disk(host) {
+            Some(own) => own.space.map_or_else(
+                || "Projects disk not mounted".to_owned(),
+                usage::machine_disk_text,
+            ),
+            None => usage::machine_disk_text(machine.disk?),
+        };
         let selector = format!("quota-space-{host}-{text}");
         Some(
             muted(text, cx)

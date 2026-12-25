@@ -1,6 +1,6 @@
 //! Account limits come from the primary hub, even when displayed under a second login.
 use super::*;
-use crate::server::AccountQuota;
+use crate::server::{AccountQuota, DataDisk};
 
 pub(super) struct AccountEditor {
     pub(super) input: Entity<InputState>,
@@ -58,6 +58,17 @@ impl ChatView {
             .collect()
     }
 
+    /// The own disk of the account that `host` is the login of.
+    pub(super) fn login_data_disk(&self, host: usize) -> Option<&DataDisk> {
+        let owner = self.quota_owner(host).filter(|owner| *owner != host)?;
+        self.hosts.list[owner]
+            .account_quotas
+            .iter()
+            .find(|account| self.account_host(owner, &account.user) == host)?
+            .data_disk
+            .as_ref()
+    }
+
     fn account_row(
         &self,
         host: usize,
@@ -87,36 +98,30 @@ impl ChatView {
                 format!("{} free", usage::byte_text(bytes, GB))
             },
         );
+        // Beside an own disk, the quota limits only the home on the system disk.
+        let quota_name = match account.data_disk {
+            Some(_) => "Home, system disk (GB)",
+            None => "Disk (GB)",
+        };
+        let data_row = account
+            .data_disk
+            .as_ref()
+            .map(|disk| data_disk_row(host, owner, user, disk, cx));
         let row = quota_row(cx)
             .h(rems(ROW_HEIGHT))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .debug_selector(move || selector.clone())
-                    .child(format!("{user} · Disk (GB)")),
-            )
+            .child(account_row_name(selector, user, quota_name))
             .child(usage::account_cell(owner, account, cx))
             .child(muted(free, cx).w(rems(USAGE_WIDTH)))
             .child(action_cell().child(action));
         let ram_row = quota_row(cx)
             .h(rems(ROW_HEIGHT))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .debug_selector(move || ram_selector.clone())
-                    .child(format!("{user} · RAM (GiB)")),
-            )
+            .child(account_row_name(ram_selector, user, "RAM (GiB)"))
             .child(usage::account_ram_cell(owner, account, cx))
             .child(div().w(rems(USAGE_WIDTH)).flex_none())
             .child(action_cell());
         v_flex()
             .flex_none()
+            .children(data_row)
             .child(row)
             .child(ram_row)
             .children(editor.map(|edit| self.account_editor(owner, account, edit, cx)))
@@ -258,4 +263,44 @@ impl ChatView {
         }
         cx.notify();
     }
+}
+
+fn account_row_name(selector: String, user: &str, resource: &str) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .font_weight(FontWeight::SEMIBOLD)
+        .debug_selector(move || selector.clone())
+        .child(format!("{user} · {resource}"))
+}
+
+/// The account's own disk: no quota, so nothing to edit.
+fn data_disk_row(host: usize, owner: usize, user: &str, disk: &DataDisk, cx: &App) -> Div {
+    let selector = format!("quota-account-data-{host}-{user}");
+    let row = quota_row(cx).h(rems(ROW_HEIGHT)).child(account_row_name(
+        selector,
+        user,
+        "Projects disk (GB)",
+    ));
+    let row = match disk.space {
+        Some(space) => {
+            let free = format!("{} free", usage::byte_text(space.available_bytes, GB));
+            row.child(usage::data_disk_cell(owner, user, &disk.mount, space, cx))
+                .child(muted(free, cx).w(rems(USAGE_WIDTH)))
+        }
+        None => {
+            let selector = format!("quota-account-data-unmounted-{host}-{user}");
+            let text = format!("{} is not mounted", disk.mount);
+            row.child(
+                muted(text, cx)
+                    .w(rems(2. * USAGE_WIDTH + COLUMN_GAP))
+                    .flex_none()
+                    .truncate()
+                    .text_color(tokens::error(cx))
+                    .debug_selector(move || selector.clone()),
+            )
+        }
+    };
+    row.child(action_cell())
 }

@@ -857,7 +857,7 @@ pub use dismissed::DismissedSessions;
 pub use inbox::{IdleSession, InboxItem, InboxState, SecretPromptItem};
 pub use logins::{Login, LoginAction, LoginFlow, LoginList};
 pub use project_move::{ProjectMovePlan, ProjectMoveRequest};
-pub use quotas::{AccountQuota, ProjectQuota, ProjectQuotaList, QuotaLimits};
+pub use quotas::{AccountQuota, DataDisk, ProjectQuota, ProjectQuotaList, QuotaLimits};
 #[cfg(test)]
 pub use summary::FolderAction;
 pub use summary::{
