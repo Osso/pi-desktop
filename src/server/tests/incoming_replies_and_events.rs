@@ -483,7 +483,7 @@ fn desktop_alert_question_fires_only_when_it_becomes_visible() {
 }
 
 #[test]
-fn desktop_alert_question_leaves_approvals_and_native_local_questions_alone() {
+fn desktop_alert_question_covers_approvals_but_not_native_local_questions() {
     let mut managed = session("managed", "/managed", Some("managed-runtime"));
     managed["projectId"] = json!("alpha");
     let mut hosts = hub(
@@ -501,21 +501,44 @@ fn desktop_alert_question_leaves_approvals_and_native_local_questions_alone() {
     authsudo["authsudo"] = json!(true);
     let mut approval = ask("broker", "worker", "none");
     approval["toolCallId"] = json!("approval-123");
-    let mut resolved = ask("resolved", "worker", "none");
-    resolved["state"] = json!("answered");
-    for (revision, question) in [(1, authsudo), (2, approval), (3, resolved)] {
+    for (revision, id, question) in [(1, "auth", authsudo), (2, "broker", approval)] {
         assert_eq!(
-            hosts.receive(0, question_update(revision, question)),
-            [Event::Host(remote, HostEvent::Changed)]
+            hosts.receive(0, question_update(revision, question.clone())),
+            at(
+                remote,
+                vec![
+                    HostEvent::Changed,
+                    desktop_alert(DesktopAlert::Question, "worker", id)
+                ]
+            )
+        );
+        // The worker of an ordinary local session does not announce these.
+        let mut on_this_computer = question;
+        on_this_computer["sessionId"] = json!("ordinary");
+        assert_eq!(
+            hosts.receive(0, on("aso", question_update(revision, on_this_computer))),
+            at(
+                local,
+                vec![
+                    HostEvent::Changed,
+                    desktop_alert(DesktopAlert::Question, "ordinary", id)
+                ]
+            )
         );
     }
+    let mut resolved = ask("auth", "worker", "none");
+    resolved["state"] = json!("answered");
+    assert_eq!(
+        hosts.receive(0, question_update(3, resolved)),
+        [Event::Host(remote, HostEvent::Changed)]
+    );
 
-    let ordinary = question_update(1, ask("local", "ordinary", "none"));
+    let ordinary = question_update(3, ask("local", "ordinary", "none"));
     assert_eq!(
         hosts.receive(0, on("aso", ordinary)),
         [Event::Host(local, HostEvent::Changed)]
     );
-    let project_question = question_update(2, ask("project", "managed", "none"));
+    let project_question = question_update(4, ask("project", "managed", "none"));
     assert_eq!(
         hosts.receive(0, on("aso", project_question)),
         at(

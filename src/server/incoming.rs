@@ -572,14 +572,11 @@ impl Host {
         if !self.is_online() || !question.is_for_user() {
             return None;
         }
-        if question.authsudo || question.request.is_approval() {
-            return None;
-        }
         let session_id = &question.session_id;
         if session_id.trim().is_empty() {
             return None;
         }
-        if self.local && !self.is_local_managed_question(session_id) {
+        if self.local && self.worker_notifies(question) {
             return None;
         }
         if self
@@ -596,10 +593,14 @@ impl Host {
         })
     }
 
-    fn is_local_managed_question(&self, session_id: &str) -> bool {
-        // Ordinary local workers already send a native question notification.
-        self.session(session_id)
-            .is_some_and(|row| row.project_id.is_some())
+    /// An ordinary local worker sends a native notification for its own
+    /// questions. Nobody sends one for an approval, which the server asks.
+    fn worker_notifies(&self, question: &QuestionSummary) -> bool {
+        let approval = question.authsudo || question.request.is_approval();
+        let managed = self
+            .session(&question.session_id)
+            .is_some_and(|row| row.project_id.is_some());
+        !approval && !managed
     }
 
     fn on_resync(&mut self, message: &Value) -> Vec<HostEvent> {
