@@ -438,9 +438,8 @@ impl ChatView {
     /// The fixed area below the scrolling sessions: an offered update and Settings.
     fn render_bottom_panel(&self, cx: &mut Context<Self>) -> Div {
         let p = Palette::of(cx);
-        let key = gpui_widgets::shortcuts::hint("toggle_settings", cx);
         sidebar_footer(&p).children(self.render_update(cx)).child(
-            settings_entry(&p, "Settings", key, false)
+            settings_entry(&p, "Settings", false)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx))),
         )
     }
