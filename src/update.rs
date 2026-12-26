@@ -14,8 +14,8 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
+use ring::digest::{SHA256, digest};
 use serde::Deserialize;
-use sha2::{Digest as _, Sha256};
 
 /// The latest release of the repository this app is built from.
 pub const RELEASES_API: &str = "https://api.github.com/repos/Osso/pi-desktop/releases/latest";
@@ -156,7 +156,11 @@ fn expected_digest(sums: &str, asset: &str) -> Result<String> {
 }
 
 fn hex_digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    digest(&SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Download `update`'s `asset`, verify it against the release's

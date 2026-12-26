@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
 
 use crate::picker::PickerItem;
@@ -18,13 +19,14 @@ pub struct PromptKey {
 
 impl PromptKey {
     pub fn from_message(message: &Value) -> Option<Self> {
-        use sha2::{Digest as _, Sha256};
         let timestamp = message["timestamp"].as_u64()?;
-        let mut digest = Sha256::new();
-        serde_json::to_writer(&mut digest, &message["content"]).expect("write JSON to digest");
+        let content = message["content"].to_string();
         Some(Self {
             timestamp,
-            content: digest.finalize().into(),
+            content: digest(&SHA256, content.as_bytes())
+                .as_ref()
+                .try_into()
+                .expect("SHA-256 is 32 bytes"),
         })
     }
 

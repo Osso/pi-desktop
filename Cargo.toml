@@ -44,7 +44,8 @@ markdown = "1"
 pi-theme = { git = "https://github.com/Osso/pi-theme" }
 # Desktop GPUI has no default HTTP client; fetch clicked image links off the UI thread.
 reqwest = { package = "gpui-pre-reqwest", version = "0.12.15", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
-# Signs authsudo proofs with this desktop's Ed25519 key (src/authsudo/proof.rs).
+# Signs authsudo proofs with this desktop's Ed25519 key (src/authsudo/proof.rs);
+# SHA-256 for self-update downloads and prompt fingerprints.
 ring = "0.17"
 # Typed JSON for Pi's remote-execution grants.
 serde = { version = "1", features = ["derive"] }
@@ -52,8 +53,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value", "unbounded_depth"] }
 # Grow the parser stack for Pi's nested session trees.
 serde_stacker = "0.1.14"
-# Verifies self-update downloads against the release's SHA256SUMS.
-sha2 = "0.10"
 
 # Private temporary files for clipboard images, editor drafts and staged updates.
 tempfile = "3"
