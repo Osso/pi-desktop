@@ -27,7 +27,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_widgets::{Palette, dp, nav_row, settings_entry, sidebar_footer};
+use gpui_widgets::{Palette, dp, nav_count, nav_row, settings_entry, sidebar_footer};
 
 use super::ChatView;
 use super::row_menu::StopThen;
@@ -306,7 +306,7 @@ impl ChatView {
             "key-round",
             on,
         );
-        with_count(row, self.access_request_count(), cx)
+        with_count(row, self.access_request_count(), on, cx)
             .debug_selector(|| "sidebar-access-requests".into())
             .on_click(cx.listener(|this, _, _, cx| this.toggle_access_requests(cx)))
     }
@@ -315,7 +315,7 @@ impl ChatView {
     fn render_inbox_entry(&self, cx: &mut Context<Self>) -> BaseButton {
         let on = self.inbox_shown();
         let row = nav_row("sidebar-inbox", &Palette::of(cx), "Inbox", "inbox", on);
-        with_count(row, self.inbox_badge_count(), cx)
+        with_count(row, self.inbox_badge_count(), on, cx)
             .debug_selector(|| "sidebar-inbox".into())
             .on_click(cx.listener(|this, _, window, cx| this.toggle_inbox_view(window, cx)))
     }
@@ -485,14 +485,10 @@ pub(super) fn icon_button(
 }
 
 /// The number of waiting items at the end of a sidebar row; nothing for none.
-fn with_count(row: BaseButton, count: usize, cx: &App) -> BaseButton {
+fn with_count(row: BaseButton, count: usize, on: bool, cx: &App) -> BaseButton {
     row.when(count > 0, |row| {
-        row.aria_description(format!("{count} waiting")).child(
-            div()
-                .flex_none()
-                .text_color(tokens::awaiting_input(cx))
-                .child(count.to_string()),
-        )
+        row.aria_description(format!("{count} waiting"))
+            .child(nav_count(&Palette::of(cx), count.to_string(), on))
     })
 }
 
