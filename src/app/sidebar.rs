@@ -22,11 +22,12 @@ use std::cell::RefCell;
 use std::ops::Range;
 
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::base::Button as BaseButton;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_widgets::{Palette, list_row, settings_entry, sidebar_footer};
+use gpui_widgets::{Palette, dp, nav_row, settings_entry, sidebar_footer};
 
 use super::ChatView;
 use super::row_menu::StopThen;
@@ -296,47 +297,27 @@ fn machine_status(host: &Host, cx: &App) -> (String, Hsla, Option<String>) {
 }
 
 impl ChatView {
-    fn render_access_requests_entry(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let count = self.access_request_count();
-        menu_button(
+    fn render_access_requests_entry(&self, cx: &mut Context<Self>) -> BaseButton {
+        let on = self.access_requests_shown();
+        let row = nav_row(
             "sidebar-access-requests",
-            Lucide::KeyRound,
+            &Palette::of(cx),
             "Access requests",
-            self.access_requests_shown(),
-            cx,
-        )
-        .debug_selector(|| "sidebar-access-requests".into())
-        .when(count > 0, |el| {
-            el.aria_description(format!("{count} waiting")).child(
-                div()
-                    .flex_none()
-                    .text_color(tokens::awaiting_input(cx))
-                    .child(count.to_string()),
-            )
-        })
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_access_requests(cx)))
+            "key-round",
+            on,
+        );
+        with_count(row, self.access_request_count(), cx)
+            .debug_selector(|| "sidebar-access-requests".into())
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_access_requests(cx)))
     }
 
     /// The Inbox row, fixed above the scrolling rows so its count always shows.
-    fn render_inbox_entry(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let pending = self.inbox_badge_count();
-        menu_button(
-            "sidebar-inbox",
-            Lucide::Inbox,
-            "Inbox",
-            self.inbox_shown(),
-            cx,
-        )
-        .debug_selector(|| "sidebar-inbox".into())
-        .when(pending > 0, |el| {
-            el.aria_description(format!("{pending} waiting")).child(
-                div()
-                    .flex_none()
-                    .text_color(tokens::awaiting_input(cx))
-                    .child(pending.to_string()),
-            )
-        })
-        .on_click(cx.listener(|this, _, window, cx| this.toggle_inbox_view(window, cx)))
+    fn render_inbox_entry(&self, cx: &mut Context<Self>) -> BaseButton {
+        let on = self.inbox_shown();
+        let row = nav_row("sidebar-inbox", &Palette::of(cx), "Inbox", "inbox", on);
+        with_count(row, self.inbox_badge_count(), cx)
+            .debug_selector(|| "sidebar-inbox".into())
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_inbox_view(window, cx)))
     }
 
     pub(super) fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -352,6 +333,7 @@ impl ChatView {
         ) {
             self.sidebar.reveal_open_block(window);
         }
+        let p = Palette::of(cx);
         let theme = cx.theme();
         v_flex()
             .w(rems(SIDEBAR_WIDTH))
@@ -363,8 +345,10 @@ impl ChatView {
             .text_color(theme.sidebar_foreground)
             .child(
                 div()
+                    .flex()
+                    .flex_col()
                     .flex_none()
-                    .p_2()
+                    .p(dp(10.))
                     .border_b_1()
                     .border_color(theme.border)
                     .child(self.render_inbox_entry(cx)),
@@ -378,40 +362,40 @@ impl ChatView {
                     .track_scroll(&self.sidebar.scroll)
                     .child(
                         v_flex()
-                            .px_2()
-                            .pt_2()
+                            .px(dp(10.))
+                            .pt(dp(10.))
                             .pb_1()
-                            .gap_0p5()
+                            .gap(dp(2.))
                             .child(self.render_access_requests_entry(cx))
                             .child(
-                                menu_button(
+                                nav_row(
                                     "sidebar-logins",
-                                    Lucide::LogIn,
+                                    &p,
                                     "Logins",
+                                    "log-in",
                                     self.logins_shown(),
-                                    cx,
                                 )
                                 .debug_selector(|| "sidebar-logins".into())
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_logins(cx))),
                             )
                             .child(
-                                menu_button(
+                                nav_row(
                                     "sidebar-quotas",
-                                    Lucide::SlidersHorizontal,
+                                    &p,
                                     "Project quotas",
+                                    "sliders-horizontal",
                                     self.quotas_shown(),
-                                    cx,
                                 )
                                 .debug_selector(|| "sidebar-quotas".into())
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_quotas(cx))),
                             )
                             .child(
-                                menu_button(
+                                nav_row(
                                     "sidebar-search",
-                                    Lucide::Search,
+                                    &p,
                                     "Search sessions",
+                                    "search",
                                     self.sessions_view().is_some(),
-                                    cx,
                                 )
                                 .on_click(cx.listener(
                                     |this, _, window, cx| this.toggle_sessions_view(window, cx),
@@ -500,29 +484,16 @@ pub(super) fn icon_button(
         .child(Icon::new(icon).size(rpx(14.)))
 }
 
-/// A sidebar menu button (`SidebarMenuButton size="sm"`): icon and label;
-/// `active`: its view is shown.
-fn menu_button(
-    id: &'static str,
-    icon: Lucide,
-    label: &'static str,
-    active: bool,
-    cx: &App,
-) -> Stateful<Div> {
-    let color = match active {
-        true => cx.theme().foreground,
-        false => tokens::muted_text(cx).opacity(0.85),
-    };
-    list_row(id, &Palette::of(cx), label, active)
-        .role(Role::Button)
-        .h(rpx(28.))
-        .px_2()
-        .gap_2()
-        .cursor_pointer()
-        .text_xs()
-        .text_color(color)
-        .child(Icon::new(icon).size(rpx(14.)))
-        .child(div().flex_1().truncate().child(label))
+/// The number of waiting items at the end of a sidebar row; nothing for none.
+fn with_count(row: BaseButton, count: usize, cx: &App) -> BaseButton {
+    row.when(count > 0, |row| {
+        row.aria_description(format!("{count} waiting")).child(
+            div()
+                .flex_none()
+                .text_color(tokens::awaiting_input(cx))
+                .child(count.to_string()),
+        )
+    })
 }
 
 #[cfg(test)]

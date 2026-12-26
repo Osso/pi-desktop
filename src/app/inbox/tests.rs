@@ -589,6 +589,30 @@ fn keyboard_inbox_opens_only_the_selected_question_or_idle_session(
 }
 
 #[gpui_kit::test]
+fn enter_opens_the_selected_question_after_a_click_on_the_sidebar_row(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{click, draw, open_chat};
+    use gpui_kit::AppContext as _;
+    let (window, chat) = open_chat(cx);
+    cx.update(crate::app::picker::bind_keys);
+    chat.update(cx, |chat, cx| {
+        chat.hosts
+            .receive(0, build_walk_question("agent-server", 200, 10, "pending"));
+        cx.notify();
+    });
+    cx.update_window(window, |_, window, cx| {
+        let input = chat.read(cx).input.clone();
+        input.update(cx, |input, cx| input.focus(window, cx));
+    })
+    .unwrap();
+    click(cx, window, "sidebar-inbox");
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "enter");
+    chat.read_with(cx, |chat, _| assert_eq!(chat.inbox_open(), Some((0, "q"))));
+}
+
+#[gpui_kit::test]
 fn the_inbox_badge_and_ctrl_i_take_questions_then_sessions_idle_longest(
     cx: &mut gpui_kit::TestAppContext,
 ) {
