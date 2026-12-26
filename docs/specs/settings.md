@@ -1,6 +1,6 @@
 # Desktop Settings
 
-`src/app/settings.rs` provides a full-window Settings page. The page list, the rows and the Shortcuts page come from `gpui-widgets`, so that every app has the same settings.
+`src/app/settings.rs` provides a full-window Settings page. The page list, the rows and the Shortcuts page come from `gpui-widgets`, so that every app has the same settings. Settings are flat: thin lines between the rows, no cards, and text in line with the page title (user decision 2026-12-26).
 
 ## What it must do
 

@@ -2936,7 +2936,7 @@ dependencies = [
 [[package]]
 name = "gpui-widgets"
 version = "0.1.0"
-source = "git+https://github.com/Osso/gpui-widgets?rev=bf8f1353bc50fdbba7e05d564000bef841e62491#bf8f1353bc50fdbba7e05d564000bef841e62491"
+source = "git+https://github.com/Osso/gpui-widgets?rev=77c8163ed0433dc3a436325f89e180a79134b727#77c8163ed0433dc3a436325f89e180a79134b727"
 dependencies = [
  "anyhow",
  "gpui-kit",
