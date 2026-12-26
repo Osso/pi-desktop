@@ -55,7 +55,11 @@ fn local_server_setup_failure_leaves_remote_chat_usable(cx: &mut TestAppContext)
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         chat.links.clear();
-        chat.check_local_server(|| anyhow::bail!("Pi is not installed"), cx);
+        chat.watch_local_server(
+            || anyhow::bail!("Pi is not installed"),
+            || anyhow::bail!("the server is not running"),
+            cx,
+        );
     });
     cx.run_until_parked();
     draw(cx, window);
@@ -68,6 +72,45 @@ fn local_server_setup_failure_leaves_remote_chat_usable(cx: &mut TestAppContext)
             |frame| frame["command"]["type"] == "prompt" && frame["command"]["message"] == "a"
         ));
     });
+}
+
+#[gpui_kit::test]
+fn the_local_server_error_follows_the_server_without_a_restart(cx: &mut TestAppContext) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.watch_local_server(
+            || anyhow::bail!("not started yet"),
+            || {
+                anyhow::ensure!(RUNNING.load(Ordering::SeqCst), "the server is not running");
+                Ok(())
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    // Late start, stop, start again; an unchanged outage keeps its first reason.
+    for (running, reason) in [
+        (false, Some("not started yet")),
+        (true, None),
+        (false, Some("the server is not running")),
+        (true, None),
+    ] {
+        RUNNING.store(running, Ordering::SeqCst);
+        cx.background_executor
+            .advance_clock(crate::app::LOCAL_SERVER_POLL);
+        cx.run_until_parked();
+        draw(cx, window);
+        chat.update(cx, |chat, _| {
+            assert_eq!(chat.local_server_error.as_deref(), reason);
+        });
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        assert_eq!(
+            visual.debug_bounds("local-server-error").is_some(),
+            reason.is_some()
+        );
+    }
 }
 
 #[gpui_kit::test]

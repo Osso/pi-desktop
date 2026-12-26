@@ -96,6 +96,9 @@ enum InboxOpen {
     Session(usize, String),
 }
 
+/// How often the window checks that the local server still answers.
+const LOCAL_SERVER_POLL: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub struct ChatView {
     /// The hub connection's state and the machines it reports: status,
     /// sessions and questions.
@@ -208,22 +211,43 @@ impl ChatView {
 
     /// The local server is independent of the account hubs. In particular, a
     /// missing local install must not prevent a remote-only user from working.
-    pub fn check_local_server(
+    /// `ensure` runs once; `probe` then follows the server while the window is
+    /// open, because it can start late or restart (boot, resume, update).
+    pub fn watch_local_server(
         &self,
         ensure: impl FnOnce() -> anyhow::Result<()> + Send + 'static,
+        probe: fn() -> anyhow::Result<()>,
         cx: &mut Context<Self>,
     ) {
-        let check = cx.background_executor().spawn(async move { ensure() });
+        let executor = cx.background_executor().clone();
         cx.spawn(async move |view, cx| {
-            if let Err(error) = check.await {
-                log::warn!("local server unavailable: {error:#}");
-                let _ = view.update(cx, |view, cx| {
-                    view.local_server_error = Some(format!("{error:#}"));
-                    cx.notify();
-                });
+            let mut check = executor.spawn(async move { ensure() });
+            loop {
+                let result = check.await;
+                let shown = view.update(cx, |view, cx| view.local_server_checked(result, cx));
+                if shown.is_err() {
+                    return;
+                }
+                executor.timer(LOCAL_SERVER_POLL).await;
+                check = executor.spawn(async move { probe() });
             }
         })
         .detach();
+    }
+
+    /// Keep the first reason of an outage: the launch check explains it best.
+    fn local_server_checked(&mut self, result: anyhow::Result<()>, cx: &mut Context<Self>) {
+        match result {
+            Ok(()) if self.local_server_error.take().is_some() => {
+                log::info!("local server available again");
+            }
+            Err(error) if self.local_server_error.is_none() => {
+                log::warn!("local server unavailable: {error:#}");
+                self.local_server_error = Some(format!("{error:#}"));
+            }
+            _ => return,
+        }
+        cx.notify();
     }
 
     /// The window before the hub connection starts.

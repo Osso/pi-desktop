@@ -16,6 +16,23 @@ const SERVICE_SCRIPT: &str = include_str!("../scripts/ensure-pi-server-macos.sh"
 const HELLO: &[u8] = b"{\"id\":\"desktop-startup\",\"type\":\"hello\",\"version\":1}\n";
 
 pub fn ensure_running() -> Result<()> {
+    let (runtime_dir, socket) = server_paths()?;
+    ensure_at(&socket, || run_service_helper(&runtime_dir))
+        .with_context(|| format!("local Pi server at {}", socket.display()))
+}
+
+/// Check the socket only. Never start a server the user or Maintenance stopped.
+pub fn probe() -> Result<()> {
+    let (_, socket) = server_paths()?;
+    probe_at(&socket).with_context(|| format!("local Pi server at {}", socket.display()))
+}
+
+fn probe_at(socket: &Path) -> Result<()> {
+    ensure!(answers_hello(socket)?, "the server is not running");
+    Ok(())
+}
+
+fn server_paths() -> Result<(PathBuf, PathBuf)> {
     let runtime_dir = runtime_dir()?;
     ensure!(
         runtime_dir.is_absolute(),
@@ -23,8 +40,7 @@ pub fn ensure_running() -> Result<()> {
         runtime_dir.display()
     );
     let socket = runtime_dir.join("pi/server.sock");
-    ensure_at(&socket, || run_service_helper(&runtime_dir))
-        .with_context(|| format!("local Pi server at {}", socket.display()))
+    Ok((runtime_dir, socket))
 }
 
 fn configured_runtime_dir() -> Option<PathBuf> {
@@ -180,6 +196,21 @@ mod tests {
             let result = ensure_at(&path, || panic!("must leave existing socket alone"));
             assert_eq!(result.is_ok(), success);
             server.join().unwrap();
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_probe_follows_a_server_that_stops_and_starts_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.sock");
+        assert!(probe_at(&path).is_err());
+        for _ in 0..2 {
+            let server = serve(UnixListener::bind(&path).unwrap(), true);
+            probe_at(&path).unwrap();
+            server.join().unwrap();
+            // The stopped server leaves its socket file: connections are refused.
+            assert!(probe_at(&path).is_err());
             std::fs::remove_file(&path).unwrap();
         }
     }

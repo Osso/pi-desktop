@@ -107,7 +107,7 @@ fn start_window_services(
     cx: &mut App,
 ) {
     view.update(cx, |view, cx| {
-        view.check_local_server(local_server::ensure_running, cx);
+        view.watch_local_server(local_server::ensure_running, local_server::probe, cx);
         view.start_update_checks(cx);
     });
     if let Some(mode) = bench {
