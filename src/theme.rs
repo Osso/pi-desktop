@@ -7,40 +7,56 @@ use anyhow::{Context as _, Result};
 use gpui_kit::App;
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
 use pi_theme::noctalia::{self, Accent};
-use pi_theme::{DARK, register_fonts, select};
+use pi_theme::{DARK, LIGHT, register_fonts, select};
 use std::time::Duration;
 
-struct ShellAccent(Option<Accent>);
-impl gpui_kit::Global for ShellAccent {}
+/// The accent and mode of the desktop, as last seen.
+struct Desktop {
+    accent: Option<Accent>,
+    mode: ThemeMode,
+}
+impl gpui_kit::Global for Desktop {}
 
-fn desktop_palette(cx: &App) -> serde_json::Value {
-    let mut set = pi_theme::theme_set();
-    if let Some(accent) = cx.try_global::<ShellAccent>().and_then(|shell| shell.0) {
-        pi_theme::apply_accent(&mut set["themes"][0], accent);
-    }
-    set
+fn desktop_accent(cx: &App) -> Option<Accent> {
+    cx.try_global::<Desktop>()?.accent
 }
 
-// pi_theme::follow_accent selects pi Dark on every change. Desktop also offers
-// other themes, so refresh the current selection instead.
-fn follow_accent(path: PathBuf, cx: &mut App) {
-    let modified = |path: &PathBuf| path.metadata().and_then(|m| m.modified()).ok();
-    let mut seen = modified(&path);
-    cx.set_global(ShellAccent(read_accent(&path)));
+/// The theme choice that follows the desktop's light or dark mode.
+pub const SYSTEM: &str = "System";
+
+/// The chosen theme: [`SYSTEM`] or a registered theme's name.
+struct ThemeChoice(String);
+impl gpui_kit::Global for ThemeChoice {}
+
+/// The chosen theme's name, [`SYSTEM`] by default.
+pub fn theme_choice(cx: &App) -> &str {
+    cx.try_global::<ThemeChoice>()
+        .map_or(SYSTEM, |choice| &choice.0)
+}
+
+// pi_theme::follow_accent selects a pi theme on every change. Desktop also offers
+// other themes, so apply the current choice again instead.
+fn follow_desktop(colors: Option<PathBuf>, mode: ThemeMode, cx: &mut App) {
+    let modified =
+        |path: &Option<PathBuf>| path.as_ref()?.metadata().and_then(|m| m.modified()).ok();
+    let mut seen = (modified(&colors), mode);
+    let accent = colors.as_deref().and_then(read_accent);
+    cx.set_global(Desktop { accent, mode });
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
-            let now = modified(&path);
-            if now == seen {
-                continue;
-            }
-            seen = now;
-            let accent = read_accent(&path);
             cx.update(|cx| {
-                cx.set_global(ShellAccent(accent));
-                let name = Theme::global(cx).theme_name().to_owned();
-                if let Err(error) = switch_theme(&name, cx) {
-                    log::error!("apply Noctalia accent: {error:#}");
+                let mode = cx.window_appearance().into();
+                let now = (modified(&colors), mode);
+                if now == seen {
+                    return;
+                }
+                seen = now;
+                let accent = colors.as_deref().and_then(read_accent);
+                cx.set_global(Desktop { accent, mode });
+                let choice = theme_choice(cx).to_owned();
+                if let Err(error) = switch_theme(&choice, cx) {
+                    log::error!("apply the desktop's accent and mode: {error:#}");
                 }
             });
         }
@@ -55,14 +71,15 @@ fn read_accent(path: &std::path::Path) -> Option<Accent> {
         .flatten()
 }
 
-/// Register the fonts and the theme, and switch the app to it.
+/// Register the fonts and the themes, and switch the app to the saved one, else to
+/// the desktop's mode.
 pub fn apply(cx: &mut App) -> Result<()> {
     register_fonts(cx)?;
-    if let Some(path) = noctalia::colors_path() {
-        follow_accent(path, cx);
-    }
+    // GPUI says light until the desktop portal answers: a dark desktop would flash white.
+    pi_theme::start_in_system_mode(cx);
+    follow_desktop(noctalia::colors_path(), pi_theme::system_mode(cx), cx);
     // GPUI reloads the registered palette once after startup.
-    let palette = desktop_palette(cx).to_string();
+    let palette = pi_theme::theme_set_in(desktop_accent(cx)).to_string();
     ThemeRegistry::global_mut(cx)
         .load_themes_from_str(&palette)
         .context("load the shared pi-theme palette")?;
@@ -70,7 +87,7 @@ pub fn apply(cx: &mut App) -> Result<()> {
     match read_setting(path.clone())? {
         Some(name) => switch_theme(&name, cx)
             .with_context(|| format!("saved in {}", path.unwrap_or_default().display())),
-        None => switch_theme(DARK, cx).context("select the default pi-theme palette"),
+        None => switch_theme(SYSTEM, cx).context("select the default pi-theme palette"),
     }
 }
 
@@ -99,18 +116,39 @@ fn write_setting(path: Option<PathBuf>, value: &str) -> Result<()> {
     std::fs::write(&path, format!("{value}\n")).with_context(|| format!("write {}", path.display()))
 }
 
-/// Switch to the bundled theme `name`, keeping the chosen highlight.
-fn switch_theme(name: &str, cx: &mut App) -> Result<()> {
-    if name == DARK {
-        pi_theme::install(&desktop_palette(cx), cx)?;
-    } else {
-        select(name, cx)?;
+/// Switch to the theme `choice`, keeping the chosen highlight.
+fn switch_theme(choice: &str, cx: &mut App) -> Result<()> {
+    let name = match choice {
+        SYSTEM => desktop_theme(cx),
+        name => name,
+    };
+    match pi_palette(name, cx) {
+        Some(palette) => pi_theme::install(&palette, cx)?,
+        None => select(name, cx)?,
     }
+    cx.set_global(ThemeChoice(choice.to_owned()));
     apply_highlight(cx);
     Ok(())
 }
 
-/// Settings: switch to a bundled theme and save the choice.
+/// The pi theme of the desktop's mode.
+fn desktop_theme(cx: &App) -> &'static str {
+    let mode = cx.try_global::<Desktop>().map(|desktop| desktop.mode);
+    match mode.unwrap_or_else(|| pi_theme::system_mode(cx)) {
+        ThemeMode::Light => LIGHT,
+        ThemeMode::Dark => DARK,
+    }
+}
+
+/// A theme set with only the pi theme `name`, in the desktop's accent; None for other themes.
+fn pi_palette(name: &str, cx: &App) -> Option<serde_json::Value> {
+    let mut set = pi_theme::theme_set_in(desktop_accent(cx));
+    let themes = set["themes"].as_array_mut()?;
+    themes.retain(|theme| theme["name"] == name);
+    (!themes.is_empty()).then_some(set)
+}
+
+/// Settings: switch to [`SYSTEM`] or a bundled theme and save the choice.
 pub fn set_theme(name: &str, cx: &mut App) -> Result<()> {
     switch_theme(name, cx)?;
     write_setting(theme_path(), name)
@@ -268,7 +306,7 @@ pub fn highlight(cx: &App) -> &'static str {
 /// theme's.
 pub fn highlight_color(name: &str, cx: &App) -> gpui_kit::Hsla {
     let own = find_highlight(name).and_then(|(_, rgb)| rgb);
-    let desktop = || cx.try_global::<ShellAccent>()?.0.map(|accent| accent.color);
+    let desktop = || desktop_accent(cx).map(|accent| accent.color);
     if let Some(rgb) = own.or_else(desktop) {
         return gpui_kit::rgb(rgb).into();
     }
@@ -289,10 +327,10 @@ pub fn highlight_color(name: &str, cx: &App) -> gpui_kit::Hsla {
 pub fn apply_highlight(cx: &mut App) {
     let (rgb, foreground) = match find_highlight(highlight(cx)) {
         Some((_, Some(rgb))) => (rgb, gpui_kit::white()),
-        // pi Dark already includes the shell colours in its full palette.
-        _ if Theme::global(cx).theme_name().as_ref() == DARK => return,
+        // The pi themes already have the desktop's accent in their full palette.
+        _ if [DARK, LIGHT].contains(&Theme::global(cx).theme_name().as_ref()) => return,
         _ => {
-            let Some(accent) = cx.try_global::<ShellAccent>().and_then(|shell| shell.0) else {
+            let Some(accent) = desktop_accent(cx) else {
                 return;
             };
             (accent.color, gpui_kit::rgb(accent.foreground).into())
@@ -474,7 +512,9 @@ pub mod tokens {
 #[cfg(test)]
 mod tests {
     use gpui_kit::component::ActiveTheme as _;
-    use pi_theme::{DARK, FONT_FAMILY, FONT_SIZE, MONO_FONT_FAMILY, MONO_FONT_SIZE, THEME_JSON};
+    use pi_theme::{
+        DARK, FONT_FAMILY, FONT_SIZE, LIGHT, MONO_FONT_FAMILY, MONO_FONT_SIZE, THEME_JSON,
+    };
 
     use super::{parse_text_size, read_setting, write_setting, zoomed_size};
 
@@ -655,7 +695,7 @@ mod tests {
     fn muted_text_reads_on_light_and_dark_themes_at_every_brightness(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        for theme in [DARK, "Default Light"] {
+        for theme in [DARK, LIGHT, "Default Light"] {
             for (name, _) in super::BRIGHTNESS {
                 theme_at_brightness(cx, name);
                 cx.update(|cx| {
@@ -676,17 +716,19 @@ mod tests {
         use super::tokens;
         theme_at_brightness(cx, "Normal");
         cx.update(|cx| {
-            super::switch_theme("Default Light", cx).unwrap();
-            let background = cx.theme().background;
-            for (name, color) in [
-                ("working", tokens::working(cx)),
-                ("completed", tokens::completed(cx)),
-                ("awaiting_input", tokens::awaiting_input(cx)),
-                ("pending_approval", tokens::pending_approval(cx)),
-                ("error", tokens::error(cx)),
-            ] {
-                let ratio = contrast(color, background);
-                assert!(ratio >= 4.5, "{name}: contrast {ratio:.2}");
+            for theme in [LIGHT, "Default Light"] {
+                super::switch_theme(theme, cx).unwrap();
+                let background = cx.theme().background;
+                for (name, color) in [
+                    ("working", tokens::working(cx)),
+                    ("completed", tokens::completed(cx)),
+                    ("awaiting_input", tokens::awaiting_input(cx)),
+                    ("pending_approval", tokens::pending_approval(cx)),
+                    ("error", tokens::error(cx)),
+                ] {
+                    let ratio = contrast(color, background);
+                    assert!(ratio >= 4.5, "{theme}, {name}: contrast {ratio:.2}");
+                }
             }
         });
     }

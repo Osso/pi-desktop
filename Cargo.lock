@@ -5501,7 +5501,7 @@ dependencies = [
 [[package]]
 name = "pi-theme"
 version = "0.1.0"
-source = "git+https://github.com/Osso/pi-theme#c7706c2b367347fbb2701100fbc7bfc8bd26196f"
+source = "git+https://github.com/Osso/pi-theme#68dfdcc8478fcbb03f9cfcf9145574e299cc659b"
 dependencies = [
  "anyhow",
  "gpui-kit",

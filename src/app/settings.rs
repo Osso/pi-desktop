@@ -5,7 +5,7 @@
 mod login;
 pub(super) mod notifications;
 
-use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry};
+use gpui_kit::component::{ActiveTheme as _, ThemeRegistry};
 use gpui_kit::*;
 use gpui_widgets::{
     Palette, SettingsPage, SettingsPanel, ShortcutsPage, group, highlight_row, interface_size_row,
@@ -201,18 +201,15 @@ impl ChatView {
     }
 
     fn theme_row(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let current_theme = Theme::global(cx);
-        let current_theme_name = match current_theme.mode {
-            ThemeMode::Light => current_theme.light_theme.name.clone(),
-            ThemeMode::Dark => current_theme.dark_theme.name.clone(),
-        };
-        let theme_choices = ThemeRegistry::global(cx)
-            .sorted_themes()
-            .into_iter()
-            .map(|theme| Choice {
-                label: theme.name.clone(),
-                selected: theme.name == current_theme_name,
-                command: json!({"type": "select_theme", "name": theme.name.as_ref()}),
+        let current = theme::theme_choice(cx);
+        let bundled = ThemeRegistry::global(cx).sorted_themes();
+        let names = bundled.into_iter().map(|theme| theme.name.clone());
+        let theme_choices = std::iter::once(theme::SYSTEM.into())
+            .chain(names)
+            .map(|name: SharedString| Choice {
+                selected: name == current,
+                command: json!({"type": "select_theme", "name": name.as_ref()}),
+                label: name,
             })
             .collect();
         let themes = self.segmented("setting-theme", theme_choices, cx);
