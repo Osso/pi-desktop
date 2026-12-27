@@ -16,6 +16,7 @@ mod hosts;
 mod image_view;
 mod inbox;
 mod keys;
+mod linked_file;
 pub(super) mod login_callback;
 mod logins;
 mod message_rollback;

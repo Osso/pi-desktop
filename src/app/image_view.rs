@@ -3,6 +3,7 @@
 use std::{
     borrow::Cow,
     path::{Path, PathBuf},
+    process::Command,
     sync::Arc,
     time::Duration,
 };
@@ -20,7 +21,10 @@ use markdown::{ParseOptions, mdast::Node, to_mdast};
 use reqwest::Url;
 use serde_json::{Value, json};
 
-use super::ChatView;
+use super::{
+    ChatView,
+    linked_file::{LinkSource, remote_cat, ssh, ssh_destination},
+};
 
 const READ_ID_PREFIX: &str = "image-read-";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -352,10 +356,52 @@ fn open_link(
 
 enum ImageSource {
     Web(Url, ImageFormat),
-    Local(PathBuf, ImageFormat),
-    Remote(oneshot::Receiver<Value>, ImageFormat),
+    File {
+        path: String,
+        machine: String,
+        format: ImageFormat,
+        read: FileRead,
+    },
     /// An image the transcript already holds.
     Shown(Arc<Image>),
+}
+
+enum FileRead {
+    Local(PathBuf),
+    /// The open session's `read` tool.
+    Session(oneshot::Receiver<Value>),
+    /// A command that writes the file to its standard output.
+    Ssh(Command),
+}
+
+impl FileRead {
+    async fn load(
+        self,
+        format: ImageFormat,
+        executor: BackgroundExecutor,
+    ) -> Result<(Vec<u8>, ImageFormat)> {
+        match self {
+            Self::Local(path) => Ok((std::fs::read(path)?, format)),
+            Self::Session(response) => {
+                let timeout = executor.timer(LOAD_TIMEOUT);
+                match select(response, timeout).await {
+                    Either::Left((response, _)) => decode_read_response(&response?, format),
+                    Either::Right(_) => bail!("the session did not finish reading the image"),
+                }
+            }
+            Self::Ssh(mut command) => {
+                let output = command.output().context("start ssh")?;
+                if !output.status.success() {
+                    bail!(
+                        "{} ({})",
+                        String::from_utf8_lossy(&output.stderr).trim(),
+                        output.status
+                    );
+                }
+                Ok((output.stdout, format))
+            }
+        }
+    }
 }
 
 impl ImageSource {
@@ -368,16 +414,16 @@ impl ImageSource {
         let image = match self {
             Self::Shown(image) => image,
             Self::Web(url, format) => bytes(format, fetch_image(url)?),
-            Self::Local(path, format) => bytes(
+            Self::File {
+                path,
+                machine,
                 format,
-                std::fs::read(&path).with_context(|| format!("read {}", path.display()))?,
-            ),
-            Self::Remote(response, format) => {
-                let timeout = executor.timer(LOAD_TIMEOUT);
-                let (data, format) = match select(response, timeout).await {
-                    Either::Left((response, _)) => decode_read_response(&response?, format)?,
-                    Either::Right(_) => bail!("the session did not finish reading the image"),
-                };
+                read,
+            } => {
+                let (data, format) = read
+                    .load(format, executor)
+                    .await
+                    .with_context(|| format!("could not read {path} on {machine}"))?;
                 bytes(format, data)
             }
         };
@@ -574,23 +620,33 @@ impl ChatView {
         origin: &LinkOrigin,
         cx: &mut Context<Self>,
     ) -> Result<(ImageSource, Option<PendingRead>)> {
-        if let LinkOrigin::Inbox { host, question_id } = origin
-            && !self.inbox_session_open(*host, question_id)
-        {
-            bail!("Open the question's session to view its image.");
-        }
-        let host = self
-            .selected_host()
-            .ok_or_else(|| anyhow!("Open the session to view its image."))?;
+        let LinkSource { host, cwd, open } = self.link_source(origin)?;
+        let machine = host.host_id.clone();
+        let file = |read| ImageSource::File {
+            path: path.to_owned(),
+            machine,
+            format,
+            read,
+        };
         if host.local {
-            let path = if let Some(relative) = home_relative_path(path) {
+            let local = if let Some(relative) = home_relative_path(path) {
                 let home = std::env::home_dir()
                     .ok_or_else(|| anyhow!("Could not find the home directory"))?;
                 home.join(relative)
             } else {
-                PathBuf::from(self.session_cwd()).join(path)
+                Path::new(&cwd).join(path)
             };
-            return Ok((ImageSource::Local(path, format), None));
+            return Ok((file(FileRead::Local(local)), None));
+        }
+        if !open {
+            let destination = ssh_destination(host, &self.hosts.accounts[host.account])?;
+            let remote = if path.starts_with('/') || path.starts_with("~/") {
+                path.to_owned()
+            } else {
+                format!("{cwd}/{path}")
+            };
+            let command = remote_cat(ssh(), &destination, &remote);
+            return Ok((file(FileRead::Ssh(command)), None));
         }
         self.image_viewer.next_read += 1;
         let id = format!("{READ_ID_PREFIX}{}", self.image_viewer.next_read);
@@ -601,22 +657,9 @@ impl ChatView {
         .map_err(anyhow::Error::msg)?;
         let (response, receiver) = oneshot::channel();
         Ok((
-            ImageSource::Remote(receiver, format),
+            file(FileRead::Session(receiver)),
             Some(PendingRead { id, response }),
         ))
-    }
-
-    pub(super) fn inbox_session_open(&self, host: usize, question_id: &str) -> bool {
-        let Some(question) = self.hosts.question(host, question_id) else {
-            return false;
-        };
-        let Some(selected) = &self.session.selected else {
-            return false;
-        };
-        // The Supervisor stores escalated questions on its own machine.
-        let same_account = self.hosts.list[host].account == self.hosts.list[selected.host].account;
-        selected.session_id == question.session_id
-            && (selected.host == host || (question.review == "escalated" && same_account))
     }
 
     fn finish_image_load(

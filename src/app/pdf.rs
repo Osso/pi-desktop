@@ -1,6 +1,6 @@
 //! Open local PDFs directly. For remote sessions, open only a completed private copy.
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use anyhow::{Context as _, Result, bail};
 use gpui_kit::component::{WindowExt as _, notification::Notification};
@@ -11,6 +11,7 @@ use tempfile::TempPath;
 use super::{
     ChatView,
     image_view::{LinkOrigin, home_relative_path},
+    linked_file::{remote_cat, ssh, ssh_destination},
 };
 
 impl ChatView {
@@ -21,18 +22,7 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut ssh = Command::new("ssh");
-        ssh.args([
-            "-T",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=10",
-            "-o",
-            "ControlPath=~/.ssh/pi-desktop-%C",
-            "--",
-        ]);
-        if let Err(error) = self.open_pdf_with(path, origin, ssh, window, cx) {
+        if let Err(error) = self.open_pdf_with(path, origin, ssh(), window, cx) {
             show_error(error, window, cx);
         }
     }
@@ -45,20 +35,13 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        if let LinkOrigin::Inbox { host, question_id } = origin
-            && !self.inbox_session_open(*host, question_id)
-        {
-            bail!("Open the question's session to view its PDF.");
-        }
-        let host = self
-            .selected_host()
-            .context("Open the session to view its PDF.")?;
+        let host = self.link_source(origin)?.host;
         if host.local {
             let url = local_pdf_url(path)?;
             cx.open_url(url.as_str());
             return Ok(());
         }
-        let destination = pdf_host(host, &self.hosts.accounts[host.account])?;
+        let destination = ssh_destination(host, &self.hosts.accounts[host.account])?;
         let path = path.to_owned();
         let download = cx
             .background_executor()
@@ -91,31 +74,12 @@ fn local_pdf_url(path: &str) -> Result<Url> {
         .context("Could not resolve the PDF path")
 }
 
-fn pdf_host(host: &crate::server::Host, account: &crate::server::Account) -> Result<String> {
-    if account.hub_host_id.as_deref() == Some(&host.host_id) {
-        return Ok(account.hub.clone());
-    }
-    if let Some((user, _)) = account.hub.split_once('@') {
-        return Ok(format!("{user}@{}", host.host_id));
-    }
-    if host.account == 0 {
-        return Ok(host.host_id.clone());
-    }
-    bail!("No SSH user configured for this session host")
-}
-
-fn fetch_pdf(mut ssh: Command, destination: &str, path: &str) -> Result<TempPath> {
-    // An SSH command starts in the remote user's home. Quote the filename for its shell.
-    let path = home_relative_path(path).unwrap_or(path);
-    let quoted = path.replace('\'', "'\\''");
+fn fetch_pdf(ssh: Command, destination: &str, path: &str) -> Result<TempPath> {
     let copy = tempfile::Builder::new()
         .prefix("pi-desktop-")
         .suffix(".pdf")
         .tempfile()?;
-    let result = ssh
-        .arg(destination)
-        .arg(format!("cat < '{quoted}'"))
-        .stdin(Stdio::null())
+    let result = remote_cat(ssh, destination, path)
         .stdout(copy.as_file().try_clone()?)
         .output()
         .with_context(|| format!("fetch PDF from {destination}"))?;
@@ -145,38 +109,6 @@ mod tests {
     use reqwest::Url;
     use std::os::unix::fs::PermissionsExt as _;
     use std::process::Command;
-
-    #[test]
-    fn pdf_ssh_destinations_distinguish_accounts_on_the_same_machines() {
-        use crate::server::{Host, Hosts};
-
-        let mut hosts = Hosts::new("primary-hub", "desktop");
-        let reviewer = hosts.add_account("reviewer@review-hub");
-        let alias_only = hosts.add_account("other-hub-alias");
-        for account in &mut hosts.accounts {
-            account.hub_host_id = Some("hub-machine".into());
-        }
-        let destination = |account, machine: &str| {
-            let mut host = Host::new(machine.into(), false);
-            host.account = account;
-            super::pdf_host(&host, &hosts.accounts[account])
-        };
-        for (account, hub, spoke) in [
-            (0, "primary-hub", "worker"),
-            (reviewer, "reviewer@review-hub", "reviewer@worker"),
-        ] {
-            assert_eq!(destination(account, "hub-machine").unwrap(), hub);
-            assert_eq!(destination(account, "worker").unwrap(), spoke);
-        }
-        assert_eq!(
-            destination(alias_only, "hub-machine").unwrap(),
-            "other-hub-alias"
-        );
-        assert!(
-            destination(alias_only, "worker").is_err(),
-            "an unknown SSH user must not default to the primary account"
-        );
-    }
 
     #[gpui_kit::test]
     fn remote_pdf_opens_only_complete_remote_bytes(cx: &mut TestAppContext) {

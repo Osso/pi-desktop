@@ -2,7 +2,8 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
 
 use super::{
-    ChatView, LinkOrigin, STANDARD, fetch_image, is_image_ref, linkify_markdown, open_link,
+    ChatView, FileRead, ImageSource, LinkOrigin, STANDARD, fetch_image, is_image_ref,
+    linkify_markdown, open_link,
 };
 use crate::app::tests::{draw, open_chat};
 use base64::Engine as _;
@@ -413,40 +414,132 @@ fn click_first_text(visual: &mut VisualTestContext, selector: &'static str) {
     visual.run_until_parked();
 }
 
+/// `worker` runs `s2`; `s1` on `agent-server` stays the open session.
+fn list_unopened_session(chat: &mut ChatView, local: bool) {
+    let mut worker = crate::server::Host::new("worker".into(), local);
+    worker.sessions = chat.hosts.list[0].sessions.clone();
+    worker.sessions[0].session_id = "s2".into();
+    worker.sessions[0].cwd = "/work".into();
+    chat.hosts.list.push(worker);
+}
+
+fn click_inbox_link(
+    cx: &mut TestAppContext,
+    local: bool,
+    link: &str,
+) -> (AnyWindowHandle, Entity<ChatView>) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        list_unopened_session(chat, local);
+        show_inbox_link(chat, cx, "worker", "s2", link);
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    click_first_text(&mut visual, "question-text-0");
+    (window, chat)
+}
+
 #[gpui_kit::test]
-fn an_inbox_pdf_opens_only_for_the_selected_session(cx: &mut TestAppContext) {
-    for (session, expected) in [("s2", None), ("s1", Some("file:///tmp/review.pdf"))] {
-        let (window, chat) = open_chat(cx);
-        chat.update(cx, |chat, cx| {
-            chat.hosts.list[0].local = true;
-            show_inbox_link(chat, cx, session, "`/tmp/review.pdf`");
-        });
-        draw(cx, window);
-        let mut visual = VisualTestContext::from_window(window, cx);
-        click_first_text(&mut visual, "question-text-0");
-        assert_eq!(
-            cx.opened_url().as_deref(),
-            expected,
-            "question from {session}"
+fn an_inbox_pdf_opens_while_another_session_is_open(cx: &mut TestAppContext) {
+    click_inbox_link(cx, true, "`/tmp/review.pdf`");
+    assert_eq!(cx.opened_url().as_deref(), Some("file:///tmp/review.pdf"));
+}
+
+#[gpui_kit::test]
+fn an_inbox_image_on_this_computer_opens_while_a_remote_session_is_open(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("preview.png");
+    std::fs::write(&path, STANDARD.decode(PNG).unwrap()).unwrap();
+    let (_, chat) = click_inbox_link(cx, true, &format!("[Review]({})", path.display()));
+    assert_decoded(&chat, cx);
+    chat.update(cx, |chat, _| {
+        assert!(
+            chat.hosts.take_outbox(0).is_empty(),
+            "read by the open session"
         );
-        visual.update(|window, cx| {
-            assert_eq!(
-                window.notifications(cx).len(),
-                usize::from(expected.is_none())
-            )
-        });
-    }
+        assert_eq!(chat.session.selected.as_ref().unwrap().session_id, "s1");
+    });
+}
+
+#[gpui_kit::test]
+fn an_inbox_image_on_another_machine_is_read_there(cx: &mut TestAppContext) {
+    let (_, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        list_unopened_session(chat, false);
+        show_inbox_link(chat, cx, "worker", "s2", "[Review](/tmp/preview.png)");
+        let origin = LinkOrigin::Inbox {
+            host: 1,
+            question_id: "s2:q1".into(),
+        };
+        for (path, expected) in [
+            ("/tmp/it's.png", "cat < '/tmp/it'\\''s.png'"),
+            ("~/shot.png", "cat < 'shot.png'"),
+            ("shot.png", "cat < '/work/shot.png'"),
+        ] {
+            let (source, _) = chat
+                .file_image_source(path, gpui_kit::ImageFormat::Png, &origin, cx)
+                .unwrap();
+            let ImageSource::File {
+                machine,
+                read: FileRead::Ssh(command),
+                ..
+            } = source
+            else {
+                panic!("{path} is not read over SSH");
+            };
+            let args: Vec<_> = command.get_args().collect();
+            assert_eq!(args[args.len() - 2..], ["worker", expected]);
+            assert_eq!(machine, "worker");
+        }
+        assert!(
+            chat.hosts.take_outbox(0).is_empty(),
+            "read by the open session"
+        );
+    });
+}
+
+#[gpui_kit::test]
+async fn an_ssh_read_returns_the_bytes_or_the_remote_error(cx: &mut TestAppContext) {
+    let read = |script: &str| {
+        let mut command = std::process::Command::new("/bin/sh");
+        command.args(["-c", script]);
+        FileRead::Ssh(command).load(gpui_kit::ImageFormat::Png, cx.executor())
+    };
+    assert_eq!(read("printf image").await.unwrap().0, b"image");
+    let error = read("printf partial; echo 'No such file' >&2; exit 1").await;
+    assert_eq!(
+        error.unwrap_err().to_string(),
+        "No such file (exit status: 1)"
+    );
+}
+
+#[gpui_kit::test]
+async fn a_failed_file_read_names_the_machine(cx: &mut TestAppContext) {
+    let source = ImageSource::File {
+        path: "~/gone.png".into(),
+        machine: "agent-server".into(),
+        format: gpui_kit::ImageFormat::Png,
+        read: FileRead::Local("/nonexistent/gone.png".into()),
+    };
+    let renderer = cx.update(|cx| cx.svg_renderer());
+    let error = source.load(renderer, cx.executor()).await.unwrap_err();
+    assert_eq!(
+        format!("{error:#}"),
+        "could not read ~/gone.png on agent-server: No such file or directory (os error 2)"
+    );
 }
 
 fn show_inbox_link(
     chat: &mut ChatView,
     cx: &mut gpui_kit::Context<ChatView>,
+    machine: &str,
     session: &str,
     link: &str,
 ) {
     let question = json!({"questionId": format!("{session}:q1"), "sessionId": session, "state": "pending",
             "questions": [{"question": link, "options": [{"label": "Done"}]}]});
-    let message = json!({"type": "question_updated", "revision": 10, "question": question});
+    let message = json!({"type": "question_updated", "hostId": machine, "revision": 10, "question": question});
     for event in chat.hosts.receive(0, message) {
         chat.on_hub_event(0, event, cx);
     }
@@ -454,11 +547,17 @@ fn show_inbox_link(
 }
 
 #[gpui_kit::test]
-fn an_unopened_inbox_session_cannot_read_an_image_from_the_open_session(cx: &mut TestAppContext) {
+fn an_inbox_question_of_an_unlisted_session_reads_no_machine(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {
         chat.links.clear();
-        show_inbox_link(chat, cx, "s2", "[Review the screenshot](/tmp/preview.png)");
+        show_inbox_link(
+            chat,
+            cx,
+            "agent-server",
+            "s2",
+            "[Review the screenshot](/tmp/preview.png)",
+        );
     });
     draw(cx, window);
     let mut visual = VisualTestContext::from_window(window, cx);
