@@ -32,6 +32,7 @@ The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to
 - [x] Show the main session's last measured output speed next to the timer, for example `Thinking... 9s · 85 tok/s` or `Worked for 1m 23s · 85 tok/s`. Use the full model request duration, including the wait for the first token. Never show the parent's rate in a child view.
 - [x] Retain the last measured speed for each account, machine and session across switches, restarts and updates on this computer. Reopening an idle session shows `Last reply: 85 tok/s` without restoring a turn duration. Do not infer a rate when Desktop missed the start of a request or when the reply failed.
 - [x] Use live stream timing for each Thinking row. Show its elapsed time next to the chevron while the block streams. When it ends, keep the measured duration there, as for tool rows. Show no duration for untimed history. Do not change the turn total.
+- [x] A Thinking row shows the first line of the thought as its title, without the `**` marks around it. The opened text is unchanged.
 - [x] Show Pi’s rate for each Thinking block beside its chevron, collapsed or expanded, including after reopening the session. Mark estimated rates with `≈`. Leave the rate blank if the block has none. Never substitute the whole reply’s speed.
 
 ## How it works

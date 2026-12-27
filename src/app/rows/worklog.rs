@@ -195,6 +195,17 @@ struct EntryParts {
     key: String,
 }
 
+/// The first line of a thought, without the bold marks around a title; a title that is
+/// still streaming has no closing marks yet.
+fn thinking_title(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty());
+    let line = line.unwrap_or_default();
+    match line.strip_prefix("**") {
+        Some(title) => title.replacen("**", "", 1).trim_end_matches('*').to_owned(),
+        None => line.to_owned(),
+    }
+}
+
 fn entry_parts(ix: usize, row: &Row, rcx: &RowContext) -> Option<EntryParts> {
     match row {
         Row::Thinking(text, time, speed) => {
@@ -209,11 +220,10 @@ fn entry_parts(ix: usize, row: &Row, rcx: &RowContext) -> Option<EntryParts> {
                     Tone::Muted,
                 ));
             }
-            let first = text.lines().map(str::trim).find(|l| !l.is_empty());
             Some(EntryParts {
                 icon: Lucide::Bot,
                 heading: "Thinking".to_owned(),
-                preview: first.unwrap_or_default().to_owned(),
+                preview: thinking_title(text),
                 meta,
                 key: format!("thinking:{ix}"),
             })
@@ -432,4 +442,26 @@ fn entry_details(row: &Row, expanded: bool, rcx: &RowContext, cx: &App) -> Optio
         _ => return None,
     };
     Some(div().pl(rpx(28.)).pr_1().pt_1().pb_1p5().child(details))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::thinking_title;
+
+    #[test]
+    fn a_thinking_row_shows_its_title_without_the_bold_marks() {
+        for (text, title) in [
+            (
+                "**Locating plan configuration**",
+                "Locating plan configuration",
+            ),
+            ("\n**Plan** first\n\nThen **more**", "Plan first"),
+            ("**Locating pl", "Locating pl"),
+            ("**Locating plan*", "Locating plan"),
+            ("Compute 2**8 first", "Compute 2**8 first"),
+            ("", ""),
+        ] {
+            assert_eq!(thinking_title(text), title);
+        }
+    }
 }
