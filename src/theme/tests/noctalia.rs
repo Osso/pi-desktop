@@ -2,11 +2,12 @@ use super::EMERALD_500;
 use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 use pi_theme::{DARK, LIGHT};
 
+const GOLD: u32 = 0xe6b450;
+
 #[gpui_kit::test]
 fn noctalia_changes_follow_the_selected_theme(cx: &mut gpui_kit::TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("colors.json");
-    const GOLD: u32 = 0xe6b450;
     const INK: u32 = 0x0b0e14;
     const GREEN: u32 = 0xaad94c;
     const PURPLE: u32 = 0xab12cd;
@@ -127,7 +128,7 @@ fn theme_after_the_desktop_turns_light(
 fn the_open_app_turns_light_with_the_desktop(cx: &mut gpui_kit::TestAppContext) {
     let (name, primary) = theme_after_the_desktop_turns_light(crate::theme::SYSTEM, cx);
     assert_eq!(name, LIGHT);
-    assert_eq!(primary, gpui_kit::rgb(0xe6b450).into());
+    assert_eq!(primary, gpui_kit::rgb(GOLD).into());
 }
 
 #[gpui_kit::test]
