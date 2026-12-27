@@ -121,6 +121,16 @@ fn linkify_node(node: &Node, source: &str, output: &mut String, copied: &mut usi
             append_link(output, &label, &format!("https://{raw}"));
             *copied = end;
         }
+        // The text view would look for the file on this computer, not on the session's machine.
+        Node::Image(image) if is_bare_file_link(&image.url) => {
+            output.push_str(&source[*copied..start]);
+            if image.alt.is_empty() {
+                append_link(output, &escape_link_label(&image.url), &image.url);
+                *copied = end;
+            } else {
+                *copied = start + "!".len();
+            }
+        }
         Node::Link(_) | Node::LinkReference(_) | Node::Image(_) | Node::ImageReference(_) => {}
         _ => {
             if let Some(children) = node.children() {

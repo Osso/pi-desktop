@@ -503,6 +503,44 @@ fn clicking_inline_windows_image_reads_exact_remote_path_and_decodes_png(cx: &mu
     assert_decoded(&chat, &mut visual);
 }
 
+#[test]
+fn embedded_file_images_become_links_and_web_images_stay() {
+    let web = "![logo](https://host/logo.png)";
+    assert_eq!(linkify_markdown(web), web);
+    let source = r#"- ![First *person*](/tmp/a.png "title") and ![](~/b_1.png)
+- ![shot](C:\Pictures\c.png)"#;
+    assert_eq!(
+        markdown_links(source),
+        [
+            ("First person", "/tmp/a.png"),
+            ("~/b_1.png", "~/b_1.png"),
+            ("shot", r"C:\Pictures\c.png"),
+        ]
+        .map(|(label, path)| (label.to_owned(), path.to_owned()))
+    );
+}
+
+#[gpui_kit::test]
+fn clicking_an_embedded_file_image_reads_it_on_the_session_machine(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let content = json!({"type":"text", "text":"![First person](/tmp/t0350.png)"});
+    let message = json!({"role":"assistant", "content":[content]});
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(json!({"type":"message_end", "message":message}), cx);
+        chat.links.clear();
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    click_first_text(&mut visual, "message-text-0");
+    let request = file_request(&chat, &mut visual);
+    assert_eq!(request["sessionId"], "s1");
+    assert_eq!(request["path"], "/tmp/t0350.png");
+    let png = STANDARD.decode(PNG).unwrap();
+    deliver_file(&mut visual, &chat, &request, "image/png", png);
+    assert_decoded(&chat, &mut visual);
+}
+
 #[gpui_kit::test]
 fn a_remote_image_preview_accepts_only_its_own_read_reply(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
