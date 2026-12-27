@@ -83,7 +83,7 @@ fn render_pull_request_link(pr: crate::footer::PullRequest, cx: &App) -> Statefu
 fn pull_request_color(state: &str, cx: &App) -> Hsla {
     match state {
         "open" => tokens::completed(cx),
-        "merged" => cx.theme().primary,
+        "merged" => Palette::of(cx).accent_text(),
         _ => tokens::error(cx),
     }
 }

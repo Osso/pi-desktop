@@ -8,7 +8,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_widgets::dp;
+use gpui_widgets::{Palette, dp};
 
 use super::ChatView;
 use crate::theme::tokens;
@@ -116,7 +116,7 @@ impl ChatView {
                         .py_1()
                         .rounded_md()
                         .text_sm()
-                        .text_color(theme.primary)
+                        .text_color(Palette::of(cx).accent_text())
                         .child(Icon::new(Lucide::Download).size(dp(18.)))
                         .child(label)
                         .when(clickable, |el| {

@@ -15,7 +15,7 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_widgets::{Button, Look, Metal as _, Palette, Tone};
+use gpui_widgets::{Button, Metal as _, Palette};
 use serde_json::json;
 
 use super::ChatView;
@@ -506,18 +506,6 @@ impl ChatView {
         Some(format!("{percent:.0}% context"))
     }
 
-    fn primary_button(id: impl Into<ElementId>, selector: &'static str) -> Stateful<Div> {
-        div()
-            .id(id)
-            .debug_selector(move || selector.into())
-            .size(rpx(32.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-    }
-
     fn render_stop(&self, cx: &Context<Self>) -> AnyElement {
         let p = Palette::of(cx);
         let session = self.session.selected.clone();
@@ -554,33 +542,24 @@ impl ChatView {
     }
 
     fn render_send(&self, enabled: bool, cx: &Context<Self>) -> AnyElement {
-        let p = Palette::of(cx);
         let tip = self.send_tooltip();
         // A repaint between press and release must not transfer the click to another recipient.
         let owner = self.session.selected.clone();
         let child = self.session.child.as_ref().map(|c| c.id.clone());
         let id = SharedString::from(format!("composer-send:{owner:?}:{child:?}"));
-        Self::primary_button(id, "composer-send")
-            .role(Role::Button)
-            .aria_label(tip)
-            .key(&p, Tone::Accent, Look::Rest)
-            .text_color(p.on_accent)
-            .when(!enabled, |el| el.opacity(0.3))
-            .when(enabled, |el| {
-                el.cursor_pointer()
-                    .hover(|el| el.key(&p, Tone::Accent, Look::Hover))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if !this.body_view()
-                            && this.composer_targets(owner.as_ref(), child.as_deref())
-                        {
-                            this.submit(window, cx);
-                        }
-                    }))
-            })
-            .tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
-            })
-            .child(Icon::new(Lucide::ArrowUp).size(rpx(16.)))
+        Button::new(id)
+            .debug_selector(|| "composer-send".into())
+            .primary()
+            .icon(Icon::new(Lucide::ArrowUp).size(rpx(16.)))
+            .accessibility_label(tip)
+            .tooltip(tip)
+            .rounded_full()
+            .disabled(!enabled)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if !this.body_view() && this.composer_targets(owner.as_ref(), child.as_deref()) {
+                    this.submit(window, cx);
+                }
+            }))
             .into_any_element()
     }
 }
