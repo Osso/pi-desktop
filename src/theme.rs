@@ -229,6 +229,8 @@ fn apply_system_scale(scale: f32, cx: &mut App) {
     let theme = Theme::global_mut(cx);
     theme.font_size = font_size;
     theme.mono_font_size = mono_font_size;
+    // Code blocks in replies read their size from the base theme.
+    Theme::sync_base(cx);
 }
 
 /// Apply the saved text size, if any; an unreadable or invalid file is an error.

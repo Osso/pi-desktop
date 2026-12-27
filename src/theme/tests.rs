@@ -91,6 +91,8 @@ fn system_scale_changes_both_fonts_without_changing_zoom(cx: &mut gpui_kit::Test
         super::apply_system_scale(1.5, cx);
         assert_eq!(f32::from(cx.theme().font_size), 30.);
         assert_eq!(f32::from(cx.theme().mono_font_size), 26.25);
+        let base = gpui_kit::base::Theme::global(cx);
+        assert_eq!(f32::from(base.tokens.typography.mono_md.size), 26.25);
         assert_eq!(super::interface_size_percent(cx), 125);
         super::apply_system_scale(1., cx);
         assert_eq!(f32::from(cx.theme().font_size), 20.);
