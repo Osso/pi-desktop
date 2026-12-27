@@ -1,12 +1,9 @@
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
 
-use super::{
-    ChatView, DirectRead, FileRead, ImageSource, LinkOrigin, STANDARD, fetch_image, is_image_ref,
-    linkify_markdown, open_link,
-};
-use crate::app::tests::{draw, open_chat};
-use base64::Engine as _;
+use super::{ChatView, LinkOrigin, fetch_image, is_image_ref, linkify_markdown, open_link};
+use crate::app::tests::{apply_frame, draw, open_chat};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext, point, px, size,
@@ -176,36 +173,6 @@ fn does_not_link_filenames_versions_code_or_existing_link_labels() {
 }
 
 #[test]
-fn a_failed_remote_read_reports_the_tool_error_instead_of_decoding_it() {
-    let response = json!({"success": true, "data": {"result": {
-        "isError": true, "content": [{"type": "text", "text": "Permission denied: preview"}]
-    }}});
-    for format in [gpui_kit::ImageFormat::Svg, gpui_kit::ImageFormat::Png] {
-        let error = super::decode_read_response(&response, format).unwrap_err();
-        assert_eq!(error.to_string(), "Permission denied: preview");
-    }
-}
-
-#[test]
-fn remote_text_svg_accepts_complete_markup_and_rejects_truncated_markup() {
-    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
-    let mut response =
-        json!({"success":true,"data":{"result":{"content":[{"type":"text","text":svg}]}}});
-    let format = gpui_kit::ImageFormat::Svg;
-    assert_eq!(
-        super::decode_read_response(&response, format).unwrap(),
-        (svg.as_bytes().to_vec(), format)
-    );
-    response["data"]["result"]["details"] = json!({"truncation":{"truncated":true}});
-    assert_eq!(
-        super::decode_read_response(&response, format)
-            .unwrap_err()
-            .to_string(),
-        "the SVG exceeds the session's read limit"
-    );
-}
-
-#[test]
 fn web_image_fetch_keeps_the_query_string() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let url = format!(
@@ -302,35 +269,6 @@ fn assert_pdf_click_opens_path(cx: &mut TestAppContext, path: &str, expected: &s
 }
 
 #[gpui_kit::test]
-#[ignore = "requires two different test PDFs at PI_DESKTOP_TEST_PDF on this computer and agent-server"]
-fn clicking_remote_pdf_over_ssh_opens_the_remote_fixture(cx: &mut TestAppContext) {
-    let path = std::env::var("PI_DESKTOP_TEST_PDF").unwrap();
-    assert_eq!(
-        std::fs::read(&path).unwrap(),
-        b"%PDF-1.4\nlocal test fixture\n"
-    );
-    let (window, chat) = open_chat(cx);
-    chat.update(cx, |chat, cx| {
-        let message =
-            json!({"role":"assistant", "content":[{"type":"text","text":format!("`{path}`")}]});
-        chat.apply_rpc(json!({"type":"message_end", "message":message}), cx);
-        cx.notify();
-    });
-    draw(cx, window);
-    let mut visual = VisualTestContext::from_window(window, cx);
-    click_first_text(&mut visual, "message-text-0");
-    let opened = reqwest::Url::parse(&cx.opened_url().expect("remote copy opened"))
-        .unwrap()
-        .to_file_path()
-        .unwrap();
-    assert_ne!(opened, std::path::Path::new(&path));
-    assert_eq!(
-        std::fs::read(&opened).unwrap(),
-        b"%PDF-1.4\nremote test fixture\n"
-    );
-}
-
-#[gpui_kit::test]
 fn a_local_message_image_opens_and_escape_or_the_backdrop_closes_it(cx: &mut TestAppContext) {
     let home = std::env::home_dir().unwrap();
     let directory = tempfile::tempdir_in(&home).unwrap();
@@ -417,6 +355,7 @@ fn click_first_text(visual: &mut VisualTestContext, selector: &'static str) {
 /// `worker` runs `s2`; `s1` on `agent-server` stays the open session.
 fn list_unopened_session(chat: &mut ChatView, local: bool) {
     let mut worker = crate::server::Host::new("worker".into(), local);
+    worker.status = crate::server::Status::Online;
     worker.sessions = chat.hosts.list[0].sessions.clone();
     worker.sessions[0].session_id = "s2".into();
     worker.sessions[0].cwd = "/work".into();
@@ -464,55 +403,19 @@ fn an_inbox_image_on_this_computer_opens_while_a_remote_session_is_open(cx: &mut
 
 #[gpui_kit::test]
 fn an_inbox_image_on_another_machine_is_read_there(cx: &mut TestAppContext) {
-    let (_, chat) = open_chat(cx);
-    chat.update(cx, |chat, cx| {
-        list_unopened_session(chat, false);
-        show_inbox_link(chat, cx, "worker", "s2", "[Review](/tmp/preview.png)");
-        let origin = LinkOrigin::Inbox {
-            host: 1,
-            question_id: "s2:q1".into(),
-        };
-        for (path, expected) in [
-            ("/tmp/it's.png", "cat < '/tmp/it'\\''s.png'"),
-            ("~/shot.png", "cat < 'shot.png'"),
-            ("shot.png", "cat < '/work/shot.png'"),
-        ] {
-            let (source, _) = chat
-                .file_image_source(path, gpui_kit::ImageFormat::Png, &origin, cx)
-                .unwrap();
-            let ImageSource::File {
-                machine,
-                read: FileRead::Direct(DirectRead::Ssh(command)),
-                ..
-            } = source
-            else {
-                panic!("{path} is not read over SSH");
-            };
-            let args: Vec<_> = command.get_args().collect();
-            assert_eq!(args[args.len() - 2..], ["worker", expected]);
-            assert_eq!(machine, "worker");
-        }
-        assert!(
-            chat.hosts.take_outbox(0).is_empty(),
-            "read by the open session"
-        );
-    });
-}
-
-#[gpui_kit::test]
-async fn a_failed_file_read_names_the_machine(cx: &mut TestAppContext) {
-    let source = ImageSource::File {
-        path: "~/gone.png".into(),
-        machine: "agent-server".into(),
-        format: gpui_kit::ImageFormat::Png,
-        read: FileRead::Direct(DirectRead::Local("/nonexistent/gone.png".into())),
-    };
-    let renderer = cx.update(|cx| cx.svg_renderer());
-    let error = source.load(renderer, cx.executor()).await.unwrap_err();
-    assert_eq!(
-        format!("{error:#}"),
-        "could not read ~/gone.png on agent-server: No such file or directory (os error 2)"
+    let (_, chat) = click_inbox_link(cx, false, "[Review](~//shot.png)");
+    let request = file_request(&chat, cx);
+    assert_eq!(request["hostId"], "worker");
+    assert_eq!(request["sessionId"], "s2");
+    assert_eq!(request["path"], "~/shot.png");
+    deliver_file(
+        cx,
+        &chat,
+        &request,
+        "image/png",
+        STANDARD.decode(PNG).unwrap(),
     );
+    assert_decoded(&chat, cx);
 }
 
 fn show_inbox_link(
@@ -554,21 +457,27 @@ fn an_inbox_question_of_an_unlisted_session_reads_no_machine(cx: &mut TestAppCon
     visual.update(|window, cx| assert_eq!(window.notifications(cx).len(), 1));
 }
 
-fn deliver_remote_read(
+/// The one command sent for a clicked link.
+fn file_request(chat: &Entity<ChatView>, cx: &mut TestAppContext) -> serde_json::Value {
+    let [request]: [serde_json::Value; 1] = chat
+        .update(cx, |chat, _| chat.hosts.take_outbox(0))
+        .try_into()
+        .expect("one request after the click");
+    assert_eq!(request["type"], "read_session_file");
+    request
+}
+
+fn deliver_file(
     cx: &mut TestAppContext,
     chat: &Entity<ChatView>,
     request: &serde_json::Value,
-    result: serde_json::Value,
+    mime_type: &str,
+    data: Vec<u8>,
 ) {
-    let reply = json!({"type":"response", "command":"call_tool", "id":request["command"]["id"],
-            "success":true, "data":{"result":result}});
-    let response = json!({"type":"response", "command":"session_rpc", "id":request["id"],
-            "success":true, "data":{"response":reply}});
-    chat.update(cx, |chat, cx| {
-        for event in chat.hosts.receive(0, response) {
-            chat.on_hub_event(0, event, cx);
-        }
-    });
+    let data = json!({"mimeType": mime_type, "data": STANDARD.encode(data)});
+    let reply = json!({"type": "response", "command": "read_session_file", "id": request["id"],
+            "success": true, "data": data});
+    apply_frame(chat, cx, reply);
     cx.run_until_parked();
 }
 
@@ -585,24 +494,12 @@ fn clicking_inline_windows_image_reads_exact_remote_path_and_decodes_png(cx: &mu
     draw(cx, window);
     let mut visual = VisualTestContext::from_window(window, cx);
     click_first_text(&mut visual, "message-text-0");
-
-    let [request]: [serde_json::Value; 1] = chat
-        .update(&mut visual, |chat, _| chat.hosts.take_outbox(0))
-        .try_into()
-        .expect("one remote request after clicking the screenshot");
-    assert_eq!(request["type"], "session_rpc");
+    let request = file_request(&chat, &mut visual);
+    assert_eq!(request["hostId"], "agent-server");
     assert_eq!(request["sessionId"], "s1");
-    let command = &request["command"];
-    assert_eq!(command["type"], "call_tool");
-    assert_eq!(command["toolName"], "read");
-    assert_eq!(command["params"]["path"], WINDOWS_SCREENSHOT);
-
-    deliver_remote_read(
-        &mut visual,
-        &chat,
-        &request,
-        json!({"content":[{"type":"image", "mimeType":"image/png", "data":PNG}]}),
-    );
+    assert_eq!(request["path"], WINDOWS_SCREENSHOT);
+    let png = STANDARD.decode(PNG).unwrap();
+    deliver_file(&mut visual, &chat, &request, "image/png", png);
     assert_decoded(&chat, &mut visual);
 }
 
@@ -612,40 +509,43 @@ fn a_remote_image_preview_accepts_only_its_own_read_reply(cx: &mut TestAppContex
     chat.update(cx, |chat, _| chat.links.clear());
     draw(cx, window);
     invoke_message_link(cx, window, &chat, "~/first.png");
-    let [first]: [serde_json::Value; 1] = chat
-        .update(cx, |chat, _| chat.hosts.take_outbox(0))
-        .try_into()
-        .unwrap();
+    let first = file_request(&chat, cx);
     invoke_message_link(cx, window, &chat, "~/remote.svg");
-    let [request]: [serde_json::Value; 1] = chat
-        .update(cx, |chat, _| chat.hosts.take_outbox(0))
-        .try_into()
-        .unwrap();
-    assert_eq!(request["type"], "session_rpc");
-    assert_eq!(request["sessionId"], "s1");
-    let command = &request["command"];
-    assert_eq!(command["toolName"], "read");
-    assert_eq!(command["params"]["path"], "~/remote.svg");
-    deliver_remote_read(
-        cx,
+    let second = file_request(&chat, cx);
+    apply_frame(
         &chat,
-        &first,
-        json!({"isError":true,"content":[{"type":"text","text":"first.png is missing"}]}),
+        cx,
+        json!({"type": "response", "command": "read_session_file", "id": first["id"], "success": false,
+            "error": {"code": "read_failed", "message": "Could not read first.png"}}),
     );
+    cx.run_until_parked();
     assert!(chat.read_with(cx, |chat, _| chat.image_viewer.is_open()));
     cx.update_window(window, |_, window, cx| {
         assert!(window.notifications(cx).is_empty())
     })
     .unwrap();
-    // The second path suggests SVG, but its read returns PNG bytes and a text note.
-    deliver_remote_read(
+    // The path suggests SVG, but the file holds a PNG.
+    let png = STANDARD.decode(PNG).unwrap();
+    deliver_file(cx, &chat, &second, "image/png", png);
+    assert_decoded(&chat, cx);
+}
+
+#[gpui_kit::test]
+fn a_remote_svg_opens_although_the_server_does_not_name_its_type(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| chat.links.clear());
+    draw(cx, window);
+    invoke_message_link(cx, window, &chat, "/tmp/plot.svg");
+    let request = file_request(&chat, cx);
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="1"></svg>"#;
+    deliver_file(
         cx,
         &chat,
         &request,
-        json!({"content":[
-            {"type":"text", "text":"Read image file [image/png]"},
-            {"type":"image", "mimeType":"image/png", "data":PNG}
-        ]}),
+        "application/octet-stream",
+        svg.to_vec(),
     );
-    assert_decoded(&chat, cx);
+    chat.read_with(cx, |chat, _| {
+        assert!(chat.image_viewer.open.as_ref().unwrap().image.is_some());
+    });
 }

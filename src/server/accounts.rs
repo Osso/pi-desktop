@@ -562,6 +562,15 @@ impl Hosts {
         self.on_host(ix, |host| host.rename_session(session_id, name))
     }
 
+    pub fn read_session_file(
+        &mut self,
+        ix: usize,
+        session_id: &str,
+        path: &str,
+    ) -> Result<FileReply, String> {
+        self.on_host(ix, |host| host.read_session_file(session_id, path))
+    }
+
     /// Ask every online machine for its archived sessions.
     pub fn list_archived_sessions(&mut self) -> Result<(), String> {
         // An error only when no hub is connected: the others still list theirs.
@@ -791,6 +800,11 @@ impl Hosts {
         message: Value,
     ) -> Vec<Event> {
         let result = pending.response_data(message);
+        if let Pending::ReadFile(reply) = pending {
+            // The viewer may have closed.
+            let _ = reply.send(result.map_err(|error| file_read_error(&error)));
+            return Vec::new();
+        }
         match host {
             Some(ix) => {
                 if let (Ok(_), Pending::Unarchive { session_id, .. }) = (&result, &pending) {
@@ -1046,5 +1060,16 @@ fn authsudo_proof(account: usize, host_id: &str, data: &Value) -> AuthsudoProof 
             instance: instance.to_owned(),
         },
         None => AuthsudoProof::Malformed,
+    }
+}
+
+fn file_read_error(error: &Value) -> String {
+    match error["code"].as_str() {
+        Some("unknown_command") => {
+            "the pi server on this machine is too old to send files. Update it.".into()
+        }
+        _ => error["message"]
+            .as_str()
+            .map_or_else(|| error_text(error), str::to_owned),
     }
 }

@@ -69,8 +69,7 @@ impl ChatView {
     }
 
     fn dispatch_rpc(&mut self, event: &mut Value, cx: &mut Context<Self>) -> bool {
-        self.image_viewer.receive_rpc(event)
-            || self.on_workflow_event(event, cx)
+        self.on_workflow_event(event, cx)
             || self.on_footer_event(event, cx)
             || self.on_agent_event(event, cx)
             || self.on_picker_event(event, cx)

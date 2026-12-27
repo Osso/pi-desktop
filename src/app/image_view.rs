@@ -2,9 +2,7 @@
 
 use std::{borrow::Cow, path::Path, sync::Arc, time::Duration};
 
-use anyhow::{Context as _, Result, anyhow, bail};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use futures::{channel::oneshot, future::Either, future::select};
+use anyhow::{Result, bail};
 use gpui_kit::component::{
     ActiveTheme as _, WindowExt as _,
     notification::Notification,
@@ -13,11 +11,9 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use markdown::{ParseOptions, mdast::Node, to_mdast};
 use reqwest::Url;
-use serde_json::{Value, json};
 
-use super::{ChatView, linked_file::DirectRead};
+use super::{ChatView, linked_file::LinkedFile};
 
-const READ_ID_PREFIX: &str = "image-read-";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const OVERLAY_MARGIN: f32 = 24.;
 
@@ -141,12 +137,6 @@ fn is_pdf_path(text: &str) -> bool {
         .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-}
-
-/// Keep a `~/` file link relative even if another slash follows the home prefix.
-pub(super) fn home_relative_path(path: &str) -> Option<&str> {
-    path.strip_prefix("~/")
-        .map(|rest| rest.trim_start_matches('/'))
 }
 
 fn is_file_path(text: &str) -> bool {
@@ -347,39 +337,9 @@ fn open_link(
 
 enum ImageSource {
     Web(Url, ImageFormat),
-    File {
-        path: String,
-        machine: String,
-        format: ImageFormat,
-        read: FileRead,
-    },
+    File(LinkedFile, ImageFormat),
     /// An image the transcript already holds.
     Shown(Arc<Image>),
-}
-
-enum FileRead {
-    Direct(DirectRead),
-    /// The open session's `read` tool.
-    Session(oneshot::Receiver<Value>),
-}
-
-impl FileRead {
-    async fn load(
-        self,
-        format: ImageFormat,
-        executor: BackgroundExecutor,
-    ) -> Result<(Vec<u8>, ImageFormat)> {
-        match self {
-            Self::Direct(read) => Ok((read.bytes()?, format)),
-            Self::Session(response) => {
-                let timeout = executor.timer(LOAD_TIMEOUT);
-                match select(response, timeout).await {
-                    Either::Left((response, _)) => decode_read_response(&response?, format),
-                    Either::Right(_) => bail!("the session did not finish reading the image"),
-                }
-            }
-        }
-    }
 }
 
 impl ImageSource {
@@ -392,17 +352,11 @@ impl ImageSource {
         let image = match self {
             Self::Shown(image) => image,
             Self::Web(url, format) => bytes(format, fetch_image(url)?),
-            Self::File {
-                path,
-                machine,
-                format,
-                read,
-            } => {
-                let (data, format) = read
-                    .load(format, executor)
-                    .await
-                    .with_context(|| format!("could not read {path} on {machine}"))?;
-                bytes(format, data)
+            Self::File(file, format) => {
+                let content = file.load(executor).await?;
+                let sent = content.mime_type.as_deref();
+                let format = sent.and_then(ImageFormat::from_mime_type).unwrap_or(format);
+                bytes(format, content.data)
             }
         };
         let image = image.to_image_data(renderer)?;
@@ -428,74 +382,15 @@ fn fetch_image(url: Url) -> Result<Vec<u8>> {
         .to_vec())
 }
 
-fn decode_read_response(response: &Value, format: ImageFormat) -> Result<(Vec<u8>, ImageFormat)> {
-    if response["success"] != true {
-        bail!(
-            "{}",
-            response["error"]
-                .as_str()
-                .unwrap_or("the session could not read the file")
-        );
-    }
-    let result = &response["data"]["result"];
-    let content = result["content"]
-        .as_array()
-        .ok_or_else(|| anyhow!("the session did not return image content"))?;
-    let first_text = || content.iter().find_map(|block| block["text"].as_str());
-    if result["isError"] == true {
-        bail!(
-            "{}",
-            first_text()
-                .filter(|text| !text.is_empty())
-                .unwrap_or("the session could not read the file")
-        );
-    }
-    if let Some(image) = content.iter().find(|block| block["type"] == "image") {
-        return decode_image_block(image);
-    }
-    if format == ImageFormat::Svg {
-        // With no image block, Pi can return SVG markup subject to its text size limit.
-        if result["details"]["truncation"]["truncated"] == true {
-            bail!("the SVG exceeds the session's read limit");
-        }
-        if let Some(text) = first_text() {
-            return Ok((text.as_bytes().to_vec(), format));
-        }
-    }
-    bail!("the session did not return an image")
-}
-
-fn decode_image_block(image: &Value) -> Result<(Vec<u8>, ImageFormat)> {
-    let mime = image["mimeType"].as_str().unwrap_or_default();
-    let format = ImageFormat::from_mime_type(mime)
-        .ok_or_else(|| anyhow!("unsupported image type: {mime}"))?;
-    let data = image["data"]
-        .as_str()
-        .ok_or_else(|| anyhow!("the session did not return image bytes"))?;
-    Ok((
-        STANDARD
-            .decode(data)
-            .context("invalid image data from the session")?,
-        format,
-    ))
-}
-
-struct PendingRead {
-    id: String,
-    response: oneshot::Sender<Value>,
-}
-
 struct Overlay {
     image: Option<Arc<RenderImage>>,
     previous_focus: Option<FocusHandle>,
-    read: Option<PendingRead>,
     _load: Task<()>,
 }
 
 pub(super) struct ImageViewer {
     focus: FocusHandle,
     open: Option<Overlay>,
-    next_read: u64,
 }
 
 impl ImageViewer {
@@ -503,31 +398,11 @@ impl ImageViewer {
         Self {
             focus: cx.focus_handle(),
             open: None,
-            next_read: 0,
         }
     }
 
     pub(super) fn is_open(&self) -> bool {
         self.open.is_some()
-    }
-
-    pub(super) fn receive_rpc(&mut self, event: &Value) -> bool {
-        let Some(id) = event["id"]
-            .as_str()
-            .filter(|id| id.starts_with(READ_ID_PREFIX))
-        else {
-            return false;
-        };
-        if event["type"] != "response" || event["command"] != "call_tool" {
-            return false;
-        }
-        if let Some(overlay) = &mut self.open
-            && overlay.read.as_ref().is_some_and(|read| read.id == id)
-            && let Some(read) = overlay.read.take()
-        {
-            let _ = read.response.send(event.clone());
-        }
-        true
     }
 }
 
@@ -540,17 +415,15 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         let source = match reference {
-            ImageRef::Web(url, format) => Ok((ImageSource::Web(url, format), None)),
-            ImageRef::File(path, format) => self.file_image_source(path, format, origin, cx),
+            ImageRef::Web(url, format) => Ok(ImageSource::Web(url, format)),
+            ImageRef::File(path, format) => self
+                .linked_file(path, origin, cx)
+                .map(|file| ImageSource::File(file, format)),
         };
-        let (source, read) = match source {
-            Ok(source) => source,
-            Err(err) => {
-                show_image_error(&err, window, cx);
-                return;
-            }
-        };
-        self.load_image(source, read, window, cx);
+        match source {
+            Ok(source) => self.load_image(source, window, cx),
+            Err(err) => show_image_error(&err, window, cx),
+        }
     }
 
     /// Enlarge an image the transcript already shows.
@@ -560,16 +433,10 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.load_image(ImageSource::Shown(image), None, window, cx);
+        self.load_image(ImageSource::Shown(image), window, cx);
     }
 
-    fn load_image(
-        &mut self,
-        source: ImageSource,
-        read: Option<PendingRead>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn load_image(&mut self, source: ImageSource, window: &mut Window, cx: &mut Context<Self>) {
         self.close_image(window, cx);
         let previous_focus = window.focused(cx);
         let renderer = cx.svg_renderer();
@@ -584,43 +451,10 @@ impl ChatView {
         self.image_viewer.open = Some(Overlay {
             image: None,
             previous_focus,
-            read,
             _load: load,
         });
         window.focus(&self.image_viewer.focus, cx);
         cx.notify();
-    }
-
-    fn file_image_source(
-        &mut self,
-        path: &str,
-        format: ImageFormat,
-        origin: &LinkOrigin,
-        cx: &mut Context<Self>,
-    ) -> Result<(ImageSource, Option<PendingRead>)> {
-        let source = self.link_source(origin)?;
-        let machine = source.host.host_id.clone();
-        let file = |read| ImageSource::File {
-            path: path.to_owned(),
-            machine,
-            format,
-            read,
-        };
-        if source.host.local || !source.open {
-            return Ok((file(FileRead::Direct(source.direct_read(path)?)), None));
-        }
-        self.image_viewer.next_read += 1;
-        let id = format!("{READ_ID_PREFIX}{}", self.image_viewer.next_read);
-        self.queue_rpc(
-            json!({"type": "call_tool", "id": id, "toolName": "read", "params": {"path": path}}),
-            cx,
-        )
-        .map_err(anyhow::Error::msg)?;
-        let (response, receiver) = oneshot::channel();
-        Ok((
-            file(FileRead::Session(receiver)),
-            Some(PendingRead { id, response }),
-        ))
     }
 
     fn finish_image_load(

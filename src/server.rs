@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use futures::channel::oneshot;
 use serde_json::{Map, Value, json};
 
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -172,6 +173,9 @@ enum AttachMode {
     BusyObserver,
 }
 
+/// The data of a `read_session_file` reply (`mimeType`, base64 `data`), or its error.
+pub type FileReply = oneshot::Receiver<Result<Value, String>>;
+
 /// What an outer command id was for.
 #[derive(Debug)]
 enum Pending {
@@ -245,6 +249,8 @@ enum Pending {
     ListDirectory {
         path: String,
     },
+    /// `read_session_file`; dropped with the connection.
+    ReadFile(oneshot::Sender<Result<Value, String>>),
     /// `move_session` to machine `to`; `dry_run` asks for the plan only.
     Move {
         session_id: String,
@@ -608,6 +614,17 @@ impl Host {
         Ok(())
     }
 
+    /// Read a file as `session_id` sees it. The session need not be loaded or attached.
+    fn read_session_file(&mut self, session_id: &str, path: &str) -> Result<FileReply, String> {
+        self.require_online()?;
+        let (reply, receiver) = oneshot::channel();
+        self.request(
+            json!({"type": "read_session_file", "sessionId": session_id, "path": path}),
+            Pending::ReadFile(reply),
+        );
+        Ok(receiver)
+    }
+
     /// Ask for the machine's archived sessions.
     fn list_archived(&mut self) -> Result<(), String> {
         self.require_online()?;
@@ -851,7 +868,7 @@ mod logins;
 mod project_move;
 mod quotas;
 mod summary;
-pub use accounts::{Account, Hosts, shown_order};
+pub use accounts::{Hosts, shown_order};
 pub use device_requests::{DeviceDecision, DeviceRequest};
 pub use dismissed::DismissedSessions;
 pub use inbox::{IdleSession, InboxItem, InboxState, SecretPromptItem};

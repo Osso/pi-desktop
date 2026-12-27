@@ -1,18 +1,14 @@
-//! Open local PDFs directly. For remote sessions, open only a completed private copy.
-use std::path::PathBuf;
-use std::process::Command;
+//! Open local PDFs directly. For other machines, open only a completed private copy.
 
-use anyhow::{Context as _, Result, bail};
+use std::io::Write as _;
+
+use anyhow::{Context as _, Result};
 use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::*;
 use reqwest::Url;
 use tempfile::TempPath;
 
-use super::{
-    ChatView,
-    image_view::{LinkOrigin, home_relative_path},
-    linked_file::{remote_cat, ssh},
-};
+use super::{ChatView, image_view::LinkOrigin};
 
 impl ChatView {
     pub(super) fn open_pdf(
@@ -22,32 +18,31 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) = self.open_pdf_with(path, origin, ssh(), window, cx) {
+        if let Err(error) = self.load_pdf(path, origin, window, cx) {
             show_error(error, window, cx);
         }
     }
 
-    fn open_pdf_with(
+    fn load_pdf(
         &mut self,
         path: &str,
         origin: &LinkOrigin,
-        ssh: Command,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        let source = self.link_source(origin)?;
-        if source.host.local {
-            let url = local_pdf_url(path)?;
+        let file = self.linked_file(path, origin, cx)?;
+        if let Some(path) = file.local_path() {
+            let url = Url::from_file_path(path)
+                .ok()
+                .context("Could not resolve the PDF path")?;
             cx.open_url(url.as_str());
             return Ok(());
         }
-        let destination = source.ssh_destination()?;
-        let path = path.to_owned();
-        let download = cx
-            .background_executor()
-            .spawn(async move { fetch_pdf(ssh, &destination, &path) });
+        let executor = cx.background_executor().clone();
+        let load = file.load(executor.clone());
+        let copy = executor.spawn(async move { private_copy(&load.await?.data) });
         cx.spawn_in(window, async move |view, cx| {
-            let result = download.await;
+            let result = copy.await;
             let _ = view.update_in(cx, |chat, window, cx| match result {
                 Ok(copy) => {
                     let url = Url::from_file_path(&copy).expect("absolute temporary file path");
@@ -62,34 +57,12 @@ impl ChatView {
     }
 }
 
-fn local_pdf_url(path: &str) -> Result<Url> {
-    let file = match home_relative_path(path) {
-        Some(relative) => std::env::home_dir()
-            .context("Could not find the home directory")?
-            .join(relative),
-        None => PathBuf::from(path),
-    };
-    Url::from_file_path(file)
-        .ok()
-        .context("Could not resolve the PDF path")
-}
-
-fn fetch_pdf(ssh: Command, destination: &str, path: &str) -> Result<TempPath> {
-    let copy = tempfile::Builder::new()
+fn private_copy(data: &[u8]) -> Result<TempPath> {
+    let mut copy = tempfile::Builder::new()
         .prefix("pi-desktop-")
         .suffix(".pdf")
         .tempfile()?;
-    let result = remote_cat(ssh, destination, path)
-        .stdout(copy.as_file().try_clone()?)
-        .output()
-        .with_context(|| format!("fetch PDF from {destination}"))?;
-    if !result.status.success() {
-        bail!(
-            "PDF transfer from {destination} failed ({}): {}",
-            result.status,
-            String::from_utf8_lossy(&result.stderr).trim()
-        );
-    }
+    copy.write_all(data)?;
     Ok(copy.into_temp_path())
 }
 
@@ -103,63 +76,55 @@ fn show_error(error: anyhow::Error, window: &mut Window, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::LinkOrigin;
-    use crate::app::tests::open_chat;
+    use crate::app::tests::{apply_frame, open_chat};
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
     use gpui_kit::component::WindowExt as _;
     use gpui_kit::{AppContext as _, TestAppContext};
     use reqwest::Url;
+    use serde_json::json;
     use std::os::unix::fs::PermissionsExt as _;
-    use std::process::Command;
 
     #[gpui_kit::test]
-    fn remote_pdf_opens_only_complete_remote_bytes(cx: &mut TestAppContext) {
+    fn a_remote_pdf_opens_a_private_copy_of_the_files_bytes(cx: &mut TestAppContext) {
+        const PDF: &[u8] = b"%PDF-1.4\nremote \xff fixture";
         let (window, chat) = open_chat(cx);
-        let fixture = tempfile::tempdir().unwrap();
-        let local = tempfile::Builder::new()
-            .prefix("owner's #1% ")
-            .suffix(".pdf")
-            .tempfile_in(std::env::home_dir().unwrap())
-            .unwrap()
-            .into_temp_path();
-        std::fs::write(&local, b"local copy").unwrap();
-        let path = format!("~//{}", local.file_name().unwrap().to_str().unwrap());
-        // Run the received command in a separate directory, as the remote SSH user.
-        let remote = fixture.path().join("remote");
-        std::fs::create_dir(&remote).unwrap();
-        let remote_file = remote.join(local.file_name().unwrap());
-        std::fs::write(&remote_file, b"%PDF-1.4\nremote fixture").unwrap();
-        for fail in [true, false] {
-            let mut ssh = Command::new("/bin/sh");
-            ssh.current_dir(&remote).args([
-                "-c",
-                if fail {
-                    "printf partial; exit 17"
-                } else {
-                    "test \"$1\" = agent-server || exit 19; exec /bin/sh -c \"$2\""
-                },
-                "test-ssh",
-            ]);
+        chat.update(cx, |chat, _| chat.links.clear());
+        for reply in [
+            json!({"success": false, "error": {"code": "read_failed", "message": "Permission denied"}}),
+            json!({"success": true, "data": {"mimeType": "application/pdf", "data": STANDARD.encode(PDF)}}),
+        ] {
             cx.update_window(window, |_, window, cx| {
                 chat.update(cx, |chat, cx| {
-                    chat.open_pdf_with(&path, &LinkOrigin::Session, ssh, window, cx)
-                        .unwrap();
+                    chat.open_pdf("/tmp/review.pdf", &LinkOrigin::Session, window, cx)
                 })
             })
             .unwrap();
+            let mut sent = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+            let request = sent.pop().unwrap();
+            assert_eq!(request["type"], "read_session_file");
+            assert_eq!(request["sessionId"], "s1");
+            assert_eq!(request["path"], "/tmp/review.pdf");
+            let failed = reply["success"] == false;
+            let mut frame = reply;
+            frame["type"] = json!("response");
+            frame["id"] = request["id"].clone();
+            apply_frame(&chat, cx, frame);
             cx.run_until_parked();
-            if fail {
-                assert!(cx.opened_url().is_none());
-                cx.update_window(window, |_, window, cx| {
-                    assert_eq!(window.notifications(cx).len(), 1)
-                })
-                .unwrap();
-            }
+            assert_eq!(cx.opened_url().is_none(), failed);
+            cx.update_window(window, |_, window, cx| {
+                assert_eq!(
+                    window.notifications(cx).len(),
+                    1,
+                    "only the failed read reports"
+                )
+            })
+            .unwrap();
         }
         let opened = Url::parse(&cx.opened_url().unwrap())
             .unwrap()
             .to_file_path()
             .unwrap();
-        assert_ne!(opened, local.to_path_buf());
-        assert_eq!(std::fs::read(&opened).unwrap(), b"%PDF-1.4\nremote fixture");
+        assert_eq!(std::fs::read(&opened).unwrap(), PDF);
         assert_eq!(
             std::fs::metadata(&opened).unwrap().permissions().mode() & 0o077,
             0
@@ -171,11 +136,6 @@ mod tests {
         assert_eq!(
             std::fs::metadata(&opened).unwrap_err().kind(),
             std::io::ErrorKind::NotFound
-        );
-        assert_eq!(std::fs::read(&local).unwrap(), b"local copy");
-        assert_eq!(
-            std::fs::read(remote_file).unwrap(),
-            b"%PDF-1.4\nremote fixture"
         );
     }
 }

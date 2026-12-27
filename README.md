@@ -141,11 +141,14 @@ Key combinations in this guide are defaults. See [Settings](#settings) to change
   - For normal live and inbox questions, press Ctrl+V in the **Other** or free-text field to paste an image. Each image shows a thumbnail and a **Remove** button. You can send images alone or with text, up to four PNG, JPEG, GIF, or WebP images per dialog (4 MiB total). Approval dialogs do not accept images.
   - `extension_ui_response` and `answer_question` carry an optional `images` array alongside `answers`. Each image has `question`, `mimeType`, and base64-encoded `data`. The text in `answers` uses markers such as `[image 1]` to refer to the attachments.
 
-In chat messages, absolute image paths with a Windows drive letter are clickable, for example `C:\Pictures\shot.png` or `C:/Pictures/shot.png`. Desktop reads image files on the session's host. If a path points to a file on another host, Desktop does not route the read there. If the read fails, the error names the host that Desktop asked, the path and the cause.
+In chat messages, absolute image paths with a Windows drive letter are clickable, for example `C:\Pictures\shot.png` or `C:/Pictures/shot.png`. Desktop reads linked image and PDF files on the machine of the session that wrote the link. If a path points to a file on another host, Desktop does not route the read there. If the read fails, the error names the machine that Desktop asked and the cause.
 
-A link in an Inbox question opens without opening the question's session. Desktop reads the file on the host of that session: directly if it is this computer, otherwise over SSH. If the question's session is already open, that session reads the image.
+- Session on this computer: Desktop reads the file directly.
+- Session on another machine: that machine's pi server reads the file (`read_session_file`) as the session sees it, for example inside a managed project's sandbox. The session does not have to be open or loaded. Files larger than 20 MiB give an error. A pi server without this command gives an error that asks for an update.
 
-Absolute PDF paths and `~/` PDF paths are also clickable. Local sessions open PDFs directly. For a remote session, Desktop uses SSH to fetch a private temporary copy from that session's host before opening the system viewer. A failed transfer does not open a local file with the same name. Desktop removes the copies on normal exit.
+A link in an Inbox question opens without opening the question's session.
+
+Absolute PDF paths and `~/` PDF paths are also clickable. Local sessions open PDFs directly. For a session on another machine, Desktop opens a private temporary copy in the system viewer. A failed read does not open a local file with the same name. Desktop removes the copies on normal exit.
 
 Use inline code (single backticks) around the full path if it contains spaces, for example `C:\My Pictures\shot.png`. In image and PDF file paths, `#` and `?` are filename characters. For local files, `~//` resolves under the home directory just like `~/`. Code blocks are not changed.
 
