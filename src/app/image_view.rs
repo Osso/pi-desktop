@@ -121,15 +121,10 @@ fn linkify_node(node: &Node, source: &str, output: &mut String, copied: &mut usi
             append_link(output, &label, &format!("https://{raw}"));
             *copied = end;
         }
-        // The text view would look for the file on this computer, not on the session's machine.
         Node::Image(image) if is_bare_file_link(&image.url) => {
             output.push_str(&source[*copied..start]);
-            if image.alt.is_empty() {
-                append_link(output, &escape_link_label(&image.url), &image.url);
-                *copied = end;
-            } else {
-                *copied = start + "!".len();
-            }
+            append_image_link(output, image, raw);
+            *copied = end;
         }
         Node::Link(_) | Node::LinkReference(_) | Node::Image(_) | Node::ImageReference(_) => {}
         _ => {
@@ -292,6 +287,15 @@ fn append_link(output: &mut String, label: &str, path: &str) {
         }
     }
     output.push_str(">)");
+}
+
+/// The text view would look for the file on this computer, not on the session's machine.
+fn append_image_link(output: &mut String, image: &markdown::mdast::Image, raw: &str) {
+    if image.alt.is_empty() {
+        append_link(output, &escape_link_label(&image.url), &image.url);
+    } else {
+        output.push_str(&raw["!".len()..]);
+    }
 }
 
 #[derive(Clone)]
