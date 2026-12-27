@@ -1,12 +1,6 @@
 //! The image viewer and shared Markdown link handling.
 
-use std::{
-    borrow::Cow,
-    path::{Path, PathBuf},
-    process::Command,
-    sync::Arc,
-    time::Duration,
-};
+use std::{borrow::Cow, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -21,10 +15,7 @@ use markdown::{ParseOptions, mdast::Node, to_mdast};
 use reqwest::Url;
 use serde_json::{Value, json};
 
-use super::{
-    ChatView,
-    linked_file::{LinkSource, remote_cat, ssh, ssh_destination},
-};
+use super::{ChatView, linked_file::DirectRead};
 
 const READ_ID_PREFIX: &str = "image-read-";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -367,11 +358,9 @@ enum ImageSource {
 }
 
 enum FileRead {
-    Local(PathBuf),
+    Direct(DirectRead),
     /// The open session's `read` tool.
     Session(oneshot::Receiver<Value>),
-    /// A command that writes the file to its standard output.
-    Ssh(Command),
 }
 
 impl FileRead {
@@ -381,24 +370,13 @@ impl FileRead {
         executor: BackgroundExecutor,
     ) -> Result<(Vec<u8>, ImageFormat)> {
         match self {
-            Self::Local(path) => Ok((std::fs::read(path)?, format)),
+            Self::Direct(read) => Ok((read.bytes()?, format)),
             Self::Session(response) => {
                 let timeout = executor.timer(LOAD_TIMEOUT);
                 match select(response, timeout).await {
                     Either::Left((response, _)) => decode_read_response(&response?, format),
                     Either::Right(_) => bail!("the session did not finish reading the image"),
                 }
-            }
-            Self::Ssh(mut command) => {
-                let output = command.output().context("start ssh")?;
-                if !output.status.success() {
-                    bail!(
-                        "{} ({})",
-                        String::from_utf8_lossy(&output.stderr).trim(),
-                        output.status
-                    );
-                }
-                Ok((output.stdout, format))
             }
         }
     }
@@ -620,33 +598,16 @@ impl ChatView {
         origin: &LinkOrigin,
         cx: &mut Context<Self>,
     ) -> Result<(ImageSource, Option<PendingRead>)> {
-        let LinkSource { host, cwd, open } = self.link_source(origin)?;
-        let machine = host.host_id.clone();
+        let source = self.link_source(origin)?;
+        let machine = source.host.host_id.clone();
         let file = |read| ImageSource::File {
             path: path.to_owned(),
             machine,
             format,
             read,
         };
-        if host.local {
-            let local = if let Some(relative) = home_relative_path(path) {
-                let home = std::env::home_dir()
-                    .ok_or_else(|| anyhow!("Could not find the home directory"))?;
-                home.join(relative)
-            } else {
-                Path::new(&cwd).join(path)
-            };
-            return Ok((file(FileRead::Local(local)), None));
-        }
-        if !open {
-            let destination = ssh_destination(host, &self.hosts.accounts[host.account])?;
-            let remote = if path.starts_with('/') || path.starts_with("~/") {
-                path.to_owned()
-            } else {
-                format!("{cwd}/{path}")
-            };
-            let command = remote_cat(ssh(), &destination, &remote);
-            return Ok((file(FileRead::Ssh(command)), None));
+        if source.host.local || !source.open {
+            return Ok((file(FileRead::Direct(source.direct_read(path)?)), None));
         }
         self.image_viewer.next_read += 1;
         let id = format!("{READ_ID_PREFIX}{}", self.image_viewer.next_read);

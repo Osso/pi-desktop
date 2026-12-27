@@ -1,6 +1,9 @@
 //! Where the file behind a link is, and how to read it from another machine over SSH.
 
-use std::process::{Command, Stdio};
+use std::{
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
 
 use anyhow::{Context as _, Result, bail};
 
@@ -14,19 +17,73 @@ use crate::server::{Account, Host};
 /// The machine and session whose text links a file.
 pub(super) struct LinkSource<'a> {
     pub host: &'a Host,
-    pub cwd: String,
+    account: &'a Account,
+    cwd: String,
     /// Whether this is the open session, which can read the file itself.
     pub open: bool,
+}
+
+/// A read that needs no session.
+pub(super) enum DirectRead {
+    Local(PathBuf),
+    /// A command that writes the file to its standard output.
+    Ssh(Command),
+}
+
+impl LinkSource<'_> {
+    pub(super) fn direct_read(&self, path: &str) -> Result<DirectRead> {
+        let home_relative = home_relative_path(path);
+        if self.host.local {
+            let file = match home_relative {
+                Some(relative) => std::env::home_dir()
+                    .context("Could not find the home directory")?
+                    .join(relative),
+                None => Path::new(&self.cwd).join(path),
+            };
+            return Ok(DirectRead::Local(file));
+        }
+        let path = if home_relative.is_some() || path.starts_with('/') {
+            path.to_owned()
+        } else {
+            format!("{}/{path}", self.cwd)
+        };
+        Ok(DirectRead::Ssh(remote_cat(
+            ssh(),
+            &self.ssh_destination()?,
+            &path,
+        )))
+    }
+
+    pub(super) fn ssh_destination(&self) -> Result<String> {
+        ssh_destination(self.host, self.account)
+    }
+}
+
+impl DirectRead {
+    pub(super) fn bytes(self) -> Result<Vec<u8>> {
+        let mut command = match self {
+            Self::Local(path) => return Ok(std::fs::read(path)?),
+            Self::Ssh(command) => command,
+        };
+        let output = command.output().context("start ssh")?;
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            bail!("{} ({})", error.trim(), output.status);
+        }
+        Ok(output.stdout)
+    }
 }
 
 impl ChatView {
     /// An Inbox question names its own session, whichever session is open.
     pub(super) fn link_source(&self, origin: &LinkOrigin) -> Result<LinkSource<'_>> {
         let LinkOrigin::Inbox { host, question_id } = origin else {
+            let host = self
+                .selected_host()
+                .context("Open the session to view its file.")?;
             return Ok(LinkSource {
-                host: self
-                    .selected_host()
-                    .context("Open the session to view its file.")?,
+                host,
+                account: &self.hosts.accounts[host.account],
                 cwd: self.session_cwd(),
                 open: true,
             });
@@ -48,6 +105,7 @@ impl ChatView {
         };
         Ok(LinkSource {
             host,
+            account: &self.hosts.accounts[host.account],
             cwd,
             open: self.session.selected.as_ref() == Some(&source),
         })
@@ -69,7 +127,7 @@ pub(super) fn ssh() -> Command {
     ssh
 }
 
-pub(super) fn ssh_destination(host: &Host, account: &Account) -> Result<String> {
+fn ssh_destination(host: &Host, account: &Account) -> Result<String> {
     if account.hub_host_id.as_deref() == Some(&host.host_id) {
         return Ok(account.hub.clone());
     }
@@ -95,6 +153,20 @@ pub(super) fn remote_cat(mut ssh: Command, destination: &str, path: &str) -> Com
 
 #[cfg(test)]
 mod tests {
+    use super::DirectRead;
+
+    #[test]
+    fn an_ssh_read_returns_the_bytes_or_the_remote_error() {
+        let read = |script: &str| {
+            let mut command = std::process::Command::new("/bin/sh");
+            command.args(["-c", script]);
+            DirectRead::Ssh(command).bytes()
+        };
+        assert_eq!(read("printf image").unwrap(), b"image");
+        let error = read("printf partial; echo 'No such file' >&2; exit 1").unwrap_err();
+        assert_eq!(error.to_string(), "No such file (exit status: 1)");
+    }
+
     #[test]
     fn ssh_destinations_distinguish_accounts_on_the_same_machines() {
         use crate::server::{Host, Hosts};

@@ -2,7 +2,7 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
 
 use super::{
-    ChatView, FileRead, ImageSource, LinkOrigin, STANDARD, fetch_image, is_image_ref,
+    ChatView, DirectRead, FileRead, ImageSource, LinkOrigin, STANDARD, fetch_image, is_image_ref,
     linkify_markdown, open_link,
 };
 use crate::app::tests::{draw, open_chat};
@@ -482,7 +482,7 @@ fn an_inbox_image_on_another_machine_is_read_there(cx: &mut TestAppContext) {
                 .unwrap();
             let ImageSource::File {
                 machine,
-                read: FileRead::Ssh(command),
+                read: FileRead::Direct(DirectRead::Ssh(command)),
                 ..
             } = source
             else {
@@ -500,27 +500,12 @@ fn an_inbox_image_on_another_machine_is_read_there(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn an_ssh_read_returns_the_bytes_or_the_remote_error(cx: &mut TestAppContext) {
-    let read = |script: &str| {
-        let mut command = std::process::Command::new("/bin/sh");
-        command.args(["-c", script]);
-        FileRead::Ssh(command).load(gpui_kit::ImageFormat::Png, cx.executor())
-    };
-    assert_eq!(read("printf image").await.unwrap().0, b"image");
-    let error = read("printf partial; echo 'No such file' >&2; exit 1").await;
-    assert_eq!(
-        error.unwrap_err().to_string(),
-        "No such file (exit status: 1)"
-    );
-}
-
-#[gpui_kit::test]
 async fn a_failed_file_read_names_the_machine(cx: &mut TestAppContext) {
     let source = ImageSource::File {
         path: "~/gone.png".into(),
         machine: "agent-server".into(),
         format: gpui_kit::ImageFormat::Png,
-        read: FileRead::Local("/nonexistent/gone.png".into()),
+        read: FileRead::Direct(DirectRead::Local("/nonexistent/gone.png".into())),
     };
     let renderer = cx.update(|cx| cx.svg_renderer());
     let error = source.load(renderer, cx.executor()).await.unwrap_err();

@@ -11,7 +11,7 @@ use tempfile::TempPath;
 use super::{
     ChatView,
     image_view::{LinkOrigin, home_relative_path},
-    linked_file::{remote_cat, ssh, ssh_destination},
+    linked_file::{remote_cat, ssh},
 };
 
 impl ChatView {
@@ -35,13 +35,13 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        let host = self.link_source(origin)?.host;
-        if host.local {
+        let source = self.link_source(origin)?;
+        if source.host.local {
             let url = local_pdf_url(path)?;
             cx.open_url(url.as_str());
             return Ok(());
         }
-        let destination = ssh_destination(host, &self.hosts.accounts[host.account])?;
+        let destination = source.ssh_destination()?;
         let path = path.to_owned();
         let download = cx
             .background_executor()
