@@ -47,9 +47,13 @@ fn header_title_line(title: String, detail: Option<String>, cx: &App) -> Div {
 fn render_pull_request_link(pr: crate::footer::PullRequest, cx: &App) -> Stateful<Div> {
     let color = pull_request_color(&pr.state, cx);
     let checks = [
-        ("✓", pr.passed, tokens::completed(cx)),
-        ("○", pr.running, tokens::working(cx)),
-        ("✗", pr.failed, tokens::error(cx)),
+        (
+            "✓",
+            pr.passed,
+            tokens::small_text(tokens::completed(cx), cx),
+        ),
+        ("○", pr.running, tokens::small_text(tokens::working(cx), cx)),
+        ("✗", pr.failed, tokens::small_text(tokens::error(cx), cx)),
     ];
     let url = pr.url.clone();
     h_flex()
@@ -82,9 +86,9 @@ fn render_pull_request_link(pr: crate::footer::PullRequest, cx: &App) -> Statefu
 
 fn pull_request_color(state: &str, cx: &App) -> Hsla {
     match state {
-        "open" => tokens::completed(cx),
+        "open" => tokens::small_text(tokens::completed(cx), cx),
         "merged" => Palette::of(cx).accent_text(),
-        _ => tokens::error(cx),
+        _ => tokens::small_text(tokens::error(cx), cx),
     }
 }
 

@@ -79,7 +79,7 @@ pub fn apply(cx: &mut App) -> Result<()> {
     pi_theme::start_in_system_mode(cx);
     follow_desktop(noctalia::colors_path(), pi_theme::system_mode(cx), cx);
     // GPUI reloads the registered palette once after startup.
-    let palette = pi_theme::theme_set_in(desktop_accent(cx)).to_string();
+    let palette = pi_themes(cx).to_string();
     ThemeRegistry::global_mut(cx)
         .load_themes_from_str(&palette)
         .context("load the shared pi-theme palette")?;
@@ -140,9 +140,35 @@ fn desktop_theme(cx: &App) -> &'static str {
     }
 }
 
+/// Stronger colors than the shared pi Light's: old and new `0xRRGGBB`. The other pi
+/// apps keep the shared ones.
+const STRONG_LIGHT: [(u32, u32); 9] = [
+    (0xfafafa, 0xf4f4f4), // page
+    (0xf0f0f0, 0xe4e5e7), // sidebar
+    (0x1c1c1c, 0x0c0c0c), // text
+    (0x666666, 0x4d4d4d), // muted text
+    (0x007a55, 0x00843a), // success
+    (0x1d5fd1, 0x0a5fe0), // info and links
+    (0xc8242c, 0xd40924), // danger text
+    (0xd92d36, 0xd40924), // danger fill, also text in Settings
+    (0x8f5a00, 0xb85000), // warning
+];
+
+/// The pi themes in the desktop's accent, with [`STRONG_LIGHT`] in pi Light.
+fn pi_themes(cx: &App) -> serde_json::Value {
+    let mut set = pi_theme::theme_set_in(desktop_accent(cx));
+    for theme in set["themes"].as_array_mut().into_iter().flatten() {
+        if theme["name"] == LIGHT {
+            pi_theme::replace_colors(theme, &STRONG_LIGHT);
+            theme["colors"]["border"] = "#00000038".into();
+        }
+    }
+    set
+}
+
 /// A theme set with only the pi theme `name`, in the desktop's accent; None for other themes.
 fn pi_palette(name: &str, cx: &App) -> Option<serde_json::Value> {
-    let mut set = pi_theme::theme_set_in(desktop_accent(cx));
+    let mut set = pi_themes(cx);
     let themes = set["themes"].as_array_mut()?;
     themes.retain(|theme| theme["name"] == name);
     (!themes.is_empty()).then_some(set)
@@ -448,28 +474,48 @@ pub fn set_brightness(name: &str, cx: &mut App) -> Result<()> {
     write_setting(brightness_path(), name)
 }
 
-/// T3 Code colors outside gpui-kit's theme slots (Tailwind v4 values): the
-/// dark variants, and on a light theme the 700 shades, which read on white.
+/// Colors outside gpui-kit's theme slots: on a dark theme T3 Code's (Tailwind v4
+/// values), on a light theme strong shades that read on white cards. Small text
+/// elsewhere needs [`tokens::small_text`].
 pub mod tokens {
     use gpui_kit::component::{ActiveTheme as _, ThemeMode};
     use gpui_kit::{App, Hsla, rgba};
 
     const WORKING_DARK: u32 = 0x74d4ffcc;
-    const WORKING_LIGHT: u32 = 0x0069a8ff;
+    const WORKING_LIGHT: u32 = 0x0a5fe0ff;
     const COMPLETED_DARK: u32 = 0x5ee9b5e6;
-    const COMPLETED_LIGHT: u32 = 0x007a55ff;
+    const COMPLETED_LIGHT: u32 = 0x00843aff;
     const AWAITING_INPUT_DARK: u32 = 0xa3b3ffe6;
     const AWAITING_INPUT_LIGHT: u32 = 0x432dd7ff;
     const PENDING_APPROVAL_DARK: u32 = 0xffd230e6;
-    const PENDING_APPROVAL_LIGHT: u32 = 0xbb4d00ff;
+    const PENDING_APPROVAL_LIGHT: u32 = 0xb85000ff;
     const ERROR_DARK: u32 = 0xffa1ad80;
-    const ERROR_LIGHT: u32 = 0xc70036ff;
+    const ERROR_LIGHT: u32 = 0xd40924ff;
 
     /// `dark` on a dark theme, else `light` (RGBA hex).
     fn by_mode(cx: &App, dark: u32, light: u32) -> Hsla {
         match cx.theme().mode {
             ThemeMode::Dark => rgba(dark).into(),
             ThemeMode::Light => rgba(light).into(),
+        }
+    }
+
+    /// The status color `color` for small text on the page or the sidebar: on a light
+    /// theme darkened until it reads on the sidebar, the darker of the two.
+    pub fn small_text(color: Hsla, cx: &App) -> Hsla {
+        match cx.theme().mode {
+            ThemeMode::Dark => color,
+            ThemeMode::Light => gpui_widgets::readable(color, cx.theme().sidebar),
+        }
+    }
+
+    /// The background and border of a transcript card: on a light theme the theme's
+    /// full card colors, on a dark theme only a hint of them.
+    pub fn card(cx: &App) -> (Hsla, Hsla) {
+        let theme = cx.theme();
+        match theme.mode {
+            ThemeMode::Dark => (theme.group_box.opacity(0.25), theme.border.opacity(0.45)),
+            ThemeMode::Light => (theme.group_box, theme.border),
         }
     }
 
@@ -489,11 +535,11 @@ pub mod tokens {
         cx.theme().muted_foreground
     }
 
-    /// Thread status "Working" (`sky-300/80`; light `sky-700`).
+    /// Thread status "Working" (dark `sky-300/80`).
     pub fn working(cx: &App) -> Hsla {
         by_mode(cx, WORKING_DARK, WORKING_LIGHT)
     }
-    /// Thread status "Completed" (`emerald-300/90`; light `emerald-700`).
+    /// Thread status "Completed" (dark `emerald-300/90`).
     pub fn completed(cx: &App) -> Hsla {
         by_mode(cx, COMPLETED_DARK, COMPLETED_LIGHT)
     }
@@ -501,11 +547,11 @@ pub mod tokens {
     pub fn awaiting_input(cx: &App) -> Hsla {
         by_mode(cx, AWAITING_INPUT_DARK, AWAITING_INPUT_LIGHT)
     }
-    /// Thread status "Pending Approval" (`amber-300/90`; light `amber-700`).
+    /// Thread status "Pending Approval" (dark `amber-300/90`).
     pub fn pending_approval(cx: &App) -> Hsla {
         by_mode(cx, PENDING_APPROVAL_DARK, PENDING_APPROVAL_LIGHT)
     }
-    /// Failed work entries (`rose-300/50`; light `rose-700`) and failed agents.
+    /// Failed work entries (dark `rose-300/50`) and failed agents.
     pub fn error(cx: &App) -> Hsla {
         by_mode(cx, ERROR_DARK, ERROR_LIGHT)
     }

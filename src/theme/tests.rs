@@ -1,4 +1,5 @@
 use gpui_kit::component::ActiveTheme as _;
+use gpui_widgets::contrast;
 use pi_theme::{DARK, FONT_FAMILY, FONT_SIZE, LIGHT, MONO_FONT_FAMILY, MONO_FONT_SIZE, THEME_JSON};
 
 use super::{parse_text_size, read_setting, write_setting, zoomed_size};
@@ -157,23 +158,6 @@ fn normal_brightness_keeps_app_labels_at_e6e6e6(cx: &mut gpui_kit::TestAppContex
     });
 }
 
-/// WCAG contrast ratio of two colors.
-fn contrast(a: gpui_kit::Hsla, b: gpui_kit::Hsla) -> f32 {
-    let luminance = |color: gpui_kit::Hsla| {
-        let rgb = gpui_kit::Rgba::from(color);
-        let channel = |c: f32| {
-            if c <= 0.03928 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * channel(rgb.r) + 0.7152 * channel(rgb.g) + 0.0722 * channel(rgb.b)
-    };
-    let (x, y) = (luminance(a), luminance(b));
-    (x.max(y) + 0.05) / (x.min(y) + 0.05)
-}
-
 /// The report: on a light theme, labels and the work log were near-white
 /// on white. Every brightness level now reads on both kinds of theme.
 #[gpui_kit::test]
@@ -203,7 +187,7 @@ fn status_colors_read_on_a_light_theme(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|cx| {
         for theme in [LIGHT, "Default Light"] {
             super::switch_theme(theme, cx).unwrap();
-            let background = cx.theme().background;
+            let surfaces = [cx.theme().colors.background, cx.theme().sidebar];
             for (name, color) in [
                 ("working", tokens::working(cx)),
                 ("completed", tokens::completed(cx)),
@@ -211,8 +195,10 @@ fn status_colors_read_on_a_light_theme(cx: &mut gpui_kit::TestAppContext) {
                 ("pending_approval", tokens::pending_approval(cx)),
                 ("error", tokens::error(cx)),
             ] {
-                let ratio = contrast(color, background);
-                assert!(ratio >= 4.5, "{theme}, {name}: contrast {ratio:.2}");
+                for surface in surfaces {
+                    let ratio = contrast(tokens::small_text(color, cx), surface);
+                    assert!(ratio >= 4.5, "{theme}, {name}: contrast {ratio:.2}");
+                }
             }
         }
     });
@@ -250,4 +236,50 @@ fn theme_file_defines_the_lighter_t3_dark_theme() {
     assert_eq!(theme["colors"]["foreground"], "#f5f5f5");
     assert_eq!(theme["colors"]["border"], "#ffffff17");
     assert_eq!(theme["colors"]["primary.background"], "#366ffb");
+}
+
+#[gpui_kit::test]
+fn pi_light_has_strong_colors_and_white_cards(cx: &mut gpui_kit::TestAppContext) {
+    use super::tokens;
+    use gpui_kit::rgb;
+    theme_at_brightness(cx, "Normal");
+    cx.update(|cx| {
+        super::switch_theme(LIGHT, cx).unwrap();
+        let theme = cx.theme();
+        assert_eq!(theme.colors.background, rgb(0xf4f4f4).into());
+        assert_eq!(theme.sidebar, rgb(0xe4e5e7).into());
+        assert_eq!(theme.foreground, rgb(0x0c0c0c).into());
+        assert_eq!(theme.muted_foreground, rgb(0x4d4d4d).into());
+        let card = (gpui_kit::white(), gpui_kit::rgba(0x00000038).into());
+        assert_eq!(tokens::card(cx), card);
+        for color in [
+            tokens::completed(cx),
+            tokens::working(cx),
+            tokens::error(cx),
+            tokens::pending_approval(cx),
+        ] {
+            assert!(contrast(color, card.0) >= 4.5);
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn the_strong_colors_leave_other_themes_alone(cx: &mut gpui_kit::TestAppContext) {
+    theme_at_brightness(cx, "Normal");
+    cx.update(|cx| {
+        let shared: serde_json::Value = serde_json::from_str(THEME_JSON).unwrap();
+        let ours = super::pi_themes(cx);
+        let dark = |set: &serde_json::Value| {
+            let themes = set["themes"].as_array().unwrap().iter();
+            themes.cloned().find(|theme| theme["name"] == DARK).unwrap()
+        };
+        assert_eq!(dark(&ours), dark(&shared));
+        let error = super::tokens::error(cx);
+        assert_eq!(super::tokens::small_text(error, cx), error);
+
+        super::select("Default Light", cx).unwrap();
+        let background = cx.theme().colors.background;
+        super::switch_theme("Default Light", cx).unwrap();
+        assert_eq!(cx.theme().colors.background, background);
+    });
 }

@@ -267,7 +267,7 @@ impl ChatView {
             div()
                 .flex_none()
                 .text_xs()
-                .text_color(tokens::error(cx))
+                .text_color(tokens::small_text(tokens::error(cx), cx))
                 .child(format!("{delete} again deletes this session"))
         })
     }

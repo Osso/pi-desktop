@@ -26,14 +26,14 @@ pub(super) fn render_work_row(
     rcx: &RowContext,
     cx: &App,
 ) -> AnyElement {
-    let theme = cx.theme();
+    let (background, border) = tokens::card(cx);
     let group_key = format!("group:{}", slot.group.start);
     let group_expanded = rcx.expanded.contains(&group_key);
     let hidden = slot.is_hidden(group_expanded);
     let card = v_flex()
         .px_2()
-        .bg(theme.group_box.opacity(0.25))
-        .border_color(theme.border.opacity(0.45))
+        .bg(background)
+        .border_color(border)
         .border_l_1()
         .border_r_1()
         .when(slot.is_first(), |el| {
@@ -397,7 +397,7 @@ fn render_entry_line(
             true => line.on_click(rcx.click_asking(ix..ix + 1, parts.key)),
             false => line.on_click(rcx.toggle(ix..ix + 1, parts.key)),
         })
-        .child(render_entry_icon(parts.icon, color))
+        .child(render_entry_icon(parts.icon, color, cx))
         .child(render_entry_text(row, heading, &parts.preview, cx))
         .child(render_entry_meta(ix, row, meta, expanded, rcx, cx))
 }
@@ -410,14 +410,19 @@ fn entry_name(heading: &str, preview: &str) -> String {
     }
 }
 
-fn render_entry_icon(icon: Lucide, color: Hsla) -> Div {
+fn render_entry_icon(icon: Lucide, color: Hsla, cx: &App) -> Div {
+    let icon = match cx.theme().is_dark() {
+        true => Icon::new(icon),
+        // Thin colored lines look pale on white.
+        false => Icon::empty().path(crate::assets::bold(icon)),
+    };
     div()
         .size(rpx(20.))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .child(Icon::new(icon).size(rpx(13.)).text_color(color))
+        .child(icon.size(rpx(13.)).text_color(color))
 }
 
 /// How long a command runs before its output tail opens. Most commands end

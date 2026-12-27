@@ -28,12 +28,12 @@ fn tints(kind: LineKind, cx: &App) -> (Option<Hsla>, Option<Hsla>, Hsla) {
         LineKind::Added => (
             Some(theme.success.opacity(0.08)),
             Some(theme.success.opacity(0.12)),
-            theme.success_foreground,
+            tokens::small_text(theme.success_foreground, cx),
         ),
         LineKind::Removed => (
             Some(theme.danger.opacity(0.08)),
             Some(theme.danger.opacity(0.12)),
-            theme.danger_foreground,
+            tokens::small_text(theme.danger_foreground, cx),
         ),
         LineKind::Gap => (
             Some(theme.foreground.opacity(0.05)),
@@ -260,12 +260,12 @@ impl ChatView {
                 .when_some(stats, |el, (added, removed)| {
                     el.child(
                         div()
-                            .text_color(theme.success_foreground)
+                            .text_color(tokens::small_text(theme.success_foreground, cx))
                             .child(format!("+{added}")),
                     )
                     .child(
                         div()
-                            .text_color(theme.danger_foreground)
+                            .text_color(tokens::small_text(theme.danger_foreground, cx))
                             .child(format!("−{removed}")),
                     )
                 })
@@ -509,11 +509,11 @@ fn diff_file_stats(file: &EditedFile, cx: &App) -> [Div; 2] {
     [
         div()
             .text_xs()
-            .text_color(theme.success_foreground)
+            .text_color(tokens::small_text(theme.success_foreground, cx))
             .child(format!("+{}", file.added)),
         div()
             .text_xs()
-            .text_color(theme.danger_foreground)
+            .text_color(tokens::small_text(theme.danger_foreground, cx))
             .child(format!("−{}", file.removed)),
     ]
 }
