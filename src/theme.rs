@@ -161,6 +161,9 @@ fn pi_themes(cx: &App) -> serde_json::Value {
         if theme["name"] == LIGHT {
             pi_theme::replace_colors(theme, &STRONG_LIGHT);
             theme["colors"]["border"] = "#00000038".into();
+            for comment in ["comment", "comment.doc"] {
+                theme["highlight"]["syntax"][comment]["color"] = "#5f646d".into();
+            }
         }
     }
     set
@@ -528,6 +531,17 @@ pub mod tokens {
             super::brightness_lightness(cx),
             theme.mode,
         )
+    }
+
+    /// The details beside a sidebar row's title. The same opacity fades more on a light
+    /// sidebar, so a light theme takes more.
+    pub fn row_detail(cx: &App) -> Hsla {
+        muted_text(cx).opacity(if cx.theme().is_dark() { 0.6 } else { 0.7 })
+    }
+
+    /// The title of a muted sidebar row, stronger than its [`row_detail`].
+    pub fn muted_title(cx: &App) -> Hsla {
+        muted_text(cx).opacity(if cx.theme().is_dark() { 0.7 } else { 0.85 })
     }
 
     /// Pending input stays dim even when the user brightens other labels.

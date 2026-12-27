@@ -264,6 +264,31 @@ fn pi_light_has_strong_colors_and_white_cards(cx: &mut gpui_kit::TestAppContext)
 }
 
 #[gpui_kit::test]
+fn faded_sidebar_text_and_code_comments_read_on_pi_light(cx: &mut gpui_kit::TestAppContext) {
+    use super::tokens;
+    theme_at_brightness(cx, "Normal");
+    cx.update(|cx| {
+        super::switch_theme(LIGHT, cx).unwrap();
+        let sidebar = cx.theme().sidebar;
+        let ratio = |text| contrast(sidebar.blend(text), sidebar);
+        assert!(ratio(tokens::row_detail(cx)) >= 5.5);
+        assert!(ratio(tokens::muted_title(cx)) > ratio(tokens::row_detail(cx)) + 2.);
+
+        let code = cx.theme().colors.background.blend(cx.theme().secondary);
+        for name in ["comment", "comment.doc"] {
+            let comment = cx
+                .theme()
+                .highlight_theme
+                .style(name)
+                .unwrap()
+                .color
+                .unwrap();
+            assert!(contrast(comment, code) >= 4.5, "{name}");
+        }
+    });
+}
+
+#[gpui_kit::test]
 fn the_strong_colors_leave_other_themes_alone(cx: &mut gpui_kit::TestAppContext) {
     theme_at_brightness(cx, "Normal");
     cx.update(|cx| {

@@ -415,7 +415,7 @@ fn render_thread_lead(lead: &Lead, cx: &App) -> Option<AnyElement> {
 fn thread_text(look: &RowLook, cx: &App) -> Hsla {
     match (look.selected, look.muted) {
         (true, _) => cx.theme().foreground,
-        (false, true) => tokens::muted_text(cx).opacity(0.7),
+        (false, true) => tokens::muted_title(cx),
         (false, false) => tokens::muted_text(cx),
     }
 }
@@ -431,7 +431,7 @@ fn render_thread_detail(id: &str, look: &RowLook, trailing: String, cx: &App) ->
             (true, _, Some(false)) => theme.foreground.opacity(0.65),
             (true, _, _) => theme.foreground.opacity(0.8),
             (false, true, None | Some(true)) => theme.foreground.opacity(0.72),
-            _ => tokens::muted_text(cx).opacity(0.6),
+            _ => tokens::row_detail(cx),
         })
         .child(trailing)
         .when_some(look.turn_busy, |el, busy| {
