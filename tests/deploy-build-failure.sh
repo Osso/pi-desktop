@@ -28,9 +28,15 @@ def cargo(args):
     record("cargo")
     assert args == ["build", "--release", "--locked"]
     assert Path("input").read_text() == "committed"
-    assert not Path("PLAN.md").exists() and not Path(".code-index.db").exists()
     assert "RM_EXPECT_DIGEST" not in os.environ
+    assert os.environ["CARGO_INCREMENTAL"] == "1"
     target = Path(os.environ["CARGO_TARGET_DIR"])
+    assert Path.cwd() == target / "rm" / "source"
+    committed = subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", "HEAD"], cwd=target.parent, text=True
+    ).splitlines()
+    exported = [str(p.relative_to(Path.cwd())) for p in Path.cwd().rglob("*") if p.is_file()]
+    assert sorted(exported) == sorted(committed), exported
     if os.environ["FAIL"] == "advance":
         subprocess.run(
             ["git", "commit", "--allow-empty", "-qm", "new"],
@@ -165,6 +171,16 @@ class Deploy(unittest.TestCase):
         self.assertEqual(binary.read_text(), "fresh binary")
         self.assertEqual(binary.stat().st_mode & 0o7777, 0o755)
         self.deploy("build", reject=True)
+
+    def test_build_drops_files_removed_from_the_commit(self):
+        (self.repo / "old").mkdir()
+        (self.repo / "old" / "module").touch()
+        self.git("add", "old")
+        self.git("commit", "-qm", "add")
+        self.deploy("build", calls="cargo")
+        self.git("rm", "-q", "old/module")
+        self.git("commit", "-qm", "remove")
+        self.deploy("build", calls="cargo")
 
     def test_build_failure_and_changed_head(self):
         self.input.write_text("modified")

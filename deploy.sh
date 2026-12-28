@@ -43,9 +43,12 @@ def build(tree, rev):
     if os.path.lexists(tree):
         sys.exit(f"Refusing to replace {tree}")
     tree.parent.mkdir(parents=True, exist_ok=True)
+    # Always the same path: Cargo reuses its incremental output only for the same source path.
+    source = tree.parent / "source"
+    if source.exists():
+        shutil.rmtree(source)
+    source.mkdir()
     with tempfile.TemporaryDirectory(dir=tree.parent) as tmp:
-        source = Path(tmp) / "source"
-        source.mkdir()
         archive = Path(tmp) / "source.tar"
         subprocess.run(["git", "archive", "-o", archive, rev], check=True)
         # -m: with the commit's file times, Cargo takes a later local build for this source.
@@ -53,7 +56,7 @@ def build(tree, rev):
         subprocess.run(
             ["cargo", "build", "--release", "--locked"],
             cwd=source,
-            env=dict(os.environ, CARGO_TARGET_DIR=str(TARGET)),
+            env=dict(os.environ, CARGO_TARGET_DIR=str(TARGET), CARGO_INCREMENTAL="1"),
             check=True,
         )
         pending = Path(tmp) / "tree"
@@ -66,14 +69,12 @@ def build(tree, rev):
         if revision() != rev:
             sys.exit("HEAD changed during build")
         pending.rename(tree)
-    drop_old_output(tree.parent)
+    drop_old_trees(tree.parent)
     print(tree, flush=True)
 
 
-def drop_old_output(trees):
-    """Keep this release tree and the one before it, and nothing Cargo cannot use again."""
-    # Each build compiles in a new source path, so Cargo never reuses the app's own output.
-    shutil.rmtree(TARGET / "release" / "build" / APP)
+def drop_old_trees(trees):
+    """Keep this release tree and the one before it."""
     newest = sorted(trees.glob(f"{APP}-*"), key=lambda t: t.stat().st_mtime, reverse=True)
     for old in newest[2:]:
         shutil.rmtree(old)
