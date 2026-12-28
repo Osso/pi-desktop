@@ -8,7 +8,7 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_widgets::{Button, Metal as _, Palette};
 mod account;
 mod project_move;
-mod usage;
+pub(super) mod usage;
 use gpui_kit::*;
 pub(super) use project_move::ProjectMovePage;
 

@@ -69,6 +69,10 @@ The [Project quotas](docs/specs/project-quotas.md) page groups projects by machi
 
 The [account quota spec](docs/specs/project-quotas.md#account-disk-quota) requires a separate row for Allison on the machine with her matching account, even when its project quotas are unavailable. The row uses `accountQuotas` from the primary authorized hub and shows used space, free space, and the hard limit in decimal GB, with a usage meter. Account rows also show RAM use and limit, read-only. **Edit** opens one disk limit field. The new limit must be at least 5 GB above current use. Saving sets the soft and hard disk limits to the same value and leaves inode limits unchanged. Desktop sends `set_account_quota` with `user` and `diskMaxBytes` through the primary authorized hub. It does not retry writes automatically or require a separate account daemon.
 
+## Subscription usage
+
+The [Subscription usage](docs/specs/subscription-usage.md) page, below Logins in the sidebar, shows how much of the week and of the five-hour limit each Claude and Codex login of the proxy has used, and when each limit resets. The hub reads this when the page opens and on **Refresh**; it can take a minute.
+
 ## Session and agent row menus
 
 Right-click a session or agent row in the sidebar to open its menu without selecting the row. Each section shows only the actions available for that row:

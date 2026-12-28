@@ -41,6 +41,7 @@ pub(crate) mod shortcuts;
 mod sidebar;
 #[cfg(test)]
 mod submission_tests;
+mod subscriptions;
 mod summary_edit;
 mod temp_file;
 mod tools;
@@ -76,6 +77,7 @@ enum View {
     AccessRequests,
     Logins,
     ProjectQuotas,
+    Subscriptions,
     ProjectMove(Box<quotas::ProjectMovePage>),
     /// The inbox, with the question or idle session whose panel is open.
     Inbox {
@@ -659,6 +661,7 @@ impl ChatView {
                 | View::AccessRequests
                 | View::Logins
                 | View::ProjectQuotas
+                | View::Subscriptions
                 | View::ProjectMove(_)
                 | View::Sessions(_)
                 | View::NewSession(_)

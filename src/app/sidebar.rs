@@ -380,6 +380,19 @@ impl ChatView {
                             )
                             .child(
                                 nav_row(
+                                    "sidebar-subscriptions",
+                                    &p,
+                                    "Subscription usage",
+                                    "gauge",
+                                    self.subscriptions_shown(),
+                                )
+                                .debug_selector(|| "sidebar-subscriptions".into())
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.toggle_subscriptions(cx)),
+                                ),
+                            )
+                            .child(
+                                nav_row(
                                     "sidebar-quotas",
                                     &p,
                                     "Project quotas",

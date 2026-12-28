@@ -106,6 +106,9 @@ impl ChatView {
         if self.logins_shown() {
             self.refresh_logins(ix, cx);
         }
+        if self.subscriptions_shown() && self.hosts.primary_hub() == Some(ix) {
+            self.refresh_subscriptions(cx);
+        }
         // Session row menus need destinations before the user opens a project page.
         self.refresh_quotas(ix, cx);
     }

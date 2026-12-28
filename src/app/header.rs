@@ -184,6 +184,8 @@ impl ChatView {
             Some("Move to project")
         } else if self.quotas_shown() {
             Some("Project quotas")
+        } else if self.subscriptions_shown() {
+            Some("Subscription usage")
         } else if self.new_session_shown() {
             Some("New session")
         } else {

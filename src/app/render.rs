@@ -137,6 +137,7 @@ impl ChatView {
             || self.new_session_shown()
             || self.logins_shown()
             || self.quotas_shown()
+            || self.subscriptions_shown()
             || matches!(self.view, super::View::ProjectMove(_))
             || self.picker.is_some()
             || self.image_viewer.is_open();
@@ -172,6 +173,9 @@ impl ChatView {
         }
         if self.quotas_shown() {
             return self.render_quotas(cx);
+        }
+        if self.subscriptions_shown() {
+            return self.render_subscriptions(cx);
         }
         if let Some(inbox) = self.render_inbox_view(cx) {
             return self.body_with_questions(inbox, cx);

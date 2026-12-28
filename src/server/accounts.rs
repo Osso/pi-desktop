@@ -121,6 +121,11 @@ impl Hosts {
         self.account_of(ix).hub_host_id.as_deref() == Some(self.list[ix].host_id.as_str())
     }
 
+    /// The user's own hub, once it is listed.
+    pub fn primary_hub(&self) -> Option<usize> {
+        (0..self.list.len()).find(|&ix| self.list[ix].account == 0 && self.is_hub(ix))
+    }
+
     /// The primary account's configured hub name when machine `ix` is that
     /// hub itself (`agent-server`) and its hello required authsudo proofs;
     /// a spoke synced through a hub never qualifies.
@@ -317,6 +322,12 @@ impl Hosts {
         action: LoginAction<'_>,
     ) -> Result<(), String> {
         self.on_host(host, |machine| machine.queue_login_action(id, action))
+    }
+
+    /// Only the user's own hub has the proxy's management key.
+    pub fn list_subscriptions(&mut self) -> Result<(), String> {
+        let hub = self.primary_hub().ok_or("The hub is not connected")?;
+        self.on_host(hub, Host::request_subscriptions)
     }
 
     /// Project quotas are managed by the hub itself; a spoke machine is

@@ -236,7 +236,7 @@ fn ram_detail(charged: u64, working: u64, limit: Option<u64>) -> String {
     format!("{charged} charged{limit} · {working} working estimate")
 }
 
-fn meter(fraction: f32, near_limit: bool, cx: &App) -> AnyElement {
+pub(in crate::app) fn meter(fraction: f32, near_limit: bool, cx: &App) -> AnyElement {
     let fill_color = if near_limit {
         tokens::error(cx)
     } else {

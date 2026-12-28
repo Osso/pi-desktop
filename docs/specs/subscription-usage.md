@@ -1,0 +1,22 @@
+# Subscription usage
+
+The Subscription usage page shows how much of each Claude and Codex subscription login of the proxy is used. It is not about the disk and RAM limits of [Project quotas](project-quotas.md).
+
+## What it must do
+
+- [x] The sidebar has a **Subscription usage** entry below Logins. It opens the page without switching sessions.
+- [x] Read with `list_subscription_quotas` from the user's own hub only. The proxy's management key stays on the hub.
+- [x] Read when the page opens, when the hub comes back while the page is open, and on **Refresh**; no timer. A read can take 60 s: the window stays usable, and no second read starts before the first ends.
+- [x] For each login show the account, the provider, the used percentage of the week and of five hours with a meter and the reset in local time, and the state as the hub reports it. Show `-` for a limit that the login does not have. From 90% on, use the error color.
+- [x] For a login that could not be read, show its error in place of the limits.
+- [x] Show the time of the last reading. Keep that reading on screen during a new read and after a failed one, with the error above it.
+- [x] Do not write login names to logs: they contain email addresses.
+
+## Implementation inventory
+
+- `src/server/subscriptions.rs`: the request and its reply.
+- `src/app/subscriptions.rs`: the page.
+
+## Tests asserting this spec
+
+- `src/app/subscriptions/tests.rs`

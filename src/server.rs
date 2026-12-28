@@ -186,6 +186,7 @@ enum Pending {
     ListDeviceRequests,
     ListLogins,
     ListProjectQuotas,
+    ListSubscriptions,
     SetProjectQuota {
         project_id: String,
     },
@@ -360,6 +361,8 @@ pub struct Host {
     /// Account disk quotas the hub lists alongside the projects; empty
     /// until a quota reply lists them, and cleared with the link.
     pub account_quotas: Vec<AccountQuota>,
+    /// The proxy logins this hub reads; empty for any other machine.
+    pub subscriptions: Subscriptions,
     attached: Option<Attachment>,
     /// The session an attach is pending for, and its early events.
     attaching: Option<(String, Vec<Value>)>,
@@ -406,6 +409,7 @@ impl Host {
             logins: LoginList::default(),
             quotas: ProjectQuotaList::default(),
             account_quotas: Vec::new(),
+            subscriptions: Subscriptions::default(),
             attached: None,
             attaching: None,
             attach_attempt: 0,
@@ -429,6 +433,7 @@ impl Host {
         self.logins = LoginList::default();
         self.quotas = ProjectQuotaList::default();
         self.account_quotas.clear();
+        self.subscriptions.reading = false;
         self.disk = None;
         self.project_move_pending = false;
         self.requests.clear();
@@ -867,6 +872,7 @@ mod incoming;
 mod logins;
 mod project_move;
 mod quotas;
+mod subscriptions;
 mod summary;
 pub use accounts::{Hosts, shown_order};
 pub use device_requests::{DeviceDecision, DeviceRequest};
@@ -875,6 +881,7 @@ pub use inbox::{IdleSession, InboxItem, InboxState, SecretPromptItem};
 pub use logins::{Login, LoginAction, LoginFlow, LoginList};
 pub use project_move::{ProjectMovePlan, ProjectMoveRequest};
 pub use quotas::{AccountQuota, DataDisk, ProjectQuota, ProjectQuotaList, QuotaLimits};
+pub use subscriptions::{LimitUse, Subscription, Subscriptions};
 #[cfg(test)]
 pub use summary::FolderAction;
 pub use summary::{
