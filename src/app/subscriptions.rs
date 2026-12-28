@@ -152,10 +152,18 @@ fn login_row(ix: usize, login: &Subscription, cx: &App) -> AnyElement {
             .w(rems(STATE_WIDTH))
             .flex_none()
             .text_sm()
-            .child(login.state.clone()),
+            .child(state_label(&login.state).to_owned()),
     )
     .debug_selector(move || format!("subscription-{ix}"))
     .into_any_element()
+}
+
+/// The user's word for the hub's `quota blocked`; other states show as reported.
+fn state_label(state: &str) -> &str {
+    match state {
+        "quota blocked" => "quota used",
+        other => other,
+    }
 }
 
 fn limit_cell(limit: Option<&LimitUse>, cx: &App) -> Div {
