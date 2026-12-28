@@ -573,7 +573,7 @@ impl Host {
     }
 
     fn new_question_alert(&self, question: &QuestionSummary) -> Option<HostEvent> {
-        if !self.is_online() || !question.is_for_user() {
+        if !self.is_online() || !self.is_for_user(question) {
             return None;
         }
         let session_id = &question.session_id;
@@ -586,7 +586,7 @@ impl Host {
         if self
             .questions
             .get(question.id())
-            .is_some_and(QuestionSummary::is_for_user)
+            .is_some_and(|known| self.is_for_user(known))
         {
             return None;
         }

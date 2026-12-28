@@ -114,6 +114,18 @@ fn fast_mode_item(
         })
 }
 
+/// A message on its way to the server, with a spinner.
+fn submitting_row(ix: usize, label: &str, cx: &App) -> impl IntoElement + use<> {
+    h_flex()
+        .id(("submitting", ix))
+        .w_full()
+        .items_start()
+        .gap_2()
+        .text_color(tokens::pending_prompt(cx))
+        .child(div().flex_1().min_w_0().child(label.to_owned()))
+        .child(Spinner::new().small().color(tokens::muted_text(cx)))
+}
+
 impl ChatView {
     fn toolbar_model_label(&self) -> String {
         let model = match &self.session.child {
@@ -241,7 +253,6 @@ impl ChatView {
         }
         let mut messages = self.pending_prompts().peekable();
         messages.peek()?;
-        let muted = tokens::muted_text(cx);
         Some(
             v_flex()
                 .id("pending-submission")
@@ -256,19 +267,7 @@ impl ChatView {
                 .text_sm()
                 .line_height(rems(1.25))
                 .children(messages.enumerate().map(|(ix, message)| {
-                    h_flex()
-                        .id(("submitting", ix))
-                        .w_full()
-                        .items_start()
-                        .gap_2()
-                        .text_color(tokens::pending_prompt(cx))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(super::composer::waiting_label(message).to_owned()),
-                        )
-                        .child(Spinner::new().small().color(muted))
+                    submitting_row(ix, super::composer::waiting_label(message), cx)
                 }))
                 .into_any_element(),
         )

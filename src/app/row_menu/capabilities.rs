@@ -521,7 +521,7 @@ fn read_remote_execution(
     agent_dir: Option<&Path>,
 ) -> Option<RemoteExecution> {
     let local = local?;
-    if machine.account != 0 {
+    if machine.user() != 0 {
         return None;
     }
     if machine.local {

@@ -284,11 +284,8 @@ impl ChatView {
     /// "Hub unreachable" while the hub connection is down; the sidebar has
     /// the details, the tooltip the reason.
     fn render_hub_error(&self, cx: &App) -> Option<AnyElement> {
-        let (account, reason) =
-            (self.hosts.accounts.iter().enumerate()).find_map(|(ix, acc)| match &acc.status {
-                crate::server::Status::Offline(reason) => Some((ix, reason)),
-                _ => None,
-            })?;
+        let (account, reason) = (0..self.hosts.accounts.len())
+            .find_map(|account| Some((account, self.link_error(account)?)))?;
         let hub = &self.hosts.accounts[account].hub;
         let tip = format!("{hub} — {reason}\n{}", self.hub_retry_text(account));
         Some(

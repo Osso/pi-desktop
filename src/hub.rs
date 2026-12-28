@@ -59,6 +59,14 @@ pub fn load() -> Result<Vec<Hub>> {
     parse(&text, &hostname()?, &pi).with_context(|| format!("in {}", path.display()))
 }
 
+/// The link to this computer's own pi server, named `aso`: none when the
+/// primary hub already runs on this computer.
+pub fn direct_link(hubs: &[Hub], hostname: &str, pi: &str) -> Option<Hub> {
+    let primary_is_remote = hubs.first()?.argv.first()? == "ssh";
+    let name = hostname.split('.').next().unwrap_or(hostname);
+    primary_is_remote.then(|| build_hub(name, hostname, pi))
+}
+
 /// pi on the hub, as its non-interactive shell resolves it (installed by deploy.sh).
 const REMOTE_PI: &str = "~/.local/bin/pi";
 
@@ -194,5 +202,15 @@ mod tests {
     fn empty_files_and_duplicate_destinations_are_errors() {
         assert!(parse("# nothing\n\n", "aso", "pi").is_err());
         assert!(parse("agent-server\nagent-server\n", "aso", "pi").is_err());
+    }
+
+    #[test]
+    fn this_computers_own_server_is_linked_unless_it_is_the_hub() {
+        let remote = parse("agent-server", "aso.home", "pi").unwrap();
+        let direct = direct_link(&remote, "aso.home", "/p/pi").unwrap();
+        assert_eq!(direct.name, "aso");
+        assert_eq!(direct.argv.join(" "), "/p/pi server --stdio");
+        let own = parse("aso", "aso.home", "pi").unwrap();
+        assert_eq!(direct_link(&own, "aso.home", "pi"), None);
     }
 }

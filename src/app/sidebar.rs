@@ -190,7 +190,7 @@ fn shortcut_numbers(running: &[(usize, &SessionSummary)], hosts: &[Host]) -> Vec
     running
         .iter()
         .map(|(ix, session)| {
-            if session.supervisor && hosts[*ix].account == 0 {
+            if session.supervisor && hosts[*ix].user() == 0 {
                 return Some(0);
             }
             let n = (next <= 9).then_some(next);
@@ -268,10 +268,10 @@ pub(super) fn unix_now() -> i64 {
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
-/// A machine's status label, dot color and why it is offline.
 /// A machine's status label, its dot's color and the label's tooltip. An
 /// online machine that reports its load shows it in place of "Online".
-fn machine_status(host: &Host, cx: &App) -> (String, Hsla, Option<String>) {
+/// `link_lost`: the link that reports the machine failed.
+fn machine_status(host: &Host, link_lost: bool, cx: &App) -> (String, Hsla, Option<String>) {
     match &host.status {
         HostStatus::Online => match host.load {
             Some(load) => (
@@ -281,6 +281,7 @@ fn machine_status(host: &Host, cx: &App) -> (String, Hsla, Option<String>) {
             ),
             None => ("Online".to_owned(), tokens::completed(cx), None),
         },
+        HostStatus::Unknown if link_lost => ("Offline".to_owned(), tokens::error(cx), None),
         HostStatus::Unknown => (
             "Unknown".to_owned(),
             tokens::muted_text(cx).opacity(0.8),

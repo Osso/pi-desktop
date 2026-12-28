@@ -131,7 +131,7 @@ impl Hosts {
             .flat_map(|host| {
                 host.inbox_questions().map(|q| {
                     let (machine, id) = self.question_source(host, q);
-                    (host.account, machine, id)
+                    (host.user(), machine, id)
                 })
             })
             .collect();
@@ -162,7 +162,7 @@ impl Hosts {
             })
             .filter(|item| {
                 !waiting.contains(&(
-                    self.list[item.host].account,
+                    self.list[item.host].user(),
                     item.host_id.as_str(),
                     item.session_id.as_str(),
                 ))
@@ -192,7 +192,9 @@ impl Hosts {
 
     /// One visible inbox row, keyed by the machine that stores the question.
     pub fn inbox_question(&self, host: usize, id: &str) -> Option<InboxItem> {
-        let question = self.question(host, id).filter(|q| q.is_for_user())?;
+        let question = self
+            .question(host, id)
+            .filter(|q| self.list[host].is_for_user(q))?;
         Some(self.inbox_item(host, question, self.store_offline(self.list[host].account)))
     }
 
@@ -231,7 +233,7 @@ impl Hosts {
         let lookup = |machine: &str, id: &str| {
             self.list
                 .iter()
-                .find(|h| h.account == host.account && h.host_id == machine)
+                .find(|h| h.user() == host.user() && h.host_id == machine)
                 .and_then(|h| h.session(id))
         };
         let summary = lookup(machine, id);
@@ -257,7 +259,7 @@ impl Hosts {
         let store = self.list.get(host)?;
         let (machine, id) = self.question_source(store, store.questions.get(question_id)?);
         let ix =
-            (self.list.iter()).position(|h| h.account == store.account && h.host_id == machine)?;
+            (self.list.iter()).position(|h| h.user() == store.user() && h.host_id == machine)?;
         Some((ix, id.to_owned()))
     }
 
@@ -271,7 +273,7 @@ impl Hosts {
             && let Some(remote) = self
                 .list
                 .iter()
-                .find(|h| h.account == host.account && h.session(&q.session_id).is_some())
+                .find(|h| h.user() == host.user() && h.session(&q.session_id).is_some())
         {
             return (&remote.host_id, &q.session_id);
         }
@@ -354,7 +356,7 @@ impl Hosts {
         self.list
             .iter()
             .enumerate()
-            .filter(move |(_, store)| selected.is_some_and(|s| s.account == store.account))
+            .filter(move |(_, store)| selected.is_some_and(|s| s.user() == store.user()))
             .flat_map(move |(ix, store)| {
                 store
                     .questions

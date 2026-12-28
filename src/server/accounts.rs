@@ -31,6 +31,11 @@ pub struct Account {
     /// This computer's hostname: the machine with this host id is local.
     /// Empty for another user's account, which has no local machine.
     hostname: String,
+    /// This computer's own pi server, linked without a hub. Its machine
+    /// belongs to the user of account 0.
+    pub direct: bool,
+    /// The link failed and has not come back since.
+    lost: bool,
     /// Outer command ids: the machine they were for (None: the hub's own
     /// commands) and what they were for.
     pending: HashMap<String, (Option<usize>, Pending)>,
@@ -57,6 +62,8 @@ impl Account {
             question_error: None,
             authsudo_proof: AuthsudoProof::NotRequired,
             hostname: hostname.to_owned(),
+            direct: false,
+            lost: false,
             pending: HashMap::new(),
             outbox: Vec::new(),
         }
@@ -111,14 +118,60 @@ impl Hosts {
         self.accounts.len() - 1
     }
 
+    /// This computer's own pi server, reached without the hub. Its sessions
+    /// use only this link: what the hub reports about this computer is
+    /// ignored, except its load and disk space.
+    pub fn add_direct(&mut self, name: &str) -> usize {
+        let mut account = Account::new(name, &self.accounts[0].hostname);
+        account.direct = true;
+        self.accounts.push(account);
+        self.accounts.len() - 1
+    }
+
+    fn direct_account(&self) -> Option<usize> {
+        self.accounts.iter().position(|acc| acc.direct)
+    }
+
+    /// The link that serves `host_id` when account `account` names it.
+    fn link_of(&self, account: usize, host_id: &str) -> usize {
+        let is_own = |direct: &usize| {
+            let acc = &self.accounts[*direct];
+            acc.hub_host_id.as_deref() == Some(host_id)
+                || crate::hub::is_this_computer(host_id, &acc.hostname)
+        };
+        match account {
+            0 => self.direct_account().filter(is_own).unwrap_or(0),
+            _ => account,
+        }
+    }
+
+    /// The Supervisor on the hub cannot review this computer's questions
+    /// while the hub is unreachable: they are the user's until it returns.
+    fn update_supervisor_reach(&mut self) {
+        let Some(direct) = self.direct_account() else {
+            return;
+        };
+        let own = &self.accounts[direct];
+        let away = self.accounts[0].lost && own.question_store_host != own.hub_host_id;
+        for host in self.list.iter_mut().filter(|host| host.account == direct) {
+            host.supervisor_away = away;
+        }
+    }
+
     /// The account of machine `ix`.
     pub fn account_of(&self, ix: usize) -> &Account {
         &self.accounts[self.list[ix].account]
     }
 
+    /// The link of machine `ix` failed and has not come back since.
+    pub fn link_lost(&self, ix: usize) -> bool {
+        self.account_of(ix).lost
+    }
+
     /// Whether machine `ix` is its account's hub.
     pub fn is_hub(&self, ix: usize) -> bool {
-        self.account_of(ix).hub_host_id.as_deref() == Some(self.list[ix].host_id.as_str())
+        let acc = self.account_of(ix);
+        !acc.direct && acc.hub_host_id.as_deref() == Some(self.list[ix].host_id.as_str())
     }
 
     /// The user's own hub, once it is listed.
@@ -173,6 +226,7 @@ impl Hosts {
         acc.outbox.clear();
         acc.authsudo_proof = AuthsudoProof::NotRequired;
         acc.status = Status::Offline(reason);
+        acc.lost = true;
         let mut lost = None;
         for (ix, host) in self.list.iter_mut().enumerate() {
             if host.account != account {
@@ -183,7 +237,19 @@ impl Hosts {
             }
             host.status = Status::Unknown;
         }
+        if account == 0 {
+            self.forget_hub_measurements();
+        }
+        self.update_supervisor_reach();
         lost
+    }
+
+    /// The hub measures this computer too: without it the values are old.
+    fn forget_hub_measurements(&mut self) {
+        for host in self.list.iter_mut().filter(|host| host.user() == 0) {
+            host.load = None;
+            host.disk = None;
+        }
     }
 
     /// Only dispatched commands can still receive a reply after detach.
@@ -292,10 +358,14 @@ impl Hosts {
     /// Whether account `account`'s hub is connected, else why not.
     pub fn require_hub(&self, account: usize) -> Result<(), String> {
         let acc = &self.accounts[account];
+        let server = match acc.direct {
+            true => "Pi server of this computer".to_owned(),
+            false => format!("hub {}", acc.hub),
+        };
         match &acc.status {
             Status::Online => Ok(()),
-            Status::Unknown => Err(format!("Not connected to the hub {} yet", acc.hub)),
-            Status::Offline(reason) => Err(format!("The hub {} is unreachable: {reason}", acc.hub)),
+            Status::Unknown => Err(format!("Not connected to the {server} yet")),
+            Status::Offline(reason) => Err(format!("The {server} is unreachable: {reason}")),
         }
     }
 
@@ -709,12 +779,20 @@ impl Hosts {
         to: &str,
         dry_run: bool,
     ) -> Result<(), String> {
-        self.on_host(ix, |host| host.move_session(session_id, to, dry_run))
+        // The hub moves sessions between its machines, this computer too.
+        let hub = self.list[ix].user();
+        self.require_hub(hub)?;
+        self.list[ix].move_session(session_id, to, dry_run)?;
+        for (command, pending) in std::mem::take(&mut self.list[ix].requests) {
+            self.request(hub, Some(ix), command, pending);
+        }
+        Ok(())
     }
 
     /// Account `account`'s machine with `host_id`, added when its hub
     /// reports a new one.
     pub(crate) fn host_index(&mut self, account: usize, host_id: &str) -> usize {
+        let account = self.link_of(account, host_id);
         let found = (self.list.iter()).position(|h| h.account == account && h.host_id == host_id);
         if let Some(ix) = found {
             return ix;
@@ -724,7 +802,8 @@ impl Hosts {
             !acc.hostname.is_empty() && crate::hub::is_this_computer(host_id, &acc.hostname);
         let mut host = Host::new(host_id.to_owned(), local);
         host.account = account;
-        if account != 0 {
+        host.direct = acc.direct;
+        if host.user() != 0 {
             host.label = format!("{host_id} ({})", acc.user());
         }
         self.list.push(host);
@@ -740,6 +819,9 @@ impl Hosts {
                 log::warn!("{}: invalid hostId in hub message", acc.hub);
                 return None;
             };
+            if self.link_of(account, host_id) != account {
+                return None; // This computer's own link reports it.
+            }
             return Some(self.host_index(account, host_id));
         }
         let Some(hub_id) = acc.hub_host_id.clone() else {
@@ -967,18 +1049,24 @@ impl Hosts {
         acc.question_store_host = data["questionStoreHost"].as_str().map(str::to_owned);
         acc.question_error = None;
         acc.status = Status::Online;
+        acc.lost = false;
+        let mut events = vec![Event::HubOnline];
+        if acc.direct {
+            let ix = self.host_index(account, host_id);
+            self.list[ix].home = data["home"].as_str().map(str::to_owned);
+            events.extend(self.update_machine_link(account, ix, true));
+        } else {
+            // Machines first: the merged lists name them.
+            let command = json!({"type": "list_machines"});
+            self.request(account, None, command, Pending::ListMachines);
+        }
+        self.update_supervisor_reach();
         self.request_initial_snapshots(account);
-        vec![Event::HubOnline, Event::Changed]
+        events.push(Event::Changed);
+        events
     }
 
     fn request_initial_snapshots(&mut self, account: usize) {
-        // Machines first: the merged lists name them.
-        self.request(
-            account,
-            None,
-            json!({"type": "list_machines"}),
-            Pending::ListMachines,
-        );
         self.request(
             account,
             None,
@@ -1016,10 +1104,13 @@ impl Hosts {
         };
         let ix = self.host_index(account, host_id);
         let host = &mut self.list[ix];
-        host.last_seen_at = unix_seconds_of(&machine["lastSeenAt"]);
-        host.home = machine["home"].as_str().map(str::to_owned);
         host.load = Load::from_value(&machine["load"]);
         host.disk = super::DiskSpace::from_value(&machine["disk"]);
+        if host.account != account {
+            return Vec::new(); // This computer's own link reports the rest.
+        }
+        host.last_seen_at = unix_seconds_of(&machine["lastSeenAt"]);
+        host.home = machine["home"].as_str().map(str::to_owned);
         self.update_machine_link(account, ix, online)
     }
 

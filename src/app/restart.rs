@@ -24,9 +24,10 @@ struct SessionKey {
 
 impl SessionKey {
     fn capture(hosts: &Hosts, selection: &Selected) -> Self {
+        let machine = &hosts.list[selection.host];
         Self {
-            hub: hosts.account_of(selection.host).hub.clone(),
-            host: hosts.list[selection.host].host_id.clone(),
+            hub: hosts.accounts[machine.user()].hub.clone(),
+            host: machine.host_id.clone(),
             session_id: selection.session_id.clone(),
         }
     }

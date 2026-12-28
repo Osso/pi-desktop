@@ -22,7 +22,7 @@ impl ChatView {
                 );
             }
             HostStatus::Unknown => return None,
-            HostStatus::Offline(reason) => reason,
+            HostStatus::Offline(_) => self.link_error(account)?,
         };
         Some(self.render_sidebar_hub_error(account, hub, reason, cx))
     }
@@ -147,7 +147,7 @@ impl ChatView {
                     .text_color(theme.foreground)
                     .child(host.label.clone()),
             )
-            .child(Self::render_machine_status(ix, host, cx))
+            .child(self.render_machine_status(ix, host, cx))
             .when(online, |el| {
                 el.child(self.render_machine_new_button(ix, cx))
             })
@@ -175,8 +175,8 @@ impl ChatView {
             })
     }
 
-    fn render_machine_status(ix: usize, host: &Host, cx: &App) -> Stateful<Div> {
-        let (status, color, tip) = machine_status(host, cx);
+    fn render_machine_status(&self, ix: usize, host: &Host, cx: &App) -> Stateful<Div> {
+        let (status, color, tip) = machine_status(host, self.hosts.link_lost(ix), cx);
         h_flex()
             .id(("machine-status", ix))
             .flex_none()

@@ -66,7 +66,7 @@ pub(in crate::app) fn send(
             |name| format!("{} · {name}", host.label),
         );
     let id = AlertId {
-        account: host.account,
+        account: host.user(),
         machine: host.host_id.clone(),
         session,
         kind,

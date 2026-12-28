@@ -329,6 +329,11 @@ pub struct Host {
     /// The account (hub connection) that reports this machine: an index
     /// into [`Hosts::accounts`]; 0 is the user's own.
     pub account: usize,
+    /// `account` is this computer's own link, not a hub's.
+    direct: bool,
+    /// Its Supervisor is out of reach: questions that wait for a review
+    /// are the user's.
+    supervisor_away: bool,
     /// The name shown: the host id, and for another account its user.
     pub label: String,
     /// From `list_machines` / `machine_updated`; Unknown while the hub is
@@ -394,6 +399,8 @@ impl Host {
             label: host_id.clone(),
             host_id,
             account: 0,
+            direct: false,
+            supervisor_away: false,
             status: Status::Unknown,
             local,
             home: None,
@@ -423,6 +430,11 @@ impl Host {
             project_move_pending: false,
             requests: Vec::new(),
         }
+    }
+
+    /// The account whose user owns this machine.
+    pub fn user(&self) -> usize {
+        if self.direct { 0 } else { self.account }
     }
 
     /// Forget what belonged to the link; sessions and questions stay as
@@ -483,12 +495,18 @@ impl Host {
         self.answering.remove(question_id);
     }
 
+    /// Whether open question `q` waits for the user.
+    pub fn is_for_user(&self, q: &QuestionSummary) -> bool {
+        q.is_for_user()
+            || (self.supervisor_away && q.state == "pending" && q.review == "supervisor")
+    }
+
     /// Questions for the user, without those whose answer is in flight:
     /// an answered question leaves at once, so it cannot be answered twice.
     fn inbox_questions(&self) -> impl Iterator<Item = &QuestionSummary> {
         self.questions
             .values()
-            .filter(|q| q.is_for_user() && !self.answering.contains(q.id()))
+            .filter(|q| self.is_for_user(q) && !self.answering.contains(q.id()))
     }
 
     fn request_questions(&mut self) {

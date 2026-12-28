@@ -16,6 +16,7 @@ Pi Desktop checks the local Pi server on launch and then every 10 seconds. The l
 
 - [Local setup and what offline means](../../README.md#local-server-startup)
 - [Server and worker lifecycle](../pi-server-design.md)
+- [The link to this server for its sessions](hub-outage.md)
 
 ## Implementation inventory
 

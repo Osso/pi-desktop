@@ -20,6 +20,7 @@ use crate::host::{HostConnection, Incoming};
 use crate::server::{Event, Host, SessionSummary};
 
 mod events;
+mod links;
 mod sleeping;
 mod state;
 use crate::theme::tokens;
@@ -304,20 +305,6 @@ impl ChatView {
         self.notice("The session was deleted or archived.".into(), false, cx);
     }
 
-    /// When account `account`'s hub is down: when the next attempt starts.
-    pub(super) fn hub_retry_text(&self, account: usize) -> String {
-        match self.links[account].retry_at {
-            Some(at) => {
-                let left = at.saturating_duration_since(Instant::now());
-                match left.as_secs_f32().ceil() as u64 {
-                    0 => "Reconnecting…".to_owned(),
-                    secs => format!("Retrying in {secs} s"),
-                }
-            }
-            None => "Fix the hub file and restart pi-desktop".to_owned(),
-        }
-    }
-
     /// The open session's summary, when its machine lists it.
     pub(super) fn selected_session(&self) -> Option<&SessionSummary> {
         let selected = self.session.selected.as_ref()?;
@@ -441,7 +428,7 @@ impl ChatView {
     /// A running TUI session opens in a terminal through remote-agent.
     fn open_in_terminal(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
         // remote-agent reaches a machine as this user, not as another account.
-        if self.hosts.list[ix].account != 0 {
+        if self.hosts.list[ix].user() != 0 {
             let error = "This session runs in a terminal of another account: open it there.";
             self.notice(error.to_owned(), true, cx);
             return;
@@ -716,8 +703,7 @@ impl ChatView {
             return;
         };
         // The user's own account: `--session` names a host id.
-        let position =
-            (self.hosts.list.iter()).position(|h| h.account == 0 && h.host_id == machine);
+        let position = (self.hosts.list.iter()).position(|h| h.user() == 0 && h.host_id == machine);
         let Some(ix) = position else {
             if own_machines_listed {
                 self.open_on_start = None;

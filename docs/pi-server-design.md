@@ -195,7 +195,7 @@ agent-server is the hub. pi-desktop opens one connection, to the hub only; the h
 - New hub command `list_machines` → `{machines:[{hostId,status:"online"|"offline",lastSeenAt,serverInstanceId?}]}`; event `machine_updated`. The hub lists itself first. A spoke that is offline keeps its last session/question snapshot on the hub, marked stale.
 - `list_sessions` / `list_questions` with no hostId on the hub return every machine's entries, each with `hostId`; the hub keeps them current from the spokes' events.
 - pi-desktop config: the hub's name only (default `agent-server`); it runs `ssh -T <hub> pi server --stdio`, or the local socket when it runs on the hub. The machines file is removed.
-- When the hub is down, pi-desktop shows that one error; nothing else is reachable (accepted trade-off).
+- When the hub is down, pi-desktop shows that one error; the other machines are not reachable. The sessions of its own computer are: see [hub outage](specs/hub-outage.md).
 - Slice two (relay replacement) carries mailbox/channel frames over the same spoke links.
 
 ## 8. Rollout state and later decisions (verified: 2026-11-27)

@@ -51,8 +51,8 @@ impl ReplySpeeds {
 impl ChatView {
     fn reply_speed_key(&self) -> Option<String> {
         let selected = self.session.selected.as_ref()?;
-        let hub = &self.hosts.account_of(selected.host).hub;
-        let host = &self.hosts.list[selected.host].host_id;
+        let machine = &self.hosts.list[selected.host];
+        let (hub, host) = (&self.hosts.accounts[machine.user()].hub, &machine.host_id);
         Some(format!("{hub} {host} {}", selected.session_id))
     }
 

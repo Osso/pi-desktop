@@ -699,3 +699,42 @@ fn a_session_listed_running_again_after_a_hub_restart_is_not_shown_stopped(
         );
     });
 }
+
+/// Hand `reply` of link `account` to the window, as `ChatView::receive` does.
+fn deliver(
+    chat: &mut ChatView,
+    account: usize,
+    reply: Value,
+    cx: &mut gpui_kit::Context<ChatView>,
+) {
+    for event in chat.hosts.receive(account, reply) {
+        if !matches!(event, crate::server::Event::HubOnline) {
+            chat.on_hub_event(account, event, cx);
+        }
+    }
+}
+
+/// `--session aso:s1` while the hub does not answer.
+#[gpui_kit::test]
+fn startup_opens_an_own_session_without_the_hub(cx: &mut TestAppContext) {
+    let (_, chat) = open_chat(cx);
+    let sent = chat.update(cx, |chat, cx| {
+        chat.session.selected = None;
+        chat.links.clear();
+        chat.open_on_start = Some(("aso".into(), "s1".into()));
+        chat.hosts = Hosts::new("agent-server", "aso");
+        let direct = chat.hosts.add_direct("aso");
+        chat.hosts.connected(0);
+        chat.hosts.connected(direct);
+        let hello = chat.hosts.take_outbox(direct).remove(0);
+        let data = json!({"version":1,"hostId":"aso"});
+        deliver(chat, direct, ok(&hello["id"], "hello", data), cx);
+        let lists = chat.hosts.take_outbox(direct);
+        let list = lists.iter().find(|c| c["type"] == "list_sessions").unwrap();
+        let session = json!({"sessionId":"s1", "cwd":"/app", "status":"running", "owner":"server", "attachment":"rpc", "runtimeInstanceId":"r1"});
+        deliver(chat, direct, ok(&list["id"], "list_sessions", json!({"sessions":[session]})), cx);
+        chat.hosts.take_outbox(direct)
+    });
+    let attach = sent.iter().find(|c| c["type"] == "attach_session").unwrap();
+    assert_eq!(attach["sessionId"], "s1");
+}

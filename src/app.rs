@@ -196,7 +196,12 @@ impl ChatView {
                 for hub in &hubs[1..] {
                     view.hosts.add_account(&hub.name);
                 }
-                view.links = (hubs.into_iter())
+                let pi = crate::remote_grants::find_local_pi();
+                let direct = crate::hub::direct_link(&hubs, &hostname, &pi);
+                if let Some(link) = &direct {
+                    view.hosts.add_direct(&link.name);
+                }
+                view.links = (hubs.into_iter().chain(direct))
                     .map(|hub| hosts::Link::new(hub.argv))
                     .collect();
                 for account in 0..view.links.len() {
@@ -246,6 +251,7 @@ impl ChatView {
         match result {
             Ok(()) if self.local_server_error.take().is_some() => {
                 log::info!("local server available again");
+                self.reconnect_direct_link(cx);
             }
             Err(error) if self.local_server_error.is_none() => {
                 log::warn!("local server unavailable: {error:#}");
@@ -683,7 +689,7 @@ impl ChatView {
             Some(InboxOpen::Question(host, id)) => self
                 .hosts
                 .question(*host, id)
-                .is_some_and(|q| q.is_for_user()),
+                .is_some_and(|q| self.hosts.list[*host].is_for_user(q)),
             Some(InboxOpen::Session(host, id)) => self.hosts.list[*host]
                 .session(id)
                 .is_some_and(|s| s.is_live()),

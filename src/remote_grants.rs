@@ -101,7 +101,7 @@ fn hello_frame() -> Value {
     json!({"id": "0", "type": "hello", "version": PROTOCOL_VERSION})
 }
 
-fn find_local_pi() -> String {
+pub(crate) fn find_local_pi() -> String {
     if let Ok(program) = std::env::var("PI_DESKTOP_PI") {
         return program;
     }
