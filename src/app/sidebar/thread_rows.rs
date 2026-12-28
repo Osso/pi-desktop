@@ -145,6 +145,7 @@ impl ChatView {
             selected: open && self.session.child.is_none() && !self.body_view(),
             active: open,
             lead,
+            two_lines: false,
             muted: false,
             turn_busy,
             reply_speed: open.then(|| self.session.footer.reply_speed()).flatten(),
@@ -277,7 +278,8 @@ pub(super) fn agent_rows<'a>(
     agents::tree_rows(active.chain(agents::remaining_summary(summary, live)))
 }
 
-/// An agent row, indented by `depth`: status dot, "name · activity", type.
+/// An agent row, indented by `depth`: status dot and name, and below the name
+/// "type · model · activity", or the background job it runs.
 fn agent_row(
     id: String,
     agent: &Agent,
@@ -286,26 +288,29 @@ fn agent_row(
     job: Option<&str>,
     cx: &App,
 ) -> Stateful<Div> {
-    let label = match job {
-        Some(_) => agent.name.clone(),
-        None if agent.activity.is_empty() => agent.name.clone(),
-        None => format!("{} · {}", agent.name, agent.activity),
-    };
     let look = RowLook {
         lead: agent_status(agent, cx).map_or(Lead::None, Lead::Status),
+        two_lines: true,
         ..look
     };
-    let trailing = match job {
+    let detail = match job {
         Some(job) => format!("running: {job}"),
-        None => match agent.model.as_deref() {
-            Some(model) => format!("{} · {}", agent.agent_type, model_name(model)),
-            None => agent.agent_type.clone(),
-        },
+        None => agent_detail(agent),
     };
-    thread_row(id.clone().into(), look, label, trailing, cx)
+    thread_row(id.clone().into(), look, agent.name.clone(), detail, cx)
         .debug_selector(move || id.clone())
         .cursor_pointer()
         .pl(rpx(8. + 12. * (1 + depth) as f32))
+}
+
+/// "type · model · activity", without the parts the agent does not report.
+fn agent_detail(agent: &Agent) -> String {
+    let model = agent.model.as_deref().map_or("", model_name);
+    [agent.agent_type.as_str(), model, agent.activity.as_str()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// How a session or agent row looks.
@@ -316,6 +321,8 @@ struct RowLook {
     /// The open session (or the shown agent): a brighter trailing text.
     active: bool,
     lead: Lead,
+    /// The detail stands below the label, not at the row's end.
+    two_lines: bool,
     /// Terminal session.
     muted: bool,
     turn_busy: Option<bool>,
@@ -354,7 +361,7 @@ pub(super) fn session_trailing(
     (after_model(session.model.as_deref(), text), busy)
 }
 
-/// A session row (`resolveThreadRowClassName`): lead, title, and trailing text.
+/// A session or agent row (`resolveThreadRowClassName`): lead, title and detail.
 fn thread_row(
     id: SharedString,
     look: RowLook,
@@ -371,14 +378,15 @@ fn thread_row(
     let name = SharedString::from(label.clone());
     let detail = render_thread_detail(&id, &look, trailing, cx);
     let label = div()
-        .flex_1()
+        .when(!look.two_lines, |el| el.flex_1())
         .min_w_0()
         .truncate()
         .debug_selector(|| format!("thread-label:{id}:{label}"))
         .child(label);
+    let height = if look.two_lines { 40. } else { 28. };
     list_row(id, &Palette::of(cx), name, look.selected)
         .aria_description(description)
-        .h(rpx(28.))
+        .h(rpx(height))
         .w_full()
         .px_2()
         .gap_1p5()
@@ -387,8 +395,22 @@ fn thread_row(
         .when(look.selected, |el| el.font_weight(FontWeight::MEDIUM))
         .children(look.project)
         .children(lead)
+        .map(|row| match look.two_lines {
+            true => row.child(two_lines(label, detail)),
+            false => row.child(label).child(detail),
+        })
+}
+
+/// The label above its detail; each is cut at the row's end.
+fn two_lines(label: Div, detail: Stateful<Div>) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .line_height(rpx(17.))
         .child(label)
-        .child(detail)
+        .child(detail.min_w_0().truncate())
 }
 
 fn render_thread_lead(lead: &Lead, cx: &App) -> Option<AnyElement> {

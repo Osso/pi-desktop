@@ -15,6 +15,7 @@ The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to
 - [x] Show `working` for a busy turn. Show `idle` for the first minute of inactivity, then the elapsed idle time (for example, `idle 5m`). Use the turn timestamp, not the heartbeat.
 - [x] A click on a session or a child agent in the sidebar gives the prompt box the keyboard, also when that session is already open, so that typing and paste work at once. A question, dialog or picker keeps it (user report 2026-12-23).
 - [x] A key without a character, such as a tap of Super, never puts its name in the prompt box, wherever the keyboard is (user report 2026-12-23).
+- [x] A sub-agent row in the sidebar has two lines: the name, and below it `type · model · activity`, or `running: <job>` while it runs a background job. Each line is cut at the end of the row. Session rows keep one line (user decision 2026-12-28).
 - [x] Hide unloaded sessions from the sidebar. Keep running and loading sessions visible even if the server still reports `unloaded: true`. Sidebar shortcuts (Ctrl+0–9 and Ctrl+PageDown / Ctrl+PageUp) use only the visible session rows. Unloaded sessions do not take a number or a step.
 - [x] In Search sessions (Ctrl+L), keep unloaded sessions selectable. Mute the unselected row and show `Unloaded` instead of `idle` or an idle age, or `Sleeping until 18:00` when Pi server will resume the session by itself (`scheduledResumeAt`; local time, with the date unless it is today). Opening the session resumes it.
 - [x] When Pi server unloads the open session, keep its prompt box and say above it that a message wakes the session. With a scheduled resume, give the time and say that a message cancels the plan. A sent message resumes the session and is submitted once it is attached; if the resume fails, the text stays in the prompt box. A worker that stopped for another reason shows `This session's worker stopped.` with **Resume session** (user report 2026-12-22).
@@ -49,6 +50,7 @@ The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to
 
 ## Tests asserting this spec
 
+- `src/app/sidebar/tests.rs`: `running_background_job_stays_visible_below_a_long_parent_name` and `parent_rows_show_a_running_background_job_in_summary_mixed_and_live_rows` cover the two lines of a sub-agent row.
 - `src/app/composer_card/tests/working_line.rs`: `the_working_line_keeps_the_turn_time_once_the_turn_settles` and `switching_back_to_a_running_tool_keeps_the_whole_turn_time` cover totals. `thinking_counts_from_the_latest_tool_finish_even_after_reattach` covers the main thinking timer.
 - `src/app/composer_card/tests/working_line.rs`: `reply_speed_appears_beside_the_live_and_settled_timers` and `measured_speed_follows_its_session_across_switches_and_restarts`. `src/app/tests/child_activity.rs` checks that a child does not inherit the parent's reading.
 - `src/app/submission_tests/pending.rs`: `a_message_to_a_child_stays_visible_until_its_transcript_has_it`, `a_pending_message_to_a_child_shows_only_in_that_childs_view` `a_child_that_ends_without_reading_a_message_returns_its_text` and `a_refused_message_to_a_child_keeps_its_text_and_reports_the_reason`.

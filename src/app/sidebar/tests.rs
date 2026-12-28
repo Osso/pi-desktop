@@ -536,7 +536,7 @@ fn parent_rows_show_a_running_background_job_in_summary_mixed_and_live_rows(
     );
     assert_selector(
         &mut visual,
-        "thread-label:agent:0:s1:q:quarry-gap · Contacted parent".into(),
+        "thread-detail:agent:0:s1:q:implement · Contacted parent".into(),
         false,
     );
     assert_selector(
@@ -551,7 +551,7 @@ fn parent_rows_show_a_running_background_job_in_summary_mixed_and_live_rows(
     );
     assert_selector(
         &mut visual,
-        "thread-label:agent:0:s1:other:other · Reading files".into(),
+        "thread-detail:agent:0:s1:other:implement · Reading files".into(),
         true,
     );
     assert_rows_in_order(
@@ -593,7 +593,7 @@ fn parent_rows_show_a_running_background_job_in_summary_mixed_and_live_rows(
     );
     assert_selector(
         &mut visual,
-        "thread-label:live-agent:0:s1:q:quarry-gap · Contacted parent".into(),
+        "thread-detail:live-agent:0:s1:q:implement · Contacted parent".into(),
         false,
     );
     assert_selector(
@@ -603,7 +603,7 @@ fn parent_rows_show_a_running_background_job_in_summary_mixed_and_live_rows(
     );
     assert_selector(
         &mut visual,
-        "thread-detail:live-agent:0:s1:other:implement".into(),
+        "thread-detail:live-agent:0:s1:other:implement · Reading files".into(),
         true,
     );
     assert_rows_in_order(
@@ -617,7 +617,7 @@ fn parent_rows_show_a_running_background_job_in_summary_mixed_and_live_rows(
 }
 
 #[gpui_kit::test]
-fn running_background_job_stays_visible_beside_a_long_parent_name(
+fn running_background_job_stays_visible_below_a_long_parent_name(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     use crate::app::tests::{draw, open_chat};
@@ -658,9 +658,14 @@ fn running_background_job_stays_visible_beside_a_long_parent_name(
         .debug_bounds("thread-detail:agent:0:s1:q:running: Pyrun evaluation")
         .expect("long parent running status");
 
-    assert_eq!(long.size.width, short.size.width);
-    assert!(label.size.width > px(0.));
-    assert!(long.origin.x + long.size.width <= row.origin.x + row.size.width);
+    assert_eq!(
+        long, short,
+        "the name's length does not move the second line"
+    );
+    assert_eq!(label.left(), long.left());
+    assert!(label.bottom() <= long.top(), "the status is below the name");
+    assert!(row.contains(&label.origin) && label.right() <= row.right());
+    assert!(long.bottom() <= row.bottom() && long.right() <= row.right());
 }
 
 #[gpui_kit::test]
@@ -704,7 +709,7 @@ fn parent_running_background_job_ends_when_the_child_completes(cx: &mut gpui_kit
     );
     assert_selector(
         &mut visual,
-        "thread-label:agent:0:s1:q:quarry-gap · Contacted parent".into(),
+        "thread-detail:agent:0:s1:q:implement · Contacted parent".into(),
         true,
     );
 
@@ -735,7 +740,7 @@ fn parent_running_background_job_ends_when_the_child_completes(cx: &mut gpui_kit
     );
     assert_selector(
         &mut visual,
-        "thread-label:live-agent:0:s1:q:quarry-gap · Contacted parent".into(),
+        "thread-detail:live-agent:0:s1:q:implement · Contacted parent".into(),
         true,
     );
 }
