@@ -459,6 +459,32 @@ fn working_children_keep_idle_main_out_of_inbox(cx: &mut gpui_kit::TestAppContex
     });
 }
 
+/// User request 2026-12-28: a session that waits for its Supervisor is not idle.
+#[gpui_kit::test]
+fn a_supervisor_wait_keeps_a_session_out_of_the_inbox_until_it_ends(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use serde_json::json;
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.agents.load(&[]);
+        // `s1` is the open session, `s2` is known from its summary only.
+        let mut show = |turn: serde_json::Value| {
+            let row = |id| listed(id, None, json!({"turn": turn}));
+            chat.hosts.list[0].sessions = vec![row("s1"), row("s2")];
+            let idle = chat.idle_sessions().into_iter();
+            let ids: Vec<_> = idle.map(|item| item.session_id).collect();
+            assert_eq!(chat.inbox_badge_count(), ids.len());
+            ids
+        };
+        let ended = "2026-12-28T07:00:00Z";
+        let waiting = json!({"busy": false, "since": ended, "supervisorWait": true});
+        assert!(show(waiting).is_empty());
+        let wait_over = json!({"busy": false, "since": ended});
+        assert_eq!(show(wait_over), ["s1", "s2"]);
+    });
+}
+
 fn open_inbox(chat: &mut super::ChatView, cx: &mut gpui_kit::Context<super::ChatView>) {
     chat.links.clear();
     chat.view = super::View::Inbox { open: None };

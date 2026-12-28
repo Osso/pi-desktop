@@ -122,7 +122,8 @@ impl Hosts {
     }
 
     /// Idle server workers on every online machine, idle longest first. The
-    /// Supervisor, terminal sessions and dismissed ones are left out.
+    /// Supervisor, terminal sessions, dismissed ones and those that wait for
+    /// their Supervisor are left out.
     pub fn idle_sessions(&self, attached: Option<super::AttachedTurn>) -> Vec<IdleSession> {
         let waiting: HashSet<_> = self
             .list
@@ -142,7 +143,9 @@ impl Hosts {
             .flat_map(|(ix, host)| {
                 host.sessions
                     .iter()
-                    .filter(|session| session.is_live() && !session.supervisor)
+                    .filter(|session| {
+                        session.is_live() && !session.supervisor && !session.supervisor_wait
+                    })
                     .filter_map(move |session| {
                         let turn = session.turn?;
                         if super::session_busy(attached, ix, session)? {
