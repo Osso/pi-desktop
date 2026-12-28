@@ -28,7 +28,7 @@ fn shown(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static st
 
 fn rows() -> Value {
     json!([
-        {"provider": "claude", "name": "claude-0a1b2c3d-a@example.com.json", "priority": 1,
+        {"provider": "claude", "name": "claude-0a1b2c3d-a@example.com.json", "priority": 1, "plan": "team",
          "success": 1, "failed": 0, "state": "ready",
          "quota": {"weekly": {"used_percent": 44, "resets_at": "2026-12-31T16:00:00+00:00"},
                    "five_hour": {"used_percent": 100, "resets_at": null}}},
@@ -70,7 +70,10 @@ fn the_page_reads_from_the_hub_once_and_shows_each_login(cx: &mut TestAppContext
         assert_eq!(logins[2].limits, Err("token expired".into()));
         let labels: Vec<_> = logins.iter().map(super::login_label).collect();
         let label = |account: &str, detail: &str| (account.to_owned(), detail.to_owned());
-        assert_eq!(labels[0], label("a@example.com", "Claude · 0a1b2c3d"));
+        assert_eq!(
+            labels[0],
+            label("a@example.com", "Claude · team · 0a1b2c3d")
+        );
         assert_eq!(labels[1], label("a@example.com-pro", "Codex · 0a1b2c3d"));
         assert_eq!(labels[2], label("other.json", "Codex"));
     });

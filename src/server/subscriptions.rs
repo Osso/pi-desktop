@@ -38,6 +38,8 @@ pub struct Subscription {
     pub provider: String,
     pub name: String,
     pub state: String,
+    /// The account type as the provider reports it; absent when unknown.
+    pub plan: Option<String>,
     /// The weekly and the five-hour limit, or why the login could not be read.
     pub limits: Result<[Option<LimitUse>; 2], String>,
 }
@@ -58,6 +60,7 @@ impl Subscription {
             provider: data["provider"].as_str()?.to_owned(),
             name: data["name"].as_str()?.to_owned(),
             state: data["state"].as_str().unwrap_or_default().to_owned(),
+            plan: data["plan"].as_str().map(str::to_owned),
             limits,
         })
     }

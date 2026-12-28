@@ -195,7 +195,7 @@ fn reset_text(at: DateTime<Utc>) -> String {
     format!("Resets {}", local.format("%a %-d %b, %H:%M"))
 }
 
-/// The account, and under it the provider with the proxy's organisation key,
+/// The account, and under it the provider, the plan if known and the proxy's organisation key,
 /// which tells two logins of one address apart. The proxy names a login
 /// `<provider>-<8 hex digits>-<account>.json`; another name is shown whole.
 fn login_label(login: &Subscription) -> (String, String) {
@@ -203,6 +203,10 @@ fn login_label(login: &Subscription) -> (String, String) {
         "claude" => "Claude",
         "codex" => "Codex",
         other => other,
+    };
+    let provider = match &login.plan {
+        Some(plan) => format!("{provider} · {plan}"),
+        None => provider.to_owned(),
     };
     let account = login
         .name
@@ -213,7 +217,7 @@ fn login_label(login: &Subscription) -> (String, String) {
         .filter(|(key, _)| key.len() == 8 && key.bytes().all(|b| b.is_ascii_hexdigit()));
     match account {
         Some((key, account)) => (account.to_owned(), format!("{provider} · {key}")),
-        None => (login.name.clone(), provider.to_owned()),
+        None => (login.name.clone(), provider),
     }
 }
 
