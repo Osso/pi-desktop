@@ -27,6 +27,7 @@ impl Host {
             Pending::ListLogins => self.replace_logins(data),
             Pending::ListProjectQuotas => self.replace_project_quotas(data),
             Pending::ListSubscriptions => self.replace_subscriptions(data),
+            Pending::DefaultModel => self.replace_default_model(data),
             Pending::SetProjectQuota { project_id } => {
                 self.set_project_quota_reply(project_id, data)
             }
@@ -225,6 +226,7 @@ impl Host {
                 Vec::new()
             }
             Pending::ListSubscriptions => self.subscriptions_failed(failure.code, failure.text),
+            Pending::DefaultModel => self.default_model_failed(failure.code, failure.text),
             Pending::ListLogins => {
                 self.logins = LoginList::Unavailable;
                 Vec::new()

@@ -110,6 +110,13 @@ STATE = {"model": {"id": "claude-sonnet-4-5", "name": "Claude Sonnet 4.5", "prov
          "sessionName": SESSIONS[0]["name"], "messageCount": len(MESSAGES)}
 
 
+DEFAULT_MODEL = {"provider": "openai-codex", "modelId": "gpt-5.6", "thinkingLevel": "high", "models": [
+    {"provider": "openai-codex", "id": "gpt-5.6", "name": "GPT-5.6",
+     "thinkingLevels": ["off", "low", "medium", "high", "xhigh"]},
+    {"provider": "anthropic", "id": "claude-sonnet-4-5", "name": "Claude Sonnet 4.5",
+     "thinkingLevels": ["off", "low", "medium", "high"]}]}
+
+
 def send(frame):
     sys.stdout.write(json.dumps(frame) + "\n")
     sys.stdout.flush()
@@ -148,5 +155,10 @@ for line in sys.stdin:
                                 "pending_dialogs": []}})
     elif kind == "session_rpc":
         ok(frame, {"response": rpc_response(frame["command"])})
+    elif kind == "get_default_model":
+        ok(frame, DEFAULT_MODEL)
+    elif kind == "set_default_model":
+        DEFAULT_MODEL.update({k: frame[k] for k in ("provider", "modelId", "thinkingLevel") if k in frame})
+        ok(frame, DEFAULT_MODEL)
     else:
         ok(frame)

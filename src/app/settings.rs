@@ -3,6 +3,7 @@
 //! Clicks delivered after leaving Settings do not apply changes or close the new view.
 
 mod login;
+mod new_sessions;
 pub(super) mod notifications;
 
 use gpui_kit::component::{ActiveTheme as _, ThemeRegistry};
@@ -34,14 +35,16 @@ enum Page {
     #[default]
     General,
     Appearance,
+    NewSessions,
     Notifications,
     Shortcuts,
 }
 
 impl Page {
-    const ALL: [(Self, &str, &str); 4] = [
+    const ALL: [(Self, &str, &str); 5] = [
         (Self::General, "General", "sliders-horizontal"),
         (Self::Appearance, "Appearance", "sun"),
+        (Self::NewSessions, "New sessions", "square-pen"),
         (Self::Notifications, "Notifications", "bell"),
         (Self::Shortcuts, "Shortcuts", "keyboard"),
     ];
@@ -81,6 +84,7 @@ impl ChatView {
         let content = match page {
             Page::General => vec![self.general_settings(&p, cx)],
             Page::Appearance => vec![self.appearance_settings(&p, cx)],
+            Page::NewSessions => self.new_sessions_settings(&p, cx),
             Page::Notifications => notifications::panel(&p, cx),
             Page::Shortcuts => vec![self.shortcuts_page(cx).into_any_element()],
         };
@@ -128,6 +132,9 @@ impl ChatView {
                 ..Default::default()
             };
             self.root_focus.focus(window, cx);
+            if page == Page::NewSessions {
+                self.refresh_default_models(cx);
+            }
             cx.notify();
         }
     }
@@ -417,7 +424,7 @@ mod tests {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("shortcuts.json");
-        let (window, chat) = settings_page(cx, 3);
+        let (window, chat) = settings_page(cx, 4);
         cx.update(|cx| shortcuts::load_from(&path, cx).unwrap());
         let in_settings = |cx: &mut TestAppContext| {
             chat.read_with(cx, |chat, _| matches!(chat.view, View::Settings))
@@ -451,7 +458,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_sidebar_row_its_key_and_done_open_and_close_settings(cx: &mut TestAppContext) {
-        let (window, chat) = settings_page(cx, 3);
+        let (window, chat) = settings_page(cx, 4);
         let in_settings = |cx: &mut TestAppContext| {
             chat.read_with(cx, |chat, _| matches!(chat.view, View::Settings))
         };

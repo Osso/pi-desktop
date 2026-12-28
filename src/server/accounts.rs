@@ -370,7 +370,7 @@ impl Hosts {
     }
 
     /// Run a command of machine `ix` and queue what it sends.
-    fn on_host<T>(
+    pub(super) fn on_host<T>(
         &mut self,
         ix: usize,
         command: impl FnOnce(&mut Host) -> Result<T, String>,
