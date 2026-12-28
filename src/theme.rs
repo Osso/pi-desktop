@@ -492,6 +492,8 @@ pub mod tokens {
     const AWAITING_INPUT_LIGHT: u32 = 0x432dd7ff;
     const PENDING_APPROVAL_DARK: u32 = 0xffd230e6;
     const PENDING_APPROVAL_LIGHT: u32 = 0xb85000ff;
+    const CLAUDE_DARK: u32 = 0xf0946ce6;
+    const CLAUDE_LIGHT: u32 = 0xc2541cff;
     const ERROR_DARK: u32 = 0xffa1ad80;
     const ERROR_LIGHT: u32 = 0xd40924ff;
 
@@ -564,6 +566,10 @@ pub mod tokens {
     /// Thread status "Pending Approval" (dark `amber-300/90`).
     pub fn pending_approval(cx: &App) -> Hsla {
         by_mode(cx, PENDING_APPROVAL_DARK, PENDING_APPROVAL_LIGHT)
+    }
+    /// A Claude login in the Quota windows graph; Codex takes [`awaiting_input`].
+    pub fn claude(cx: &App) -> Hsla {
+        by_mode(cx, CLAUDE_DARK, CLAUDE_LIGHT)
     }
     /// Failed work entries (dark `rose-300/50`) and failed agents.
     pub fn error(cx: &App) -> Hsla {

@@ -11,6 +11,9 @@ use super::{ChatView, View};
 use crate::server::{LimitUse, Subscription, Subscriptions};
 use crate::theme::tokens;
 
+mod timeline;
+pub(super) use timeline::Timeline;
+
 /// The limit columns give way in a narrow window, down to `NAME_MIN_WIDTH` for the login.
 const LIMIT_WIDTH: f32 = 11.;
 const NAME_MIN_WIDTH: f32 = 9.;
@@ -20,14 +23,14 @@ const NEAR_LIMIT_PERCENT: f64 = 90.;
 
 impl ChatView {
     pub(super) fn subscriptions_shown(&self) -> bool {
-        matches!(self.view, View::Subscriptions)
+        matches!(self.view, View::Subscriptions(_))
     }
 
     pub(super) fn toggle_subscriptions(&mut self, cx: &mut Context<Self>) {
         if self.subscriptions_shown() {
             self.view = View::Transcript;
         } else {
-            self.view = View::Subscriptions;
+            self.view = View::Subscriptions(Timeline::default());
             self.refresh_subscriptions(cx);
         }
         cx.notify();
@@ -41,7 +44,11 @@ impl ChatView {
         cx.notify();
     }
 
-    pub(super) fn render_subscriptions(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_subscriptions(
+        &self,
+        timeline: Timeline,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let hub = self.hosts.primary_hub().map(|ix| &self.hosts.list[ix]);
         let online = hub.is_some_and(|hub| hub.is_online());
         let none = Subscriptions::default();
@@ -53,10 +60,11 @@ impl ChatView {
             .tab_stop(true)
             .debug_selector(|| "subscriptions-refresh".into())
             .on_click(cx.listener(|this, _, _, cx| this.refresh_subscriptions(cx)));
-        let rows = usage.last.iter().flat_map(|(_, rows)| rows);
+        let logins = usage.last.as_ref().map(|(_, logins)| logins.as_slice());
+        let graph = logins.map(|logins| self.render_quota_windows(timeline, logins, cx));
         let page = v_flex()
             .w_full()
-            .max_w(rems(52.))
+            .max_w(rems(96.))
             .mx_auto()
             .child(
                 h_flex()
@@ -74,8 +82,8 @@ impl ChatView {
                     .text_color(tokens::error(cx))
                     .child(error)
             }))
-            .children(usage.last.is_some().then(|| headings(cx)))
-            .children(rows.enumerate().map(|(ix, login)| login_row(ix, login, cx)));
+            .children(graph)
+            .children(logins.map(|logins| login_table(logins, cx)));
         div()
             .id("subscription-usage")
             .debug_selector(|| "subscription-usage".into())
@@ -112,6 +120,14 @@ fn table_row(cx: &App) -> Div {
         .border_color(cx.theme().border)
 }
 
+fn login_table(logins: &[Subscription], cx: &App) -> Div {
+    let rows = logins.iter().enumerate();
+    v_flex()
+        .max_w(rems(52.))
+        .child(headings(cx))
+        .children(rows.map(|(ix, login)| login_row(ix, login, cx)))
+}
+
 fn headings(cx: &App) -> Div {
     let limit = |text| div().w(rems(LIMIT_WIDTH)).min_w_0().child(text);
     table_row(cx)
@@ -120,8 +136,8 @@ fn headings(cx: &App) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tokens::muted_text(cx))
         .child(div().flex_1().min_w(rems(NAME_MIN_WIDTH)).child("Login"))
-        .child(limit("Week"))
-        .child(limit("Five hours"))
+        .child(limit("Week, used"))
+        .child(limit("Five hours, used"))
         .child(div().w(rems(STATE_WIDTH)).flex_none().child("State"))
 }
 

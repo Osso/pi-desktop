@@ -1,5 +1,6 @@
-use crate::app::ChatView;
+use super::timeline::Limit;
 use crate::app::tests::{apply_frame, click, draw, open_chat};
+use crate::app::{ChatView, View};
 use crate::server::LimitUse;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -94,4 +95,35 @@ fn a_failed_refresh_shows_its_error_and_keeps_the_last_reading(cx: &mut TestAppC
     // The page can be read again after a failure.
     click(cx, window, "subscriptions-refresh");
     assert_eq!(requests(&chat, cx).len(), 1);
+}
+
+fn timeline(chat: &Entity<ChatView>, cx: &mut TestAppContext) -> (Limit, i32) {
+    chat.update(cx, |chat, _| match chat.view {
+        View::Subscriptions(shown) => (shown.limit, shown.page),
+        _ => panic!("the page is closed"),
+    })
+}
+
+#[gpui_kit::test]
+fn the_graph_turns_pages_and_changes_its_limit(cx: &mut TestAppContext) {
+    let (window, chat, request) = open_page(cx);
+    assert!(!shown(cx, window, "quota-windows"));
+    let reply = json!({"type": "response", "id": request["id"], "success": true, "data": rows()});
+    apply_frame(&chat, cx, reply);
+    // A login that could not be read keeps its lane.
+    assert!(shown(cx, window, "quota-lane-2"));
+    click(cx, window, "timeline-next");
+    click(cx, window, "timeline-next");
+    assert_eq!(timeline(&chat, cx), (Limit::Week, 2));
+    click(cx, window, "timeline-today");
+    click(cx, window, "timeline-previous");
+    assert_eq!(timeline(&chat, cx), (Limit::Week, -1));
+
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let limits = visual.debug_bounds("timeline-limit").unwrap();
+    let five_hours =
+        limits.origin + gpui_kit::point(limits.size.width * 0.75, limits.size.height / 2.);
+    visual.simulate_click(five_hours, Default::default());
+    assert_eq!(timeline(&chat, cx), (Limit::FiveHours, 0));
+    assert!(shown(cx, window, "quota-lane-2"));
 }

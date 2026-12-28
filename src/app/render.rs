@@ -174,8 +174,8 @@ impl ChatView {
         if self.quotas_shown() {
             return self.render_quotas(cx);
         }
-        if self.subscriptions_shown() {
-            return self.render_subscriptions(cx);
+        if let View::Subscriptions(timeline) = self.view {
+            return self.render_subscriptions(timeline, cx);
         }
         if let Some(inbox) = self.render_inbox_view(cx) {
             return self.body_with_questions(inbox, cx);
