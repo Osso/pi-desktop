@@ -411,7 +411,11 @@ mod tests {
         (window, chat)
     }
 
-    fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) {
+    pub(super) fn click(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        id: impl Into<ElementId>,
+    ) {
         draw(cx, window);
         cx.update_window(window, |_, window, cx| window.click(id, cx))
             .unwrap();

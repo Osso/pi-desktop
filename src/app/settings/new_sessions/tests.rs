@@ -1,9 +1,8 @@
 use crate::app::ChatView;
+use crate::app::settings::tests::click;
 use crate::app::tests::{apply_frame, draw, open_chat};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{
-    AnyWindowHandle, AppContext as _, ElementId, Entity, TestAppContext, VisualTestContext,
-};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 const MODEL: (&str, usize) = ("default-model", 0);
@@ -16,13 +15,6 @@ fn requests(chat: &Entity<ChatView>, cx: &mut TestAppContext) -> Vec<Value> {
             (frame["type"].as_str()).is_some_and(|kind| kind.ends_with("default_model"))
         })
         .collect()
-}
-
-fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) {
-    draw(cx, window);
-    cx.update_window(window, |_, window, cx| window.click(id, cx))
-        .unwrap();
-    draw(cx, window);
 }
 
 fn open_page(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<ChatView>, Value) {
