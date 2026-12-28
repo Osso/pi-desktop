@@ -204,8 +204,10 @@ fn login_label(login: &Subscription) -> (String, String) {
         "codex" => "Codex",
         other => other,
     };
-    let provider = match &login.plan {
-        Some(plan) => format!("{provider} · {plan}"),
+    let provider = match login.plan.as_deref() {
+        Some("claude_max") => "Claude Max".to_owned(),
+        Some("claude_team") => "Claude Team".to_owned(),
+        Some(plan) => format!("{provider} · {}", plan.replace('_', " ")),
         None => provider.to_owned(),
     };
     let account = login
