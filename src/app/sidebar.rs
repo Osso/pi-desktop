@@ -46,6 +46,9 @@ pub(super) use thread_rows::project_image;
 /// laptop's pi-desktop column (`default-column-width`) includes it.
 const SIDEBAR_WIDTH: f32 = 23.;
 
+/// Above and below the fixed Inbox row and the fixed Settings row, in `dp`.
+const EDGE_PADDING: f32 = 4.;
+
 /// Below this window width the sidebar is hidden unless opened explicitly.
 const NARROW_WINDOW: f32 = 900.;
 
@@ -348,7 +351,8 @@ impl ChatView {
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .p(dp(10.))
+                    .px(dp(10.))
+                    .py(dp(EDGE_PADDING))
                     .border_b_1()
                     .border_color(theme.border)
                     .child(self.render_inbox_entry(cx)),
@@ -435,10 +439,13 @@ impl ChatView {
     /// The fixed area below the scrolling sessions: an offered update and Settings.
     fn render_bottom_panel(&self, cx: &mut Context<Self>) -> Div {
         let p = Palette::of(cx);
-        sidebar_footer(&p).children(self.render_update(cx)).child(
-            settings_entry(&p, "Settings", false)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx))),
-        )
+        sidebar_footer(&p)
+            .py(dp(EDGE_PADDING))
+            .children(self.render_update(cx))
+            .child(
+                settings_entry(&p, "Settings", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx))),
+            )
     }
 
     pub(super) fn is_open(&self, host: usize, session_id: &str) -> bool {

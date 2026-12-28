@@ -383,7 +383,7 @@ fn thread_row(
         .truncate()
         .debug_selector(|| format!("thread-label:{id}:{label}"))
         .child(label);
-    let height = if look.two_lines { 40. } else { 28. };
+    let height = if look.two_lines { 36. } else { 28. };
     list_row(id, &Palette::of(cx), name, look.selected)
         .aria_description(description)
         .h(rpx(height))
@@ -401,16 +401,18 @@ fn thread_row(
         })
 }
 
-/// The label above its detail; each is cut at the row's end.
+/// The label above its detail, in smaller text than a session row; each is cut
+/// at the row's end.
 fn two_lines(label: Div, detail: Stateful<Div>) -> Div {
     div()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
-        .line_height(rpx(17.))
+        .text_size(rems(0.6875))
+        .line_height(rpx(16.))
         .child(label)
-        .child(detail.min_w_0().truncate())
+        .child(detail.text_size(rems(0.6875)).min_w_0().truncate())
 }
 
 fn render_thread_lead(lead: &Lead, cx: &App) -> Option<AnyElement> {
