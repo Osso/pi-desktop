@@ -25,10 +25,20 @@ pub struct Hub {
 
 /// `$XDG_CONFIG_HOME/pi-desktop` (default `~/.config/pi-desktop`).
 pub fn config_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
+    xdg_dir("XDG_CONFIG_HOME", ".config")
+}
+
+/// `$XDG_STATE_HOME/pi-desktop` (default `~/.local/state/pi-desktop`).
+pub fn state_dir() -> Option<PathBuf> {
+    xdg_dir("XDG_STATE_HOME", ".local/state")
+}
+
+/// Pi Desktop's directory in the one `variable` names, else in `default` of the home directory.
+fn xdg_dir(variable: &str, default: &str) -> Option<PathBuf> {
+    let base = std::env::var_os(variable)
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(default)))?;
     Some(base.join("pi-desktop"))
 }
 

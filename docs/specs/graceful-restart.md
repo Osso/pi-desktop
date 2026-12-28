@@ -5,7 +5,7 @@ Pi Desktop keeps each window’s unsent work across normal shutdown and a [Relea
 ## What it must do
 
 - [x] Window close, SIGTERM and SIGHUP save the open account, machine, session, selected agent and unsent composer drafts per window. An unsuccessful save must not report a successful exit.
-- [x] Store snapshots and copies of temporary pasted attachments under `~/.local/state/pi-desktop/` with file mode `0600`. Keep ordinary attachments by reference.
+- [x] Store snapshots and copies of temporary pasted attachments under `$XDG_STATE_HOME/pi-desktop/` (default `~/.local/state/pi-desktop/`) with file mode `0600`. Keep ordinary attachments by reference.
 - [x] Restore each saved window, its selection and its editable drafts without submitting them. Do not discard the snapshot before successful restoration.
 - [x] Do not start a stopped worker automatically.
 - [x] Save unsent option selections, text and pasted images from the open question panel, whether it is a session or Inbox question. Skip empty drafts. Keep the selected option even if **Other** hides it.

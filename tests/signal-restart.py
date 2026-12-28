@@ -192,8 +192,13 @@ def main(binary):
             with open_draft([binary], env, server, "winter garden notes", " today") as app:
                 request_close(env, app.pid)
                 check_saved(app, "window close", state, "winter garden notes today")
+            # A copy with its own state directory reads and writes only there.
+            default, own = home / ".local/state", home / "own-state"
+            default.rename(own)
+            env["XDG_STATE_HOME"] = str(own)
             with open_draft([binary], env, server, "winter garden notes today", " here") as app:
-                check_failed_save(app, state)
+                check_failed_save(app, own / "pi-desktop")
+            assert not default.exists(), "the default state directory was used"
 
 
 if __name__ == "__main__":

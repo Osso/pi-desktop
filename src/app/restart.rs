@@ -65,8 +65,7 @@ pub(crate) struct SavedWindow {
 }
 
 fn state_dir() -> Result<PathBuf> {
-    let home = std::env::var_os("HOME").context("HOME is not set")?;
-    Ok(PathBuf::from(home).join(".local/state/pi-desktop"))
+    crate::hub::state_dir().context("HOME is not set")
 }
 
 pub(crate) fn saved_windows() -> Result<Vec<SavedWindow>> {
