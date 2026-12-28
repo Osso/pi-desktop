@@ -759,10 +759,12 @@ fn navigation_form(counts: &[usize]) -> crate::questions::QuestionsForm {
             .map(|(i, &n)| crate::questions::Question {
                 question: format!("Q{i}?"),
                 header: None,
+                image: None,
                 options: (0..n)
                     .map(|o| crate::questions::Choice {
                         label: format!("option {o}"),
                         description: None,
+                        image: None,
                     })
                     .collect(),
                 multi_select: false,

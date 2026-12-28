@@ -2,7 +2,7 @@
 
 use std::{borrow::Cow, path::Path, sync::Arc, time::Duration};
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use gpui_kit::component::{
     ActiveTheme as _, WindowExt as _,
     notification::Notification,
@@ -47,6 +47,31 @@ fn image_format(path: &str) -> Option<ImageFormat> {
         "webp" => Some(ImageFormat::Webp),
         "bmp" => Some(ImageFormat::Bmp),
         "svg" => Some(ImageFormat::Svg),
+        _ => None,
+    }
+}
+
+/// The format by the first bytes, for the kinds that `ask_questions` accepts.
+fn picture_format(data: &[u8]) -> Option<ImageFormat> {
+    match data {
+        [0x89, b'P', b'N', b'G', ..] => Some(ImageFormat::Png),
+        [0xff, 0xd8, 0xff, ..] => Some(ImageFormat::Jpeg),
+        [b'G', b'I', b'F', b'8', ..] => Some(ImageFormat::Gif),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some(ImageFormat::Webp),
         _ => None,
     }
 }
@@ -354,6 +379,9 @@ enum ImageSource {
     File(LinkedFile, ImageFormat),
     /// An image the transcript already holds.
     Shown(Arc<Image>),
+    Loaded(Arc<RenderImage>),
+    /// A picture of a question, whatever its file name.
+    Question(LinkedFile),
 }
 
 impl ImageSource {
@@ -365,6 +393,12 @@ impl ImageSource {
         let bytes = |format, bytes| Arc::new(Image::from_bytes(format, bytes));
         let image = match self {
             Self::Shown(image) => image,
+            Self::Loaded(image) => return Ok(image),
+            Self::Question(file) => {
+                let data = file.load(executor).await?.data;
+                let format = picture_format(&data).context("not a PNG, JPEG, GIF or WebP file")?;
+                bytes(format, data)
+            }
             Self::Web(url, format) => bytes(format, fetch_image(url)?),
             Self::File(file, format) => {
                 let content = file.load(executor).await?;
@@ -448,6 +482,27 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         self.load_image(ImageSource::Shown(image), window, cx);
+    }
+
+    pub(super) fn show_loaded_image(
+        &mut self,
+        image: Arc<RenderImage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_image(ImageSource::Loaded(image), window, cx);
+    }
+
+    /// Read the picture file that `origin` names as `path`, without opening it.
+    pub(super) fn load_picture_file(
+        &mut self,
+        path: &str,
+        origin: &LinkOrigin,
+        cx: &mut Context<Self>,
+    ) -> Result<Task<Result<Arc<RenderImage>>>> {
+        let source = ImageSource::Question(self.linked_file(path, origin, cx)?);
+        let executor = cx.background_executor().clone();
+        Ok(executor.spawn(source.load(cx.svg_renderer(), executor.clone())))
     }
 
     fn load_image(&mut self, source: ImageSource, window: &mut Window, cx: &mut Context<Self>) {

@@ -11,6 +11,9 @@ use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_widgets::Palette;
 use std::sync::Arc;
 
+/// An option's picture with the digit beside it. Two fit in the card.
+const PICTURED_OPTION_WIDTH: f32 = 380.;
+
 impl ChatView {
     /// The questions the form should show: an inbox question the user
     /// opened, else the open session's active request.
@@ -110,6 +113,7 @@ impl ChatView {
             let owner = self.question_asker(inbox, &request);
             QuestionsPanel::new(owner, inbox, request, window, cx)
         });
+        self.load_question_pictures(cx);
         if self.picker.is_none() && !self.new_session_shown() && !self.inbox_list_only() {
             if kept_answer && self.questions.is_none() {
                 // The prompt box now holds the answer: a late Ctrl+Enter must not
@@ -643,6 +647,7 @@ pub(super) struct QuestionsPanel {
     pub(super) inputs: Vec<Entity<TextareaState>>,
     pub(super) images: Vec<Vec<Arc<Image>>>,
     image_error: Option<&'static str>,
+    pub(super) pictures: question_pictures::QuestionPictures,
     /// The option Up/Down highlights and Enter picks: (question, option).
     cursor: Option<(usize, usize)>,
     _subscriptions: Vec<Subscription>,
@@ -703,6 +708,16 @@ impl QuestionsPanel {
             }))
     }
 
+    /// Where links and pictures of the question come from.
+    pub(super) fn link_origin(&self) -> image_view::LinkOrigin {
+        self.inbox.map_or(image_view::LinkOrigin::Session, |host| {
+            image_view::LinkOrigin::Inbox {
+                host,
+                question_id: self.form.request.id.clone(),
+            }
+        })
+    }
+
     fn render_content(
         &self,
         source: Option<String>,
@@ -711,12 +726,7 @@ impl QuestionsPanel {
         cx: &Context<ChatView>,
     ) -> impl IntoElement + use<> {
         let show_replies = !self.is_approval(hosts);
-        let origin = self.inbox.map_or(image_view::LinkOrigin::Session, |host| {
-            image_view::LinkOrigin::Inbox {
-                host,
-                question_id: self.form.request.id.clone(),
-            }
-        });
+        let origin = self.link_origin();
         let view = cx.weak_entity();
         let questions = self
             .form
@@ -810,11 +820,18 @@ impl QuestionsPanel {
             .enumerate()
             .map(|(oi, option)| self.render_option(qi, oi, option, view, origin, cx));
         let described = question.options.iter().any(|o| o.description.is_some());
-        let options = match described {
-            true => v_flex()
+        let pictured = question.options.iter().any(|o| o.image.is_some());
+        let options = match (pictured, described) {
+            // Side by side, to compare the pictures.
+            (true, _) => h_flex()
+                .flex_wrap()
+                .items_start()
+                .gap(rpx(10.))
+                .children(options.map(|row| row.w(rpx(PICTURED_OPTION_WIDTH)).max_w_full())),
+            (false, true) => v_flex()
                 .gap(rpx(10.))
                 .children(options.map(|row| row.w_full())),
-            false => h_flex().flex_wrap().gap(rpx(6.)).children(options),
+            (false, false) => h_flex().flex_wrap().gap(rpx(6.)).children(options),
         };
         // One question needs no box inside the panel's own.
         v_flex()
@@ -830,6 +847,11 @@ impl QuestionsPanel {
                 el.child(render_question_title(title, cx))
             })
             .child(self.render_question_text(qi, question, view, origin))
+            .children(question.image.as_deref().and_then(|path| {
+                let id = format!("question-picture-{qi}");
+                self.pictures
+                    .render(path, id, question_pictures::QUESTION_PICTURE, cx)
+            }))
             .when(question.multi_select, |el| {
                 el.child(
                     div()
@@ -967,7 +989,13 @@ impl QuestionsPanel {
                 }
             }))
             .child(option_mark(oi, picked, &p))
-            .child(option_text(&option.label, description, &p))
+            .child(option_text(&option.label, description, &p).children(
+                option.image.as_deref().and_then(|path| {
+                    let id = format!("question-picture-{qi}-{oi}");
+                    self.pictures
+                        .render(path, id, question_pictures::OPTION_PICTURE, cx)
+                }),
+            ))
     }
 
     /// Free text and started Other answers keep navigation keys and digits.
@@ -1025,6 +1053,7 @@ impl QuestionsPanel {
             inbox,
             images: vec![Vec::new(); inputs.len()],
             image_error: None,
+            pictures: Default::default(),
             inputs,
             cursor: None,
             _subscriptions: subscriptions,

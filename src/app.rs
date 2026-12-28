@@ -26,6 +26,7 @@ mod parent_background;
 mod paste;
 mod pdf;
 pub mod picker;
+mod question_pictures;
 mod questions_panel;
 mod quotas;
 mod render;

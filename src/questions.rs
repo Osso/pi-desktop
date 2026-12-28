@@ -12,12 +12,16 @@ use serde_json::{Map, Value, json};
 pub struct Choice {
     pub label: String,
     pub description: Option<String>,
+    /// The path of a picture, as the asking session sees it.
+    pub image: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Question {
     pub question: String,
     pub header: Option<String>,
+    /// As [`Choice::image`].
+    pub image: Option<String>,
     /// Empty for a free-text question.
     pub options: Vec<Choice>,
     pub multi_select: bool,
@@ -53,6 +57,7 @@ impl QuestionsRequest {
             .map(|q| Question {
                 question: q["question"].as_str().unwrap_or_default().to_owned(),
                 header: q["header"].as_str().map(str::to_owned),
+                image: q["image"].as_str().map(str::to_owned),
                 options: q["options"]
                     .as_array()
                     .map(Vec::as_slice)
@@ -61,6 +66,7 @@ impl QuestionsRequest {
                     .map(|o| Choice {
                         label: o["label"].as_str().unwrap_or_default().to_owned(),
                         description: o["description"].as_str().map(str::to_owned),
+                        image: o["image"].as_str().map(str::to_owned),
                     })
                     .collect(),
                 multi_select: q["multiSelect"].as_bool() == Some(true),
@@ -71,6 +77,19 @@ impl QuestionsRequest {
             questions,
             tool_call_id: tool_call_id.map(str::to_owned),
         })
+    }
+
+    /// The path of each picture, once.
+    pub fn pictures(&self) -> std::collections::BTreeSet<String> {
+        let of_question = |question: &Question| {
+            let options = question.options.iter().map(|option| option.image.clone());
+            options.chain([question.image.clone()]).collect::<Vec<_>>()
+        };
+        self.questions
+            .iter()
+            .flat_map(of_question)
+            .flatten()
+            .collect()
     }
 
     /// A Secrets Broker approval the pi server shows for the broker (`approval-<uuid>`).
@@ -421,14 +440,17 @@ mod tests {
             Question {
                 question: "Runner?".into(),
                 header: Some("Runner".into()),
+                image: None,
                 options: vec![
                     Choice {
                         label: "vitest".into(),
-                        description: Some("Fast".into())
+                        description: Some("Fast".into()),
+                        image: None,
                     },
                     Choice {
                         label: "jest".into(),
-                        description: None
+                        description: None,
+                        image: None,
                     },
                 ],
                 multi_select: false,
