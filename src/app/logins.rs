@@ -600,7 +600,7 @@ impl ChatView {
                         .as_ref()
                         .map(|text| muted(text.clone(), cx)),
                 )
-                .child(selectable_link(&flow.url))
+                .child(selectable_link(&flow.url, &cx.weak_entity()))
                 .child(detail)
                 .child(flow_button(
                     "cancel",
@@ -650,11 +650,12 @@ fn selectable_text(id: &'static str, text: &str) -> TextView {
     TextView::html(id, format!("<p>{}</p>", escape_html(text))).selectable(true)
 }
 
-fn selectable_link(url: &str) -> TextView {
+fn selectable_link(url: &str, view: &WeakEntity<ChatView>) -> TextView {
     let url = escape_html(url);
-    TextView::html("login-url", format!("<p><a href=\"{url}\">{url}</a></p>"))
+    let link = TextView::html("login-url", format!("<p><a href=\"{url}\">{url}</a></p>"))
         .selectable(true)
-        .text_sm()
+        .text_sm();
+    super::link_menu::track_hovered_link(link, "login-url".into(), view)
 }
 
 fn start_button(host: usize, login: &Login, busy: bool, cx: &mut Context<ChatView>) -> Button {

@@ -332,3 +332,29 @@ fn held_messages_of_the_main_session_show_as_bubbles_outside_the_child_view(
     let mut visual = VisualTestContext::from_window(window, cx);
     assert!(visual.debug_bounds("pending-message-0").is_none());
 }
+
+/// The report: the message being sent was larger than the text in the prompt box.
+#[gpui_kit::test]
+fn a_message_being_sent_keeps_the_size_of_the_typed_text(cx: &mut TestAppContext) {
+    let text = "first line\nsecond line\nthird line";
+    for size in [16., 24.] {
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            gpui_kit::component::Theme::global_mut(cx).font_size = gpui_kit::px(size);
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.input
+                    .update(cx, |input, cx| input.set_value(text, window, cx));
+            });
+        })
+        .unwrap();
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let typed = visual.debug_bounds("prompt-box").expect("prompt box");
+        submit_text(cx, window, &chat, text);
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let sending = visual.debug_bounds("pending-submission").expect("sending");
+        assert_eq!(sending, typed, "text size {size}");
+    }
+}

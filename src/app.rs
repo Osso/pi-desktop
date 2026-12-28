@@ -16,6 +16,7 @@ mod hosts;
 mod image_view;
 mod inbox;
 mod keys;
+mod link_menu;
 mod linked_file;
 pub(super) mod login_callback;
 mod logins;
@@ -153,6 +154,7 @@ pub struct ChatView {
     /// Model or session picker.
     picker: Option<picker::PickerState>,
     image_viewer: image_view::ImageViewer,
+    hovered_link: Option<link_menu::HoveredLink>,
     /// Keep downloaded PDFs available to the external viewer until Desktop closes.
     pdf_copies: Vec<tempfile::TempPath>,
     /// Keeps the window's shortcuts working while no composer is shown.
@@ -352,6 +354,7 @@ impl ChatView {
             input,
             picker: None,
             image_viewer: image_view::ImageViewer::new(cx),
+            hovered_link: None,
             pdf_copies: Vec::new(),
             _subscriptions: vec![subscription],
         }
@@ -703,7 +706,9 @@ fn selectable_text(
     origin: &image_view::LinkOrigin,
 ) -> TextView {
     let text = image_view::linkify_markdown(text);
-    let markdown = TextView::markdown(SharedString::from(id), text.into_owned()).selectable(true);
+    let id = SharedString::from(id);
+    let markdown = TextView::markdown(id.clone(), text.into_owned()).selectable(true);
+    let markdown = link_menu::track_hovered_link(markdown, id.into(), view);
     image_view::with_image_links(markdown, view, origin.clone())
 }
 

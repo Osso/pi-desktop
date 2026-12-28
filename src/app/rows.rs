@@ -20,6 +20,7 @@ use super::ChatView;
 use super::child_background::ChildToolTarget;
 use super::composer::Pending;
 use super::image_view::{LinkOrigin, with_image_links};
+use super::link_menu::{copy_link_item, track_hovered_link};
 use super::rpx;
 use crate::theme::tokens;
 use crate::transcript::{Row, Splice};
@@ -179,7 +180,8 @@ impl RowContext {
         };
         let view = self.view.clone();
         bubble
-            .context_menu(move |menu, _, _| {
+            .context_menu(move |menu, _, cx| {
+                let menu = copy_link_item(menu, &view, cx);
                 let (view, session, key) = (view.clone(), session.clone(), key.clone());
                 menu.item(PopupMenuItem::new("Roll back to this message").on_click(
                     move |_, _, cx| {
@@ -314,11 +316,14 @@ pub(super) fn render_row(
         return render_work_row(ix, row, slot, rcx, cx);
     }
     let content = match row {
-        Row::User(text, key) => user_row(rcx.prompt_menu(
-            user_bubble(markdown_or_plain(text, markdown, rcx), cx),
-            ix,
-            key.as_ref(),
-        )),
+        Row::User(text, key) => user_row(
+            rcx.prompt_menu(
+                user_bubble(markdown_or_plain(text, markdown, rcx), cx)
+                    .debug_selector(move || format!("user-text-{ix}")),
+                ix,
+                key.as_ref(),
+            ),
+        ),
         Row::Incoming(text) => render_incoming(ix, text, markdown, rcx, cx),
         Row::UserImage(image, key) => user_row(
             rcx.prompt_menu(
@@ -376,12 +381,11 @@ fn markdown_or_plain(
     rcx: &RowContext,
 ) -> AnyElement {
     match markdown {
-        Some(md) => with_image_links(
-            TextView::new(md).selectable(true),
-            &rcx.view,
-            LinkOrigin::Session,
-        )
-        .into_any_element(),
+        Some(md) => {
+            let text = TextView::new(md).selectable(true);
+            let text = track_hovered_link(text, ("message-link", md.entity_id()).into(), &rcx.view);
+            with_image_links(text, &rcx.view, LinkOrigin::Session).into_any_element()
+        }
         None => div().child(text.to_owned()).into_any_element(),
     }
 }

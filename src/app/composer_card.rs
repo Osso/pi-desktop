@@ -250,6 +250,11 @@ impl ChatView {
                 .w_full()
                 .max_h(rpx(160.))
                 .overflow_y_scroll()
+                // The text size, line height and padding of the prompt box it replaces.
+                .px(px(10.))
+                .py(px(8.))
+                .text_sm()
+                .line_height(rems(1.25))
                 .children(messages.enumerate().map(|(ix, message)| {
                     h_flex()
                         .id(("submitting", ix))
@@ -330,6 +335,7 @@ impl ChatView {
                 }
             }));
         Self::bind_prompt_navigation(prompt, cx)
+            .debug_selector(|| "prompt-box".into())
             .child(
                 Textarea::new(&self.input).appearance(false).disabled(
                     self.summary

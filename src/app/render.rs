@@ -416,7 +416,7 @@ impl ChatView {
                     .min_h_0()
                     .w_full()
                     .children(sidebar)
-                    .child(column)
+                    .child(super::link_menu::with_link_menu(column, cx.weak_entity()))
                     .children(diff_panel),
             )
             .children(self.render_image_viewer(window, cx))
