@@ -71,6 +71,7 @@ impl Subscription {
 pub struct Subscriptions {
     pub reading: bool,
     pub error: Option<String>,
+    /// The time and the logins, without the disabled ones.
     pub last: Option<(DateTime<Local>, Vec<Subscription>)>,
 }
 
@@ -89,9 +90,10 @@ impl Host {
     }
 
     pub(super) fn replace_subscriptions(&mut self, data: &Value) -> Vec<HostEvent> {
-        let rows = data
-            .as_array()
-            .and_then(|rows| rows.iter().map(Subscription::parse).collect());
+        let rows = data.as_array().and_then(|rows| {
+            let enabled = rows.iter().filter(|row| row["state"] != "disabled");
+            enabled.map(Subscription::parse).collect()
+        });
         self.subscriptions.reading = false;
         match rows {
             Some(rows) => {

@@ -127,3 +127,32 @@ fn the_graph_turns_pages_and_changes_its_limit(cx: &mut TestAppContext) {
     assert_eq!(timeline(&chat, cx), (Limit::FiveHours, 0));
     assert!(shown(cx, window, "quota-lane-2"));
 }
+
+#[gpui_kit::test]
+fn a_text_longer_than_its_bar_moves_the_next_one(cx: &mut TestAppContext) {
+    let (window, chat, request) = open_page(cx);
+    let soon = chrono::Utc::now().timestamp() + 3600;
+    let login = |state: &str| {
+        let week = json!({"used_percent": 100, "resets_at": soon});
+        json!({"provider": "claude", "name": "a.json", "state": state,
+               "quota": {"weekly": week, "five_hour": null}})
+    };
+    let rows = [login("disabled"), login("quota blocked")];
+    let reply = json!({"type": "response", "id": request["id"], "success": true, "data": rows});
+    apply_frame(&chat, cx, reply);
+    // The disabled login has neither a lane nor a row.
+    assert!(!shown(cx, window, "quota-lane-1"));
+    assert!(!shown(cx, window, "subscription-1"));
+
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let mut bounds = |selector| visual.debug_bounds(selector).unwrap();
+    let (current, next) = (bounds("quota-current-text-0"), bounds("quota-next-text-0"));
+    // Without the text's push, the next one would start at the end of the bar.
+    let track = bounds("quota-lane-0").right() - current.left();
+    let shown_from = chrono::Local::now().date_naive() - chrono::Days::new(1);
+    let shown_from = shown_from.and_hms_opt(0, 0, 0).unwrap();
+    let shown_from = shown_from.and_local_timezone(chrono::Local).unwrap();
+    let bar = track * ((soon - shown_from.timestamp()) as f32 / (14. * 86400.));
+    assert!(current.size.width > bar);
+    assert!(next.left() >= current.right());
+}

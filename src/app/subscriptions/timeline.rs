@@ -16,7 +16,7 @@ const NAME_WIDTH: f32 = 14.;
 const TRACK_MIN_WIDTH: f32 = 44.;
 const LANE_HEIGHT: f32 = 3.25;
 const BAR_HEIGHT: f32 = 1.375;
-/// The share of the track that a bar's text needs.
+/// An upcoming window with a smaller share of the track shows no text.
 const LABEL_SHARE: f32 = 0.16;
 
 /// The limit whose windows are drawn.
@@ -386,7 +386,7 @@ fn lane(
     let now = now.to_utc();
     let track = track(range, cx);
     let track = match lane_windows(login, limit, range, now) {
-        Ok(windows) => bars(track, &windows, login, limit, color, cx),
+        Ok(windows) => bars(ix, track, &windows, login, limit, color, cx),
         Err(reason) => track.child(
             h_flex()
                 .size_full()
@@ -453,6 +453,7 @@ fn provider_color(provider: &str, cx: &App) -> Hsla {
 }
 
 fn bars(
+    ix: usize,
     track: Div,
     windows: &[Window],
     login: &Subscription,
@@ -462,23 +463,56 @@ fn bars(
 ) -> Div {
     let used = login.limits.as_ref().ok().and_then(|all| limit.of(all));
     let current = windows.iter().find(|window| window.phase == Phase::Current);
-    // The current window's text may run over a short bar, into the next one.
-    let text_end = current.map_or(0., |window| window.from + LABEL_SHARE);
-    let upcoming = windows.iter().filter(|window| {
-        let wide = window.to - window.from >= LABEL_SHARE;
-        window.phase == Phase::Upcoming && window.from >= text_end && wide
-    });
-    let upcoming = upcoming.map(|window| {
-        bar_text(window.from, limit.reset_text(window.resets_at)).text_color(tokens::muted_text(cx))
-    });
+    let wide = |window: &&Window| {
+        window.phase == Phase::Upcoming && window.to - window.from >= LABEL_SHARE
+    };
+    let mut upcoming = windows.iter().filter(wide).peekable();
+    let muted_text = tokens::muted_text(cx);
+    let reset = |window: &Window| limit.reset_text(window.resets_at);
     let current = current.zip(used).map(|(window, used)| {
-        let reset = limit.reset_text(window.resets_at);
-        bar_text(window.from, format!("{} · {reset}", left_text(used)))
+        let next = upcoming.next_if(|next| next.from <= window.to);
+        let text = format!("{} · {}", left_text(used), reset(window));
+        current_texts(ix, window, text, next.map(|next| (next, reset(next))), cx)
     });
+    let upcoming: Vec<_> = upcoming
+        .map(|window| {
+            let text = div().pl_2().text_color(muted_text).child(reset(window));
+            text_row(window.from, window.to).child(text)
+        })
+        .collect();
     track
         .children(windows.iter().flat_map(|window| window_bar(window, color)))
         .children(upcoming)
         .children(current)
+}
+
+/// The current window's text, and the next one's where its bar starts or, if the first text is
+/// longer than its bar, after that text.
+fn current_texts(
+    ix: usize,
+    window: &Window,
+    text: String,
+    next: Option<(&Window, String)>,
+    cx: &App,
+) -> Div {
+    let end = next.as_ref().map_or(window.to, |(next, _)| next.to);
+    let text = div()
+        .flex_none()
+        .min_w(relative((window.to - window.from) / (end - window.from)))
+        .pl_2()
+        .child(text)
+        .debug_selector(move || format!("quota-current-text-{ix}"));
+    let next = next.map(|(_, reset)| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .pl_2()
+            .truncate()
+            .text_color(tokens::muted_text(cx))
+            .child(reset)
+            .debug_selector(move || format!("quota-next-text-{ix}"))
+    });
+    text_row(window.from, end).child(text).children(next)
 }
 
 /// One window, and over it the used part of the current one.
@@ -512,16 +546,16 @@ fn bar(from: f32, to: f32) -> Div {
         .rounded_md()
 }
 
-fn bar_text(from: f32, text: String) -> Div {
+/// The line for the texts of the bars between two shares of the track.
+fn text_row(from: f32, to: f32) -> Div {
     h_flex()
         .absolute()
         .top_0()
         .bottom_0()
         .left(relative(from))
-        .pl_2()
+        .w(relative(to - from))
         .text_xs()
         .whitespace_nowrap()
-        .child(text)
 }
 
 fn legend(cx: &App) -> Div {
