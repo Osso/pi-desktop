@@ -132,7 +132,7 @@ fn login_row(ix: usize, login: &Subscription, cx: &App) -> AnyElement {
         .id(("subscription-name", ix))
         .flex_1()
         .min_w(rems(NAME_MIN_WIDTH))
-        .child(div().text_sm().truncate().child(label))
+        .child(div().text_sm().child(label))
         .child(muted(detail, cx).text_xs().truncate())
         .tooltip(move |window, cx| Tooltip::new(full_name.clone()).build(window, cx));
     let row = table_row(cx).py_2().items_start().child(name);
