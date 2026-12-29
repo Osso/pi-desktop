@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::{AppContext as _, TestAppContext};
+use gpui_kit::{AppContext as _, Task, TestAppContext, VisualTestContext, px, size};
 
 use super::{Drafts, Panel, api, editor};
 use crate::app::tests::{click, draw, open_chat, open_test_window};
@@ -120,6 +120,37 @@ fn a_correction_survives_being_serialized_and_restored(cx: &mut TestAppContext) 
         assert_eq!(panel.expanded.as_deref(), Some("r1"));
         assert_eq!(panel.editors["r1"].read(cx).edits(cx), correction());
     });
+}
+
+#[gpui_kit::test]
+fn the_panel_width_is_capped_in_narrow_windows(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        let cwd = chat.selected_session().unwrap().cwd.clone();
+        chat.ensure_tasks(cx).update(cx, |panel, cx| {
+            panel.cwd = cwd;
+            panel.poll = Some(Task::ready(()));
+            panel.loaded(Ok(board()), cx);
+        });
+        chat.tasks.open = true;
+        cx.notify();
+    });
+
+    let mut visual = VisualTestContext::from_window(window, cx);
+    // 1494 physical pixels at 1.35 scale is about 1107 logical pixels.
+    for (window_width, expected_width) in [(1107., 376.38), (2000., 520.)] {
+        visual.simulate_resize(size(px(window_width), px(800.)));
+        draw(&mut visual, window);
+        let actual_width = visual
+            .debug_bounds("tasks-panel")
+            .expect("Tasks panel is visible")
+            .size
+            .width;
+        assert!(
+            (actual_width - px(expected_width)).abs() <= px(1.),
+            "{window_width}px window: expected {expected_width}px panel, got {actual_width:?}"
+        );
+    }
 }
 
 /// A counting task stands in for the poll loop, which would call `api::load`.
