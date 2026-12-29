@@ -116,8 +116,12 @@ fn area_button(index: usize, area: &Area) -> Stateful<Div> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Arc, Area, RenderImage, area_button, decode_picture, picture_view};
     use crate::app::tests::{draw, open_test_window};
+    use gpui_kit::{
+        AppContext as _, Context, IntoElement, ParentElement as _, Pixels, Render, Styled as _,
+        TestAppContext, VisualTestContext, Window, div, point, px, size,
+    };
 
     struct PictureTest {
         image: Arc<RenderImage>,
