@@ -188,6 +188,7 @@ fn split_path(path: &str) -> (&str, &str) {
 
 impl ChatView {
     pub(super) fn toggle_diff_panel(&mut self, cx: &mut Context<Self>) {
+        self.tasks.open = false;
         self.diff.open = !self.diff.open;
         cx.notify();
     }

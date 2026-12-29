@@ -59,6 +59,8 @@ struct Snapshot {
     drafts: Vec<SavedDraft>,
     #[serde(default)]
     questions: Vec<QuestionDraft>,
+    #[serde(default)]
+    task_edits: super::tasks::Drafts,
     /// Messages a child agent accepted and has not read yet.
     #[serde(default)]
     steers: Vec<(SessionKey, Steered)>,
@@ -234,6 +236,7 @@ impl ChatView {
             agent: self.restart_agent(),
             drafts,
             questions: self.unsent_question_drafts(cx),
+            task_edits: self.tasks.drafts(cx),
             steers: (self.composer.steered.iter())
                 .filter_map(|steer| Some((key(steer.owner.as_ref()?), steer.clone())))
                 .collect(),
@@ -281,6 +284,7 @@ impl ChatView {
         for question in &snapshot.questions {
             question.validate()?;
         }
+        self.restore_task_drafts(snapshot.task_edits, window, cx);
         self.restart.questions = snapshot.questions;
         self.restart.source = Some(saved);
         self.restart.target = target;

@@ -107,6 +107,9 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.tasks.focused(window, cx) {
+            return false;
+        }
         let escape = keystroke.key == "escape";
         if self.image_viewer.is_open() {
             if escape {

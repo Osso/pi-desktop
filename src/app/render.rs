@@ -132,7 +132,8 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let input_owns_keyboard = show_composer
+        let input_owns_keyboard = self.tasks.focused(window, cx)
+            || show_composer
             || questions_visible
             || self.sessions_view().is_some()
             || self.new_session_shown()
@@ -384,9 +385,11 @@ impl Render for ChatView {
             .sidebar
             .is_shown(window.viewport_size().width)
             .then(|| self.render_sidebar(window, cx));
-        let diff_panel = self.diff.open.then(|| self.render_diff_panel(cx));
+        let side_panel = self
+            .task_panel(cx)
+            .or_else(|| self.diff.open.then(|| self.render_diff_panel(cx)));
         let column = self.render_transcript_column(sessions_search, transcript, window, cx);
-        self.render_chat_root(sidebar, column, diff_panel, window, cx)
+        self.render_chat_root(sidebar, column, side_panel, window, cx)
             .into_any_element()
     }
 }
@@ -396,7 +399,7 @@ impl ChatView {
         &mut self,
         sidebar: Option<AnyElement>,
         column: Div,
-        diff_panel: Option<AnyElement>,
+        side_panel: Option<AnyElement>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -418,7 +421,7 @@ impl ChatView {
                     .w_full()
                     .children(sidebar)
                     .child(super::link_menu::with_link_menu(column, cx.weak_entity()))
-                    .children(diff_panel),
+                    .children(side_panel),
             )
             .children(self.render_image_viewer(window, cx))
     }

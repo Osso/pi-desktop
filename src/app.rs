@@ -46,6 +46,7 @@ mod sidebar;
 mod submission_tests;
 mod subscriptions;
 mod summary_edit;
+mod tasks;
 mod temp_file;
 mod tools;
 mod unsent_answers;
@@ -146,6 +147,7 @@ pub struct ChatView {
     sidebar: sidebar::SidebarState,
     /// The right-side diff panel (header toggle).
     diff: diffview::DiffPanel,
+    tasks: tasks::Tasks,
     /// Dismissed question IDs by storage machine. They remain in the Inbox.
     closed_questions: std::collections::HashMap<usize, std::collections::HashSet<String>>,
     /// Form for the transcript's active `ask_questions` request.
@@ -354,6 +356,7 @@ impl ChatView {
             row_display: Default::default(),
             sidebar: Default::default(),
             diff: Default::default(),
+            tasks: Default::default(),
             closed_questions: Default::default(),
             sent_answers: Default::default(),
             questions: None,

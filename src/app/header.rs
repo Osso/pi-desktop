@@ -166,6 +166,19 @@ impl ChatView {
                     .then(|| self.render_project_link())
                     .flatten(),
             )
+            .when(
+                body_view.is_none() && self.selected_session().is_some(),
+                |header| {
+                    header.child(
+                        Button::new("toggle-tasks")
+                            .icon(Icon::new(Lucide::ListChecks).size(rpx(12.)))
+                            .xsmall()
+                            .selected(self.tasks.open)
+                            .tooltip("Tasks")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_tasks(cx))),
+                    )
+                },
+            )
             .child(
                 Button::new("toggle-diff")
                     .icon(Icon::new(Lucide::Diff).size(rpx(12.)))
