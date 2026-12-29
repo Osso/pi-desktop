@@ -107,6 +107,8 @@ impl ChatView {
     }
 
     fn host_online(&mut self, ix: usize, cx: &mut Context<Self>) {
+        // The machine sends its access requests, or the error, again.
+        self.access_request_error = None;
         // Reopen the session that was open when the machine or the hub went away.
         self.reattach_selected_host(ix, cx);
         if self.logins_shown() {

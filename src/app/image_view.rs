@@ -442,6 +442,16 @@ pub(super) struct ImageViewer {
 }
 
 impl ImageViewer {
+    /// An open picture keeps the keyboard. The question that asked for it gets
+    /// it when the picture closes.
+    pub(super) fn keeps_focus(&mut self) -> bool {
+        let Some(overlay) = &mut self.open else {
+            return false;
+        };
+        overlay.previous_focus = None;
+        true
+    }
+
     pub(super) fn new(cx: &App) -> Self {
         Self {
             focus: cx.focus_handle(),
@@ -549,8 +559,10 @@ impl ChatView {
 
     pub(super) fn close_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(overlay) = self.image_viewer.open.take() {
-            let focus = overlay.previous_focus.as_ref().unwrap_or(&self.root_focus);
-            window.focus(focus, cx);
+            match &overlay.previous_focus {
+                Some(focus) => window.focus(focus, cx),
+                None => self.focus_after_question_change(window, cx),
+            }
             cx.notify();
         }
     }

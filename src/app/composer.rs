@@ -20,7 +20,7 @@ mod state;
 mod steers;
 pub(super) use state::{ComposerState, Draft};
 use state::{merge_attachments, switch_draft};
-use steers::Steered;
+pub(super) use steers::Steered;
 
 /// When the agent takes a message it has not read yet.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,6 +113,8 @@ pub(super) struct Submission {
     /// The session it was sent to; a reply after leaving it returns the text there.
     pub owner: Option<Selected>,
     pub text: String,
+    /// How many equal messages a child's transcript has once this one arrives.
+    pub arrives_as: usize,
     pub message: super::attach::WaitingSend,
 }
 
@@ -542,7 +544,7 @@ impl ChatView {
 
     /// Replace the text the external editor got; text changed since then stays,
     /// and the editor's text goes in front of it.
-    fn apply_editor_text(
+    pub(super) fn apply_editor_text(
         &mut self,
         owner: Selected,
         initial: &str,
@@ -550,7 +552,8 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if text == initial {
+        // The editor's text comes without its final newline.
+        if text == initial.strip_suffix('\n').unwrap_or(initial) {
             return;
         }
         if self.composer.draft_owner.as_ref() == Some(&owner) {

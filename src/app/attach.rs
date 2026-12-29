@@ -382,15 +382,19 @@ impl ChatView {
         }
     }
 
-    /// A file saved again since its copy is copied again, so that the message
-    /// names what the file now holds. A deleted file keeps its copy.
+    /// A file saved again since its copy, or whose copy failed, is copied again,
+    /// so that the message names what the file now holds. A deleted file keeps its copy.
     pub(super) fn copy_changed_files_again(&mut self, files: &[PathBuf], cx: &mut Context<Self>) {
         let Some(owner) = self.composer.draft_owner.clone() else {
             return;
         };
         for file in files {
-            let copied = self.composer.uploads.get(file).and_then(|u| u.modified);
-            if (copied.zip(modified(file))).is_some_and(|(copied, now)| copied != now) {
+            let Some(upload) = self.composer.uploads.get(file) else {
+                continue;
+            };
+            let failed = matches!(upload.state, UploadState::Failed(_));
+            let changed = |now| failed || upload.modified.is_some_and(|copied| copied != now);
+            if modified(file).is_some_and(changed) {
                 self.queue_attachment_upload(&owner, file.clone(), cx);
             }
         }

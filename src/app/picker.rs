@@ -127,6 +127,7 @@ impl ChatView {
             "clone" => self.branch_session(None, cx),
             "tree" if argument.is_empty() => self.send(json!({"type": "get_tree"}), cx),
             "settings" if argument.is_empty() => {
+                self.leave_new_session_start();
                 self.view = super::View::Settings;
                 self.send(json!({"type": "get_state"}), cx);
                 cx.notify();
@@ -166,7 +167,10 @@ impl ChatView {
     }
 
     /// Send to the open session; with none open, start one here and send it there.
+    /// Its picker shows over the transcript.
     fn send_or_start(&mut self, command: Value, cx: &mut Context<Self>) {
+        self.leave_new_session_start();
+        self.view = super::View::Transcript;
         match self.session.selected {
             Some(_) => self.send(command, cx),
             None => {
@@ -288,6 +292,14 @@ impl ChatView {
         if event["success"] != true {
             let error = event["error"].as_str().unwrap_or("unknown error");
             self.notice(format!("{command} failed: {error}"), true, cx);
+            return true;
+        }
+        let opens_picker = matches!(
+            command,
+            "get_available_models" | "get_tree" | "get_fork_messages"
+        );
+        if opens_picker && self.body_view() {
+            // The user went to another page while the reply was on its way.
             return true;
         }
         let data = &event["data"];

@@ -347,6 +347,7 @@ impl ChatView {
             },
         );
         filter.update(cx, |input, cx| input.focus(window, cx));
+        self.leave_new_session_start();
         self.view = super::View::Sessions(SessionsView {
             filter,
             selected: Selection::default(),

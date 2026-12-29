@@ -2,7 +2,7 @@
 
 use std::io::Write as _;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::*;
 use reqwest::Url;
@@ -32,6 +32,7 @@ impl ChatView {
     ) -> Result<()> {
         let file = self.linked_file(path, origin, cx)?;
         if let Some(path) = file.local_path() {
+            ensure!(path.is_file(), "{} does not exist", path.display());
             let url = Url::from_file_path(path)
                 .ok()
                 .context("Could not resolve the PDF path")?;

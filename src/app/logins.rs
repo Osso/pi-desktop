@@ -84,6 +84,7 @@ impl ChatView {
     }
 
     fn open_logins_page(&mut self, cx: &mut Context<Self>) {
+        self.leave_new_session_start();
         self.view = View::Logins;
         for host in 0..self.hosts.list.len() {
             if self.hosts.list[host].is_online() {
@@ -123,8 +124,11 @@ impl ChatView {
                 if let Some(panel) = self.logins.panels.get_mut(&key) {
                     panel.flow = Some(flow);
                 }
-                self.begin_login_callback(host, &key, cx);
-                cx.open_url(&url);
+                // Off the page, nothing would receive the browser's redirect.
+                if self.logins_shown() {
+                    self.begin_login_callback(host, &key, cx);
+                    cx.open_url(&url);
+                }
             }
             Ok(None) => {
                 self.logins.panels.remove(&key);
@@ -189,19 +193,18 @@ impl ChatView {
         })
         .detach();
         cx.spawn(async move |this, cx| {
-            loop {
+            let mut waiting = true;
+            while waiting {
                 cx.background_executor().timer(CALLBACK_POLL).await;
-                if this
+                waiting = this
                     .update(cx, |this, cx| this.poll_login_callback(host, &id, cx))
-                    .is_err()
-                {
-                    break;
-                }
+                    .unwrap_or(false);
             }
         })
         .detach();
     }
 
+    /// True while the browser's redirect is still awaited.
     fn poll_login_callback(&mut self, host: usize, id: &str, cx: &mut Context<Self>) -> bool {
         let login_id = self
             .logins
@@ -210,7 +213,8 @@ impl ChatView {
             .and_then(|panel| panel.flow.as_ref())
             .map(|flow| flow.login_id.clone());
         let Some(url) = self.take_login_callback(host, id) else {
-            return self.logins.panels.contains_key(&(host, id.into()));
+            let panel = self.logins.panels.get(&(host, id.into()));
+            return panel.is_some_and(|panel| panel.callback.is_some());
         };
         let Some(login_id) = login_id else {
             return false;

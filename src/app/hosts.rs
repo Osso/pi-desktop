@@ -6,7 +6,7 @@
 //! RPC goes through [`crate::server::Hosts`] as `session_rpc` envelopes
 //! tagged with the machine's `hostId`.
 
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -57,15 +57,6 @@ impl Link {
     }
 }
 
-/// 2 s doubling to 60 s, plus up to a quarter of jitter.
-fn reconnect_delay(retries: u32) -> Duration {
-    let base = Duration::from_secs(2u64 << retries.min(5)).min(Duration::from_secs(60));
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
-    base + base.mul_f64(f64::from(nanos % 1000) / 4000.0)
-}
-
 impl ChatView {
     /// Connect account `account`'s hub.
     pub(super) fn connect_hub(&mut self, account: usize, cx: &mut Context<Self>) {
@@ -79,6 +70,7 @@ impl ChatView {
                 self.hosts.connected(account);
                 self.flush(cx);
                 self.listen(account, generation, lines, cx);
+                self.expect_hello(account, generation, cx);
             }
             Err(err) => self.connection_lost(account, format!("{err:#}"), cx),
         }
@@ -200,25 +192,6 @@ impl ChatView {
         self.schedule_reconnect(account, cx);
     }
 
-    fn schedule_reconnect(&mut self, account: usize, cx: &mut Context<Self>) {
-        let link = &mut self.links[account];
-        let delay = reconnect_delay(link.retries);
-        link.retries += 1;
-        link.retry_at = Some(Instant::now() + delay);
-        let generation = link.generation;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(delay).await;
-            let _ = this.update(cx, |this, cx| {
-                let link = &this.links[account];
-                if link.generation == generation && link.conn.is_none() {
-                    this.connect_hub(account, cx);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
     pub(super) fn on_hub_event(&mut self, account: usize, event: Event, cx: &mut Context<Self>) {
         match event {
             Event::HubOnline => self.links[account].retries = 0,
@@ -295,6 +268,9 @@ impl ChatView {
         self.session.run_started = None;
         self.interrupt_submissions();
         self.interrupt_summary_edit();
+        if let Some(child) = &mut self.session.child {
+            child.background.pending_request = None;
+        }
     }
 
     /// The open session left its machine's list (`/delete`, `/archive`, or
@@ -397,10 +373,16 @@ impl ChatView {
             return;
         };
         if session.in_terminal() {
+            self.session.stepped_to_terminal = Some((ix, session_id.to_owned()));
             self.open_in_terminal(ix, session_id, cx);
             return;
         }
+        self.session.stepped_to_terminal = None;
         if !session.is_live() {
+            if let Err(error) = self.hosts.list[ix].require_online() {
+                self.notice(error, true, cx);
+                return;
+            }
             // Resuming takes a worker start, then the attach below.
             let cwd = session.cwd.clone();
             self.leave_session(cx);
@@ -520,7 +502,6 @@ impl ChatView {
     /// The Resume button: start the stopped session's worker again.
     fn resume_stopped(&mut self, cx: &mut Context<Self>) {
         if let Some(selected) = self.session.selected.clone() {
-            self.session.worker_stopped = false;
             self.open_session(selected.host, &selected.session_id, cx);
         }
     }
@@ -695,6 +676,8 @@ impl ChatView {
         self.session.worker_stopped = false;
         self.summary.summarizing = false;
         self.row_display.expanded.clear();
+        self.diff.file = None;
+        self.diff.collapsed.clear();
         let all = crate::transcript::Splice {
             range: 0..self.row_display.markdown.len(),
             count: 0,

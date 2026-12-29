@@ -91,3 +91,21 @@ fn five_hour_windows_fill_a_day_and_pages_move_by_one_day() {
     .range(at(28, 1, 0));
     assert_eq!((earlier.0[0], earlier.0[14]), (at(13, 0, 0), at(27, 0, 0)));
 }
+
+#[test]
+fn a_window_that_ended_after_an_old_reading_is_elapsed() {
+    let now = at(10, 12, 30);
+    let range = Timeline {
+        limit: Limit::FiveHours,
+        page: 0,
+    }
+    .range(now);
+    // Read before 06:00: the window from 06:00 to 11:00 has ended too.
+    let placed = placed(Limit::FiveHours, &used(80., at(10, 6, 0)), &range, now);
+    assert!(
+        placed
+            .iter()
+            .any(|(phase, [_, to, _])| *phase == Phase::Elapsed && *to == 2.5),
+        "{placed:?}"
+    );
+}

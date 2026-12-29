@@ -232,16 +232,6 @@ fn a_second_restart_keeps_the_answer_that_was_not_opened_again(cx: &mut TestAppC
     }
 }
 
-#[test]
-fn a_snapshot_of_the_release_before_keeps_its_answer() {
-    let old = json!({"selected":null, "agent":null, "drafts":[], "question":{
-        "owner":{"hub":"h", "host":"h", "session_id":"s"}, "agent":null,
-        "request":{"id":"q", "toolCallId":null, "tool_call_id":null, "questions":[]}, "answers":[]}});
-    let snapshot: Snapshot = serde_json::from_value(old).unwrap();
-    assert!(snapshot.question.is_some());
-    assert!(snapshot.questions.is_empty());
-}
-
 /// The account left the hub file while its window was saved: that window opens
 /// empty and is not read again, and its saved state stays on disk.
 #[gpui_kit::test]
@@ -272,4 +262,64 @@ fn a_saved_window_of_a_removed_account_is_set_aside(cx: &mut TestAppContext) {
     );
     let text = fs::read_to_string(kept.path().join("snapshot.json")).unwrap();
     assert!(text.contains("removed-"), "{text}");
+}
+
+#[gpui_kit::test]
+fn a_restart_keeps_a_message_its_child_has_not_read(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let steer = json!({"agent":"helper", "text":"go on", "label":"go on", "arrives_as":2});
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let mut steer: Steered = serde_json::from_value(steer.clone()).unwrap();
+        steer.owner = chat.session.selected.clone();
+        chat.composer.steered.push(steer);
+        chat.save_window(root.path(), cx).unwrap();
+    });
+    let saved = read_windows(root.path()).unwrap().pop().unwrap();
+    let (next, restored) = open_chat(cx);
+    cx.update_window(next, |_, window, cx| {
+        restored.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.restore_window(saved, window, cx).unwrap();
+            assert_eq!(chat.composer.steered.len(), 1);
+            let kept = &chat.composer.steered[0];
+            assert_eq!(kept.owner, chat.session.selected);
+            assert_eq!(serde_json::to_value(kept).unwrap(), steer);
+            assert!(
+                chat.hosts.take_outbox(0).is_empty(),
+                "nothing is sent again"
+            );
+        })
+    })
+    .unwrap();
+    let _ = window;
+}
+
+#[gpui_kit::test]
+fn a_restored_session_waits_until_another_page_closes(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    draw(cx, window);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.restart.target = chat.session.selected.clone();
+            chat.leave_session(cx);
+            chat.open_new_session_page(Some(0), window, cx);
+        })
+    })
+    .unwrap();
+    draw(cx, window);
+    cx.simulate_input(window, "/work/typed");
+    draw(cx, window);
+    chat.read_with(cx, |chat, _| {
+        assert!(chat.new_session_shown(), "the page stays");
+        assert!(chat.session.selected.is_none());
+    });
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| chat.close_new_session_page(window, cx))
+    })
+    .unwrap();
+    draw(cx, window);
+    assert!(chat.read_with(cx, |chat, _| chat.is_open(0, "s1")));
 }

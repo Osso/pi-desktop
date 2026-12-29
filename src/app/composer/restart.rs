@@ -398,6 +398,7 @@ mod tests {
                 follow_up: false,
             });
             chat.composer.left_sends.push(Submission {
+                arrives_as: 1,
                 id: "composer-1".into(),
                 owner: Some(sent_owner.clone()),
                 text: "sent to RPC".into(),

@@ -1117,3 +1117,25 @@ fn an_account_with_its_own_disk_shows_that_disk(cx: &mut TestAppContext) {
     ));
     assert!(!visible(cx, window, system_disk));
 }
+
+#[gpui_kit::test]
+fn a_failed_quota_read_shows_no_system_disk_for_a_login(cx: &mut TestAppContext) {
+    let (window, chat, secondary) = account_quota_page(cx);
+    chat.update(cx, |chat, _| {
+        chat.hosts.list[secondary].disk = Some(crate::server::DiskSpace {
+            available_bytes: 1_398_550_000_000,
+            total_bytes: 3_935_760_000_000,
+        });
+    });
+    let system_disk = "quota-space-2-1398.55 GB free of 3935.76 GB";
+    assert!(visible(cx, window, system_disk));
+    click(cx, window, "quota-refresh-0");
+    let list = only_request(&chat, cx, "list_project_quotas");
+    let error = json!({"code":"internal", "message":"read failed"});
+    apply_frame(
+        &chat,
+        cx,
+        json!({"type":"response", "id":list["id"], "success":false, "error":error}),
+    );
+    assert!(!visible(cx, window, system_disk));
+}

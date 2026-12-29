@@ -482,6 +482,7 @@ impl ChatView {
                     "type": "get_available_models",
                     "id": format!("{AGENT_MODELS_PREFIX}{id}"),
                 });
+                self.view = super::View::Transcript;
                 self.send(request, cx);
             }
             (RowTarget::Agent { id, .. }, RowAction::Close) => {

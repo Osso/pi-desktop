@@ -49,6 +49,7 @@ impl ChatView {
             Ok(()) => Stage::Previewing,
             Err(error) => Stage::Failed(error),
         };
+        self.leave_new_session_start();
         self.view = View::ProjectMove(Box::new(ProjectMovePage {
             host,
             request,

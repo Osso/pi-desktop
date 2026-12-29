@@ -32,6 +32,7 @@ impl ChatView {
         if !self.inbox_shown() {
             self.inbox_scroll = ScrollHandle::new();
         }
+        self.leave_new_session_start();
         self.view = match self.view {
             View::Inbox { open: Some(_) } => View::Inbox { open: None },
             View::Inbox { open: None } => View::Transcript,
@@ -49,6 +50,7 @@ impl ChatView {
             self.close_settings(cx);
             return;
         }
+        self.leave_new_session_start();
         self.view = View::Settings;
         cx.notify();
     }
@@ -161,6 +163,7 @@ impl ChatView {
         }
         if matches!(self.inbox_entry(), Some(InboxOpen::Session(host, id)) if *host == item.host && *id == item.session_id)
         {
+            self.leave_new_session_start();
             self.view = View::Inbox { open: None };
         }
         cx.notify();

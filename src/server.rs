@@ -520,7 +520,7 @@ impl Host {
         self.request(json!({"type": "list_questions"}), Pending::ListQuestions);
     }
 
-    fn require_online(&self) -> Result<(), String> {
+    pub fn require_online(&self) -> Result<(), String> {
         match &self.status {
             Status::Online => Ok(()),
             Status::Unknown => Err(format!("{} is not connected yet", self.host_id)),

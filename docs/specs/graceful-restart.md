@@ -8,6 +8,9 @@ Pi Desktop keeps each window’s unsent work across normal shutdown and a [Relea
 - [x] Store snapshots and copies of temporary pasted attachments under `$XDG_STATE_HOME/pi-desktop/` (default `~/.local/state/pi-desktop/`) with file mode `0600`. Keep ordinary attachments by reference.
 - [x] Restore each saved window, its selection and its editable drafts without submitting them. Do not discard the snapshot before successful restoration.
 - [x] Do not start a stopped worker automatically.
+- [x] Keep messages that a child agent accepted and has not read: show them again as pending, without sending them.
+- [x] If the user opens another page before the saved session is listed, open that session only when the page closes.
+- [x] A saved window that cannot be restored, for example because its account left the hub file, opens empty with a message. Its saved state stays on disk as `unrestored-…` and later starts do not read it.
 - [x] Save the unsent option selections, text and pasted images of every question: the open form, forms the user left, and sent answers without a reply. This covers session and Inbox questions. Skip empty drafts. Keep the selected option even if **Other** hides it.
 - [x] Restore the editable answers without sending them, and only when the same question is pending for the same hub, machine, session and agent. A change from a live dialog to its equivalent Inbox entry does not prevent restoration. A different request neither receives nor consumes the draft, also across several restarts.
 

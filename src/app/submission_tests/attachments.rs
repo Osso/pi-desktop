@@ -509,3 +509,23 @@ fn a_picture_saved_again_after_its_copy_is_copied_again_before_sending(cx: &mut 
         assert_eq!(sent[0]["images"][0]["data"], "bmV3IHBpY3R1cmU=");
     });
 }
+
+#[gpui_kit::test]
+fn sending_again_copies_a_file_whose_copy_failed(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let shot = fixture_file(dir.path(), "shot.png");
+    let saved_at = std::fs::metadata(&shot).unwrap().modified().unwrap();
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].host_id = "machine.invalid".into();
+        simulate_upload(chat, &shot, UploadState::Failed("link lost".into()));
+        chat.composer.uploads.get_mut(&shot).unwrap().modified = Some(saved_at);
+    });
+    submit_text(cx, window, &chat, "Look");
+    chat.read_with(cx, |chat, _| {
+        let state = &chat.composer.uploads[&shot].state;
+        assert!(matches!(state, UploadState::Copying(_)));
+        assert_eq!(chat.composer.waiting.len(), 1);
+    });
+}

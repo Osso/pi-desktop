@@ -32,6 +32,8 @@ pub(in crate::app) struct OpenSessionState {
     /// The open session has no worker: a Resume button replaces the composer,
     /// unless Pi server unloaded the session (see `ChatView::needs_resume`).
     pub(in crate::app) worker_stopped: bool,
+    /// The terminal session opened last, from which Next and Previous go on.
+    pub(in crate::app) stepped_to_terminal: Option<(usize, String)>,
     /// The sleeping session being woken to submit its draft once it is attached.
     pub(in crate::app) waking: Option<Selected>,
     pub(in crate::app) footer: crate::footer::Footer,

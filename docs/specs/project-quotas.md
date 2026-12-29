@@ -23,7 +23,7 @@ Manage project limits and Allison’s account disk quota without opening a sessi
 - [ ] Show Allison’s account quota under the machine header whose account matches the quota user. Show the row even when project quotas for that machine are unavailable. Do not treat filesystem space in the header as account quota data.
 - [ ] Show used space, free space under the hard limit, and the hard limit in decimal GB. Show a meter for used space against the hard limit.
 - When the account row has `dataDisk`, first show a **Projects disk** row with that disk’s used, total and free space, without **Edit**. Name the quota row **Home, system disk**; **Edit** changes only that quota.
-- When `dataDisk.space` is null, say in the row and in the machine header that the disk is not mounted. Never show the system disk’s numbers in its place.
+- When `dataDisk.space` is null, say in the row and in the machine header that the disk is not mounted. Never show the system disk’s numbers in its place. When the quota list of the machine that owns the account cannot be read, show no disk space in the header.
 - [ ] Account rows also show RAM use and limit, read-only.
 - [ ] Provide one disk limit field under **Edit**. Require at least 5 GB above current disk use. Apply the same value to the disk soft and hard limits. Do not change inode limits.
 - [ ] If **Refresh** fails while the machine remains online, keep the account quota editor’s unsaved disk limit. If a successful quota inventory no longer lists the account, close its editor and discard its unsaved disk limit.

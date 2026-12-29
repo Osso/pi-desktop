@@ -521,3 +521,34 @@ fn logout_confirmation_and_login_device_flow(cx: &mut TestAppContext) {
     click(cx, window, "login-done-0-claude");
     only_request(&chat, cx, "list_logins");
 }
+
+#[gpui_kit::test]
+fn a_login_reply_after_the_page_closed_opens_no_browser(cx: &mut TestAppContext) {
+    let port = free_port();
+    let (window, chat) = open_page(cx);
+    click(cx, window, "login-start-0-claude");
+    let start = only_request(&chat, cx, "start_login");
+    chat.update(cx, |chat, cx| chat.toggle_logins(cx));
+    let flow = json!({"loginId":"attempt-42","url":authorize_url(port),"instructions":"Authorize"});
+    reply(&chat, cx, &start, flow);
+    assert_eq!(cx.opened_url(), None);
+    assert!(connection_refused(port));
+    // The started login waits on the page with its link.
+    click(cx, window, "sidebar-logins");
+    assert!(visible(cx, window, "login-code-0-claude"));
+}
+
+/// Each finished login left a task that woke the window 20 times a second.
+#[gpui_kit::test]
+fn a_finished_login_leaves_no_task_that_polls(cx: &mut TestAppContext) {
+    let port = free_port();
+    let (window, chat) = open_page(cx);
+    start_callback_login(cx, window, &chat, port);
+    chat.update(cx, |chat, _| {
+        let key = (0, "claude".to_owned());
+        assert!(chat.logins.panels[&key].callback.is_some());
+        chat.logins.panels.get_mut(&key).unwrap().callback = None;
+    });
+    let waiting = chat.update(cx, |chat, cx| chat.poll_login_callback(0, "claude", cx));
+    assert!(!waiting);
+}

@@ -65,6 +65,7 @@ impl DismissedSessions {
         item: &IdleSession,
         known: impl Fn(&str, &str) -> bool,
     ) -> Result<()> {
+        self.reload()?;
         self.turns.retain(|entry, dismissal| {
             dismissal.is_none()
                 || entry
@@ -82,9 +83,18 @@ impl DismissedSessions {
     /// is removed from the saved file by hand. Saves when a file backs the
     /// list.
     pub fn ignore(&mut self, item: &IdleSession) -> Result<()> {
+        self.reload()?;
         self.turns
             .insert(key(&item.host_id, &item.session_id), None);
         self.save()
+    }
+
+    /// Another window may have saved since this one read the file.
+    fn reload(&mut self) -> Result<()> {
+        if let Some(path) = &self.path {
+            self.turns = Self::load(path.clone())?.turns;
+        }
+        Ok(())
     }
 
     fn save(&self) -> Result<()> {
@@ -172,6 +182,19 @@ mod tests {
         assert!(reloaded.hides(&idle("s1", 250)));
         assert!(!reloaded.hides(&idle_on("other", "s1", 100)));
         assert!(!reloaded.hides(&idle("s2", 100)));
+    }
+
+    #[test]
+    fn a_second_window_keeps_what_the_first_one_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("inbox-dismissed");
+        let mut first = DismissedSessions::load(path.clone()).unwrap();
+        let mut second = DismissedSessions::load(path.clone()).unwrap();
+        first.ignore(&idle("a", 1)).unwrap();
+        second.dismiss(&idle("b", 2), |_, _| true).unwrap();
+        let saved = DismissedSessions::load(path).unwrap();
+        assert!(saved.hides(&idle("a", 9)));
+        assert!(saved.hides(&idle("b", 2)));
     }
 
     #[test]

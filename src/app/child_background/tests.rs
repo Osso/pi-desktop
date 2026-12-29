@@ -378,3 +378,18 @@ fn a_runtime_without_detachable_tool_metadata_sends_no_detach(cx: &mut TestAppCo
         assert_eq!(chat.session.main.rows(), parent);
     });
 }
+
+/// The link ends before the reply to a detach: the child's tools could not go
+/// to the background any more.
+#[gpui_kit::test]
+fn a_detach_whose_reply_was_lost_does_not_block_the_next_one(cx: &mut TestAppContext) {
+    let (window, chat) = running_child(cx, true);
+    click_background(cx, window, "cedar-call");
+    chat.update(cx, |chat, cx| {
+        take_detach(chat, "cedar", "cedar-call");
+        assert!(chat.child_tool_target().is_none());
+        chat.links.push(crate::app::hosts::Link::default());
+        chat.connection_lost(0, "link lost".into(), cx);
+        assert!(chat.child_tool_target().is_some());
+    });
+}

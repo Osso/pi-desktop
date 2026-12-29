@@ -794,3 +794,40 @@ fn the_inbox_row_stays_in_place_while_the_sidebar_scrolls(cx: &mut gpui_kit::Tes
         logins.top() - px(20.)
     );
 }
+
+/// Next went to the same terminal session again and again.
+#[gpui_kit::test]
+fn next_goes_on_from_a_terminal_session(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::open_chat;
+    let (_, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        // Sessions of another account open no terminal here.
+        let other = chat.hosts.add_account("allison@agent-server");
+        let ix = chat.hosts.host_index(other, "agent-server");
+        chat.hosts.list[ix].status = crate::server::Status::Online;
+        let row = |id: &str, owner: &str| {
+            let row = json!({"sessionId":id, "cwd":"/p", "status":"running", "owner":owner, "runtimeInstanceId":"r"});
+            SessionSummary::from_value(&row).unwrap()
+        };
+        chat.hosts.list[ix].sessions = vec![row("last", "server"), row("terminal", "external")];
+        let order: Vec<_> = super::running_sessions(&chat.hosts.list)
+            .iter()
+            .map(|(_, s)| s.session_id.clone())
+            .collect();
+        let at = order.iter().position(|id| id == "terminal").unwrap();
+        let mut visited = Vec::new();
+        for _ in 0..order.len() {
+            chat.switch_running(super::super::sidebar::RunningTarget::Step(1), cx);
+            let terminal = chat.session.stepped_to_terminal.as_ref();
+            visited.push(match terminal {
+                Some((_, id)) => id.clone(),
+                None => chat.session.selected.as_ref().unwrap().session_id.clone(),
+            });
+        }
+        visited.sort();
+        let mut all = order.clone();
+        all.sort();
+        assert_eq!(visited, all, "{order:?}, terminal at {at}");
+    });
+}

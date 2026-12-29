@@ -129,8 +129,14 @@ pub(super) fn panel(p: &Palette, cx: &mut Context<ChatView>) -> Vec<AnyElement> 
         ),
     ];
     let rows = [master].into_iter().chain(rows).collect();
-    let scope =
-        "Muting notifications does not hide Inbox questions. Your desktop controls sound playback.";
+    let scope = match cfg!(target_os = "linux") {
+        true => {
+            "Muting notifications does not hide Inbox questions. Your desktop controls sound playback."
+        }
+        false => {
+            "Pi Desktop sends its own alerts only on Linux. Local Pi workers use these settings for theirs."
+        }
+    };
     vec![
         group(p, None, rows),
         meta(scope, p.text_muted).into_any_element(),

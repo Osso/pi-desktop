@@ -319,6 +319,7 @@ impl ChatView {
         match next {
             Some(entry) => self.open_inbox_entry(entry, cx),
             None => {
+                self.leave_new_session_start();
                 self.view = View::Inbox { open: None };
                 cx.notify();
             }
@@ -347,6 +348,7 @@ impl ChatView {
             // The prompt box takes the keyboard once the session shows.
             self.composer.focus_after_navigation = true;
         }
+        self.leave_new_session_start();
         self.view = View::Inbox { open: Some(entry) };
         cx.notify();
     }

@@ -14,7 +14,7 @@ The Subscription usage page shows how much of each Claude and Codex subscription
   - **Weekly** shows two weeks from yesterday in day columns; **5-hour** shows 24 hours from about six hours ago in two-hour columns. The arrows move by one such page, **Today** returns, and changing the limit returns to today. Opening the page starts at Weekly, today.
   - The current window goes from its opening (reset minus 7 days or 5 hours) to its reset. The used share is darker, from the left. Its text is the percentage left and the reset in local time.
   - Texts do not overlap: when the current window's text is longer than its bar, the next window's text starts after it.
-  - Upcoming windows are dashed and elapsed ones faint. Both are calculated from the current reset, and the legend says so. A reading whose reset has passed has no current window.
+  - Upcoming windows are dashed and elapsed ones faint. Both are calculated from the current reset, and the legend says so. A reading whose reset has passed has no current window, and every window that has ended is elapsed.
   - A line marks the current time. Claude and Codex have different colors.
   - A login without the limit, without a reset time or with an error keeps its lane, with that text in it.
   - A narrow window scrolls the graph sideways.

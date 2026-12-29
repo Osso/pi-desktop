@@ -10,7 +10,7 @@ pub(super) struct AccountEditor {
 }
 
 impl ChatView {
-    fn quota_owner(&self, host: usize) -> Option<usize> {
+    pub(super) fn quota_owner(&self, host: usize) -> Option<usize> {
         let id = &self.hosts.list[host].host_id;
         self.hosts
             .list

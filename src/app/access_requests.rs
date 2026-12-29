@@ -16,6 +16,7 @@ impl ChatView {
     }
 
     pub(super) fn toggle_access_requests(&mut self, cx: &mut Context<Self>) {
+        self.leave_new_session_start();
         self.view = if self.access_requests_shown() {
             View::Transcript
         } else {

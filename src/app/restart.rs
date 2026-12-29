@@ -9,6 +9,7 @@ use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::{App, Context, Window};
 use serde::{Deserialize, Serialize};
 
+use super::composer::Steered;
 use super::{ChatView, composer::restart::RestartDraft, hosts::Selected};
 use crate::server::Hosts;
 
@@ -58,9 +59,9 @@ struct Snapshot {
     drafts: Vec<SavedDraft>,
     #[serde(default)]
     questions: Vec<QuestionDraft>,
-    /// Only in snapshots of 8b18d35 and older; remove after the next deployment.
-    #[serde(default, skip_serializing)]
-    question: Option<QuestionDraft>,
+    /// Messages a child agent accepted and has not read yet.
+    #[serde(default)]
+    steers: Vec<(SessionKey, Steered)>,
 }
 
 pub(crate) struct SavedWindow {
@@ -233,7 +234,9 @@ impl ChatView {
             agent: self.restart_agent(),
             drafts,
             questions: self.unsent_question_drafts(cx),
-            question: None,
+            steers: (self.composer.steered.iter())
+                .filter_map(|steer| Some((key(steer.owner.as_ref()?), steer.clone())))
+                .collect(),
         })
     }
 
@@ -268,14 +271,17 @@ impl ChatView {
                 .transpose()?;
             drafts.push((owner, entry.draft));
         }
+        let mut steers = Vec::new();
+        for (key, mut steer) in snapshot.steers {
+            steer.owner = Some(key.resolve(&mut self.hosts)?);
+            steers.push(steer);
+        }
         self.restore_restart_drafts(&drafts, &saved.dir, window, cx)?;
-        let questions: Vec<_> = (snapshot.questions.into_iter())
-            .chain(snapshot.question)
-            .collect();
-        for question in &questions {
+        self.composer.steered = steers;
+        for question in &snapshot.questions {
             question.validate()?;
         }
-        self.restart.questions = questions;
+        self.restart.questions = snapshot.questions;
         self.restart.source = Some(saved);
         self.restart.target = target;
         self.restart.agent = snapshot.agent;
@@ -288,7 +294,8 @@ impl ChatView {
         let Some(target) = &self.restart.target else {
             return;
         };
-        if self.session.selected.is_some() || self.session.loading {
+        // Another page may hold typed text: the session opens once it closes.
+        if self.session.selected.is_some() || self.session.loading || self.body_view() {
             return;
         }
         let host = &self.hosts.list[target.host];

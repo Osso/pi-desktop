@@ -1,4 +1,5 @@
-use super::{Selected, opening_on_resume, reconnect_delay, still_opening};
+use super::links::{HELLO_TIMEOUT, reconnect_delay};
+use super::{Link, Selected, opening_on_resume, still_opening};
 use std::time::Duration;
 
 #[gpui_kit::test]
@@ -507,5 +508,55 @@ fn a_prompt_that_finds_its_link_ended_returns_to_the_composer(cx: &mut gpui_kit:
     draw(cx, window);
     chat.read_with(cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "hello there");
+    });
+}
+
+#[gpui_kit::test]
+fn a_stopped_session_stays_shown_when_its_machine_is_offline(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::open_chat;
+    let (_, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.session.worker_stopped = true;
+        chat.hosts.list[0].sessions[0].running = false;
+        chat.hosts.list[0].status = crate::server::Status::Offline("offline".into());
+        chat.resume_stopped(cx);
+        assert!(chat.is_open(0, "s1"));
+        assert!(chat.session.worker_stopped, "Resume is still offered");
+        assert!(!chat.session.loading);
+    });
+}
+
+#[gpui_kit::test]
+fn a_hub_that_never_answers_hello_is_tried_again(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::open_chat;
+    let (_, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.links
+            .push(Link::new(vec!["sleep".into(), "60".into()]));
+        chat.hosts.connected(0);
+        chat.expect_hello(0, chat.links[0].generation, cx);
+    });
+    cx.background_executor.advance_clock(HELLO_TIMEOUT);
+    cx.run_until_parked();
+    chat.read_with(cx, |chat, _| {
+        assert_eq!(chat.links[0].retries, 1);
+        assert!(chat.links[0].retry_at.is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn another_session_starts_with_every_changed_file_shown(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::open_chat;
+    let (_, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.diff.file = Some("src/a.rs".into());
+        chat.diff.collapsed.insert("src/b.rs".into());
+        chat.diff.open = true;
+        chat.reset_session_view(cx);
+        assert_eq!(chat.diff.file, None);
+        assert!(chat.diff.collapsed.is_empty());
+        assert!(chat.diff.open);
     });
 }

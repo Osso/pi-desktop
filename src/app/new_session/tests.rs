@@ -821,3 +821,59 @@ fn a_start_left_with_cancel_or_escape_does_not_open_its_session(cx: &mut TestApp
     answer(cx, &third, "three");
     chat.read_with(cx, |chat, _| assert!(chat.is_open(0, "three")));
 }
+
+#[gpui_kit::test]
+fn a_start_left_for_the_sessions_list_does_not_replace_it(cx: &mut TestAppContext) {
+    use crate::app::View;
+    use crate::app::tests::{apply_frame, draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    cx.update(crate::app::picker::bind_keys);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.open_new_session_page(Some(0), window, cx);
+        })
+    })
+    .unwrap();
+    draw(cx, window);
+    cx.simulate_input(window, "/work/one");
+    cx.simulate_keystrokes(window, "enter");
+    let start = take_only_start(&chat, cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| chat.toggle_sessions_view(window, cx))
+    })
+    .unwrap();
+    let session = json!({"sessionId": "one", "cwd": "/work", "status": "running", "owner": "server",
+        "attachment": "rpc", "runtimeInstanceId": "r"});
+    let reply = ok(&start["id"], "start_session", json!({"session": session}));
+    apply_frame(&chat, cx, reply);
+    chat.read_with(cx, |chat, _| {
+        assert!(matches!(chat.view, View::Sessions(_)));
+        assert!(chat.is_open(0, "s1"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_late_model_list_leaves_the_new_session_page(cx: &mut TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.request_model_picker("", cx);
+            chat.open_new_session_page(Some(0), window, cx);
+        })
+    })
+    .unwrap();
+    draw(cx, window);
+    cx.simulate_input(window, "/work/typed");
+    let models = json!({"models": [{"provider": "p", "id": "m", "name": "M"}]});
+    chat.update(cx, |chat, cx| {
+        let reply = json!({"type": "response", "command": "get_available_models",
+            "success": true, "data": models});
+        chat.apply_rpc(reply, cx);
+        assert!(chat.picker.is_none());
+        let page = chat.new_session_page().expect("the page stays");
+        assert_eq!(page.path.read(cx).value(), "/work/typed");
+    });
+}

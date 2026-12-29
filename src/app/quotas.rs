@@ -136,6 +136,7 @@ impl ChatView {
     }
 
     pub(super) fn open_quotas(&mut self, cx: &mut Context<Self>) {
+        self.leave_new_session_start();
         self.view = View::ProjectQuotas;
         for host in 0..self.hosts.list.len() {
             if self.hosts.is_hub(host) && self.hosts.list[host].is_online() {
@@ -469,6 +470,13 @@ impl ChatView {
     fn machine_disk_label(&self, host: usize, cx: &App) -> Option<AnyElement> {
         let machine = &self.hosts.list[host];
         if !machine.is_online() {
+            return None;
+        }
+        // Without the owner's list, a separate projects disk is not known.
+        let owner = self.quota_owner(host).filter(|owner| *owner != host);
+        if owner
+            .is_some_and(|ix| matches!(self.hosts.list[ix].quotas, ProjectQuotaList::Unavailable))
+        {
             return None;
         }
         let text = match self.login_data_disk(host) {

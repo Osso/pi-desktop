@@ -11,7 +11,7 @@ pub(super) struct ChildBackground {
     /// Detachable calls the runtime reported for this child, oldest first.
     pub call_ids: Vec<String>,
     /// Request ID and the tool call the user chose before sending it.
-    pending_request: Option<(String, String)>,
+    pub(super) pending_request: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

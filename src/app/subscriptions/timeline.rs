@@ -144,7 +144,8 @@ fn windows(limit: &LimitUse, length: TimeDelta, range: &Range, now: DateTime<Utc
             let opened = resets_at - length;
             let used = length.num_seconds() as f64 * (limit.used_percent / 100.).clamp(0., 1.);
             let phase = match n {
-                0 if now < reset => Phase::Current,
+                _ if resets_at <= now => Phase::Elapsed,
+                0 => Phase::Current,
                 1.. => Phase::Upcoming,
                 _ => Phase::Elapsed,
             };

@@ -237,7 +237,27 @@ fn assert_decoded(chat: &Entity<ChatView>, cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn clicking_a_local_pdf_preserves_the_filename_in_the_opened_url(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Review #1 – 50%20.PDF");
+    std::fs::write(&file, "pdf").unwrap();
+    assert_pdf_click_opens_path(cx, file.to_str().unwrap(), &file);
+}
+
+#[gpui_kit::test]
+fn a_local_pdf_that_is_gone_shows_an_error_and_opens_nothing(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| chat.hosts.list[0].local = true);
+    invoke_message_link(cx, window, &chat, "/nonexistent/review.pdf");
+    assert_eq!(cx.opened_url(), None);
+    let errors = cx.update_window(window, |_, window, cx| window.notifications(cx).len());
+    assert_eq!(errors.unwrap(), 1);
+}
+
+#[gpui_kit::test]
+fn a_home_pdf_link_names_the_file_in_the_home_directory(cx: &mut TestAppContext) {
     let home = std::env::home_dir().unwrap();
+    let (_, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| chat.hosts.list[0].local = true);
     for (path, expected) in [
         ("~/report.pdf", home.join("report.pdf")),
         (
@@ -246,7 +266,10 @@ fn clicking_a_local_pdf_preserves_the_filename_in_the_opened_url(cx: &mut TestAp
         ),
         ("~///docs/notes.pdf", home.join("docs/notes.pdf")),
     ] {
-        assert_pdf_click_opens_path(cx, path, &expected);
+        chat.update(cx, |chat, cx| {
+            let file = chat.linked_file(path, &LinkOrigin::Session, cx).unwrap();
+            assert_eq!(file.local_path(), Some(expected.as_path()), "{path}");
+        });
     }
 }
 
@@ -381,8 +404,11 @@ fn click_inbox_link(
 
 #[gpui_kit::test]
 fn an_inbox_pdf_opens_while_another_session_is_open(cx: &mut TestAppContext) {
-    click_inbox_link(cx, true, "`/tmp/review.pdf`");
-    assert_eq!(cx.opened_url().as_deref(), Some("file:///tmp/review.pdf"));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("review.pdf");
+    std::fs::write(&file, "pdf").unwrap();
+    click_inbox_link(cx, true, &format!("`{}`", file.display()));
+    assert_eq!(cx.opened_url(), Some(format!("file://{}", file.display())));
 }
 
 #[gpui_kit::test]
@@ -585,5 +611,43 @@ fn a_remote_svg_opens_although_the_server_does_not_name_its_type(cx: &mut TestAp
     );
     chat.read_with(cx, |chat, _| {
         assert!(chat.image_viewer.open.as_ref().unwrap().image.is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn a_question_that_arrives_behind_a_picture_gets_the_keyboard_when_it_closes(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preview.png");
+    std::fs::write(&path, STANDARD.decode(PNG).unwrap()).unwrap();
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].local = true;
+    });
+    invoke_message_link(cx, window, &chat, path.to_str().unwrap());
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(
+            json!({"type":"extension_ui_request", "method":"questions", "id":"q", "toolCallId":"c",
+                "questions":[{"question":"Fruit?", "options":[{"label":"Apple"}, {"label":"Pear"}]}]}),
+            cx,
+        );
+        cx.notify();
+    });
+    draw(cx, window);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            assert!(chat.image_viewer.focus.is_focused(window));
+            chat.close_image(window, cx);
+        });
+    })
+    .unwrap();
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "2");
+    chat.read_with(cx, |chat, _| {
+        let selected =
+            |panel: &crate::app::questions_panel::QuestionsPanel| panel.form.is_selected(0, "Pear");
+        assert!(chat.questions.as_ref().is_none_or(selected));
     });
 }

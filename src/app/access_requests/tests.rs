@@ -94,3 +94,17 @@ fn access_requests_buttons_target_the_spoke_and_wait_for_server_updates(cx: &mut
     let mut visual = VisualTestContext::from_window(window, cx);
     assert!(visual.debug_bounds(APPROVE).is_none());
 }
+
+#[gpui_kit::test]
+fn a_reconnect_clears_an_old_list_error(cx: &mut TestAppContext) {
+    let (_, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| chat.links.clear());
+    let status = |status: &str| json!({"type":"machine_updated", "machine":{"hostId":"aso", "status":status}});
+    apply_frame(&chat, cx, status("online"));
+    chat.update(cx, |chat, cx| {
+        chat.notice_access_request_error("aso sent an invalid access request list".into(), cx)
+    });
+    apply_frame(&chat, cx, status("offline"));
+    apply_frame(&chat, cx, status("online"));
+    chat.read_with(cx, |chat, _| assert_eq!(chat.access_request_error, None));
+}

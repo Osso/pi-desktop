@@ -496,3 +496,28 @@ fn a_rejected_async_prompt_is_editable_again(cx: &mut TestAppContext) {
             .is_empty()
     );
 }
+
+/// `$EDITOR` closed with nothing changed, but the text typed meanwhile was
+/// reported as a conflict: the read-back text has no final newline.
+#[gpui_kit::test]
+fn an_unchanged_editor_file_leaves_the_text_typed_meanwhile(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    draw(cx, window);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            let owner = chat.session.selected.clone().unwrap();
+            chat.input
+                .update(cx, |input, cx| input.set_value("draft\nmore", window, cx));
+            chat.apply_editor_text(owner, "draft\n", "draft".into(), window, cx);
+        });
+    })
+    .unwrap();
+    draw(cx, window);
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "draft\nmore");
+        let kept = chat.shown().rows().iter().any(|row| {
+            matches!(row, crate::transcript::Row::Notice { text, .. } if text.contains("Both texts"))
+        });
+        assert!(!kept, "no conflict is reported");
+    });
+}

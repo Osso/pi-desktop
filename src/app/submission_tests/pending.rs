@@ -358,3 +358,26 @@ fn a_message_being_sent_keeps_the_size_of_the_typed_text(cx: &mut TestAppContext
         assert_eq!(sending, typed, "text size {size}");
     }
 }
+
+/// The parent is shown when the child accepts an equal message: the bubble
+/// was gone as soon as the child was opened again.
+#[gpui_kit::test]
+fn a_message_accepted_off_view_is_not_taken_for_an_older_equal_one(cx: &mut TestAppContext) {
+    let (window, chat) = open_helper(cx, &["go on"]);
+    submit_text(cx, window, &chat, "go on");
+    chat.update(cx, |chat, cx| {
+        let sent = chat.hosts.take_outbox(0).pop().expect("steer sent");
+        chat.select_main(cx);
+        chat.apply_rpc(
+            json!({"type": "response", "command": "steer_agent",
+                "id": sent["command"]["id"], "success": true}),
+            cx,
+        );
+        chat.select_agent(Some("helper".into()), cx);
+        load_child_prompts(chat, &["go on"], cx);
+        assert_eq!(chat.pending_steers(), ["go on"]);
+        report_child(chat, 2, "running", cx);
+        load_child_prompts(chat, &["go on", "go on"], cx);
+        assert!(chat.pending_steers().is_empty());
+    });
+}

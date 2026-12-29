@@ -243,9 +243,14 @@ impl ChatView {
                 .iter()
                 .position(|slot| *slot == Some(n)),
             RunningTarget::Step(step) => {
-                let current = summaries
-                    .iter()
-                    .position(|(host, s)| self.is_open(*host, &s.session_id));
+                let at_terminal = summaries.iter().position(|(host, s)| {
+                    (self.session.stepped_to_terminal.as_ref()).is_some_and(|(ix, id)| {
+                        ix == host && *id == s.session_id && s.in_terminal()
+                    })
+                });
+                let open =
+                    |(host, s): &(usize, &SessionSummary)| self.is_open(*host, &s.session_id);
+                let current = at_terminal.or_else(|| summaries.iter().position(open));
                 running_index(step, current, summaries.len())
             }
         };

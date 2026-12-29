@@ -171,7 +171,14 @@ impl ChatView {
         Some(Selected { host, session_id })
     }
 
-    fn focus_after_question_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_after_question_change(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.image_viewer.keeps_focus() {
+            return;
+        }
         if self.questions.is_some() {
             self.focus_questions(window, cx);
         } else if !self.body_view() {
@@ -459,16 +466,7 @@ impl ChatView {
             cx.notify();
             return false;
         }
-        let response = if answered {
-            let mut response = panel.form.response();
-            let images = panel.encoded_images();
-            if !images.is_empty() {
-                response["images"] = Value::Array(images);
-            }
-            response
-        } else {
-            panel.form.cancel_response()
-        };
+        let response = panel.live_response(answered);
         let id = id.clone();
         // Before the send, which can find out that the link has ended.
         if answered {
@@ -670,6 +668,19 @@ pub(super) struct QuestionsPanel {
 }
 
 impl QuestionsPanel {
+    /// The answer with its pictures, or the refusal to answer.
+    fn live_response(&self, answered: bool) -> Value {
+        if !answered {
+            return self.form.cancel_response();
+        }
+        let mut response = self.form.response();
+        let images = self.encoded_images();
+        if !images.is_empty() {
+            response["images"] = Value::Array(images);
+        }
+        response
+    }
+
     fn encoded_images(&self) -> Vec<Value> {
         let mut images = Vec::new();
         for (question, attachments) in self.form.request.questions.iter().zip(&self.images) {

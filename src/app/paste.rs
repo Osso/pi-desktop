@@ -134,7 +134,9 @@ impl ChatView {
             Ok((id, text)) => {
                 let steers = !message.follow_up && message.agent.is_none();
                 // Before the flush, which can find out that the link has ended.
+                let arrives_as = self.steer_arrives_as(&message, &text);
                 self.composer.sending.push(super::composer::Submission {
+                    arrives_as,
                     id,
                     owner: self.session.selected.clone(),
                     text,

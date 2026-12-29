@@ -1,13 +1,18 @@
 //! Messages typed to a child agent, from acceptance until its transcript has them.
 
 use gpui_kit::Context;
+use serde::{Deserialize, Serialize};
 
 use super::{ChatView, Selected, Submission, waiting_label};
+use crate::app::attach::WaitingSend;
 
 /// A message a child agent accepted. It shows as a pending bubble until the
 /// child's transcript has it.
+#[derive(Clone, Deserialize, Serialize)]
 pub(in crate::app) struct Steered {
-    owner: Option<Selected>,
+    /// A saved window names the owner next to this record.
+    #[serde(skip)]
+    pub(in crate::app) owner: Option<Selected>,
     agent: String,
     /// The text the child's transcript will show, attachment paths included.
     text: String,
@@ -31,29 +36,32 @@ impl ChatView {
             .collect()
     }
 
+    /// Counted at send time: when the child accepts the message, its transcript
+    /// may no longer be shown, or may already have an earlier equal message.
+    pub(in crate::app) fn steer_arrives_as(&self, message: &WaitingSend, text: &str) -> usize {
+        let (Some(agent), Some(child)) = (&message.agent, &self.session.child) else {
+            return 1;
+        };
+        let owner = &self.session.selected;
+        let accepted = (self.composer.steered.iter())
+            .filter(|s| &s.owner == owner && &s.agent == agent && s.text == text);
+        let sent = (self.composer.sending.iter()).filter(|s| {
+            &s.owner == owner && s.message.agent.as_ref() == Some(agent) && s.text == text
+        });
+        child.transcript.count_prompts(text) + accepted.count() + sent.count() + 1
+    }
+
     /// Keep an accepted steer visible: the child takes it only after its running step.
     pub(super) fn hold_steer(&mut self, send: &Submission) {
         let Some(agent) = send.message.agent.clone() else {
             return;
         };
-        let shown = self
-            .session
-            .child
-            .as_ref()
-            .filter(|child| child.id == agent && send.owner == self.session.selected);
-        let received = shown.map_or(0, |child| child.transcript.count_prompts(&send.text));
-        let ahead = self
-            .composer
-            .steered
-            .iter()
-            .filter(|s| s.owner == send.owner && s.agent == agent && s.text == send.text)
-            .count();
         self.composer.steered.push(Steered {
             owner: send.owner.clone(),
             agent,
             text: send.text.clone(),
             label: waiting_label(&send.message).to_owned(),
-            arrives_as: received + ahead + 1,
+            arrives_as: send.arrives_as,
         });
     }
 
