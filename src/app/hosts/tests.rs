@@ -474,3 +474,38 @@ fn a_stopped_worker_still_asks_to_resume(cx: &mut gpui_kit::TestAppContext) {
         assert!(!sent.iter().any(|f| f["type"] == "start_session"));
     });
 }
+
+/// The connection's writer has ended, and Desktop finds out while it sends a
+/// prompt: the prompt stayed in "Sending" after the reconnect.
+#[gpui_kit::test]
+fn a_prompt_that_finds_its_link_ended_returns_to_the_composer(cx: &mut gpui_kit::TestAppContext) {
+    use super::Link;
+    use crate::app::tests::{draw, open_chat};
+    use crate::host::HostConnection;
+    use serde_json::json;
+    let (window, chat) = open_chat(cx);
+    draw(cx, window);
+    let (mut conn, _incoming) = HostConnection::spawn("test", &["true".into()]).unwrap();
+    let started = std::time::Instant::now();
+    while conn.send(&json!({})).is_ok() {
+        assert!(started.elapsed().as_secs() < 10, "the writer never ended");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.links.push(Link {
+            conn: Some(conn),
+            ..Link::default()
+        });
+    });
+    cx.simulate_input(window, "hello there");
+    cx.simulate_keystrokes(window, "enter");
+    chat.update(cx, |chat, _| {
+        assert!(chat.composer.sending.is_empty());
+        chat.resolve_interrupted_prompt(true);
+    });
+    draw(cx, window);
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "hello there");
+    });
+}

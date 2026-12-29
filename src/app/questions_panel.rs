@@ -443,7 +443,8 @@ impl ChatView {
     }
 
     /// Respond to the session's live request. False when the form shows a
-    /// request the session has already withdrawn or replaced.
+    /// request the session has already withdrawn or replaced, or when the
+    /// response cannot be sent.
     fn close_live_questions(&mut self, answered: bool, cx: &mut Context<Self>) -> bool {
         let Some(panel) = self.questions.as_ref() else {
             return false;
@@ -469,8 +470,16 @@ impl ChatView {
             panel.form.cancel_response()
         };
         let id = id.clone();
+        // Before the send, which can find out that the link has ended.
         if answered {
             self.remember_sent_answer(cx);
+        }
+        if let Err(error) = self.queue_rpc(response, cx) {
+            if let Some(selected) = &self.session.selected {
+                self.sent_answers.remove(&(selected.host, id));
+            }
+            self.notice(error, true, cx);
+            return false;
         }
         self.session.main.close_questions(&id);
         // The server lists the live dialog until it receives the response.
@@ -480,7 +489,6 @@ impl ChatView {
                 .or_default()
                 .insert(format!("{}:{id}", selected.session_id));
         }
-        self.send(response, cx);
         true
     }
 

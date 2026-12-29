@@ -115,9 +115,9 @@ impl ChatView {
         saved: Option<SavedWindow>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<()> {
+    ) {
         if let Some(saved) = saved {
-            self.restore_window(saved, window, cx)?;
+            self.restore_or_set_aside(saved, window, cx);
         }
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -138,7 +138,40 @@ impl ChatView {
             async {}
         })
         .detach();
-        Ok(())
+    }
+
+    /// A window that cannot be restored opens empty. Its saved state stays on
+    /// disk under a name that later starts do not read.
+    fn restore_or_set_aside(
+        &mut self,
+        saved: SavedWindow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = saved.dir.clone();
+        let Err(error) = self.restore_window(saved, window, cx) else {
+            return;
+        };
+        let kept = dir.with_file_name(
+            (dir.file_name().unwrap_or_default().to_string_lossy()).replacen(
+                "window-",
+                "unrestored-",
+                1,
+            ),
+        );
+        let place = match fs::rename(&dir, &kept) {
+            Ok(()) => kept,
+            Err(error) => {
+                log::error!("set aside {}: {error}", dir.display());
+                dir
+            }
+        };
+        let message = format!(
+            "Could not restore a window: {error:#}. Its saved state is in {}",
+            place.display()
+        );
+        log::error!("{message}");
+        window.push_notification(Notification::error(message), cx);
     }
 
     fn save_before_close(&mut self, cx: &App) -> Result<()> {

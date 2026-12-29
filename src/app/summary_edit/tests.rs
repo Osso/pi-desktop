@@ -166,3 +166,28 @@ fn the_goal_pencil_cannot_replace_a_compaction_summary(cx: &mut TestAppContext) 
     draw(cx, window);
     assert_eq!(click_pencil(cx), "/goal set ship it");
 }
+
+/// The link ends before the reply to a save: the editor was locked for good.
+#[gpui_kit::test]
+fn a_summary_whose_save_lost_the_link_can_be_saved_again(cx: &mut TestAppContext) {
+    let (window, chat) = pick_compaction_summary(cx, false);
+    cx.simulate_input(window, " edited");
+    cx.simulate_keystrokes(window, "enter");
+    chat.update(cx, |chat, cx| {
+        assert_eq!(chat.hosts.take_outbox(0).len(), 1);
+        chat.links.push(crate::app::hosts::Link::default());
+        chat.connection_lost(0, "link lost".into(), cx);
+        let errors = &chat.session_action_errors;
+        assert!(
+            errors.iter().any(|e| e.contains("may not be saved")),
+            "{errors:?}"
+        );
+        assert!(chat.summary.edit.as_ref().unwrap().is_editable());
+        assert_eq!(chat.input.read(cx).value(), "Original summary edited");
+    });
+    cx.simulate_keystrokes(window, "escape");
+    draw(cx, window);
+    chat.read_with(cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).value(), "Unsent draft");
+    });
+}

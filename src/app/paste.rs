@@ -127,16 +127,28 @@ impl ChatView {
         let sent = self.prepare_message(&message).and_then(|(text, images)| {
             self.composer.next_submission += 1;
             let id = format!("composer-{}", self.composer.next_submission);
-            self.send_prompt(&id, &text, images, &message, cx)?;
+            self.queue_prompt(&id, &text, images, &message)?;
             Ok((id, text))
         });
         match sent {
-            Ok((id, text)) => self.composer.sending.push(super::composer::Submission {
-                id,
-                owner: self.session.selected.clone(),
-                text,
-                message,
-            }),
+            Ok((id, text)) => {
+                let steers = !message.follow_up && message.agent.is_none();
+                // Before the flush, which can find out that the link has ended.
+                self.composer.sending.push(super::composer::Submission {
+                    id,
+                    owner: self.session.selected.clone(),
+                    text,
+                    message,
+                });
+                self.flush(cx);
+                if steers && self.session.main.is_running() {
+                    // A steer waits for the running tool call; move that call to a
+                    // background job so the agent reads the steer now.
+                    self.send(json!({"type": "detach_running_tool"}), cx);
+                }
+                self.scroller
+                    .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+            }
             Err(error) => {
                 match message.agent {
                     Some(_) => self.report_unsent_steer(&error, cx),

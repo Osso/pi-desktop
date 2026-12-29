@@ -240,15 +240,19 @@ impl ChatView {
         command: Value,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        self.enqueue_rpc(command)?;
+        self.flush(cx);
+        Ok(())
+    }
+
+    fn enqueue_rpc(&mut self, command: Value) -> Result<(), String> {
         let Some(host) = self.session.selected.as_ref().map(|s| s.host) else {
             return Err(
                 "No session is open: pick one in the sidebar, or type a message to start one."
                     .into(),
             );
         };
-        self.hosts.session_rpc(host, command)?;
-        self.flush(cx);
-        Ok(())
+        self.hosts.session_rpc(host, command)
     }
 
     /// `!command` runs in pi's shell and goes into the context of the next
@@ -279,13 +283,12 @@ impl ChatView {
     /// Send the message `typed`, as `text` with the attachment paths and
     /// `images`: a follow-up, else a prompt (pi steers when a turn runs) or
     /// a steer of the child selected at submission. Err: why it could not be sent.
-    pub(super) fn send_prompt(
+    pub(super) fn queue_prompt(
         &mut self,
         id: &str,
         text: &str,
         images: Vec<Value>,
         message: &attach::WaitingSend,
-        cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let behavior = if message.follow_up {
             "followUp"
@@ -298,19 +301,9 @@ impl ChatView {
         };
         command["id"] = json!(id);
         if !message.follow_up && self.session.selected.is_none() {
-            self.queue_start_with_command(command)?;
-            self.flush(cx);
-            return Ok(());
+            return self.queue_start_with_command(command);
         }
-        self.queue_rpc(command, cx)?;
-        if !message.follow_up && message.agent.is_none() && self.session.main.is_running() {
-            // A steer waits for the running tool call; move that call to a
-            // background job so the agent reads the steer now.
-            self.send(json!({"type": "detach_running_tool"}), cx);
-        }
-        self.scroller
-            .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
-        Ok(())
+        self.enqueue_rpc(command)
     }
 
     /// A live failure of the open session that needs a login opens the

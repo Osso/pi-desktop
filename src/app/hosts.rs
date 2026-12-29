@@ -294,6 +294,7 @@ impl ChatView {
         self.session.main.set_running(false);
         self.session.run_started = None;
         self.interrupt_submissions();
+        self.interrupt_summary_edit();
     }
 
     /// The open session left its machine's list (`/delete`, `/archive`, or

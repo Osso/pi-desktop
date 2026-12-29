@@ -160,3 +160,49 @@ fn an_answer_that_arrived_before_the_link_loss_is_not_reported(cx: &mut TestAppC
     open_next(cx, window, &chat);
     assert_eq!(shown(&chat, cx), blank("release:q"));
 }
+
+/// The link is already down when the user answers a live question.
+#[gpui_kit::test]
+fn a_live_question_answered_offline_keeps_its_form(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.apply_rpc(
+            json!({"type":"extension_ui_request", "method":"questions", "id":"q", "toolCallId":"call-1",
+            "questions":[{"question":"Notes?", "multiSelect":true, "options":[{"label":"Apple"}]}]}),
+            cx,
+        );
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "1 d r a f t");
+    chat.update(cx, |chat, cx| {
+        chat.links.push(crate::app::hosts::Link::default());
+        chat.connection_lost(0, "link lost".into(), cx);
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-enter");
+    draw(cx, window);
+    assert_eq!(
+        shown(&chat, cx),
+        Some(("q".into(), true, "draft".into(), 0))
+    );
+    chat.read_with(cx, |chat, _| assert!(chat.sent_answers.is_empty()));
+}
+
+/// Two accounts can list the same machine; each has its own link to it.
+#[gpui_kit::test]
+fn a_machine_offline_for_one_account_loses_no_answer_of_another(cx: &mut TestAppContext) {
+    let (window, chat) = answer_first_of_two(cx);
+    cx.simulate_keystrokes(window, "ctrl-enter");
+    let errors = chat.update(cx, |chat, cx| {
+        let other = chat.hosts.add_account("allison@agent-server");
+        let machine = chat.hosts.list[0].host_id.clone();
+        let row = chat.hosts.host_index(other, &machine);
+        assert_ne!(row, 0);
+        let offline = crate::server::HostEvent::Offline { attached: None };
+        chat.on_hub_event(other, crate::server::Event::Host(row, offline), cx);
+        chat.return_lost_answers(0);
+        chat.session_action_errors.clone()
+    });
+    assert!(errors.is_empty(), "{errors:?}");
+}

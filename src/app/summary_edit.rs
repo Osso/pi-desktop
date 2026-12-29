@@ -170,6 +170,25 @@ impl ChatView {
         true
     }
 
+    /// The attachment ended, so no reply comes for the edit's request.
+    pub(super) fn interrupt_summary_edit(&mut self) {
+        let Some(edit) = self.summary.edit.as_mut() else {
+            return;
+        };
+        let message = match edit.phase {
+            Phase::Loading(_) => {
+                edit.phase = Phase::Restoring;
+                "The connection was lost before the compaction summary loaded."
+            }
+            Phase::Saving(_) => {
+                edit.phase = Phase::Editing { initial: None };
+                "The connection was lost: the compaction summary may not be saved. Your text is still in the editor; save it again."
+            }
+            Phase::Editing { .. } | Phase::Restoring => return,
+        };
+        self.session_action_errors.push(message.into());
+    }
+
     pub(super) fn on_summary_edit_response(
         &mut self,
         event: &Value,

@@ -17,8 +17,11 @@ impl ChatView {
                 self.clear_login_panels(ix);
                 self.clear_quota_panels(ix);
                 self.project_move_offline(ix, cx);
-                let machine = self.hosts.list[ix].host_id.clone();
-                self.answers_lost_link(|host| host.host_id == machine);
+                let (account, machine) = {
+                    let host = &self.hosts.list[ix];
+                    (host.account, host.host_id.clone())
+                };
+                self.answers_lost_link(|host| host.account == account && host.host_id == machine);
                 self.host_went_offline(ix, selected_here && attached.is_some(), cx)
             }
             HostEvent::Changed => self.refresh_changed_host(ix, cx),

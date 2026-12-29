@@ -87,8 +87,7 @@ fn open_main_window(
         let started = cx.update(|cx| {
             window.update(cx, |_, window, cx| {
                 if bench.is_none() {
-                    view.update(cx, |chat, cx| chat.enable_restart(saved, window, cx))
-                        .unwrap_or_else(|error| exit_with(error.context("restore Pi Desktop"), 1));
+                    view.update(cx, |chat, cx| chat.enable_restart(saved, window, cx));
                 }
                 start_window_services(view, bench, window, cx)
             })

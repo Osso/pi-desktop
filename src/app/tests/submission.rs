@@ -193,3 +193,32 @@ fn esc_in_the_next_session_aborts_its_turn_after_leaving_a_summary(cx: &mut Test
     let sent = chat.read_with(cx, |chat, _| chat.hosts.unanswered_rpc_types());
     assert_eq!(sent, ["abort"]);
 }
+
+/// Esc on a page over the transcript went on to stop the turn behind it.
+#[gpui_kit::test]
+fn esc_closes_any_page_over_the_transcript_before_it_stops_the_turn(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.session.main.set_running(true);
+            window.focus(&chat.root_focus, cx);
+        });
+    })
+    .unwrap();
+    let pages: [fn(&mut ChatView, &mut gpui_kit::Context<ChatView>); 2] =
+        [ChatView::toggle_quotas, ChatView::toggle_subscriptions];
+    for open_page in pages {
+        chat.update(cx, |chat, cx| open_page(chat, cx));
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "escape");
+        chat.read_with(cx, |chat, _| {
+            assert!(matches!(chat.view, super::super::View::Transcript));
+            assert!(!chat.hosts.unanswered_rpc_types().contains(&"abort".into()));
+        });
+    }
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "escape");
+    chat.read_with(cx, |chat, _| {
+        assert!(chat.hosts.unanswered_rpc_types().contains(&"abort".into()));
+    });
+}

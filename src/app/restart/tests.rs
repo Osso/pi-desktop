@@ -241,3 +241,35 @@ fn a_snapshot_of_the_release_before_keeps_its_answer() {
     assert!(snapshot.question.is_some());
     assert!(snapshot.questions.is_empty());
 }
+
+/// The account left the hub file while its window was saved: that window opens
+/// empty and is not read again, and its saved state stays on disk.
+#[gpui_kit::test]
+fn a_saved_window_of_a_removed_account_is_set_aside(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (window, chat) = open_chat(cx);
+    let messages = cx
+        .update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.save_window(root.path(), cx).unwrap();
+            });
+            let saved = read_windows(root.path()).unwrap().pop().unwrap();
+            let file = saved.dir.join("snapshot.json");
+            let text = fs::read_to_string(&file).unwrap();
+            fs::write(&file, text.replace("\"hub\":\"", "\"hub\":\"removed-")).unwrap();
+            chat.update(cx, |chat, cx| chat.restore_or_set_aside(saved, window, cx));
+            window.notifications(cx).len()
+        })
+        .unwrap();
+    assert_eq!(messages, 1);
+    assert!(read_windows(root.path()).unwrap().is_empty());
+    let kept = fs::read_dir(root.path()).unwrap().next().unwrap().unwrap();
+    assert!(
+        kept.file_name()
+            .to_string_lossy()
+            .starts_with("unrestored-")
+    );
+    let text = fs::read_to_string(kept.path().join("snapshot.json")).unwrap();
+    assert!(text.contains("removed-"), "{text}");
+}

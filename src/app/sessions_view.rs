@@ -360,8 +360,8 @@ impl ChatView {
     }
 
     /// Esc: close Settings, the sessions list (not while renaming: Esc then
-    /// ends the rename), the inbox, Access requests or the New session page. False when none
-    /// is shown.
+    /// ends the rename), the inbox or any other page over the transcript. False
+    /// when the transcript is shown.
     pub(super) fn close_body_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.new_session_shown() {
             self.close_new_session_page(window, cx);
@@ -384,7 +384,10 @@ impl ChatView {
             return true;
         }
         let Some(view) = self.sessions_view() else {
-            return false;
+            let page_shown = !matches!(self.view, super::View::Transcript);
+            self.view = super::View::Transcript;
+            cx.notify();
+            return page_shown;
         };
         if let Some(editor) = &view.rename
             && self
