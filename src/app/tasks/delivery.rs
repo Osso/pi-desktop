@@ -244,7 +244,6 @@ impl Delivery {
         row.child(div().text_color(tokens::error(cx)).child(issue.status()))
             .child(
                 Button::new(SharedString::from(format!("retry-{id}")))
-                    .outline()
                     .xsmall()
                     .label("Retry message")
                     .on_click(cx.listener(move |chat, _, _, cx| chat.retry_task_message(&id, cx))),
