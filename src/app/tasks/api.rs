@@ -15,7 +15,10 @@ use reqwest::{
     blocking::{Client, Response},
     header,
 };
+use serde::de::DeserializeOwned;
 use serde_json::Value;
+
+pub mod walkthrough;
 
 const PRODUCTION_URL: &str = "https://tasks.localdomain";
 const NAS_CA: &str = "/etc/ssl/osso/nas-ca.pem";
@@ -42,6 +45,8 @@ pub struct Request {
     pub fulfillment: String,
     pub evidence: String,
     pub task_ids: Vec<String>,
+    pub walkthroughs: Vec<String>,
+    pub walkthrough_asked: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -146,13 +151,15 @@ impl Api {
         attachments
             .into_iter()
             .filter(|(_, mime)| mime.starts_with("image/") || mime.starts_with("video/"))
-            .map(|(id, mime)| {
-                let path = format!("attachments/{id}");
-                let response = self.send(Method::GET, &path, &[], None)?;
-                let bytes = response.bytes().with_context(|| format!("read {path}"))?;
-                Ok((bytes.to_vec(), mime))
-            })
+            .map(|(id, mime)| Ok((self.fetch_attachment(id)?, mime)))
             .collect()
+    }
+
+    fn fetch_attachment(&self, id: i64) -> Result<Vec<u8>> {
+        let path = format!("attachments/{id}");
+        let response = self.send(Method::GET, &path, &[], None)?;
+        let bytes = response.bytes().with_context(|| format!("read {path}"))?;
+        Ok(bytes.to_vec())
     }
 
     fn get_list<T>(
@@ -162,7 +169,8 @@ impl Api {
         parse: impl Fn(&Value) -> Result<T>,
     ) -> Result<Vec<T>> {
         let response = self.send(Method::GET, path, query, None)?;
-        read_json(response)?
+        let value: Value = read_json(response)?;
+        value
             .as_array()
             .with_context(|| format!("{path} did not return a list"))?
             .iter()
@@ -170,7 +178,7 @@ impl Api {
             .collect()
     }
 
-    /// Retry reads only. Repeating a save could overwrite another correction.
+    /// Retry reads only. A write may already have reached the server.
     fn send(
         &self,
         method: Method,
@@ -278,7 +286,7 @@ fn check_status(response: Response, what: &str) -> Result<Response> {
     bail!("{what}: {status}: {message}")
 }
 
-fn read_json(response: Response) -> Result<Value> {
+fn read_json<T: DeserializeOwned>(response: Response) -> Result<T> {
     let bytes = response.bytes().context("read the tasks response")?;
     serde_json::from_slice(&bytes).context("parse the tasks response")
 }
@@ -290,14 +298,26 @@ fn text(value: &Value, field: &str) -> Result<String> {
         .with_context(|| format!("`{field}` is not a string"))
 }
 
-fn parse_request(value: &Value) -> Result<Request> {
-    let task_ids = value["task_ids"]
+fn task_ids(value: &Value, field: &str) -> Result<Vec<String>> {
+    let ids = value
         .as_array()
-        .context("`task_ids` is not a list")?
-        .iter()
+        .with_context(|| format!("`{field}` is not a list"))?;
+    ids.iter()
         .map(|id| id.as_str().map(str::to_owned))
         .collect::<Option<_>>()
-        .context("a task id is not a string")?;
+        .with_context(|| format!("an id in `{field}` is not a string"))
+}
+
+fn parse_request(value: &Value) -> Result<Request> {
+    let walkthroughs = match value.get("walkthroughs") {
+        Some(ids) => task_ids(ids, "walkthroughs")?,
+        None => Vec::new(),
+    };
+    let walkthrough_asked = match &value["walkthrough_asked_at"] {
+        Value::Null => false,
+        Value::String(_) => true,
+        _ => bail!("`walkthrough_asked_at` is not a string or null"),
+    };
     Ok(Request {
         id: text(value, "id")?,
         project: text(value, "project")?,
@@ -305,7 +325,9 @@ fn parse_request(value: &Value) -> Result<Request> {
         description: text(value, "description")?,
         fulfillment: text(value, "fulfillment")?,
         evidence: text(value, "evidence")?,
-        task_ids,
+        task_ids: task_ids(&value["task_ids"], "task_ids")?,
+        walkthroughs,
+        walkthrough_asked,
     })
 }
 
@@ -349,7 +371,7 @@ fn managed_slug(cwd: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use std::{
-        io::{Read as _, Write as _},
+        io::{BufRead as _, BufReader, Read as _, Write as _},
         net::{TcpListener, TcpStream},
         process::{Child, Command, Stdio},
     };
@@ -391,15 +413,76 @@ mod tests {
         }
     }
 
-    /// Answer one request per response, each on its own connection.
-    fn serve(responses: &'static [&'static str]) -> Api {
+    pub(super) struct Exchange {
+        request: &'static str,
+        payload: Option<Value>,
+        response: Vec<u8>,
+    }
+
+    impl Exchange {
+        pub(super) fn new(request: &'static str, status: &str, body: &[u8]) -> Self {
+            let len = body.len();
+            let headers =
+                format!("HTTP/1.1 {status}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n");
+            let mut response = headers.into_bytes();
+            response.extend_from_slice(body);
+            Self {
+                request,
+                payload: None,
+                response,
+            }
+        }
+
+        pub(super) fn with_payload(mut self, payload: Value) -> Self {
+            self.payload = Some(payload);
+            self
+        }
+
+        fn reply(self, stream: TcpStream) {
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).unwrap();
+            assert_eq!(line.trim_end(), format!("{} HTTP/1.1", self.request));
+            let len = read_content_length(&mut stream);
+            let mut body = vec![0; len];
+            stream.read_exact(&mut body).unwrap();
+            match self.payload {
+                Some(expected) => {
+                    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected)
+                }
+                None => assert!(body.is_empty(), "unexpected body for {}", self.request),
+            }
+            stream.get_mut().write_all(&self.response).unwrap();
+        }
+    }
+
+    fn read_content_length(stream: &mut BufReader<TcpStream>) -> usize {
+        let mut len = 0;
+        loop {
+            let mut line = String::new();
+            assert_ne!(
+                stream.read_line(&mut line).unwrap(),
+                0,
+                "incomplete headers"
+            );
+            if line == "\r\n" {
+                return len;
+            }
+            let (name, value) = line.split_once(':').unwrap();
+            if name.eq_ignore_ascii_case("content-length") {
+                len = value.trim().parse().unwrap();
+            }
+        }
+    }
+
+    /// Check and answer one request per response, each on its own connection.
+    pub(super) fn serve(exchanges: Vec<Exchange>) -> Api {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
-            for response in responses {
-                let (mut stream, _) = listener.accept().unwrap();
-                let _ = stream.read(&mut [0; 4096]).unwrap();
-                stream.write_all(response.as_bytes()).unwrap();
+            for exchange in exchanges {
+                let (stream, _) = listener.accept().unwrap();
+                exchange.reply(stream);
             }
         });
         Api::new(loopback_url(&url).unwrap(), "token").unwrap()
@@ -407,10 +490,10 @@ mod tests {
 
     #[test]
     fn a_transient_failure_is_retried_and_a_refusal_is_reported() {
-        let api = serve(&[
-            "HTTP/1.1 503 Busy\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]",
-            "HTTP/1.1 409 Conflict\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{\"error\":\"nope\"}",
+        let api = serve(vec![
+            Exchange::new("GET /tasks", "503 Service Unavailable", b""),
+            Exchange::new("GET /tasks", "200 OK", b"[]"),
+            Exchange::new("GET /tasks", "409 Conflict", br#"{"error":"nope"}"#),
         ]);
         assert_eq!(api.get_list("tasks", &[], parse_item).unwrap(), []);
         let err = api.get_list("tasks", &[], parse_item).unwrap_err();
