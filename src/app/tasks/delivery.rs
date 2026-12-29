@@ -34,12 +34,20 @@ pub(in crate::app) enum Message {
         answer_id: String,
         note: String,
     },
+    Correction {
+        task: bool,
+        id: String,
+        title: String,
+        text: String,
+    },
 }
 
 impl Message {
     fn title(&self) -> &str {
         match self {
-            Self::Ask { title, .. } | Self::AskTask { title, .. } => title,
+            Self::Ask { title, .. }
+            | Self::AskTask { title, .. }
+            | Self::Correction { title, .. } => title,
             Self::Fill { .. } => "Fill Tasks",
             Self::Change { request_title, .. } => request_title,
         }
@@ -61,6 +69,17 @@ impl Message {
             } => format!(
                 "Walkthrough change requested for {request_title} (task {task_id}).\nStep: {step_title}\nAnswer ID: {answer_id}\n\n{note}"
             ),
+            Self::Correction {
+                task,
+                id,
+                title,
+                text,
+            } => {
+                let kind = if *task { "task" } else { "request" };
+                format!(
+                    "Alessio requests a change to {kind} {id} \"{title}\": {text}. Add his words with the date to the request, set the state and evidence to what is true now, then make the correction. {WALKTHROUGH_SKILL}; if a walkthrough exists, update it."
+                )
+            }
         }
     }
 }
@@ -81,7 +100,7 @@ impl Issue {
     fn status(&self, message: &Message) -> String {
         let prefix = match message {
             Message::Ask { .. } | Message::Change { .. } => "Tracker saved. ",
-            Message::AskTask { .. } | Message::Fill { .. } => "",
+            Message::AskTask { .. } | Message::Fill { .. } | Message::Correction { .. } => "",
         };
         match self {
             Self::Failed(reason) => format!("{prefix}Session message failed: {reason}"),
@@ -123,6 +142,12 @@ impl Deliveries {
             issue,
         });
         self.items.last_mut().expect("delivery was just added")
+    }
+
+    pub(super) fn correction_pending(&self, id: &str) -> bool {
+        self.items.iter().any(|delivery| {
+            matches!(&delivery.message, Message::Correction { id: pending, .. } if pending == id)
+        })
     }
 
     pub(in crate::app) fn snapshot(&self) -> impl Iterator<Item = (&Selected, SavedDelivery)> {
@@ -183,7 +208,12 @@ impl ChatView {
         self.deliver_task_message(delivery.owner, delivery.message, cx);
     }
 
-    pub(in crate::app) fn on_task_delivery_response(&mut self, host: usize, event: &Value) -> bool {
+    pub(in crate::app) fn on_task_delivery_response(
+        &mut self,
+        host: usize,
+        event: &Value,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if event["type"] != "response" || event["command"] != "prompt" {
             return false;
         }
@@ -196,7 +226,10 @@ impl ChatView {
         };
         match event["success"].as_bool() {
             Some(true) => {
-                deliveries.remove(index);
+                let delivery = deliveries.remove(index);
+                if let Message::Correction { id, text, .. } = delivery.message {
+                    self.correction_sent(id, text, cx);
+                }
             }
             Some(false) => {
                 let reason = event["error"]
@@ -289,6 +322,16 @@ mod tests {
         }
     }
 
+    fn prompt_receipt(frame: &Value, success: bool) -> Value {
+        ok(
+            &frame["id"],
+            "session_rpc",
+            json!({
+                "response": {"type":"response", "command":"prompt", "id":frame["command"]["id"], "success":success, "error":"busy"}
+            }),
+        )
+    }
+
     #[gpui_kit::test]
     fn task_delivery_does_not_follow_a_changed_selection(cx: &mut TestAppContext) {
         let (_, chat) = open_chat(cx);
@@ -350,16 +393,7 @@ mod tests {
             )
         );
 
-        let receipt = |frame: &Value, success: bool| {
-            ok(
-                &frame["id"],
-                "session_rpc",
-                json!({
-                    "response": {"type":"response", "command":"prompt", "id":frame["command"]["id"], "success":success, "error":"busy"}
-                }),
-            )
-        };
-        apply_frame(&chat, cx, receipt(&sent, false));
+        apply_frame(&chat, cx, prompt_receipt(&sent, false));
         let retried = chat.update(cx, |chat, cx| {
             assert_eq!(chat.input.read(cx).value(), "Keep my draft");
             assert!(chat.hosts.take_outbox(0).is_empty());
@@ -381,16 +415,77 @@ mod tests {
         assert_ne!(retried["command"]["id"], sent["command"]["id"]);
         chat.update(cx, |chat, cx| chat.leave_session(cx));
         // A reply after leaving the parent still acknowledges this delivery.
-        apply_frame(&chat, cx, receipt(&retried, true));
+        apply_frame(&chat, cx, prompt_receipt(&retried, true));
         chat.read_with(cx, |chat, _| {
             assert!(chat.tasks.deliveries.items.is_empty())
         });
     }
 
     #[gpui_kit::test]
-    fn task_delivery_queues_task_asks_and_fills_without_claiming_a_tracker_write(
-        cx: &mut TestAppContext,
-    ) {
+    fn task_delivery_waits_for_a_successful_correction_receipt(cx: &mut TestAppContext) {
+        let (_, chat) = open_chat(cx);
+        let text = "  Keep exact spacing.\nSecond line\n";
+        let (panel, sent) = chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            let panel = chat.ensure_tasks(cx);
+            let owner = chat.session.selected.clone().unwrap();
+            let message = Message::Correction {
+                task: false,
+                id: "req-8".into(),
+                title: "Export reports".into(),
+                text: text.into(),
+            };
+            chat.deliver_task_message(owner, message, cx);
+            assert!(chat.tasks.deliveries.correction_pending("req-8"));
+            assert!(!chat.tasks.deliveries.correction_pending("req-9"));
+            assert!(!panel.read(cx).sent.contains_key("req-8"));
+            let frames = chat.hosts.take_outbox(0);
+            assert_eq!(frames.len(), 1);
+            (panel, frames.into_iter().next().unwrap())
+        });
+        assert_eq!(sent["sessionId"], "s1");
+        assert_eq!(sent["command"]["streamingBehavior"], "steer");
+        assert_eq!(
+            sent["command"]["message"],
+            format!(
+                "Alessio requests a change to request req-8 \"Export reports\": {text}. Add his words with the date to the request, set the state and evidence to what is true now, then make the correction. Use the skill walkthrough (~/.config/pi/agent/skills/walkthrough/SKILL.md); if a walkthrough exists, update it."
+            )
+        );
+
+        apply_frame(&chat, cx, prompt_receipt(&sent, false));
+        let retried = chat.update(cx, |chat, cx| {
+            assert!(chat.tasks.deliveries.correction_pending("req-8"));
+            assert!(!panel.read(cx).sent.contains_key("req-8"));
+            let [delivery] = &chat.tasks.deliveries.items[..] else {
+                panic!("failed correction not retained")
+            };
+            let issue = delivery.issue.as_ref().expect("missing failure status");
+            assert_eq!(
+                issue.status(&delivery.message),
+                "Session message failed: busy"
+            );
+            let id = delivery.id.clone();
+            chat.retry_task_message(&id, cx);
+            let frames = chat.hosts.take_outbox(0);
+            assert_eq!(frames.len(), 1);
+            frames.into_iter().next().unwrap()
+        });
+        assert_eq!(retried["sessionId"], sent["sessionId"]);
+        assert_eq!(retried["command"]["message"], sent["command"]["message"]);
+        assert_eq!(retried["command"]["streamingBehavior"], "steer");
+        assert_ne!(retried["command"]["id"], sent["command"]["id"]);
+        apply_frame(&chat, cx, prompt_receipt(&retried, true));
+        chat.read_with(cx, |chat, cx| {
+            assert!(!chat.tasks.deliveries.correction_pending("req-8"));
+            assert_eq!(
+                panel.read(cx).sent.get("req-8").map(String::as_str),
+                Some(text)
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn task_delivery_queues_messages_without_claiming_a_tracker_write(cx: &mut TestAppContext) {
         let (_, chat) = open_chat(cx);
         let cases = [
             (
@@ -405,6 +500,15 @@ mod tests {
                     project: "report-tools".into(),
                 },
                 "Alessio asks you to fill the Tasks panel of this project (project slug: report-tools). Use the skill walkthrough (~/.config/pi/agent/skills/walkthrough/SKILL.md): store all his original requests in his exact words with dates, with state and evidence, update the entries that exist, and link the tasks. Make walkthroughs only for requests where he asks for one. Do it beside your present work.",
+            ),
+            (
+                Message::Correction {
+                    task: true,
+                    id: "lt-42".into(),
+                    title: "Export reports".into(),
+                    text: "Show the filters".into(),
+                },
+                "Alessio requests a change to task lt-42 \"Export reports\": Show the filters. Add his words with the date to the request, set the state and evidence to what is true now, then make the correction. Use the skill walkthrough (~/.config/pi/agent/skills/walkthrough/SKILL.md); if a walkthrough exists, update it.",
             ),
         ];
         chat.update(cx, |chat, cx| {
@@ -426,6 +530,7 @@ mod tests {
                     owner.host,
                     &json!({"type":"response", "command":"prompt", "id":frame["command"]["id"],
                         "success":false, "error":"busy"}),
+                    cx,
                 ));
                 let delivery = chat.tasks.deliveries.items.last().unwrap();
                 let issue = delivery.issue.as_ref().expect("missing failure status");

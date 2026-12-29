@@ -6,7 +6,7 @@ impl ChatView {
         let selected_here = self.session.selected.as_ref().is_some_and(|s| s.host == ix);
         match event {
             HostEvent::Rpc(event) | HostEvent::LeftRpc(event)
-                if self.on_task_delivery_response(ix, &event)
+                if self.on_task_delivery_response(ix, &event, cx)
                     || self.on_live_answer_response(ix, &event) =>
             {
                 cx.notify();
