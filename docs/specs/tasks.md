@@ -16,7 +16,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 - [ ] The checklist button in the session header opens and closes the panel. While open, it takes the place of the diff panel. It uses at most 34% of the window width to leave room for the conversation.
 - [ ] **Original requests** lists `partial` and `missing` requests first. Opening an entry scrolls its title and actions to the top without reordering requests. **Implementation tasks** hides completed tasks whose title starts with `Pictures: `; their media shows under the linked request.
 - [x] Web addresses open in the browser; `lt-` ids open the task in the panel.
-- **Zoom** opens a request, task or walkthrough picture in the viewer. Support fit, actual pixels and higher magnification with scrolling. Escape returns to the same step. Marked areas still navigate between steps.
+- **Zoom** opens a request, task or walkthrough picture in the viewer. It opens at **Fit**, which never enlarges the picture. **100%** shows actual screen pixels; **−** and **+** step through 100, 125, 150, 200, 300 and 400%. Scroll or press the arrow keys to move around a larger picture. **Close** or Escape returns to the same step. Marked areas still navigate between steps.
 - [x] Pictures show inline. Videos play, pause, resume and rewind inline. Unreadable videos show the reason.
 
 ### Walkthroughs
@@ -24,7 +24,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 - A request without a walkthrough shows **No walkthrough** or **Asked for** in its row and its fulfillment in the opened details. A request with a walkthrough shows its fulfillment in the row.
 - Put **Walk Through** or **Ask for Walkthrough** above the evidence in each request and task. On a task, check for a walkthrough when the detail opens. Only a 404 means none exists. Save an ask on the linked request or, for an unlinked task, as the exact comment `Walkthrough asked by Alessio`. Show **Asked** after the tracker accepts it.
 - **Fill Tasks** stays in the header, including for empty or new projects. Show **Asked** until the project's request list changes. Do not write a tracker record for this action.
-- Send each ask to the selected project session without confirmation or stopping its turn. Include the walkthrough skill and the requested item type, ID and title, or the project slug and instructions to fill requests and link tasks.
+- Send each ask to the selected project session without confirmation or stopping its turn. Asks and changes steer an active turn; they do not wait for it to finish. Include the walkthrough skill and the requested item type, ID and title, or the project slug and instructions to fill requests and link tasks.
 - **Walk Through** replaces the conversation with the original words, ordered steps, picture, note and question. The Tasks panel stays open. **Back to Conversation** restores the conversation. A request with several walkthroughs has one button for each, labeled with its task ID.
 - If the steps or a picture do not load, show the reason and **Try Again**.
 - Long request titles, step notes, saved answers and load errors wrap within the page. They do not push the controls or labels beside them out of view.
@@ -32,10 +32,12 @@ Shows the open session's project requests and implementation tasks beside the tr
 - Show **Real picture**, **Drawing** or **Not shown**. A step without a picture explains why. Selecting a step or pressing a marked picture area opens that step.
 - **Right** saves immediately. **Change It** takes a nonblank note. A refused save keeps the note and offers **Send Again**. Unsent notes survive a normal restart.
 - After a saved change, send the request title, task ID, step title, answer ID and exact note to the session that opened the walkthrough. **Right** sends no session message. No answer requires approval or blocks the work.
-- Send session messages only after the tracker write succeeds. If the message fails, or its receipt is not confirmed, show the reason and **Retry message** in that session. Retry sends only the message, not the tracker write. After an unconfirmed receipt, warn that a retry may send a duplicate.
+- Except for **Fill Tasks**, which has no tracker write, send session messages only after the tracker write succeeds. If the message fails, or its receipt is not confirmed, show the reason and **Retry message** in that session. Retry sends only the message, not the tracker write. After an unconfirmed receipt, warn that a retry may send a duplicate.
 - Keep undelivered messages through a normal restart. A message that was still being sent returns as unconfirmed. Do not resend automatically.
 - API, relative to the Tasks address:
-  - `GET /tasks/{id}/walkthrough`: steps and answers
+  - `GET /tasks/{id}/walkthrough`: steps and answers; `404` means the task has no walkthrough
+  - `GET /tasks/{id}/comments`: finds an earlier ask on an unlinked task by its exact `content`
+  - `POST /tasks/{id}/comments`: `content`; saves an ask on an unlinked task and returns `201`
   - `POST /tasks/{id}/walkthrough/answers`: `step_id`, `verdict` (`right` or `change`) and, for a change, `note`; returns `201` and the updated walkthrough
   - `POST /requests/{id}/walkthrough/ask`: no body; returns `200` and the updated request
   - `GET /attachments/{id}`: step picture
@@ -68,6 +70,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 - `src/app/tasks/editor.rs`: correction form
 - `src/app/tasks/links.rs`: links in descriptions
 - `src/app/tasks/media.rs`: pictures and video
+- `src/app/tasks/zoom.rs`, `src/app/image_view.rs`: zoom controls and the picture viewer
 - `src/app/restart.rs`: saves and restores correction drafts, step notes and undelivered messages
 - `src/app/header.rs`: Tasks button
 - `src/app/keys.rs`, `src/app/render.rs`: keyboard focus and panel placement
@@ -76,11 +79,12 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 - Unit tests in `src/app/tasks/api.rs`, `editor.rs`, `links.rs` and `media.rs`. The `lt serve` round trip in `api.rs` is ignored by default because it needs `~/.cache/panel-kit/{lt,sample.db}`.
 
-- `src/app/tasks/tests.rs` checks stopping the poll, failed refresh and save, and restoring serialized correction drafts.
-- `src/app/tasks/api/walkthrough.rs` checks the walkthrough calls and invalid steps.
+- `src/app/tasks/view.rs` checks that an opened request scrolls its actions to the top.
+- `src/app/tasks/tests.rs` checks when **Fill Tasks** can be used again, stopping the poll, failed refresh and save, and restoring serialized correction drafts.
+- `src/app/tasks/api/walkthrough.rs` checks the walkthrough and comment calls and invalid steps.
 - `src/app/tasks/walkthrough/picture.rs` checks that marked areas follow the picture size and accept clicks; `src/app/tasks/walkthrough/tests.rs` checks restoring step notes.
-- `src/app/tasks/delivery.rs` checks the receiving session, message text, retry and no automatic resend; `src/app/restart/tests.rs` checks that undelivered messages survive a restart.
+- `src/app/tasks/delivery.rs` checks the receiving session, message text, steering, retry and no automatic resend; `src/app/restart/tests.rs` checks that undelivered messages survive a restart.
 
 ## Out of scope
 
-- Creating requests or tasks, and editing implementation tasks: the panel only corrects request results, asks for walkthroughs and records step answers.
+- Creating requests or tasks, and editing implementation tasks: the panel only corrects request results, asks the session to fill Tasks, asks for walkthroughs and records step answers.
