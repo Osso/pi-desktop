@@ -299,23 +299,41 @@ fn play_sound(file: &Path, position: u32) -> io::Result<Child> {
 fn play(video: &Video, cx: &mut Context<Media>) -> Result<Playback> {
     // A file, because nothing drains a pipe while the frames are read.
     let errors = tempfile::tempfile()?;
-    let mut picture = frame_decoder(&video.file, video.position, &[])
-        .stdout(Stdio::piped())
-        .stderr(errors.try_clone()?)
-        .spawn()
-        .context("could not run ffmpeg")?;
+    let mut picture = play_picture(video, errors.try_clone()?)?;
     let output = picture.stdout.take().context("ffmpeg has no output")?;
-    // A machine without a sound server still shows the picture.
-    let sound = video
-        .has_sound
-        .then(|| play_sound(&video.file, video.position));
-    let sound = sound.and_then(|started| {
-        started
-            .inspect_err(|err| log::warn!("Could not play the sound of a video: {err}"))
-            .ok()
-    });
-    let mut frames = read_frames(output, cx.svg_renderer());
-    let task = cx.spawn(async move |media, cx| {
+    let sound = start_sound(video);
+    let frames = read_frames(output, cx.svg_renderer());
+    Ok(Playback {
+        picture,
+        sound,
+        errors,
+        _frames: show_frames(frames, cx),
+    })
+}
+
+fn play_picture(video: &Video, errors: File) -> Result<Child> {
+    frame_decoder(&video.file, video.position, &[])
+        .stdout(Stdio::piped())
+        .stderr(errors)
+        .spawn()
+        .context("could not run ffmpeg")
+}
+
+/// A machine without a sound server still shows the picture.
+fn start_sound(video: &Video) -> Option<Child> {
+    if !video.has_sound {
+        return None;
+    }
+    play_sound(&video.file, video.position)
+        .inspect_err(|err| log::warn!("Could not play the sound of a video: {err}"))
+        .ok()
+}
+
+fn show_frames(
+    mut frames: mpsc::Receiver<Result<Arc<RenderImage>>>,
+    cx: &mut Context<Media>,
+) -> Task<()> {
+    cx.spawn(async move |media, cx| {
         while let Some(frame) = frames.next().await {
             let shown = media.update(cx, |media, cx| match frame {
                 Ok(frame) => media.show_frame(frame, cx),
@@ -326,12 +344,6 @@ fn play(video: &Video, cx: &mut Context<Media>) -> Result<Playback> {
             }
         }
         let _ = media.update(cx, |media, cx| media.finish_playback(cx));
-    });
-    Ok(Playback {
-        picture,
-        sound,
-        errors,
-        _frames: task,
     })
 }
 

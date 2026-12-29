@@ -2,6 +2,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
+use std::panic::Location;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
@@ -13,37 +14,28 @@ enum Link {
 }
 
 /// The text with its line breaks, wrapped to the width of its parent.
+///
+/// The call site and the text identify the element: show a text once per call site.
+#[track_caller]
 pub(super) fn description(text: &str, cx: &mut Context<super::Panel>) -> AnyElement {
     linked_text(text, cx, |panel, id, cx| panel.open_task(id, cx))
 }
 
+#[track_caller]
 fn linked_text<T: 'static>(
     text: &str,
     cx: &mut Context<T>,
     open_task: fn(&mut T, String, &mut Context<T>),
 ) -> AnyElement {
-    let style = HighlightStyle {
-        color: Some(cx.theme().link),
-        underline: Some(UnderlineStyle {
-            thickness: px(1.),
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
     let (ranges, kinds): (Vec<_>, Vec<_>) = find_links(text).into_iter().unzip();
-    let styled = StyledText::new(text.to_owned())
-        .with_highlights(ranges.iter().map(|range| (range.clone(), style)));
     let targets: Vec<(Link, String)> = ranges
         .iter()
         .zip(kinds)
         .map(|(range, kind)| (kind, text[range.clone()].to_owned()))
         .collect();
+    let styled = underline_links(text, &ranges, cx);
     let panel = cx.weak_entity();
-
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    let id = ElementId::NamedInteger("task-description".into(), hasher.finish());
-
+    let id = text_id(Location::caller(), text);
     let interactive = InteractiveText::new(id, styled).on_click(ranges, move |ix, _, cx| {
         let (kind, target) = &targets[ix];
         match kind {
@@ -54,7 +46,6 @@ fn linked_text<T: 'static>(
             }
         }
     });
-
     div()
         .w_full()
         .min_w_0()
@@ -62,6 +53,26 @@ fn linked_text<T: 'static>(
         .whitespace_normal()
         .child(interactive)
         .into_any_element()
+}
+
+fn underline_links(text: &str, ranges: &[Range<usize>], cx: &App) -> StyledText {
+    let style = HighlightStyle {
+        color: Some(cx.theme().link),
+        underline: Some(UnderlineStyle {
+            thickness: px(1.),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    StyledText::new(text.to_owned())
+        .with_highlights(ranges.iter().map(|range| (range.clone(), style)))
+}
+
+/// Stable between frames, and apart for equal texts of two call sites.
+fn text_id(caller: &Location, text: &str) -> ElementId {
+    let mut hasher = DefaultHasher::new();
+    (caller, text).hash(&mut hasher);
+    ElementId::NamedInteger("task-description".into(), hasher.finish())
 }
 
 /// The links of `text`, in order, by the pattern of the web page's `richText`.
@@ -114,8 +125,8 @@ fn starts_with_ignoring_case(text: &str, prefix: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use gpui_kit::{
-        AppContext as _, Context, IntoElement, Modifiers, Render, TestAppContext,
-        VisualTestContext, Window, point, px,
+        AppContext as _, Context, IntoElement, Modifiers, MouseButton, Render, TestAppContext,
+        VisualTestContext, Window, div, point, prelude::*, px,
     };
 
     use super::{Link, find_links, linked_text};
@@ -152,9 +163,13 @@ mod tests {
 
     impl Render for Probe {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            linked_text("lt-ab12\nhttps://a.test/page", cx, |probe, id, _| {
-                probe.opened.push(id)
-            })
+            // The same text twice, as a description and its evidence can be.
+            let open: fn(&mut Self, String, &mut Context<Self>) =
+                |probe, id, _| probe.opened.push(id);
+            let text = "lt-ab12\nhttps://a.test/page";
+            div()
+                .child(linked_text(text, cx, open))
+                .child(linked_text(text, cx, open))
         }
     }
 
@@ -175,5 +190,14 @@ mod tests {
         visual.simulate_click(point(px(5.), px(38.)), Modifiers::default());
         assert_eq!(visual.opened_url().as_deref(), Some("https://a.test/page"));
         assert_eq!(probe.read_with(&visual, |p, _| p.opened.len()), 1);
+
+        // The same text in the second copy, two lines down, is another element:
+        // a press on the first and a release on the second is not a click.
+        let (first, second) = (point(px(5.), px(12.)), point(px(5.), px(63.)));
+        visual.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(second, MouseButton::Left, Modifiers::default());
+        assert_eq!(probe.read_with(&visual, |p, _| p.opened.len()), 1);
+        visual.simulate_click(second, Modifiers::default());
+        assert_eq!(probe.read_with(&visual, |p, _| p.opened.len()), 2);
     }
 }
