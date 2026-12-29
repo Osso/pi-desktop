@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::{ChatView, composer::restart::RestartDraft, hosts::Selected};
 use crate::server::Hosts;
 
-mod questions;
+pub(super) mod questions;
 use questions::QuestionDraft;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -56,6 +56,10 @@ struct Snapshot {
     selected: Option<SessionKey>,
     agent: Option<String>,
     drafts: Vec<SavedDraft>,
+    #[serde(default)]
+    questions: Vec<QuestionDraft>,
+    /// Only in snapshots of 8b18d35 and older; remove after the next deployment.
+    #[serde(default, skip_serializing)]
     question: Option<QuestionDraft>,
 }
 
@@ -101,7 +105,8 @@ pub(super) struct WindowState {
     target: Option<Selected>,
     agent: Option<String>,
     saved: bool,
-    question: Option<QuestionDraft>,
+    /// Unsent answers whose form is not shown, each for one question.
+    questions: Vec<QuestionDraft>,
 }
 
 impl ChatView {
@@ -194,9 +199,8 @@ impl ChatView {
             selected,
             agent: self.restart_agent(),
             drafts,
-            question: self
-                .capture_question_draft(cx)
-                .or_else(|| self.restart.question.clone()),
+            questions: self.unsent_question_drafts(cx),
+            question: None,
         })
     }
 
@@ -232,10 +236,13 @@ impl ChatView {
             drafts.push((owner, entry.draft));
         }
         self.restore_restart_drafts(&drafts, &saved.dir, window, cx)?;
-        if let Some(question) = &snapshot.question {
+        let questions: Vec<_> = (snapshot.questions.into_iter())
+            .chain(snapshot.question)
+            .collect();
+        for question in &questions {
             question.validate()?;
         }
-        self.restart.question = snapshot.question;
+        self.restart.questions = questions;
         self.restart.source = Some(saved);
         self.restart.target = target;
         self.restart.agent = snapshot.agent;

@@ -1,4 +1,5 @@
-//! Restore editable answers only when the server presents the same pending request.
+//! Unsent answers: kept while their question is out of view and across restarts,
+//! and restored only when the server presents the same pending request.
 use super::{App, ChatView, Context, Deserialize, Result, Selected, Serialize, SessionKey, Window};
 use crate::app::questions_panel::same_request;
 use crate::questions::QuestionsRequest;
@@ -8,7 +9,7 @@ use gpui_kit::{Image, ImageFormat};
 use std::sync::Arc;
 
 #[derive(Clone, Serialize, Deserialize)]
-pub(super) struct QuestionDraft {
+pub(in crate::app) struct QuestionDraft {
     owner: SessionKey,
     agent: Option<String>,
     request: QuestionsRequest,
@@ -49,6 +50,17 @@ impl TryFrom<(String, String)> for SavedImage {
 }
 
 impl QuestionDraft {
+    fn is_for(
+        &self,
+        owner: &SessionKey,
+        agent: &Option<String>,
+        request: &QuestionsRequest,
+    ) -> bool {
+        self.owner == *owner
+            && self.agent == *agent
+            && (self.request == *request || same_request(request, &self.request))
+    }
+
     pub(super) fn validate(&self) -> Result<()> {
         ensure!(
             self.answers.len() == self.request.questions.len(),
@@ -84,12 +96,12 @@ impl ChatView {
             ));
         }
         Some((
-            SessionKey::capture(&self.hosts, self.session.selected.as_ref()?),
+            SessionKey::capture(&self.hosts, panel.owner.as_ref()?),
             None,
         ))
     }
 
-    pub(super) fn capture_question_draft(&self, cx: &App) -> Option<QuestionDraft> {
+    pub(in crate::app) fn capture_question_draft(&self, cx: &App) -> Option<QuestionDraft> {
         let panel = self.questions.as_ref()?;
         let (owner, agent) = self.question_owner()?;
         let answers: Vec<_> = panel
@@ -116,14 +128,37 @@ impl ChatView {
         })
     }
 
+    /// Keep the shown form's answer while its question is out of view.
+    pub(in crate::app) fn park_question_draft(&mut self, cx: &App) {
+        if let Some(draft) = self.capture_question_draft(cx) {
+            self.keep_question_draft(draft);
+        }
+    }
+
+    pub(in crate::app) fn keep_question_draft(&mut self, draft: QuestionDraft) {
+        let drafts = &mut self.restart.questions;
+        drafts.retain(|old| !old.is_for(&draft.owner, &draft.agent, &draft.request));
+        drafts.push(draft);
+    }
+
+    /// Every answer the server has not confirmed: parked, in the open form, or sent.
+    pub(super) fn unsent_question_drafts(&self, cx: &App) -> Vec<QuestionDraft> {
+        let sent = self.sent_answers.values().filter_map(|a| a.draft.clone());
+        (self.restart.questions.iter().cloned())
+            .chain(sent)
+            .chain(self.capture_question_draft(cx))
+            .collect()
+    }
+
+    /// Give an empty form the answer kept for its question.
     pub(in crate::app) fn restore_question_draft(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(saved) = &self.restart.question else {
+        if self.restart.questions.is_empty() || self.capture_question_draft(cx).is_some() {
             return;
-        };
+        }
         let Some((owner, agent)) = self.question_owner() else {
             return;
         };
@@ -131,19 +166,17 @@ impl ChatView {
             return;
         };
         let request = &panel.form.request;
-        let matches = request == &saved.request || same_request(request, &saved.request);
-        if owner != saved.owner || agent != saved.agent || !matches {
+        let mut drafts = self.restart.questions.iter();
+        let Some(ix) = drafts.position(|draft| draft.is_for(&owner, &agent, request)) else {
             return;
-        }
-        for (i, answer) in saved.answers.iter().enumerate() {
+        };
+        let saved = self.restart.questions.remove(ix);
+        for (i, answer) in saved.answers.into_iter().enumerate() {
             for choice in &answer.chosen {
                 panel.form.choose(i, choice);
             }
-            panel.inputs[i].update(cx, |input, cx| {
-                input.set_value(answer.text.clone(), window, cx)
-            });
-            panel.images[i] = answer.images.iter().map(|image| image.0.clone()).collect();
+            panel.inputs[i].update(cx, |input, cx| input.set_value(answer.text, window, cx));
+            panel.images[i] = answer.images.into_iter().map(|image| image.0).collect();
         }
-        self.restart.question = None;
     }
 }

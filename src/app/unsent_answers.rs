@@ -1,6 +1,7 @@
 //! Answers that did not reach their question: it went away before the user sent
 //! them, or its machine refused them. A message says so, and typed text goes
-//! to the prompt box of the session that asked.
+//! to the prompt box of the session that asked. An answer lost with the link
+//! goes back to its form instead.
 
 use gpui_kit::{App, Context};
 use serde_json::Value;
@@ -8,6 +9,8 @@ use serde_json::Value;
 use super::ChatView;
 use super::hosts::Selected;
 use super::questions_panel::QuestionsPanel;
+use super::restart::questions::QuestionDraft;
+use crate::server::Host;
 
 /// A form's answer and the session that asked.
 pub(super) struct UnsentAnswer {
@@ -17,6 +20,10 @@ pub(super) struct UnsentAnswer {
     /// The answered questions with their answers; empty when nothing was typed.
     text: String,
     images: bool,
+    /// A sent answer as typed, for the case that the link drops with it.
+    pub(super) draft: Option<QuestionDraft>,
+    /// The link ended before the machine's reply.
+    link_lost: bool,
 }
 
 impl UnsentAnswer {
@@ -44,6 +51,8 @@ impl UnsentAnswer {
                 false => String::new(),
             },
             images,
+            draft: None,
+            link_lost: false,
         })
     }
 
@@ -76,6 +85,55 @@ impl ChatView {
         );
         self.session_action_errors.push(message);
         true
+    }
+
+    /// Keep the open form's answer until its machine confirms it.
+    pub(super) fn remember_sent_answer(&mut self, cx: &App) {
+        let Some(panel) = &self.questions else {
+            return;
+        };
+        let Some(mut answer) = UnsentAnswer::from_panel(panel, cx) else {
+            return;
+        };
+        answer.draft = self.capture_question_draft(cx);
+        let host = panel.inbox.unwrap_or(answer.owner.host);
+        let id = panel.form.request.id.clone();
+        self.sent_answers.insert((host, id), answer);
+    }
+
+    /// No reply comes any more for the answers sent to the `lost` machines.
+    pub(super) fn answers_lost_link(&mut self, lost: impl Fn(&Host) -> bool) {
+        for ((host, _), answer) in &mut self.sent_answers {
+            answer.link_lost |= lost(&self.hosts.list[*host]);
+        }
+    }
+
+    /// Machine `host` listed its questions after a link loss: an answer whose
+    /// question is still open did not arrive, so its form offers it again.
+    pub(super) fn return_lost_answers(&mut self, host: usize) {
+        let lost: Vec<_> = (self.sent_answers)
+            .extract_if(|(ix, _), answer| *ix == host && answer.link_lost)
+            .collect();
+        for ((_, id), answer) in lost {
+            if let Some(draft) = answer.draft {
+                self.keep_question_draft(draft);
+            }
+            // The server lists a session's live dialog as `<session>:<id>`.
+            let listed = [format!("{}:{id}", answer.owner.session_id), id];
+            let open = |id: &String| {
+                (self.hosts.question(host, id)).is_some_and(|question| question.state == "pending")
+            };
+            let Some(id) = listed.iter().find(|id| open(id)) else {
+                continue;
+            };
+            if let Some(closed) = self.closed_questions.get_mut(&host) {
+                closed.remove(id);
+            }
+            self.session_action_errors.push(format!(
+                "Your answer to “{}” did not arrive: the link was lost. It is in the question's form again; send it once more.",
+                answer.question
+            ));
+        }
     }
 
     /// The machine's reply to a live question's answer; true when it refused it.
@@ -142,6 +200,8 @@ mod tests {
             question: "Which port?".into(),
             text: "Which port?\nuse 8080".into(),
             images: false,
+            draft: None,
+            link_lost: false,
         };
         assert_eq!(
             unsent.describe("Orchard", "was refused: Already resolved."),

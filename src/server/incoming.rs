@@ -94,7 +94,7 @@ impl Host {
         }
         self.questions = parse_questions(data["questions"].as_array().into_iter().flatten());
         self.secret_prompts = parse_list(&data["secretPrompts"], SecretPrompt::from_value);
-        vec![HostEvent::Changed]
+        vec![HostEvent::Changed, HostEvent::QuestionsListed]
     }
 
     fn on_stop_reply(&mut self, data: &Value) -> Vec<HostEvent> {

@@ -8,8 +8,8 @@ Pi Desktop keeps each window’s unsent work across normal shutdown and a [Relea
 - [x] Store snapshots and copies of temporary pasted attachments under `$XDG_STATE_HOME/pi-desktop/` (default `~/.local/state/pi-desktop/`) with file mode `0600`. Keep ordinary attachments by reference.
 - [x] Restore each saved window, its selection and its editable drafts without submitting them. Do not discard the snapshot before successful restoration.
 - [x] Do not start a stopped worker automatically.
-- [x] Save unsent option selections, text and pasted images from the open question panel, whether it is a session or Inbox question. Skip empty drafts. Keep the selected option even if **Other** hides it.
-- [x] Restore the editable answers without sending them, and only when the same question is pending for the same hub, machine, session and agent. A change from a live dialog to its equivalent Inbox entry does not prevent restoration. A different request neither receives nor consumes the draft.
+- [x] Save the unsent option selections, text and pasted images of every question: the open form, forms the user left, and sent answers without a reply. This covers session and Inbox questions. Skip empty drafts. Keep the selected option even if **Other** hides it.
+- [x] Restore the editable answers without sending them, and only when the same question is pending for the same hub, machine, session and agent. A change from a live dialog to its equivalent Inbox entry does not prevent restoration. A different request neither receives nor consumes the draft, also across several restarts.
 
 ## How it works
 
@@ -20,12 +20,13 @@ Pi Desktop keeps each window’s unsent work across normal shutdown and a [Relea
 - `src/main.rs` — Unix signal delivery and startup windows.
 - `src/app/restart.rs` — window snapshots and session identity.
 - `src/app/composer/restart.rs` — draft, editor selection and attachment capture and restore.
-- `src/app/restart/questions.rs` — question draft capture, validation and matching.
+- `src/app/restart/questions.rs` — unsent answers: capture, validation and matching, also while the app runs.
 
 ## Tests asserting this spec
 
 - `tests/signal-restart.py` — real executable, private display, disposable hub, shutdown signals and failed write.
-- `src/app/restart/tests.rs` — window claims, restore and unreadable data; `restart_restores_only_the_matching_answer_without_sending_it` and `restart_skips_approval_fields` cover question drafts.
+- `src/app/restart/tests.rs` — window claims, restore and unreadable data; `restart_restores_only_the_matching_answer_without_sending_it` and `restart_skips_approval_fields` cover question drafts; `a_second_restart_keeps_the_answer_that_was_not_opened_again` covers two restarts.
+- `src/app/tests/unsent_answers.rs` — answers kept on Inbox navigation, on closing a form and after a link loss.
 - `src/app/composer/restart.rs` — Unicode selection, inactive drafts, pending sends, attachment references and temporary files.
 
 ## Known gaps (current cycle)

@@ -465,3 +465,47 @@ fn a_removed_upload_cannot_release_a_prompt_waiting_for_its_replacement(cx: &mut
         );
     });
 }
+
+#[gpui_kit::test]
+fn a_picture_saved_again_after_its_copy_is_copied_again_before_sending(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let shot = fixture_file(dir.path(), "shot.png");
+    let copied_at = std::fs::metadata(&shot).unwrap().modified().unwrap();
+    chat.update(cx, |chat, _| {
+        chat.links.clear();
+        chat.hosts.list[0].host_id = "machine.invalid".into();
+        simulate_upload(chat, &shot, UploadState::Copied("/remote/old.png".into()));
+        chat.composer.uploads.get_mut(&shot).unwrap().modified = Some(copied_at);
+        chat.hosts.take_outbox(0);
+    });
+    std::fs::write(&shot, "new picture").unwrap();
+    let later = copied_at + std::time::Duration::from_secs(5);
+    let file = std::fs::File::options().write(true).open(&shot).unwrap();
+    file.set_modified(later).unwrap();
+
+    submit_text(cx, window, &chat, "Look");
+    let prompts = |chat: &mut super::super::ChatView| {
+        let frames = chat.hosts.take_outbox(0).into_iter();
+        frames
+            .map(|frame| frame["command"].clone())
+            .filter(|command| command["type"] == "prompt")
+            .collect::<Vec<_>>()
+    };
+    chat.update(cx, |chat, cx| {
+        assert!(
+            prompts(chat).is_empty(),
+            "the message waits for the new copy"
+        );
+        let UploadState::Copying(remote) = &chat.composer.uploads[&shot].state else {
+            panic!("the changed picture is not copied again");
+        };
+        let remote = remote.clone();
+        let owner = chat.session.selected.clone().unwrap();
+        chat.finish_upload(&owner, &shot, remote.clone(), Ok(()), cx);
+        let sent = prompts(chat);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["message"], format!("Look\n{remote}"));
+        assert_eq!(sent[0]["images"][0]["data"], "bmV3IHBpY3R1cmU=");
+    });
+}

@@ -387,6 +387,7 @@ mod tests {
                 file.clone(),
                 Upload {
                     host: "agent-server".into(),
+                    modified: None,
                     state: UploadState::Copying("/remote/pending.txt".into()),
                 },
             );

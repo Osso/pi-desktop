@@ -117,35 +117,39 @@ fn parse_destination_line(line: &str) -> Result<Option<&str>> {
     Ok(Some(name))
 }
 
+/// For every ssh and scp without a terminal: no prompt, and an end when the
+/// path goes silent, which TCP alone reports only after many minutes.
+pub const SSH_OPTIONS: [&str; 8] = [
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=5",
+    "-o",
+    "ServerAliveCountMax=3",
+];
+
 fn build_hub(name: &str, hostname: &str, pi: &str) -> Hub {
     let local = !name.contains('@') && is_this_computer(name, hostname);
     let mut argv: Vec<String> = if local {
         vec![pi.to_owned()]
     } else {
         // ~/.local/bin (the pi install) is not on a non-interactive SSH PATH; the remote shell expands `~`.
-        [
-            "ssh",
-            "-T",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=10",
-            // A route change can silence the TCP flow without an error; end it so the app reconnects.
-            "-o",
-            "ServerAliveInterval=5",
-            "-o",
-            "ServerAliveCountMax=3",
+        let multiplexing = [
             "-o",
             "ControlMaster=auto",
             "-o",
             "ControlPath=~/.ssh/pi-desktop-%C",
             "-o",
             "ControlPersist=10m",
-            name,
-            REMOTE_PI,
-        ]
-        .map(str::to_owned)
-        .into()
+        ];
+        (["ssh", "-T"].into_iter())
+            .chain(SSH_OPTIONS)
+            .chain(multiplexing)
+            .chain([name, REMOTE_PI])
+            .map(str::to_owned)
+            .collect()
     };
     argv.extend(["server".to_owned(), "--stdio".to_owned()]);
     Hub {

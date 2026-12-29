@@ -184,3 +184,60 @@ fn restart_preserves_unreadable_snapshot(cx: &mut TestAppContext) {
     draw(cx, window);
     assert_eq!(fs::read(file).unwrap(), b"{incomplete");
 }
+
+/// Two shutdowns: "first" is answered before the first one and not opened
+/// again, "second" is answered before the second one.
+#[gpui_kit::test]
+fn a_second_restart_keeps_the_answer_that_was_not_opened_again(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let ask = |chat: &mut ChatView, id: &str| {
+        chat.hosts.receive(0, json!({"type":"question_updated", "revision":10, "question":{
+            "questionId":id, "sessionId":"other", "createdAt":10, "state":"pending", "review":"none",
+            "toolCallId":id, "questions":[{"question":"Notes?"}]}}));
+    };
+    let mut saved = None;
+    for (id, text) in [
+        ("first", "a"),
+        ("second", "b"),
+        ("first", ""),
+        ("second", ""),
+    ] {
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                if let Some(saved) = saved.take() {
+                    chat.restore_window(saved, window, cx).unwrap();
+                }
+                ask(chat, id);
+                chat.open_next_question(cx);
+            })
+        })
+        .unwrap();
+        draw(cx, window);
+        let expected = match text {
+            "" => ["a", "b"][usize::from(id == "second")],
+            _ => "",
+        };
+        chat.read_with(cx, |chat, cx| {
+            let panel = chat.questions.as_ref().unwrap();
+            assert_eq!(panel.form.request.id, id);
+            assert_eq!(panel.inputs[0].read(cx).value(), expected);
+        });
+        if !text.is_empty() {
+            cx.simulate_keystrokes(window, text);
+        }
+        chat.update(cx, |chat, cx| chat.save_window(root.path(), cx).unwrap());
+        saved = read_windows(root.path()).unwrap().pop();
+    }
+}
+
+#[test]
+fn a_snapshot_of_the_release_before_keeps_its_answer() {
+    let old = json!({"selected":null, "agent":null, "drafts":[], "question":{
+        "owner":{"hub":"h", "host":"h", "session_id":"s"}, "agent":null,
+        "request":{"id":"q", "toolCallId":null, "tool_call_id":null, "questions":[]}, "answers":[]}});
+    let snapshot: Snapshot = serde_json::from_value(old).unwrap();
+    assert!(snapshot.question.is_some());
+    assert!(snapshot.questions.is_empty());
+}

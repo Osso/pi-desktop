@@ -153,7 +153,12 @@ impl ChatView {
 
     /// End the transport and try again later. Every machine keeps its last
     /// known sessions; the header and the machines list show the reason.
-    fn connection_lost(&mut self, account: usize, reason: String, cx: &mut Context<Self>) {
+    pub(super) fn connection_lost(
+        &mut self,
+        account: usize,
+        reason: String,
+        cx: &mut Context<Self>,
+    ) {
         let link = &mut self.links[account];
         link.conn = None;
         link.generation += 1;
@@ -163,6 +168,7 @@ impl ChatView {
             self.end_turn_display();
         }
         self.recover_unanswered_sends();
+        self.answers_lost_link(|host| host.account == account);
         if let super::View::ProjectMove(page) = &self.view
             && self.hosts.list[page.host].account == account
         {

@@ -452,6 +452,7 @@ impl ChatView {
             }
             return;
         }
+        self.copy_changed_files_again(&message.files, cx);
         self.composer.waiting.push_back(message);
         self.send_copied(cx);
     }
@@ -536,12 +537,44 @@ impl ChatView {
             return;
         }
 
-        self.receive_editor_result(owner, receiver, window, cx);
+        self.receive_editor_result(owner, initial, receiver, window, cx);
+    }
+
+    /// Replace the text the external editor got; text changed since then stays,
+    /// and the editor's text goes in front of it.
+    fn apply_editor_text(
+        &mut self,
+        owner: Selected,
+        initial: &str,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if text == initial {
+            return;
+        }
+        if self.composer.draft_owner.as_ref() == Some(&owner) {
+            if self.input.read(cx).value() == initial {
+                self.input
+                    .update(cx, |input, cx| set_value_at_end(input, text, window, cx));
+                return;
+            }
+        } else {
+            let draft = self.composer.drafts.entry(owner.clone()).or_default();
+            if draft.text == initial {
+                draft.text = text;
+                return;
+            }
+        }
+        self.restore_to_draft(Some(owner), text);
+        let kept = "The prompt changed while the external editor was open. Both texts are in the prompt box.";
+        self.notice(kept.into(), false, cx);
     }
 
     pub(super) fn receive_editor_result(
         &self,
         owner: Selected,
+        initial: String,
         receiver: oneshot::Receiver<Result<String, String>>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -554,11 +587,7 @@ impl ChatView {
             };
             if let Err(error) = handle.update(cx, |_, window, cx| {
                 view.update(cx, |this, cx| match result {
-                    Ok(text) if this.composer.draft_owner.as_ref() == Some(&owner) => {
-                        this.input
-                            .update(cx, |input, cx| set_value_at_end(input, text, window, cx));
-                    }
-                    Ok(text) => this.composer.drafts.entry(owner).or_default().text = text,
+                    Ok(text) => this.apply_editor_text(owner, &initial, text, window, cx),
                     Err(error) => this.notice(error, true, cx),
                 });
             }) {

@@ -2,7 +2,6 @@
 //! request, with option keys, one text input per question, and its answer.
 
 use super::hosts::Selected;
-use super::unsent_answers::UnsentAnswer;
 use super::*;
 use base64::Engine as _;
 use gpui_kit::component::Icon;
@@ -88,6 +87,8 @@ impl ChatView {
             .map(|p| (p.inbox, p.form.request.id.as_str()));
         let wanted = self.wanted_questions();
         if wanted.map(|(inbox, r)| (inbox, r.id.as_str())) == shown {
+            // A lost answer can return after its form was shown again.
+            self.restore_question_draft(window, cx);
             return;
         }
         let wanted = wanted.map(|(inbox, request)| (inbox, request.clone()));
@@ -107,8 +108,7 @@ impl ChatView {
             panel.form.request = request.clone();
             return;
         }
-        let kept_answer = (left_inbox || self.shown_question_is_gone())
-            && self.keep_answer_of_closed_question(cx);
+        let kept_answer = self.keep_replaced_answer(left_inbox, cx);
         self.questions = wanted.map(|(inbox, request)| {
             let owner = self.question_asker(inbox, &request);
             QuestionsPanel::new(owner, inbox, request, window, cx)
@@ -124,6 +124,16 @@ impl ChatView {
             }
         }
         self.restore_question_draft(window, cx);
+    }
+
+    /// Another form replaces the shown one. True when its question is gone and
+    /// its answer went to the prompt box.
+    fn keep_replaced_answer(&mut self, left_inbox: bool, cx: &mut Context<Self>) -> bool {
+        if left_inbox || self.shown_question_is_gone() {
+            return self.keep_answer_of_closed_question(cx);
+        }
+        self.park_question_draft(cx);
+        false
     }
 
     /// Whether the form's question is no longer open, rather than out of view.
@@ -416,13 +426,13 @@ impl ChatView {
             self.notice(error, true, cx);
             return false;
         }
-        if answered && let Some(answer) = UnsentAnswer::from_panel(panel, cx) {
-            self.sent_answers.insert((host, id.clone()), answer);
+        let id = id.clone();
+        if answered {
+            self.remember_sent_answer(cx);
+        } else if !cancel {
+            self.park_question_draft(cx);
         }
-        self.closed_questions
-            .entry(host)
-            .or_default()
-            .insert(id.clone());
+        self.closed_questions.entry(host).or_default().insert(id);
         if let View::Inbox { open } = &mut self.view {
             *open = None;
         }
@@ -458,13 +468,11 @@ impl ChatView {
         } else {
             panel.form.cancel_response()
         };
-        if let Some(owner) = &panel.owner
-            && answered
-            && let Some(answer) = UnsentAnswer::from_panel(panel, cx)
-        {
-            self.sent_answers.insert((owner.host, id.clone()), answer);
+        let id = id.clone();
+        if answered {
+            self.remember_sent_answer(cx);
         }
-        self.session.main.close_questions(id);
+        self.session.main.close_questions(&id);
         // The server lists the live dialog until it receives the response.
         if let Some(selected) = &self.session.selected {
             self.closed_questions

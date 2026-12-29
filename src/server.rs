@@ -124,6 +124,8 @@ pub enum HostEvent {
         question_id: String,
         delivery: String,
     },
+    /// The machine sent its whole question list, e.g. after a link loss.
+    QuestionsListed,
     /// The machine did not take an answer.
     AnswerFailed {
         question_id: String,

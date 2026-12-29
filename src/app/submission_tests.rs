@@ -45,9 +45,14 @@ fn fixture_file(dir: &Path, name: &str) -> PathBuf {
 fn simulate_upload(chat: &mut super::ChatView, path: &Path, state: UploadState) {
     chat.composer.files.push(path.to_owned());
     let host = chat.other_machine().expect("fixture machine is remote");
-    chat.composer
-        .uploads
-        .insert(path.to_owned(), Upload { host, state });
+    chat.composer.uploads.insert(
+        path.to_owned(),
+        Upload {
+            host,
+            state,
+            modified: None,
+        },
+    );
 }
 
 pub(super) fn switch_session_and_render(

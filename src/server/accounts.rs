@@ -942,8 +942,11 @@ impl Hosts {
                 events
             }
             Pending::ListQuestions => {
-                self.replace_hub_questions(account, data);
-                vec![Event::Changed]
+                let machines = self.replace_hub_questions(account, data);
+                let listed = |ix| Event::Host(ix, HostEvent::QuestionsListed);
+                (std::iter::once(Event::Changed))
+                    .chain(machines.into_iter().map(listed))
+                    .collect()
             }
             other => {
                 let hub = &self.accounts[account].hub;
@@ -953,14 +956,18 @@ impl Hosts {
         }
     }
 
-    fn replace_hub_questions(&mut self, account: usize, data: &Value) {
+    /// Returns the machines the list covers.
+    fn replace_hub_questions(&mut self, account: usize, data: &Value) -> Vec<usize> {
         self.accounts[account].question_error = None;
+        let mut machines = Vec::new();
         for (ix, questions) in self.group_by_host(account, &data["questions"]) {
             let host = &mut self.list[ix];
             host.questions = parse_questions(questions);
             host.questions_revision = None;
+            machines.push(ix);
         }
         self.replace_secret_prompts(account, data);
+        machines
     }
 
     /// The hub's prompts of all its machines: an update carries no `hostId` of

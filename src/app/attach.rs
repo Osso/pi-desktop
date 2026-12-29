@@ -24,6 +24,12 @@ const UPLOAD_DIR: &str = "/tmp/pi-desktop-uploads";
 pub(super) struct Upload {
     pub host: String,
     pub state: UploadState,
+    /// The local file's change time when the copy started.
+    pub modified: Option<SystemTime>,
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 pub(super) enum UploadState {
@@ -65,7 +71,8 @@ fn remote_path(local: &Path, nanos: u128) -> String {
 /// Copy `local` to `host:remote` (blocking).
 fn copy_to_host(host: &str, local: &Path, remote: &str) -> Result<()> {
     let mkdir = Command::new("ssh")
-        .args(["-o", "BatchMode=yes", host, "mkdir", "-p", UPLOAD_DIR])
+        .args(crate::hub::SSH_OPTIONS)
+        .args([host, "mkdir", "-p", UPLOAD_DIR])
         .output()
         .context("start ssh")?;
     if !mkdir.status.success() {
@@ -75,7 +82,8 @@ fn copy_to_host(host: &str, local: &Path, remote: &str) -> Result<()> {
         );
     }
     let copy = Command::new("scp")
-        .args(["-q", "-o", "BatchMode=yes"])
+        .arg("-q")
+        .args(crate::hub::SSH_OPTIONS)
         .arg(local)
         .arg(format!("{host}:{remote}"))
         .output()
@@ -374,6 +382,20 @@ impl ChatView {
         }
     }
 
+    /// A file saved again since its copy is copied again, so that the message
+    /// names what the file now holds. A deleted file keeps its copy.
+    pub(super) fn copy_changed_files_again(&mut self, files: &[PathBuf], cx: &mut Context<Self>) {
+        let Some(owner) = self.composer.draft_owner.clone() else {
+            return;
+        };
+        for file in files {
+            let copied = self.composer.uploads.get(file).and_then(|u| u.modified);
+            if (copied.zip(modified(file))).is_some_and(|(copied, now)| copied != now) {
+                self.queue_attachment_upload(&owner, file.clone(), cx);
+            }
+        }
+    }
+
     fn queue_attachment_upload(&mut self, owner: &Selected, path: PathBuf, cx: &mut Context<Self>) {
         let host = &self.hosts.list[owner.host];
         if host.local {
@@ -390,6 +412,7 @@ impl ChatView {
             Upload {
                 host: host.clone(),
                 state: UploadState::Copying(remote.clone()),
+                modified: modified(&path),
             },
         );
         self.start_upload(owner.clone(), host, path, remote, cx);
@@ -522,6 +545,7 @@ mod tests {
         let mut uploads = Uploads::new();
         let copying_to = |host: &str| Upload {
             host: host.into(),
+            modified: None,
             state: UploadState::Copying("/tmp/pi-desktop-uploads/9-shot.png".into()),
         };
         uploads.insert(shot.into(), copying_to("aso"));
@@ -537,6 +561,7 @@ mod tests {
             shot.into(),
             Upload {
                 host: "aso".into(),
+                modified: None,
                 state: UploadState::Copied("/tmp/pi-desktop-uploads/9-shot.png".into()),
             },
         );
@@ -553,6 +578,7 @@ mod tests {
             shot.into(),
             Upload {
                 host: "aso".into(),
+                modified: None,
                 state: UploadState::Failed("scp to aso: denied".into()),
             },
         );
@@ -595,6 +621,7 @@ mod tests {
 
         let upload = |state| Upload {
             host: "aso".into(),
+            modified: None,
             state,
         };
         uploads.insert(

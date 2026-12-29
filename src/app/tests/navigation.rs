@@ -298,6 +298,7 @@ fn external_editor_return_keeps_session_search_focused(cx: &mut TestAppContext) 
         chat.update(cx, |chat, cx| {
             chat.receive_editor_result(
                 chat.composer.draft_owner.clone().unwrap(),
+                String::new(),
                 result,
                 window,
                 cx,
@@ -331,7 +332,7 @@ fn editor_return_after_switch_preserves_both_session_drafts(cx: &mut TestAppCont
     cx.update(|window, cx| {
         chat.update(cx, |chat, cx| {
             let owner = chat.composer.draft_owner.clone().unwrap();
-            chat.receive_editor_result(owner, result, window, cx);
+            chat.receive_editor_result(owner, "a".into(), result, window, cx);
         });
     });
     switch_to_browser(&mut cx, window, &chat, json!([]));
@@ -344,6 +345,36 @@ fn editor_return_after_switch_preserves_both_session_drafts(cx: &mut TestAppCont
     chat.read_with(&cx, |chat, cx| {
         assert_eq!(chat.input.read(cx).value(), "Edited in A")
     });
+}
+
+/// `typed` while the external editor has "Plan", then the editor returns `edited`.
+fn prompt_after_editor(cx: &mut TestAppContext, typed: &str, edited: &str) -> String {
+    let (window, chat) = open_chat(cx);
+    draw(cx, window);
+    cx.simulate_input(window, "Plan");
+    let (editor, result) = futures::channel::oneshot::channel();
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            let owner = chat.composer.draft_owner.clone().unwrap();
+            chat.receive_editor_result(owner, "Plan".into(), result, window, cx);
+        })
+    })
+    .unwrap();
+    cx.simulate_input(window, typed);
+    editor.send(Ok(edited.into())).unwrap();
+    cx.run_until_parked();
+    draw(cx, window);
+    chat.read_with(cx, |chat, cx| chat.input.read(cx).value().to_string())
+}
+
+#[gpui_kit::test]
+fn text_typed_while_the_external_editor_is_open_stays(cx: &mut TestAppContext) {
+    assert_eq!(prompt_after_editor(cx, "", "Plan B"), "Plan B");
+    assert_eq!(prompt_after_editor(cx, " more", "Plan"), "Plan more");
+    assert_eq!(
+        prompt_after_editor(cx, " more", "Plan B"),
+        "Plan B\n\nPlan more"
+    );
 }
 
 #[gpui_kit::test]
