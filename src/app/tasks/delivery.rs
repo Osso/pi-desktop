@@ -16,6 +16,11 @@ const WALKTHROUGH_SKILL: &str =
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(in crate::app) enum Message {
+    Added {
+        id: String,
+        title: String,
+        details: String,
+    },
     Ask {
         title: String,
         request_id: String,
@@ -45,7 +50,8 @@ pub(in crate::app) enum Message {
 impl Message {
     fn title(&self) -> &str {
         match self {
-            Self::Ask { title, .. }
+            Self::Added { title, .. }
+            | Self::Ask { title, .. }
             | Self::AskTask { title, .. }
             | Self::Correction { title, .. } => title,
             Self::Fill { .. } => "Fill Tasks",
@@ -55,6 +61,9 @@ impl Message {
 
     fn prompt(&self) -> String {
         match self {
+            Self::Added { id, title, details } => format!(
+                "Alessio asks you to start work on the existing task below. Use the task ID; do not create a duplicate task.\n\nTask ID: {id}\nTitle: {title}\nDetails:\n{details}"
+            ),
             Self::Ask { title, request_id } => walkthrough_prompt("request", request_id, title),
             Self::AskTask { title, task_id } => walkthrough_prompt("task", task_id, title),
             Self::Fill { project } => format!(
@@ -99,6 +108,7 @@ enum Issue {
 impl Issue {
     fn status(&self, message: &Message) -> String {
         let prefix = match message {
+            Message::Added { .. } => "Task saved. ",
             Message::Ask { .. } | Message::Change { .. } => "Tracker saved. ",
             Message::AskTask { .. } | Message::Fill { .. } | Message::Correction { .. } => "",
         };
@@ -311,8 +321,11 @@ impl Delivery {
 #[cfg(test)]
 mod tests {
     use super::{Issue, Message};
-    use crate::app::tests::{apply_frame, build_attach_reply, ok, open_chat};
-    use gpui_kit::{AppContext as _, TestAppContext};
+    use crate::app::{
+        ChatView,
+        tests::{apply_frame, build_attach_reply, ok, open_chat},
+    };
+    use gpui_kit::{AppContext as _, Context, TestAppContext};
     use serde_json::{Value, json};
 
     fn ask() -> Message {
@@ -330,6 +343,76 @@ mod tests {
                 "response": {"type":"response", "command":"prompt", "id":frame["command"]["id"], "success":success, "error":"busy"}
             }),
         )
+    }
+
+    fn send_added_task(chat: &mut ChatView, cx: &mut Context<ChatView>) -> Value {
+        chat.links.clear();
+        chat.session.main.set_running(true);
+        let owner = chat.session.selected.clone().unwrap();
+        chat.deliver_task_message(
+            owner,
+            Message::Added {
+                id: "lt-42".into(),
+                title: "Export reports".into(),
+                details: "  Include totals.\nKeep the headers.\n".into(),
+            },
+            cx,
+        );
+        let [frame]: [Value; 1] = chat
+            .hosts
+            .take_outbox(0)
+            .try_into()
+            .expect("one session RPC");
+        frame
+    }
+
+    #[gpui_kit::test]
+    fn added_task_delivery_steers_the_session_to_the_existing_task(cx: &mut TestAppContext) {
+        let (_, chat) = open_chat(cx);
+        let sent = chat.update(cx, send_added_task);
+        assert_eq!(sent["type"], "session_rpc");
+        assert_eq!(sent["sessionId"], "s1");
+        assert_eq!(sent["command"]["type"], "prompt");
+        assert_eq!(sent["command"]["streamingBehavior"], "steer");
+        assert_eq!(
+            sent["command"]["message"],
+            "Alessio asks you to start work on the existing task below. Use the task ID; do not create a duplicate task.\n\nTask ID: lt-42\nTitle: Export reports\nDetails:\n  Include totals.\nKeep the headers.\n"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn added_task_delivery_reports_the_saved_task_and_retries_only_the_message(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, chat) = open_chat(cx);
+        let sent = chat.update(cx, send_added_task);
+        apply_frame(&chat, cx, prompt_receipt(&sent, false));
+
+        let retried = chat.update(cx, |chat, cx| {
+            assert!(chat.hosts.take_outbox(0).is_empty());
+            let [delivery] = &chat.tasks.deliveries.items[..] else {
+                panic!("expected one failed delivery")
+            };
+            assert_eq!(delivery.message.title(), "Export reports");
+            let issue = delivery.issue.as_ref().expect("missing failure status");
+            assert_eq!(
+                issue.status(&delivery.message),
+                "Task saved. Session message failed: busy"
+            );
+            let id = delivery.id.clone();
+            chat.retry_task_message(&id, cx);
+            let [frame]: [Value; 1] = chat.hosts.take_outbox(0).try_into().expect("one retry RPC");
+            frame
+        });
+        assert_eq!(retried["type"], "session_rpc");
+        assert_eq!(retried["sessionId"], sent["sessionId"]);
+        assert_eq!(retried["command"]["type"], "prompt");
+        assert_eq!(retried["command"]["message"], sent["command"]["message"]);
+        assert_eq!(retried["command"]["streamingBehavior"], "steer");
+        apply_frame(&chat, cx, prompt_receipt(&retried, true));
+        chat.read_with(cx, |chat, _| {
+            assert!(chat.tasks.deliveries.items.is_empty())
+        });
     }
 
     #[gpui_kit::test]
