@@ -186,7 +186,7 @@ fn walkthrough_change_editor_stays_visible_with_long_content_and_a_portrait(
         (selector, bounds)
     });
     click(&mut visual, window, "walk-note");
-    visual.simulate_input(window, "Keep the portrait in view.");
+    visual.simulate_input("Keep the portrait in view.");
     page.read_with(&visual, |page, cx| {
         let key = ("proof".into(), "details".into());
         assert_eq!(
