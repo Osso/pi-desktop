@@ -6,7 +6,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Access and dependencies
 
-- [ ] Use `https://tasks.sakuin.org` with the bearer token in `~/.config/llm-tasks/token` on the computer that runs Desktop. Desktop checks the server certificate against the system trust store. A missing or empty token shows an error in the panel.
+- [ ] Use `https://tasks.localdomain` with the bearer token in `~/.config/llm-tasks/token` on the computer that runs Desktop. Only the Tasks client adds `/etc/ssl/osso/nas-ca.pem` to the system roots. It checks the server name and certificate. A missing or invalid CA file stops the request. A missing or empty token shows an error in the panel.
 - [ ] Require `ffmpeg` and `ffprobe` on `PATH` for video attachments. If either is missing, that video shows an error; requests, tasks and pictures still work.
 - [x] Retry transient read failures and report refusals. Do not repeat a save automatically.
 - [x] Accept only a loopback `http` address in `PI_DESKTOP_TASKS_URL`. Only debug builds read this variable.

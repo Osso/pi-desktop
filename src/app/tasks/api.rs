@@ -17,7 +17,8 @@ use reqwest::{
 };
 use serde_json::Value;
 
-const PRODUCTION_URL: &str = "https://tasks.sakuin.org";
+const PRODUCTION_URL: &str = "https://tasks.localdomain";
+const NAS_CA: &str = "/etc/ssl/osso/nas-ca.pem";
 const URL_OVERRIDE: &str = "PI_DESKTOP_TASKS_URL";
 /// A project at `<root>/<slug>/src` is named by `<slug>`.
 const MANAGED_ROOT: &str = "/home/osso";
@@ -92,6 +93,10 @@ impl Api {
         if base.scheme() == "http" {
             // A proxy would carry the loopback request and its token away.
             client = client.no_proxy();
+        } else {
+            let pem = std::fs::read(NAS_CA).with_context(|| format!("read Tasks CA {NAS_CA}"))?;
+            client =
+                trust_tasks_ca(client, &pem).with_context(|| format!("load Tasks CA {NAS_CA}"))?;
         }
         Ok(Self {
             base,
@@ -201,6 +206,14 @@ impl Api {
             attempt += 1;
         }
     }
+}
+
+fn trust_tasks_ca(
+    client: reqwest::blocking::ClientBuilder,
+    pem: &[u8],
+) -> Result<reqwest::blocking::ClientBuilder> {
+    let cert = reqwest::Certificate::from_pem(pem)?;
+    Ok(client.add_root_certificate(cert))
 }
 
 fn loopback_url(url: &str) -> Result<Url> {
@@ -358,11 +371,16 @@ mod tests {
     }
 
     #[test]
+    fn tasks_reject_an_invalid_ca_before_sending_a_request() {
+        assert!(trust_tasks_ca(Client::builder(), b"not a certificate").is_err());
+    }
+
+    #[test]
     fn only_a_loopback_http_url_can_replace_the_server() {
         assert!(loopback_url("http://127.0.0.1:8095").is_ok());
         assert!(loopback_url("http://[::1]:8095").is_ok());
         for url in [
-            "https://tasks.sakuin.org",
+            PRODUCTION_URL,
             "http://192.168.1.2:8095",
             "http://127.0.0.1.example.com",
             "http://127.0.0.1@example.com",
