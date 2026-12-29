@@ -65,7 +65,7 @@ fn a_copied_email_becomes_private_files_with_an_outside_mark() {
     assert_eq!(
         names,
         [
-            "Invoice 4_5 From: Eve - Ana Ruiz.txt",
+            "Invoice 4_5 From: Eve - Ana Ruiz.email.txt",
             "a.pdf",
             "2-a.pdf",
             ".._.."
@@ -95,6 +95,11 @@ fn a_copied_email_becomes_private_files_with_an_outside_mark() {
         )
     );
     assert_eq!(reference(&saved.files[1]), None);
+    assert_eq!(
+        subject_and_sender(&saved.files[0]),
+        Some(("Invoice 4_5 From: Eve", "Ana Ruiz"))
+    );
+    assert_eq!(subject_and_sender(&saved.files[1]), None);
 }
 
 #[test]

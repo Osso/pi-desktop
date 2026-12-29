@@ -41,7 +41,7 @@ fn fixture_file(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
-/// Supply an upload at the transfer boundary without launching ssh or scp.
+/// Supply an upload at the transfer boundary without a pi server.
 fn simulate_upload(chat: &mut super::ChatView, path: &Path, state: UploadState) {
     chat.composer.files.push(path.to_owned());
     let host = chat.other_machine().expect("fixture machine is remote");

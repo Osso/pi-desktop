@@ -117,7 +117,7 @@ fn parse_destination_line(line: &str) -> Result<Option<&str>> {
     Ok(Some(name))
 }
 
-/// For every ssh and scp without a terminal: no prompt, and an end when the
+/// For every ssh without a terminal: no prompt, and an end when the
 /// path goes silent, which TCP alone reports only after many minutes.
 pub const SSH_OPTIONS: [&str; 8] = [
     "-o",

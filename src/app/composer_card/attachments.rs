@@ -1,6 +1,7 @@
 //! Attachment chips in the composer.
 use super::*;
 use crate::app::attach::{self, UploadState};
+use crate::email_client::subject_and_sender;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -10,6 +11,9 @@ fn attachment_preview(path: &Path) -> AnyElement {
             .size_full()
             .object_fit(ObjectFit::Cover)
             .into_any_element();
+    }
+    if let Some((subject, sender)) = subject_and_sender(path) {
+        return email_preview(subject, sender);
     }
     let name = path
         .file_name()
@@ -30,6 +34,26 @@ fn attachment_preview(path: &Path) -> AnyElement {
                 .text_center()
                 .truncate()
                 .child(name),
+        )
+        .into_any_element()
+}
+
+/// Subject over sender, clear of the remove button.
+fn email_preview(subject: &str, sender: &str) -> AnyElement {
+    v_flex()
+        .size_full()
+        .p_2()
+        .pr(rpx(28.))
+        .justify_center()
+        .gap_1()
+        .text_size(rems(0.75))
+        .child(div().w_full().truncate().child(subject.to_owned()))
+        .child(
+            div()
+                .w_full()
+                .truncate()
+                .opacity(0.7)
+                .child(sender.to_owned()),
         )
         .into_any_element()
 }
@@ -101,7 +125,12 @@ impl ChatView {
         div()
             .id(file.clone())
             .relative()
-            .size(rpx(64.))
+            .h(rpx(64.))
+            .w(rpx(if subject_and_sender(path).is_some() {
+                220.
+            } else {
+                64.
+            }))
             .overflow_hidden()
             .rounded_lg()
             .border_1()

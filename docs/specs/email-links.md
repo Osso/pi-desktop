@@ -6,7 +6,7 @@ Give an agent one email from Email Client without access to the mailbox.
 
 - In Email Client, **Copy link** permits that one email. The link has the form `nimbra://message/<Message-ID>`.
 - When the clipboard holds exactly one email link, pasting it in the composer keeps the link as text and reads the email from the Email Client on this computer. A chip with a spinner shows the read; × cancels it.
-- The email then shows as attachment chips: one text file named after subject and sender, and one file for each attachment.
+- The email then shows as attachment chips: one text file, whose wider chip shows subject and sender, and one file for each attachment.
 - Later changes in Email Client, or its restart, do not change an email that is already attached.
 
 ## Send
