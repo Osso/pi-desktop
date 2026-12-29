@@ -97,9 +97,14 @@ pub fn task_asked(task_id: &str) -> Result<bool> {
     Api::from_env()?.task_asked(task_id)
 }
 
+/// Post a comment on the task.
+pub fn comment(task_id: &str, content: &str) -> Result<()> {
+    Api::from_env()?.comment(task_id, content)
+}
+
 /// Post the walkthrough request comment on the task.
 pub fn ask_task(task_id: &str) -> Result<()> {
-    Api::from_env()?.ask_task(task_id)
+    comment(task_id, ASK_COMMENT)
 }
 
 /// Fetch the bytes of a picture by its attachment ID.
@@ -155,9 +160,9 @@ impl Api {
         Ok(contents.iter().any(|content| content == ASK_COMMENT))
     }
 
-    fn ask_task(&self, task_id: &str) -> Result<()> {
+    fn comment(&self, task_id: &str, content: &str) -> Result<()> {
         let path = format!("tasks/{task_id}/comments");
-        let payload = serde_json::json!({"content": ASK_COMMENT});
+        let payload = serde_json::json!({"content": content});
         let response = self.send(Method::POST, &path, &[], Some(&payload))?;
         expect_status(&response, Method::POST, &path, StatusCode::CREATED)
     }
@@ -309,10 +314,10 @@ mod tests {
     }
 
     #[test]
-    fn ask_task_posts_the_comment_once_and_requires_201() {
+    fn comment_posts_correction_text_verbatim_without_retry_and_requires_201() {
+        let content = "  Change the label to \"Café\".\nKeep the icon.  ";
         let post = |status, body: &[u8]| {
-            Exchange::new(POST_COMMENT, status, body)
-                .with_payload(json!({"content": "Walkthrough asked by Alessio"}))
+            Exchange::new(POST_COMMENT, status, body).with_payload(json!({"content": content}))
         };
         let api = serve(vec![
             post("201 Created", b""),
@@ -321,13 +326,13 @@ mod tests {
             Exchange::new(GET_COMMENTS, "200 OK", b"[]"),
         ]);
 
-        api.ask_task("lt-demo").unwrap();
+        api.comment("lt-demo", content).unwrap();
         assert_eq!(
-            api.ask_task("lt-demo").unwrap_err().to_string(),
+            api.comment("lt-demo", content).unwrap_err().to_string(),
             "POST /tasks/lt-demo/comments: expected 201 Created, got 200 OK"
         );
         assert_eq!(
-            api.ask_task("lt-demo").unwrap_err().to_string(),
+            api.comment("lt-demo", content).unwrap_err().to_string(),
             "POST /tasks/lt-demo/comments: 503 Service Unavailable: busy"
         );
         assert!(!api.task_asked("lt-demo").unwrap());

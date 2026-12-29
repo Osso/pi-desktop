@@ -69,11 +69,6 @@ pub fn load(key: &str) -> Result<Board> {
     Api::from_env()?.load(key)
 }
 
-/// Replace the review of one request and return the stored request.
-pub fn save(id: &str, fulfillment: &str, evidence: &str, task_ids: &[String]) -> Result<Request> {
-    Api::from_env()?.save(id, fulfillment, evidence, task_ids)
-}
-
 /// The images and videos attached to a task, each with its MIME type.
 pub fn media(task_id: &str) -> Result<Vec<(Vec<u8>, String)>> {
     Api::from_env()?.media(task_id)
@@ -128,23 +123,6 @@ impl Api {
             requests,
             tasks,
         })
-    }
-
-    fn save(
-        &self,
-        id: &str,
-        fulfillment: &str,
-        evidence: &str,
-        task_ids: &[String],
-    ) -> Result<Request> {
-        let review = serde_json::json!({
-            "fulfillment": fulfillment,
-            "evidence": evidence,
-            "task_ids": task_ids,
-        });
-        let path = format!("requests/{id}");
-        let response = self.send(Method::PATCH, &path, &[], Some(&review))?;
-        parse_request(&read_json(response)?)
     }
 
     fn media(&self, task_id: &str) -> Result<Vec<(Vec<u8>, String)>> {
@@ -563,7 +541,7 @@ mod tests {
     /// with a temporary HOME and the injected URL, to use the public functions.
     #[test]
     #[ignore = "needs ~/.cache/panel-kit/{lt,sample.db}"]
-    fn a_local_lt_server_serves_loads_and_stores() {
+    fn a_local_lt_server_serves_requests_tasks_and_media() {
         if std::env::var_os(CHILD).is_some() {
             return use_the_public_functions();
         }
@@ -622,22 +600,6 @@ mod tests {
         assert_eq!(pictures[0].1, "image/png");
         assert_eq!(pictures[0].0.len(), 346475);
         assert!(pictures[0].0.starts_with(b"\x89PNG"));
-
-        let request = &board.requests[0];
-        let ids = vec!["lt-0ab7".to_owned()];
-        let saved = save(&request.id, "fulfilled", "Checked here.", &ids).unwrap();
-        let expected = Request {
-            fulfillment: "fulfilled".into(),
-            evidence: "Checked here.".into(),
-            task_ids: ids,
-            ..request.clone()
-        };
-        assert_eq!(saved, expected);
-        let reloaded = load("/home/osso/osso-kernel/src").unwrap();
-        assert!(reloaded.requests.contains(&expected));
-
-        let err = save(&request.id, "fulfilled", "", &["lt-none".into()]).unwrap_err();
-        assert!(err.to_string().starts_with("PATCH /requests/"), "{err}");
 
         let tasks_only = load("/nowhere/no-such-project").unwrap();
         assert_eq!(tasks_only.project, "no-such-project");
