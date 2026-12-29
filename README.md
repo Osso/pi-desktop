@@ -13,7 +13,7 @@ cargo run --release                                   # restore saved windows, i
 cargo run --release -- --session aso:<session-id>     # open that session once the hub lists it on aso
 ```
 
-Command-line help is not implemented yet. `pi-desktop --help` currently prints the usage line to stderr and exits with status `2`. The required behavior is to print usage and all options, then exit with status `0` without opening a window.
+`pi-desktop --help` prints usage and all options, then exits with status `0` without opening a window.
 
 ### Graceful restart
 
