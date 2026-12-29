@@ -128,7 +128,7 @@ fn the_panel_width_is_capped_in_narrow_windows(cx: &mut TestAppContext) {
     chat.update(cx, |chat, cx| {
         let cwd = chat.selected_session().unwrap().cwd.clone();
         chat.ensure_tasks(cx).update(cx, |panel, cx| {
-            panel.cwd = cwd;
+            panel.project_key = cwd;
             panel.poll = Some(Task::ready(()));
             panel.loaded(Ok(board()), cx);
         });
@@ -162,7 +162,7 @@ fn closing_the_panel_stops_its_polling(cx: &mut TestAppContext) {
     chat.update(cx, |chat, cx| {
         let cwd = chat.selected_session().unwrap().cwd.clone();
         chat.ensure_tasks(cx).update(cx, |panel, cx| {
-            panel.cwd = cwd;
+            panel.project_key = cwd;
             panel.poll = Some(cx.spawn(async move |_, cx| {
                 loop {
                     cx.background_executor()

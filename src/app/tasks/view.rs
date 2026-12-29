@@ -45,7 +45,7 @@ impl Panel {
     fn retry(&self, error: String, cx: &Context<Self>) -> Div {
         let retry = Button::new("tasks-retry")
             .label("Try Again")
-            .on_click(cx.listener(|panel, _, _, cx| panel.start(panel.cwd.clone(), cx)));
+            .on_click(cx.listener(|panel, _, _, cx| panel.start(panel.project_key.clone(), cx)));
         v_flex().items_start().child(notice(error, cx)).child(retry)
     }
     fn header(&self, cx: &Context<Self>) -> Div {

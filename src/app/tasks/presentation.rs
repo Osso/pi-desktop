@@ -124,7 +124,7 @@ impl Panel {
             .find(|r| r.id == saved.id)
         {
             row.walkthrough_asked = saved.walkthrough_asked;
-            self.start(self.cwd.clone(), cx);
+            self.start(self.project_key.clone(), cx);
         }
     }
 }

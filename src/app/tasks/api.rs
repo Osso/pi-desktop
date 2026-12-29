@@ -58,8 +58,16 @@ pub struct Item {
 }
 
 /// The requests and tasks of the project that `cwd` belongs to.
-pub fn load(cwd: &str) -> Result<Board> {
-    Api::from_env()?.load(cwd)
+pub fn project_key<'a>(session: &str, cwd: &'a str) -> &'a str {
+    // The engine and the game share a checkout, but not a tracker project.
+    match session {
+        "01a26c13-7d86-7600-93ff-95557c792e3f" => "vermintide-engine",
+        _ => cwd,
+    }
+}
+
+pub fn load(key: &str) -> Result<Board> {
+    Api::from_env()?.load(key)
 }
 
 /// Replace the review of one request and return the stored request.
@@ -110,9 +118,9 @@ impl Api {
         })
     }
 
-    fn load(&self, cwd: &str) -> Result<Board> {
+    fn load(&self, key: &str) -> Result<Board> {
         let all = self.get_list("requests", &[], parse_request)?;
-        let project = project_slug(all.iter().map(|r| r.project.as_str()), cwd)?;
+        let project = project_slug(all.iter().map(|r| r.project.as_str()), key)?;
         let tasks = self.get_list("tasks", &[("project", &project)], parse_item)?;
         let mut requests: Vec<_> = all.into_iter().filter(|r| r.project == project).collect();
         requests.sort_by_key(|r| !matches!(r.fulfillment.as_str(), "partial" | "missing"));
@@ -346,6 +354,9 @@ fn parse_item(value: &Value) -> Result<Item> {
 
 /// Managed checkout names are exact, even when only a shorter prefix has requests.
 fn project_slug<'a>(with_requests: impl Iterator<Item = &'a str>, cwd: &str) -> Result<String> {
+    if !cwd.is_empty() && !cwd.contains('/') {
+        return Ok(cwd.to_owned());
+    }
     if let Some(project) = managed_slug(cwd) {
         return Ok(project.to_owned());
     }
@@ -377,6 +388,33 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn shared_checkout_keeps_engine_and_game_requests_separate() {
+        let cwd = "/home/osso/world-of-osso/src";
+        let project = |session, dir| {
+            project_slug(
+                ["vermintide", "world-of-osso"].into_iter(),
+                project_key(session, dir),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            project("01a26c13-7d86-7600-93ff-95557c792e3f", cwd),
+            "vermintide-engine"
+        );
+        assert_eq!(
+            project("01a11b35-eff4-7f84-90eb-c1d4d71a5801", cwd),
+            "world-of-osso"
+        );
+        assert_eq!(
+            project(
+                "01a2a2b7-4d13-781f-9612-edd01d042e6c",
+                "/home/osso/osso-lang/src"
+            ),
+            "osso-lang"
+        );
+    }
 
     #[test]
     fn the_project_comes_from_the_checkout_then_requests_then_the_directory() {

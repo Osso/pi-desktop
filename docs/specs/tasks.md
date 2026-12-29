@@ -42,7 +42,8 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Project mapping
 
-- [x] Map the session directory to a project in this order: `<slug>` in `/home/osso/<slug>/src`, a project with requests matching the directory (including worktrees such as `pi-desktop-tasks`), then the last directory name.
+- [x] Select `vermintide-engine` for Vermintide 2 Engine session `01a26c13-7d86-7600-93ff-95557c792e3f`. Reload when switching to or from the game in the same checkout. World of Osso uses `world-of-osso`; Osso Lang uses `osso-lang`.
+- [x] Otherwise map the session directory to a project in this order: `<slug>` in `/home/osso/<slug>/src`, a project with requests matching the directory (including worktrees such as `pi-desktop-tasks`), then the last directory name.
 
 ### Corrections
 

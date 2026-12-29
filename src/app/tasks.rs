@@ -89,11 +89,11 @@ impl ChatView {
         });
     }
     pub(super) fn task_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let cwd = self
+        let key = self
             .selected_session()
             .filter(|_| self.tasks.open)
-            .map(|s| s.cwd.clone());
-        let Some(cwd) = cwd else {
+            .map(|s| api::project_key(&s.session_id, &s.cwd).to_owned());
+        let Some(key) = key else {
             if let Some(panel) = &self.tasks.panel {
                 if panel.read(cx).poll.is_some() {
                     panel.update(cx, |p, cx| {
@@ -106,8 +106,8 @@ impl ChatView {
             return None;
         };
         let panel = self.ensure_tasks(cx);
-        if panel.read(cx).poll.is_none() || panel.read(cx).cwd != cwd {
-            panel.update(cx, |p, cx| p.start(cwd, cx));
+        if panel.read(cx).poll.is_none() || panel.read(cx).project_key != key {
+            panel.update(cx, |p, cx| p.start(key, cx));
         }
         Some(panel.into_any_element())
     }
@@ -117,7 +117,7 @@ struct Close;
 impl EventEmitter<Close> for Panel {}
 #[derive(Default)]
 struct Panel {
-    cwd: String,
+    project_key: String,
     board: Option<api::Board>,
     poll: Option<Task<()>>,
     error: Option<String>,
@@ -132,19 +132,19 @@ struct Panel {
 }
 
 impl Panel {
-    fn start(&mut self, cwd: String, cx: &mut Context<Self>) {
-        if self.cwd != cwd {
+    fn start(&mut self, key: String, cx: &mut Context<Self>) {
+        if self.project_key != key {
             self.board = None;
             self.error = None;
-            self.cwd = cwd.clone();
+            self.project_key = key.clone();
             self.select(false, None, cx);
         }
         self.poll = Some(cx.spawn(async move |this, cx| {
             loop {
-                let path = cwd.clone();
+                let project = key.clone();
                 let result = cx
                     .background_executor()
-                    .spawn(async move { api::load(&path) })
+                    .spawn(async move { api::load(&project) })
                     .await;
                 if this
                     .update(cx, |panel, cx| panel.loaded(result, cx))
@@ -318,7 +318,7 @@ impl Panel {
                         self.select(false, Some(id), cx);
                     }
                     if self.poll.is_some() {
-                        self.start(self.cwd.clone(), cx);
+                        self.start(self.project_key.clone(), cx);
                     }
                 }
             }
