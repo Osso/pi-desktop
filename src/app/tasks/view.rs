@@ -16,7 +16,9 @@ use gpui_widgets::Button;
 impl Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
+            .debug_selector(|| "tasks-panel".to_owned())
             .w(rpx(520.))
+            .max_w(relative(0.34))
             .flex_none()
             .h_full()
             .border_l_1()

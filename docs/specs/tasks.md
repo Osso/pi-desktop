@@ -13,7 +13,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Panel
 
-- [ ] The checklist button in the session header opens and closes the panel. While open, it takes the place of the diff panel.
+- [ ] The checklist button in the session header opens and closes the panel. While open, it takes the place of the diff panel. It uses at most 34% of the window width to leave room for the conversation.
 - [ ] **Original requests** lists `partial` and `missing` requests first. **Implementation tasks** hides completed tasks whose title starts with `Pictures: `; their media shows under the linked request.
 - [x] Web addresses open in the browser; `lt-` ids open the task in the panel.
 - [x] Pictures show inline. Videos play, pause, resume and rewind inline. Unreadable videos show the reason.
