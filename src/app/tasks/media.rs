@@ -13,7 +13,7 @@ use std::{
 
 use anyhow::{Context as _, Result, bail};
 use futures::{SinkExt as _, StreamExt as _, channel::mpsc, executor::block_on};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
 use gpui_widgets::Button;
 use tempfile::TempPath;
@@ -131,16 +131,6 @@ impl Media {
             return;
         };
         video.position = 0;
-        // Let the sound play to its end; it can outlast the last frame.
-        if let Some(mut sound) = playback.sound.take() {
-            cx.background_executor()
-                .spawn(async move {
-                    if let Err(err) = sound.wait() {
-                        log::warn!("Could not wait for the sound of a video: {err}");
-                    }
-                })
-                .detach();
-        }
         match playback.picture.wait() {
             Ok(status) if status.success() => cx.notify(),
             Ok(_) => {
@@ -404,9 +394,10 @@ fn ffmpeg_error(errors: &mut File) -> anyhow::Error {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+    // Not `super::*`: gpui's own `test` macro would replace the standard one.
+    use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, px};
 
-    use super::*;
+    use super::{Command, Content, Media};
 
     fn open<'a>(
         cx: &'a mut TestAppContext,
