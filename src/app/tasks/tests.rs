@@ -98,6 +98,47 @@ fn add_task_keeps_failed_text_and_never_changes_another_project(cx: &mut TestApp
     .unwrap();
 }
 
+#[gpui_kit::test]
+fn restart_checks_an_unconfirmed_add_before_allowing_another_write(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let saved = cx
+        .update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.ensure_tasks(cx).update(cx, |panel, cx| {
+                    panel.loaded(Ok(board()), cx);
+                    panel.begin_add(window, cx);
+                    let form = panel.additions.get_mut("pi-desktop").unwrap();
+                    form.title
+                        .update(cx, |i, cx| i.set_value("Open a gate", window, cx));
+                    form.details
+                        .update(cx, |i, cx| i.set_value("Second gate", window, cx));
+                    form.busy = true;
+                    form.known = Some(vec!["lt-old".to_string()]);
+                });
+                serde_json::to_string(&chat.tasks.addition_drafts(cx)).unwrap()
+            })
+        })
+        .unwrap();
+    let (window, chat) = open_chat(cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.restore_task_additions(serde_json::from_str(&saved).unwrap(), window, cx);
+            chat.ensure_tasks(cx).update(cx, |panel, cx| {
+                panel.loaded(Ok(board()), cx);
+                let form = panel.current_addition().unwrap();
+                assert_eq!(form.title.read(cx).value().to_string(), "Open a gate");
+                assert_eq!(form.details.read(cx).value().to_string(), "Second gate");
+                assert_eq!(form.known.as_ref().unwrap(), &["lt-old"]);
+                assert!(!form.busy);
+                assert!(form.error.as_ref().unwrap().contains("Check"));
+                panel.created("pi-desktop", Ok(None), cx);
+                assert!(panel.current_addition().unwrap().known.is_none());
+            });
+        })
+    })
+    .unwrap();
+}
+
 fn correction() -> editor::Edits {
     editor::Edits {
         text: "Gate opens.\nNo sound.".into(),
