@@ -1,6 +1,6 @@
 # Tasks panel
 
-Shows the open session's project requests and implementation tasks beside the transcript, and lets the user correct a request's recorded result and answer its walkthroughs. Source: `src/app/tasks.rs` and `src/app/tasks/`.
+Shows the open session's project requests and implementation tasks beside the transcript, and lets the user request changes and answer walkthroughs. Source: `src/app/tasks.rs` and `src/app/tasks/`.
 
 ## What it must do
 
@@ -28,16 +28,18 @@ Shows the open session's project requests and implementation tasks beside the tr
 - **Walk Through** replaces the conversation with the original words, ordered steps, picture, note and question. The Tasks panel stays open. **Back to Conversation** restores the conversation. A request with several walkthroughs has one button for each, labeled with its task ID.
 - If the steps or a picture do not load, show the reason and **Try Again**.
 - Long request titles, step notes, saved answers and load errors wrap within the page. They do not push the controls or labels beside them out of view.
-- Fit the picture and its marked areas in the space above the note and question. At 1280×720 a tall picture must not push **Right** or **Change It** below the window.
+- [ ] Show about three lines of a long original request, with a control to expand and collapse the full text.
+- [ ] Pin **Right**, **Change It** and the open note field to the bottom of the page. The content above them scrolls. At 1280×720 neither a long original request nor a tall picture pushes them below the window.
+- Fit the picture and its marked areas in the space above the note and question.
 - Show **Real picture**, **Drawing** or **Not shown**. A step without a picture explains why. Selecting a step or pressing a marked picture area opens that step.
 - **Right** saves immediately. **Change It** takes a nonblank note. A refused save keeps the note and offers **Send Again**. Unsent notes survive a normal restart.
 - After a saved change, send the request title, task ID, step title, answer ID and exact note to the session that opened the walkthrough. **Right** sends no session message. No answer requires approval or blocks the work.
-- Except for **Fill Tasks**, which has no tracker write, send session messages only after the tracker write succeeds. If the message fails, or its receipt is not confirmed, show the reason and **Retry message** in that session. Retry sends only the message, not the tracker write. After an unconfirmed receipt, warn that a retry may send a duplicate.
+- Except for **Fill Tasks** and changes to a request, which have no tracker write, send session messages only after the tracker write succeeds. If the message fails, or its receipt is not confirmed, show the reason and **Retry message** in that session. Retry sends only the message, not the tracker write. After an unconfirmed receipt, warn that a retry may send a duplicate.
 - Keep undelivered messages through a normal restart. A message that was still being sent returns as unconfirmed. Do not resend automatically.
 - API, relative to the Tasks address:
   - `GET /tasks/{id}/walkthrough`: steps and answers; `404` means the task has no walkthrough
   - `GET /tasks/{id}/comments`: finds an earlier ask on an unlinked task by its exact `content`
-  - `POST /tasks/{id}/comments`: `content`; saves an ask on an unlinked task and returns `201`
+  - `POST /tasks/{id}/comments`: `content`; saves an ask on an unlinked task or a requested task change and returns `201`
   - `POST /tasks/{id}/walkthrough/answers`: `step_id`, `verdict` (`right` or `change`) and, for a change, `note`; returns `201` and the updated walkthrough
   - `POST /requests/{id}/walkthrough/ask`: no body; returns `200` and the updated request
   - `GET /attachments/{id}`: step picture
@@ -52,39 +54,41 @@ Shows the open session's project requests and implementation tasks beside the tr
 - [x] Select `vermintide-engine` for Vermintide 2 Engine session `01a26c13-7d86-7600-93ff-95557c792e3f`. Reload when switching to or from the game in the same checkout. World of Osso uses `world-of-osso`; Osso Lang uses `osso-lang`.
 - [x] Otherwise map the session directory to a project in this order: `<slug>` in `/home/osso/<slug>/src`, a project with requests matching the directory (including worktrees such as `pi-desktop-tasks`), then the last directory name.
 
-### Corrections
+### Request a Change
 
-- [x] **Correct result** edits fulfillment, evidence and linked task ids. The form ignores clicks while it saves.
-- [x] A failed save keeps the form and its text, and shows the error.
-- [ ] Unsaved corrections survive a normal Desktop close and restart in the window snapshot. The panel reopens, and the first listed request with a draft expands. Drafts are not sent until **Save**.
+- [x] **Request a Change** in an opened request or task opens an empty **What should change?** field. **Send** needs nonblank text. Fulfillment, evidence and linked tasks are read-only in the panel; the project session updates them.
+- [x] For a task, first save the exact text as a task comment. If that fails, send no session message, show the reason and keep the text. A request has no comment step.
+- [x] Then steer the selected project session with the item type, ID, title and text, and instructions to record the user's words, update state and evidence, and make the correction.
+- [x] Keep the text in the disabled field until the session accepts the message. Then close the field and show **Sent:** with the text. A failed or unconfirmed message keeps the text and offers **Retry message**, which does not repeat the comment.
+- [ ] Unsent text survives a normal Desktop close and restart in the window snapshot. The panel reopens, and the first listed request with a draft expands. Drafts are not sent until **Send**.
 
 ## Implementation inventory
 
-- `src/app/tasks.rs`: panel state, polling, drafts and saves
+- `src/app/tasks.rs`: panel state, polling and drafts
 - `src/app/tasks/api.rs`: HTTP client, token and project mapping
 - `src/app/tasks/api/walkthrough.rs`: walkthrough data and calls
 - `src/app/tasks/presentation.rs`: opens and asks for walkthroughs; keeps step notes
 - `src/app/tasks/walkthrough.rs`, `src/app/tasks/walkthrough/`: walkthrough page and pictures
 - `src/app/tasks/delivery.rs`: session messages and retry
 - `src/app/tasks/view.rs`: tabs, rows and details
-- `src/app/tasks/editor.rs`: correction form
+- `src/app/tasks/editor.rs`: **Request a Change** form and task comment
 - `src/app/tasks/links.rs`: links in descriptions
 - `src/app/tasks/media.rs`: pictures and video
 - `src/app/tasks/zoom.rs`, `src/app/image_view.rs`: zoom controls and the picture viewer
-- `src/app/restart.rs`: saves and restores correction drafts, step notes and undelivered messages
+- `src/app/restart.rs`: saves and restores change drafts, step notes and undelivered messages
 - `src/app/header.rs`: Tasks button
 - `src/app/keys.rs`, `src/app/render.rs`: keyboard focus and panel placement
 
 ## Tests asserting this spec
 
-- Unit tests in `src/app/tasks/api.rs`, `editor.rs`, `links.rs` and `media.rs`. The `lt serve` round trip in `api.rs` is ignored by default because it needs `~/.cache/panel-kit/{lt,sample.db}`.
+- Unit tests in `src/app/tasks/api.rs`, `links.rs` and `media.rs`. The `lt serve` round trip in `api.rs` is ignored by default because it needs `~/.cache/panel-kit/{lt,sample.db}`.
 
 - `src/app/tasks/view.rs` checks that an opened request scrolls its actions to the top.
-- `src/app/tasks/tests.rs` checks when **Fill Tasks** can be used again, stopping the poll, failed refresh and save, and restoring serialized correction drafts.
+- `src/app/tasks/tests.rs` checks when **Fill Tasks** can be used again, stopping the poll, keeping the text after a failed refresh or task comment, and restoring serialized change drafts.
 - `src/app/tasks/api/walkthrough.rs` checks the walkthrough and comment calls and invalid steps.
 - `src/app/tasks/walkthrough/picture.rs` checks that marked areas follow the picture size and accept clicks; `src/app/tasks/walkthrough/tests.rs` checks restoring step notes.
-- `src/app/tasks/delivery.rs` checks the receiving session, message text, steering, retry and no automatic resend; `src/app/restart/tests.rs` checks that undelivered messages survive a restart.
+- `src/app/tasks/delivery.rs` checks the receiving session, message text, steering, keeping a change pending until its receipt, retry and no automatic resend; `src/app/restart/tests.rs` checks that undelivered messages survive a restart.
 
 ## Out of scope
 
-- Creating requests or tasks, and editing implementation tasks: the panel only corrects request results, asks the session to fill Tasks, asks for walkthroughs and records step answers.
+- Creating requests or tasks, and editing implementation tasks: the panel only sends change requests, asks the session to fill Tasks, asks for walkthroughs and records step answers.
