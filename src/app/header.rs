@@ -239,8 +239,6 @@ impl ChatView {
         )
     }
 
-    /// The branch's pull request (`#4087 ✓ 4 ○ 1`, opens on GitHub) and,
-    /// while it is open and the session idle, Ship PR, which runs `/ship`.
     /// The web page of the open session's project, opened in the browser.
     fn render_project_link(&self) -> Option<impl IntoElement> {
         let session = self.selected_session()?;
@@ -253,6 +251,8 @@ impl ChatView {
         Some(div().debug_selector(|| "project-link".into()).child(button))
     }
 
+    /// The branch's pull request (`#4087 ✓ 4 ○ 1`, opens on GitHub) and,
+    /// while it is open and the session idle, Ship PR, which runs `/ship`.
     fn render_pull_request(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.shown_agent().is_some() {
             return None;
