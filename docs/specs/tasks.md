@@ -6,7 +6,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Access and dependencies
 
-- [ ] Use `https://tasks.sakuin.org` with the bearer token in `~/.config/llm-tasks/token` on the computer that runs Desktop. A missing or empty token shows an error in the panel.
+- [ ] Use `https://tasks.sakuin.org` with the bearer token in `~/.config/llm-tasks/token` on the computer that runs Desktop. Desktop checks the server certificate against the system trust store. A missing or empty token shows an error in the panel.
 - [ ] Require `ffmpeg` and `ffprobe` on `PATH` for video attachments. If either is missing, that video shows an error; requests, tasks and pictures still work.
 - [x] Retry transient read failures and report refusals. Do not repeat a save automatically.
 - [x] Accept only a loopback `http` address in `PI_DESKTOP_TASKS_URL`. Only debug builds read this variable.
@@ -14,7 +14,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 ### Panel
 
 - [ ] The checklist button in the session header opens and closes the panel. While open, it takes the place of the diff panel. It uses at most 34% of the window width to leave room for the conversation.
-- [ ] **Original requests** lists `partial` and `missing` requests first. **Implementation tasks** hides completed tasks whose title starts with `Pictures: `; their media shows under the linked request.
+- [ ] **Original requests** lists `partial` and `missing` requests first. Opening or closing a request keeps the list order and scroll position. **Implementation tasks** hides completed tasks whose title starts with `Pictures: `; their media shows under the linked request.
 - [x] Web addresses open in the browser; `lt-` ids open the task in the panel.
 - [x] Pictures show inline. Videos play, pause, resume and rewind inline. Unreadable videos show the reason.
 

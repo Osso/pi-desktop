@@ -98,8 +98,11 @@ impl Panel {
             (self.request_rows(b, cx), "No original requests")
         };
         let no_rows = rows.is_empty();
-        // A list with a new id starts at the top, where the expanded row is.
-        let list_id = format!("task-list-{:?}", self.expanded);
+        let list_id = if self.implementation {
+            format!("task-list-{:?}", self.expanded)
+        } else {
+            format!("request-list-{}", b.project)
+        };
         v_flex()
             .id(SharedString::from(list_id))
             .flex_1()
@@ -132,10 +135,8 @@ impl Panel {
         rows
     }
     fn request_rows(&self, b: &Board, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut requests: Vec<&Request> = b.requests.iter().collect();
-        requests.sort_by_key(|r| !self.is_expanded(&r.id));
         let mut rows = Vec::new();
-        for r in requests {
+        for r in &b.requests {
             rows.push(self.row(&r.id, &r.title, &r.fulfillment, cx));
             if self.is_expanded(&r.id) {
                 let editing = self.editors.contains_key(&r.id);
@@ -287,7 +288,7 @@ mod tests {
 
     use super::super::{
         Panel,
-        api::{Board, Item},
+        api::{Board, Item, Request},
     };
     use super::status_label;
     use crate::app::tests::{draw, open_test_window};
@@ -297,6 +298,41 @@ mod tests {
         assert_eq!(status_label("in_progress"), "In progress");
         assert_eq!(status_label("éteint"), "Éteint");
         assert_eq!(status_label(""), "");
+    }
+
+    #[gpui_kit::test]
+    fn opening_a_scrolled_request_keeps_it_under_the_pointer(cx: &mut TestAppContext) {
+        let requests = (0..80)
+            .map(|n| Request {
+                id: format!("r{n}"),
+                title: format!("Request {n}"),
+                ..Default::default()
+            })
+            .collect();
+        let (window, panel) = open_test_window(cx, |_, cx| {
+            cx.new(|_| Panel {
+                board: Some(Board {
+                    requests,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+        });
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let cursor = point(px(100.), px(245.));
+        visual.simulate_event(gpui_kit::ScrollEvent {
+            position: cursor,
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-600.))),
+            ..Default::default()
+        });
+        draw(cx, window);
+        visual.simulate_click(cursor, Modifiers::default());
+        let id = panel.read_with(cx, |p, _| p.expanded.clone()).unwrap();
+        assert!(id[1..].parse::<usize>().unwrap() > 10);
+        draw(cx, window);
+        visual.simulate_click(cursor, Modifiers::default());
+        assert_eq!(panel.read_with(cx, |p, _| p.expanded.clone()), None);
     }
 
     #[gpui_kit::test]
