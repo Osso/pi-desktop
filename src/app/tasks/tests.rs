@@ -268,6 +268,43 @@ fn the_panel_width_is_capped_in_narrow_windows(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui_kit::test]
+fn add_task_on_empty_board_focuses_title_and_ignores_blank_submit(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let panel = chat.update(cx, |chat, cx| {
+        let cwd = chat.selected_session().unwrap().cwd.clone();
+        let panel = chat.ensure_tasks(cx);
+        panel.update(cx, |panel, cx| {
+            panel.project_key = cwd;
+            panel.poll = Some(Task::ready(()));
+            panel.loaded(
+                Ok(api::Board {
+                    project: "empty".into(),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        chat.tasks.open = true;
+        cx.notify();
+        panel
+    });
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(size(px(1107.), px(720.)));
+    crate::app::tests::click(&mut visual, window, "add-task");
+    visual.simulate_keystrokes("ctrl-enter");
+    visual.simulate_input("New title");
+    draw(&mut visual, window);
+    panel.read_with(&visual, |p, cx| {
+        let form = p.current_addition().unwrap();
+        assert!(!form.busy);
+        assert_eq!(form.title.read(cx).value().to_string(), "New title");
+    });
+    let area = visual.debug_bounds("tasks-panel").unwrap();
+    let submit = visual.debug_bounds("add-task-submit").unwrap();
+    assert!(submit.right() <= area.right() && submit.bottom() <= area.bottom());
+}
+
 /// A counting task stands in for the poll loop, which would call `api::load`.
 #[gpui_kit::test]
 fn closing_the_panel_stops_its_polling(cx: &mut TestAppContext) {

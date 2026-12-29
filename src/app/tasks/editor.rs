@@ -216,10 +216,7 @@ impl Panel {
 mod tests {
     use super::{ChatView, Panel, api};
     use crate::app::tests::{click, draw, open_chat};
-    use gpui_kit::{
-        AnyWindowHandle, AppContext as _, Entity, Keystroke, Task, TestAppContext,
-        VisualTestContext,
-    };
+    use gpui_kit::{AnyWindowHandle, Entity, Keystroke, Task, TestAppContext, VisualTestContext};
 
     const REQUEST_ID: &str = "req-change";
 
