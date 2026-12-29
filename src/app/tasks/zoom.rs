@@ -16,6 +16,7 @@ use crate::app::{
     ChatView,
     image_view::{OVERLAY_MARGIN, fit_image},
 };
+
 const TOOLBAR_HEIGHT: Pixels = px(48.);
 const PAN_STEP: Pixels = px(48.);
 const LEVELS: [u16; 6] = [100, 125, 150, 200, 300, 400];
@@ -34,13 +35,17 @@ pub(in crate::app) struct Zoom {
 }
 
 impl Level {
-    fn adjacent(self, direction: i8) -> Self {
-        match (self, direction) {
-            (Self::Fit, 1) => Self::Fixed(0),
-            (Self::Fixed(0), -1) => Self::Fit,
-            (Self::Fixed(index), 1) => Self::Fixed((index + 1).min(LEVELS.len() - 1)),
-            (Self::Fixed(index), -1) => Self::Fixed(index - 1),
-            _ => self,
+    fn smaller(self) -> Self {
+        match self {
+            Self::Fit | Self::Fixed(0) => Self::Fit,
+            Self::Fixed(index) => Self::Fixed(index - 1),
+        }
+    }
+
+    fn larger(self) -> Self {
+        match self {
+            Self::Fit => Self::Fixed(0),
+            Self::Fixed(index) => Self::Fixed((index + 1).min(LEVELS.len() - 1)),
         }
     }
 
@@ -76,6 +81,23 @@ fn control(id: &'static str, label: &'static str) -> Button {
         .label(label)
 }
 
+fn center_picture(image: &Arc<RenderImage>, shown: Size<Pixels>, viewport: Size<Pixels>) -> Div {
+    let picture = img(image.clone())
+        .id("task-zoom-picture")
+        .flex_none()
+        .w(shown.width)
+        .h(shown.height)
+        .object_fit(ObjectFit::Fill)
+        .debug_selector(|| "image-preview".into());
+    div()
+        .flex()
+        .justify_center()
+        .items_center()
+        .w(viewport.width.max(shown.width))
+        .h(viewport.height.max(shown.height))
+        .child(picture)
+}
+
 impl Zoom {
     pub(in crate::app) fn render(
         &self,
@@ -104,10 +126,10 @@ impl Zoom {
         let fit = self.level_button("task-zoom-fit", "Fit", Level::Fit, cx);
         let actual = self.level_button("task-zoom-actual", "100%", Level::Fixed(0), cx);
         let smaller = self
-            .level_button("task-zoom-out", "−", self.level.adjacent(-1), cx)
+            .level_button("task-zoom-out", "−", self.level.smaller(), cx)
             .accessibility_label("Zoom out");
         let larger = self
-            .level_button("task-zoom-in", "+", self.level.adjacent(1), cx)
+            .level_button("task-zoom-in", "+", self.level.larger(), cx)
             .accessibility_label("Zoom in");
         let close = control("task-zoom-close", "Close")
             .on_click(cx.listener(|chat, _, window, cx| chat.close_image(window, cx)));
@@ -156,23 +178,7 @@ impl Zoom {
             .size_full()
             .overflow_scroll()
             .track_scroll(&self.scroll)
-            .child(
-                div()
-                    .flex()
-                    .justify_center()
-                    .items_center()
-                    .w(viewport.width.max(shown.width))
-                    .h(viewport.height.max(shown.height))
-                    .child(
-                        img(image.clone())
-                            .id("task-zoom-picture")
-                            .flex_none()
-                            .w(shown.width)
-                            .h(shown.height)
-                            .object_fit(ObjectFit::Fill)
-                            .debug_selector(|| "image-preview".into()),
-                    ),
-            );
+            .child(center_picture(image, shown, viewport));
         let bar = Scrollbar::new(&self.scroll)
             .mode(ScrollbarMode::Always)
             .viewport_from_layout();

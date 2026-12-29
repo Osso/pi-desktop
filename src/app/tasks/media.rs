@@ -421,9 +421,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     // Not `super::*`: gpui's own `test` macro would replace the standard one.
-    use gpui_kit::{
-        AppContext as _, Entity, Modifiers, Task, TestAppContext, VisualTestContext, px,
-    };
+    use gpui_kit::{Entity, Modifiers, Task, TestAppContext, VisualTestContext, px};
 
     use super::{Command, Content, Media};
     use crate::app::{
