@@ -1,5 +1,5 @@
-//! Tracker writes are complete before a message enters this outbox. This
-//! outbox sends parent RPCs without reading or writing the composer draft.
+//! Send Tasks panel messages to the parent session without interrupting a turn
+//! or changing the composer draft. Retry sends only the message, not a tracker write.
 
 use gpui_kit::{component::v_flex, *};
 use gpui_widgets::Button;
@@ -11,11 +11,21 @@ use crate::{
     theme::tokens,
 };
 
+const WALKTHROUGH_SKILL: &str =
+    "Use the skill walkthrough (~/.config/pi/agent/skills/walkthrough/SKILL.md)";
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(in crate::app) enum Message {
     Ask {
         title: String,
         request_id: String,
+    },
+    AskTask {
+        title: String,
+        task_id: String,
+    },
+    Fill {
+        project: String,
     },
     Change {
         request_title: String,
@@ -29,16 +39,19 @@ pub(in crate::app) enum Message {
 impl Message {
     fn title(&self) -> &str {
         match self {
-            Self::Ask { title, .. } => title,
+            Self::Ask { title, .. } | Self::AskTask { title, .. } => title,
+            Self::Fill { .. } => "Fill Tasks",
             Self::Change { request_title, .. } => request_title,
         }
     }
 
     fn prompt(&self) -> String {
         match self {
-            Self::Ask { title, request_id } => {
-                format!("Please prepare a walkthrough for {title} (request {request_id}).")
-            }
+            Self::Ask { title, request_id } => walkthrough_prompt("request", request_id, title),
+            Self::AskTask { title, task_id } => walkthrough_prompt("task", task_id, title),
+            Self::Fill { project } => format!(
+                "Alessio asks you to fill the Tasks panel of this project (project slug: {project}). {WALKTHROUGH_SKILL}: store all his original requests in his exact words with dates, with state and evidence, update the entries that exist, and link the tasks. Make walkthroughs only for requests where he asks for one. Do it beside your present work."
+            ),
             Self::Change {
                 request_title,
                 task_id,
@@ -52,6 +65,12 @@ impl Message {
     }
 }
 
+fn walkthrough_prompt(kind: &str, id: &str, title: &str) -> String {
+    format!(
+        "Alessio asks for a walkthrough of {kind} {id} \"{title}\". {WALKTHROUGH_SKILL}. For a task without a request, store the walkthrough on this task."
+    )
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 enum Issue {
     Failed(String),
@@ -59,11 +78,15 @@ enum Issue {
 }
 
 impl Issue {
-    fn status(&self) -> String {
+    fn status(&self, message: &Message) -> String {
+        let prefix = match message {
+            Message::Ask { .. } | Message::Change { .. } => "Tracker saved. ",
+            Message::AskTask { .. } | Message::Fill { .. } => "",
+        };
         match self {
-            Self::Failed(reason) => format!("Tracker saved. Session message failed: {reason}"),
+            Self::Failed(reason) => format!("{prefix}Session message failed: {reason}"),
             Self::Unconfirmed => {
-                "Tracker saved. Receipt not confirmed. Retry may send a duplicate.".into()
+                format!("{prefix}Receipt not confirmed. Retry may send a duplicate.")
             }
         }
     }
@@ -137,7 +160,7 @@ impl ChatView {
             ));
             return;
         }
-        let mut command = prompt_command(&delivery.message.prompt(), Vec::new(), "steer");
+        let mut command = prompt_command(&delivery.message.prompt(), Vec::new(), "followUp");
         command["id"] = Value::String(delivery.id.clone());
         let owner = &delivery.owner;
         if let Err(reason) = self
@@ -241,7 +264,8 @@ impl Delivery {
             return row.child("Sending session message…");
         };
         let id = self.id.clone();
-        row.child(div().text_color(tokens::error(cx)).child(issue.status()))
+        let status = issue.status(&self.message);
+        row.child(div().text_color(tokens::error(cx)).child(status))
             .child(
                 Button::new(SharedString::from(format!("retry-{id}")))
                     .xsmall()
@@ -293,6 +317,7 @@ mod tests {
             .update_window(window, |_, window, cx| {
                 chat.update(cx, |chat, cx| {
                     chat.links.clear();
+                    chat.session.main.set_running(true);
                     chat.select_agent(Some("helper".into()), cx);
                     chat.hosts.take_outbox(0);
                     chat.input
@@ -317,6 +342,7 @@ mod tests {
         assert_eq!(sent["sessionId"], "s1");
         assert_eq!(sent["runtimeInstanceId"], "r1");
         assert_eq!(sent["command"]["type"], "prompt");
+        assert_eq!(sent["command"]["streamingBehavior"], "followUp");
         assert_eq!(
             sent["command"]["message"],
             format!(
@@ -338,7 +364,11 @@ mod tests {
             assert_eq!(chat.input.read(cx).value(), "Keep my draft");
             assert!(chat.hosts.take_outbox(0).is_empty());
             let delivery = &chat.tasks.deliveries.items[0];
-            assert!(matches!(&delivery.issue, Some(Issue::Failed(reason)) if reason == "busy"));
+            let issue = delivery.issue.as_ref().expect("failed delivery retained");
+            assert_eq!(
+                issue.status(&delivery.message),
+                "Tracker saved. Session message failed: busy"
+            );
             let id = delivery.id.clone();
             chat.retry_task_message(&id, cx);
             let frames = chat.hosts.take_outbox(0);
@@ -347,12 +377,81 @@ mod tests {
         });
         assert_eq!(retried["sessionId"], sent["sessionId"]);
         assert_eq!(retried["command"]["message"], sent["command"]["message"]);
+        assert_eq!(retried["command"]["streamingBehavior"], "followUp");
         assert_ne!(retried["command"]["id"], sent["command"]["id"]);
         chat.update(cx, |chat, cx| chat.leave_session(cx));
         // A reply after leaving the parent still acknowledges this delivery.
         apply_frame(&chat, cx, receipt(&retried, true));
         chat.read_with(cx, |chat, _| {
             assert!(chat.tasks.deliveries.items.is_empty())
+        });
+    }
+
+    #[gpui_kit::test]
+    fn task_delivery_queues_task_asks_and_fills_without_claiming_a_tracker_write(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, chat) = open_chat(cx);
+        let cases = [
+            (
+                Message::AskTask {
+                    title: "Export reports".into(),
+                    task_id: "lt-42".into(),
+                },
+                "Alessio asks for a walkthrough of task lt-42 \"Export reports\". Use the skill walkthrough (~/.config/pi/agent/skills/walkthrough/SKILL.md). For a task without a request, store the walkthrough on this task.",
+            ),
+            (
+                Message::Fill {
+                    project: "report-tools".into(),
+                },
+                "Alessio asks you to fill the Tasks panel of this project (project slug: report-tools). Use the skill walkthrough (~/.config/pi/agent/skills/walkthrough/SKILL.md): store all his original requests in his exact words with dates, with state and evidence, update the entries that exist, and link the tasks. Make walkthroughs only for requests where he asks for one. Do it beside your present work.",
+            ),
+        ];
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.session.main.set_running(true);
+            let owner = chat.session.selected.clone().unwrap();
+            for (message, expected_prompt) in cases {
+                chat.deliver_task_message(owner.clone(), message, cx);
+                let frames = chat.hosts.take_outbox(0);
+                let [frame] = &frames[..] else {
+                    panic!("expected one parent RPC: {frames:?}");
+                };
+                assert_eq!(frame["sessionId"], owner.session_id);
+                assert_eq!(frame["command"]["type"], "prompt");
+                assert_eq!(frame["command"]["message"], expected_prompt);
+                assert_eq!(frame["command"]["streamingBehavior"], "followUp");
+
+                assert!(chat.on_task_delivery_response(
+                    owner.host,
+                    &json!({"type":"response", "command":"prompt", "id":frame["command"]["id"],
+                        "success":false, "error":"busy"}),
+                ));
+                let delivery = chat.tasks.deliveries.items.last().unwrap();
+                let issue = delivery.issue.as_ref().expect("missing failure status");
+                assert_eq!(
+                    issue.status(&delivery.message),
+                    "Session message failed: busy"
+                );
+
+                let id = delivery.id.clone();
+                chat.retry_task_message(&id, cx);
+                let frames = chat.hosts.take_outbox(0);
+                let [retried] = &frames[..] else {
+                    panic!("expected one retry: {frames:?}");
+                };
+                assert_eq!(retried["sessionId"], frame["sessionId"]);
+                assert_eq!(retried["command"]["message"], expected_prompt);
+                assert_eq!(retried["command"]["streamingBehavior"], "followUp");
+
+                chat.mark_task_deliveries_unconfirmed(|selected| selected == &owner);
+                let delivery = chat.tasks.deliveries.items.last().unwrap();
+                let issue = delivery.issue.as_ref().expect("missing unconfirmed status");
+                assert_eq!(
+                    issue.status(&delivery.message),
+                    "Receipt not confirmed. Retry may send a duplicate."
+                );
+            }
         });
     }
 
@@ -369,7 +468,7 @@ mod tests {
             assert_eq!(sent.len(), 1);
             assert_eq!(
                 sent[0]["command"]["message"],
-                "Please prepare a walkthrough for Export reports (request req-8)."
+                "Alessio asks for a walkthrough of request req-8 \"Export reports\". Use the skill walkthrough (~/.config/pi/agent/skills/walkthrough/SKILL.md). For a task without a request, store the walkthrough on this task."
             );
             sent.into_iter().next().unwrap()
         });
