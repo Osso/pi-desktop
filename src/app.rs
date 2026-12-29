@@ -188,9 +188,6 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self::without_hub(open, window, cx);
-        view.composer
-            .remote_copies
-            .remove_on_quit(cx, attach::run_cleanup_command);
         match crate::hub::load().and_then(|hubs| Ok((hubs, crate::hub::hostname()?))) {
             Ok((hubs, hostname)) => {
                 view.hosts = Hosts::new(&hubs[0].name, &hostname);

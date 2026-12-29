@@ -175,7 +175,8 @@ enum AttachMode {
     BusyObserver,
 }
 
-/// The data of a `read_session_file` reply (`mimeType`, base64 `data`), or its error.
+/// The data of a `read_session_file` (`mimeType`, base64 `data`) or
+/// `write_session_file` (`path`) reply, or its error.
 pub type FileReply = oneshot::Receiver<Result<Value, String>>;
 
 /// What an outer command id was for.
@@ -254,8 +255,8 @@ enum Pending {
     ListDirectory {
         path: String,
     },
-    /// `read_session_file`; dropped with the connection.
-    ReadFile(oneshot::Sender<Result<Value, String>>),
+    /// `read_session_file` or `write_session_file`; dropped with the connection.
+    SessionFile(oneshot::Sender<Result<Value, String>>),
     /// `move_session` to machine `to`; `dry_run` asks for the plan only.
     Move {
         session_id: String,
@@ -650,7 +651,23 @@ impl Host {
         let (reply, receiver) = oneshot::channel();
         self.request(
             json!({"type": "read_session_file", "sessionId": session_id, "path": path}),
-            Pending::ReadFile(reply),
+            Pending::SessionFile(reply),
+        );
+        Ok(receiver)
+    }
+
+    /// Store a file for `session_id`; the reply has the path at which its agent reads it.
+    fn write_session_file(
+        &mut self,
+        session_id: &str,
+        name: &str,
+        data: &str,
+    ) -> Result<FileReply, String> {
+        self.require_online()?;
+        let (reply, receiver) = oneshot::channel();
+        self.request(
+            json!({"type": "write_session_file", "sessionId": session_id, "name": name, "data": data}),
+            Pending::SessionFile(reply),
         );
         Ok(receiver)
     }

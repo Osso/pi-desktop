@@ -73,7 +73,7 @@ impl Host {
             Pending::ProjectMove { request, confirm } => {
                 self.project_move_reply(request, confirm, data)
             }
-            Pending::Detach | Pending::Hello | Pending::ListMachines | Pending::ReadFile(_) => {
+            Pending::Detach | Pending::Hello | Pending::ListMachines | Pending::SessionFile(_) => {
                 Vec::new()
             }
         }

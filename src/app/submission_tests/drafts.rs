@@ -204,11 +204,7 @@ fn switching_sessions_restores_only_their_own_text_and_attachments(cx: &mut Test
             &copied,
             UploadState::Copied("/fixture/a-copy.txt".into()),
         );
-        simulate_upload(
-            chat,
-            &copying,
-            UploadState::Copying("/fixture/a-pending.txt".into()),
-        );
+        simulate_upload(chat, &copying, UploadState::Copying(1));
         cx.notify();
     });
     submit_text(cx, window, &chat, "A prompt waiting for its files");

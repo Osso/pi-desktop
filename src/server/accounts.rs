@@ -652,6 +652,16 @@ impl Hosts {
         self.on_host(ix, |host| host.read_session_file(session_id, path))
     }
 
+    pub fn write_session_file(
+        &mut self,
+        ix: usize,
+        session_id: &str,
+        name: &str,
+        data: &str,
+    ) -> Result<FileReply, String> {
+        self.on_host(ix, |host| host.write_session_file(session_id, name, data))
+    }
+
     /// Ask every online machine for its archived sessions.
     pub fn list_archived_sessions(&mut self) -> Result<(), String> {
         // An error only when no hub is connected: the others still list theirs.
@@ -893,7 +903,7 @@ impl Hosts {
         message: Value,
     ) -> Vec<Event> {
         let result = pending.response_data(message);
-        if let Pending::ReadFile(reply) = pending {
+        if let Pending::SessionFile(reply) = pending {
             // The viewer may have closed.
             let _ = reply.send(result.map_err(|error| file_read_error(&error)));
             return Vec::new();

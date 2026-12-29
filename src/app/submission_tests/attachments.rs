@@ -1,101 +1,81 @@
 //! Attachment delivery, uploads, and file selection.
 
 use super::*;
+use crate::app::tests::apply_frame;
 
 #[gpui_kit::test]
-fn remote_cleanup_removes_only_completed_uploads_on_quit(cx: &mut TestAppContext) {
-    use std::{cell::RefCell, rc::Rc};
-
+fn a_file_for_another_machine_is_stored_there_and_the_message_names_the_copy(
+    cx: &mut TestAppContext,
+) {
     let (window, chat) = open_chat(cx);
-    draw(cx, window);
-    let commands = Rc::new(RefCell::new(Vec::new()));
-    let recorded = commands.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let file = fixture_file(dir.path(), "notes (1).txt");
+    std::fs::write(&file, "hi").unwrap();
     chat.update(cx, |chat, cx| {
         chat.links.clear();
-        chat.composer
-            .remote_copies
-            .remove_on_quit(cx, move |command| {
-                let argv: Vec<_> = std::iter::once(command.get_program())
-                    .chain(command.get_args())
-                    .map(|arg| arg.to_str().unwrap().to_owned())
-                    .collect();
-                recorded.borrow_mut().push(argv);
-                // A failed removal must not stop cleanup of the next machine.
-                if recorded.borrow().len() == 1 {
-                    anyhow::bail!("fixture: host unreachable");
-                }
-                Ok(())
-            });
-        let owner = chat.session.selected.clone().unwrap();
-        for (host, name, completion) in [
-            ("agent-server", "1-first.txt", Some(Ok(()))),
-            ("agent-server", "2-second.txt", Some(Ok(()))),
-            (
-                "agent-server",
-                "3-failed.txt",
-                Some(Err(anyhow::anyhow!("scp failed"))),
-            ),
-            ("aso", "4-third.txt", Some(Ok(()))),
-            ("unused", "5-pending.txt", None),
-        ] {
-            chat.hosts.list[0].host_id = host.into();
-            let file = Path::new(name);
-            let remote = format!("/tmp/pi-desktop-uploads/{name}");
-            simulate_upload(chat, file, UploadState::Copying(remote.clone()));
-            if name == "2-second.txt" {
-                // An upload can complete after the user removed its chip.
-                chat.remove_attachment(file, cx);
-            }
-            if let Some(result) = completion {
-                let result = chat
-                    .composer
-                    .remote_copies
-                    .copy_with(host, &remote, || result);
-                chat.finish_upload(&owner, file, remote, result, cx);
-                chat.remove_attachment(file, cx);
-            }
-        }
+        chat.hosts.take_outbox(0);
+        chat.attach_files(std::slice::from_ref(&file), cx);
     });
-    assert!(commands.borrow().is_empty());
-    drop(chat);
-    cx.update_window(window, |_, window, _| window.remove_window())
-        .unwrap();
+    submit_text(cx, window, &chat, "Read this");
     cx.run_until_parked();
-    cx.quit();
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    let [store] = frames.as_slice() else {
+        panic!("the message must wait for the copy: {frames:?}");
+    };
+    assert_eq!(store["type"], "write_session_file");
+    assert_eq!(store["sessionId"], "s1");
+    assert_eq!(store["name"], "notes (1).txt");
+    assert_eq!(store["data"], "aGk=");
+    let reply = json!({"type": "response", "command": "write_session_file", "id": store["id"],
+        "success": true, "data": {"path": "/sessions/s1-files/notes.txt"}});
+    apply_frame(&chat, cx, reply);
+    cx.run_until_parked();
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    let prompt = frames
+        .iter()
+        .find(|f| f["command"]["type"] == "prompt")
+        .unwrap();
     assert_eq!(
-        *commands.borrow(),
-        vec![
-            vec![
-                "ssh",
-                "-T",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=10",
-                "--",
-                "agent-server",
-                "rm",
-                "-f",
-                "--",
-                "/tmp/pi-desktop-uploads/1-first.txt",
-                "/tmp/pi-desktop-uploads/2-second.txt",
-            ],
-            vec![
-                "ssh",
-                "-T",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=10",
-                "--",
-                "aso",
-                "rm",
-                "-f",
-                "--",
-                "/tmp/pi-desktop-uploads/4-third.txt",
-            ],
-        ]
+        prompt["command"]["message"],
+        "Read this\n/sessions/s1-files/notes.txt"
     );
+}
+
+#[gpui_kit::test]
+fn a_refused_or_too_large_copy_returns_the_message_to_the_composer(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let small = fixture_file(dir.path(), "small.txt");
+    let large = fixture_file(dir.path(), "large.bin");
+    let sparse = std::fs::File::options().write(true).open(&large).unwrap();
+    sparse.set_len(40 * 1024 * 1024 + 1).unwrap();
+    for (file, reason) in [(&small, "disk quota"), (&large, "larger than 40 MiB")] {
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.composer.files.clear();
+            chat.hosts.take_outbox(0);
+            chat.attach_files(std::slice::from_ref(file), cx);
+        });
+        submit_text(cx, window, &chat, "Read this");
+        cx.run_until_parked();
+        for store in chat.update(cx, |chat, _| chat.hosts.take_outbox(0)) {
+            assert_eq!(store["type"], "write_session_file");
+            let reply = json!({"type": "response", "command": "write_session_file",
+                "id": store["id"], "success": false, "error": "disk quota"});
+            apply_frame(&chat, cx, reply);
+        }
+        cx.run_until_parked();
+        draw(cx, window);
+        chat.update(cx, |chat, cx| {
+            assert_eq!(chat.input.read(cx).value(), "Read this");
+            assert_eq!(chat.composer.files, [file.clone()]);
+            let Some(UploadState::Failed(error)) = chat.upload_state(file) else {
+                panic!("the copy did not fail");
+            };
+            assert!(error.contains(reason), "{error}");
+            assert!(chat.hosts.take_outbox(0).is_empty());
+        });
+    }
 }
 
 #[gpui_kit::test]
@@ -146,7 +126,7 @@ fn attachment_delivery_keeps_the_recipient_selected_at_submit(cx: &mut TestAppCo
                 json!({"id":"b","lifecycle":"running"}),
             ]);
             chat.select_agent(from.map(str::to_owned), cx);
-            simulate_upload(chat, file, UploadState::Copying("/remote/notes.txt".into()));
+            simulate_upload(chat, file, UploadState::Copying(1));
             chat.session.selected.clone().unwrap()
         });
         draw(cx, window);
@@ -168,7 +148,7 @@ fn attachment_delivery_keeps_the_recipient_selected_at_submit(cx: &mut TestAppCo
                     .iter()
                     .all(|f| f["command"]["type"] == "get_agent_messages")
             );
-            chat.finish_upload(&owner, file, "/remote/notes.txt".into(), Ok(()), cx);
+            chat.finish_upload(&owner, file, 1, Ok("/remote/notes.txt".into()), cx);
             let sent = chat.hosts.take_outbox(0);
             assert_eq!(sent.len(), 1);
             let command = &sent[0]["command"];
@@ -279,11 +259,7 @@ fn a_childs_acknowledgement_keeps_another_childs_upload_of_the_same_file(cx: &mu
         let frame = chat.hosts.take_outbox(0).pop().unwrap();
         assert_eq!(frame["command"]["agentId"], "a");
         chat.select_agent(Some("b".into()), cx);
-        simulate_upload(
-            chat,
-            file,
-            UploadState::Copying("/remote/second.txt".into()),
-        );
+        simulate_upload(chat, file, UploadState::Copying(2));
         chat.hosts.take_outbox(0);
         frame
     });
@@ -292,7 +268,7 @@ fn a_childs_acknowledgement_keeps_another_childs_upload_of_the_same_file(cx: &mu
         assert!(chat.hosts.take_outbox(0).is_empty());
         chat.apply_rpc(json!({"type":"response", "command":"steer_agent", "id":first["command"]["id"], "success":true}), cx);
         let owner = chat.session.selected.clone().unwrap();
-        chat.finish_upload(&owner, file, "/remote/second.txt".into(), Ok(()), cx);
+        chat.finish_upload(&owner, file, 2, Ok("/remote/second.txt".into()), cx);
         let sent = chat.hosts.take_outbox(0);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0]["command"]["agentId"], "b");
@@ -406,15 +382,15 @@ fn copies_finishing_on_either_side_of_a_draft_switch_stay_with_their_files(
     let owner = chat.update(cx, |chat, cx| {
         chat.links.clear();
         let owner = chat.session.selected.clone().unwrap();
-        simulate_upload(chat, before, UploadState::Copying("/uploaded/first".into()));
-        simulate_upload(chat, after, UploadState::Copying("/uploaded/second".into()));
+        simulate_upload(chat, before, UploadState::Copying(1));
+        simulate_upload(chat, after, UploadState::Copying(2));
         chat.leave_session(cx);
-        chat.finish_upload(&owner, before, "/uploaded/first".into(), Ok(()), cx);
+        chat.finish_upload(&owner, before, 1, Ok("/uploaded/first".into()), cx);
         owner
     });
     draw(cx, window);
     chat.update(cx, |chat, cx| {
-        chat.finish_upload(&owner, after, "/uploaded/second".into(), Ok(()), cx);
+        chat.finish_upload(&owner, after, 2, Ok("/uploaded/second".into()), cx);
         assert!(chat.composer.files.is_empty());
     });
     switch_session_and_render(cx, window, &chat, "s1", "r1");
@@ -437,14 +413,14 @@ fn a_removed_upload_cannot_release_a_prompt_waiting_for_its_replacement(cx: &mut
     let file = Path::new("report.txt");
     let owner = chat.update(cx, |chat, cx| {
         chat.links.clear();
-        simulate_upload(chat, file, UploadState::Copying("/old/report.txt".into()));
+        simulate_upload(chat, file, UploadState::Copying(1));
         chat.remove_attachment(file, cx);
-        simulate_upload(chat, file, UploadState::Copying("/new/report.txt".into()));
+        simulate_upload(chat, file, UploadState::Copying(2));
         chat.session.selected.clone().unwrap()
     });
     submit_text(cx, window, &chat, "Use the replacement");
     chat.update(cx, |chat, cx| {
-        chat.finish_upload(&owner, file, "/old/report.txt".into(), Ok(()), cx);
+        chat.finish_upload(&owner, file, 1, Ok("/old/report.txt".into()), cx);
         assert!(
             !chat
                 .hosts
@@ -452,7 +428,7 @@ fn a_removed_upload_cannot_release_a_prompt_waiting_for_its_replacement(cx: &mut
                 .iter()
                 .any(|f| f["command"]["type"] == "prompt")
         );
-        chat.finish_upload(&owner, file, "/new/report.txt".into(), Ok(()), cx);
+        chat.finish_upload(&owner, file, 2, Ok("/new/report.txt".into()), cx);
         let frames = chat.hosts.take_outbox(0);
         let prompts: Vec<_> = frames
             .iter()
@@ -497,15 +473,15 @@ fn a_picture_saved_again_after_its_copy_is_copied_again_before_sending(cx: &mut 
             prompts(chat).is_empty(),
             "the message waits for the new copy"
         );
-        let UploadState::Copying(remote) = &chat.composer.uploads[&shot].state else {
+        let UploadState::Copying(copy) = &chat.composer.uploads[&shot].state else {
             panic!("the changed picture is not copied again");
         };
-        let remote = remote.clone();
+        let copy = *copy;
         let owner = chat.session.selected.clone().unwrap();
-        chat.finish_upload(&owner, &shot, remote.clone(), Ok(()), cx);
+        chat.finish_upload(&owner, &shot, copy, Ok("/remote/new.png".into()), cx);
         let sent = prompts(chat);
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0]["message"], format!("Look\n{remote}"));
+        assert_eq!(sent[0]["message"], "Look\n/remote/new.png");
         assert_eq!(sent[0]["images"][0]["data"], "bmV3IHBpY3R1cmU=");
     });
 }

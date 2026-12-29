@@ -388,7 +388,7 @@ mod tests {
                 Upload {
                     host: "agent-server".into(),
                     modified: None,
-                    state: UploadState::Copying("/remote/pending.txt".into()),
+                    state: UploadState::Copying(1),
                 },
             );
             chat.composer.waiting.push_back(WaitingSend {

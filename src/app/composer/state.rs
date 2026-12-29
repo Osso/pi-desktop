@@ -25,7 +25,7 @@ pub(in crate::app) struct ComposerState {
     pub(in crate::app) files: Vec<std::path::PathBuf>,
     /// Their copies on the session's machine when it is another one.
     pub(in crate::app) uploads: crate::app::attach::Uploads,
-    pub(in crate::app) remote_copies: crate::app::attach::RemoteCopies,
+    pub(in crate::app) next_upload: u64,
     /// Messages sent while their attachments still copied, oldest first.
     pub(in crate::app) waiting: std::collections::VecDeque<crate::app::attach::WaitingSend>,
     /// While a turn runs, Enter queues a follow-up instead of steering.

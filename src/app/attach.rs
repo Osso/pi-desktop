@@ -1,24 +1,24 @@
 //! Files attached with the composer's paperclip (a file picker), dropped on
 //! the window, or pasted (see [`super::paste`]). A session on this computer
 //! reads them at their paths. Another machine cannot: images travel in the
-//! prompt as `ImageContent`, and every attached file is also copied there with
-//! `scp` as soon as it is attached (a video can take a while), so the message
-//! names the copy. The machine's host id is its ssh name, as for the hub.
+//! prompt as `ImageContent`, and its pi server stores a copy of every attached
+//! file for the session as soon as it is attached (`write_session_file`), so
+//! the message names the copy. The copy stays until the session is deleted.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use anyhow::{Context as _, Result, bail};
+use base64::Engine as _;
 use gpui_kit::*;
 
 use super::ChatView;
 use super::hosts::Selected;
+use crate::server::FileReply;
 
-/// The directory the copies go to on the other machine.
-const UPLOAD_DIR: &str = "/tmp/pi-desktop-uploads";
+/// The largest file the pi server stores for a session.
+const COPY_LIMIT: u64 = 40 * 1024 * 1024;
 
 /// The copy of an attached file on the machine it was attached for.
 pub(super) struct Upload {
@@ -33,7 +33,8 @@ fn modified(path: &Path) -> Option<SystemTime> {
 }
 
 pub(super) enum UploadState {
-    Copying(String),
+    /// The number of the copy: a later copy of the same file replaces it.
+    Copying(u64),
     Copied(String),
     Failed(String),
 }
@@ -52,125 +53,13 @@ pub(super) fn image_mime_type(path: &Path) -> Option<&'static str> {
     }
 }
 
-/// The path of the copy of `local` on the other machine: a unique prefix and
-/// the file name with only safe characters.
-fn remote_path(local: &Path, nanos: u128) -> String {
-    let name: String = local
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "file".into())
-        .chars()
-        .map(|c| match c {
-            'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' | '_' => c,
-            _ => '_',
-        })
-        .collect();
-    format!("{UPLOAD_DIR}/{nanos}-{name}")
-}
-
-/// Copy `local` to `host:remote` (blocking).
-fn copy_to_host(host: &str, local: &Path, remote: &str) -> Result<()> {
-    let mkdir = Command::new("ssh")
-        .args(crate::hub::SSH_OPTIONS)
-        .args([host, "mkdir", "-p", UPLOAD_DIR])
-        .output()
-        .context("start ssh")?;
-    if !mkdir.status.success() {
-        bail!(
-            "ssh {host}: {}",
-            String::from_utf8_lossy(&mkdir.stderr).trim()
-        );
+/// The file's content in base64 (blocking).
+fn encode_file(path: &Path) -> Result<String> {
+    let size = std::fs::metadata(path)?.len();
+    if size > COPY_LIMIT {
+        bail!("the file is larger than 40 MiB, the limit for a session on another machine");
     }
-    let copy = Command::new("scp")
-        .arg("-q")
-        .args(crate::hub::SSH_OPTIONS)
-        .arg(local)
-        .arg(format!("{host}:{remote}"))
-        .output()
-        .context("start scp")?;
-    if !copy.status.success() {
-        bail!(
-            "scp to {host}: {}",
-            String::from_utf8_lossy(&copy.stderr).trim()
-        );
-    }
-    Ok(())
-}
-
-/// Successful transfers outlive their attachment chips and drafts. Keep the
-/// registry shared with the copy workers and the application's quit callback.
-#[derive(Clone, Default)]
-pub(super) struct RemoteCopies(Arc<Mutex<BTreeMap<String, Vec<String>>>>);
-
-impl RemoteCopies {
-    pub(super) fn copy_with(
-        &self,
-        host: &str,
-        remote: &str,
-        copy: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
-        copy()?;
-        self.0
-            .lock()
-            .expect("remote copies")
-            .entry(host.to_owned())
-            .or_default()
-            .push(remote.to_owned());
-        Ok(())
-    }
-
-    pub(super) fn remove_on_quit(
-        &self,
-        cx: &App,
-        mut run: impl FnMut(Command) -> Result<()> + 'static,
-    ) {
-        let copies = self.clone();
-        cx.on_app_quit(move |_| {
-            // GPUI gives asynchronous quit handlers only a short grace period.
-            copies.remove_all(&mut run);
-            async {}
-        })
-        .detach();
-    }
-
-    fn remove_all(&self, mut run: impl FnMut(Command) -> Result<()>) {
-        let copies = std::mem::take(&mut *self.0.lock().expect("remote copies"));
-        for (host, paths) in copies {
-            let mut command = Command::new("ssh");
-            command
-                .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--"])
-                .args([&host, "rm", "-f", "--"])
-                .args(paths);
-            if let Err(error) = run(command) {
-                log::warn!("could not remove remote attachments on {host}: {error:#}");
-            }
-        }
-    }
-}
-
-/// Bound the whole SSH command, not just the connection attempt.
-pub(super) fn run_cleanup_command(mut command: Command) -> Result<()> {
-    const TIMEOUT: Duration = Duration::from_secs(10);
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .spawn()
-        .context("start ssh")?;
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        if let Some(status) = child.try_wait().context("wait for ssh")? {
-            if status.success() {
-                return Ok(());
-            }
-            bail!("ssh exited with {status}");
-        }
-        if Instant::now() >= deadline {
-            child.kill().context("kill timed-out ssh")?;
-            child.wait().context("reap timed-out ssh")?;
-            bail!("ssh timed out after {} seconds", TIMEOUT.as_secs());
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    Ok(base64::engine::general_purpose::STANDARD.encode(std::fs::read(path)?))
 }
 
 /// A message sent while its attachments still copied to the session's
@@ -406,44 +295,60 @@ impl ChatView {
             return;
         }
         let host = host.host_id.clone();
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let remote = remote_path(&path, nanos);
+        self.composer.next_upload += 1;
+        let copy = self.composer.next_upload;
         let (_, uploads) = self.attachment_draft_for(Some(owner));
         uploads.insert(
             path.clone(),
             Upload {
-                host: host.clone(),
-                state: UploadState::Copying(remote.clone()),
+                host,
+                state: UploadState::Copying(copy),
                 modified: modified(&path),
             },
         );
-        self.start_upload(owner.clone(), host, path, remote, cx);
+        self.start_upload(owner.clone(), path, copy, cx);
     }
 
-    fn start_upload(
-        &self,
-        owner: Selected,
-        host: String,
-        path: PathBuf,
-        remote: String,
-        cx: &mut Context<Self>,
-    ) {
-        let copying = {
-            let (path, remote) = (path.clone(), remote.clone());
-            let copies = self.composer.remote_copies.clone();
-            cx.background_executor().spawn(async move {
-                copies.copy_with(&host, &remote, || copy_to_host(&host, &path, &remote))
-            })
+    fn start_upload(&self, owner: Selected, path: PathBuf, copy: u64, cx: &mut Context<Self>) {
+        let encoding = {
+            let path = path.clone();
+            cx.background_executor()
+                .spawn(async move { encode_file(&path) })
         };
         cx.spawn(async move |this, cx| {
-            let result = copying.await;
+            let result = async {
+                let data = encoding.await?;
+                let reply = this
+                    .update(cx, |this, cx| this.store_copy(&owner, &path, &data, cx))?
+                    .map_err(anyhow::Error::msg)?;
+                let reply = reply
+                    .await
+                    .context("the connection to the pi server ended")?;
+                let stored = reply.map_err(anyhow::Error::msg)?;
+                let remote = stored["path"].as_str().context("the reply has no path")?;
+                Ok(remote.to_owned())
+            }
+            .await;
             let _ = this.update(cx, |this, cx| {
-                this.finish_upload(&owner, &path, remote, result, cx)
+                this.finish_upload(&owner, &path, copy, result, cx)
             });
         })
         .detach();
+    }
+
+    fn store_copy(
+        &mut self,
+        owner: &Selected,
+        path: &Path,
+        data: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<FileReply, String> {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let reply = self
+            .hosts
+            .write_session_file(owner.host, &owner.session_id, &name, data)?;
+        self.flush(cx);
+        Ok(reply)
     }
 
     /// Selection can change before the next render moves the old draft out
@@ -452,8 +357,8 @@ impl ChatView {
         &mut self,
         owner: &Selected,
         path: &Path,
-        remote: String,
-        result: Result<()>,
+        copy: u64,
+        result: Result<String>,
         cx: &mut Context<Self>,
     ) {
         let upload = if self.composer.draft_owner.as_ref() == Some(owner) {
@@ -467,11 +372,11 @@ impl ChatView {
         let Some(upload) = upload else {
             return;
         };
-        if !matches!(&upload.state, UploadState::Copying(target) if *target == remote) {
+        if !matches!(&upload.state, UploadState::Copying(running) if *running == copy) {
             return;
         }
         upload.state = match result {
-            Ok(()) => UploadState::Copied(remote),
+            Ok(remote) => UploadState::Copied(remote),
             Err(error) => UploadState::Failed(format!("{error:#}")),
         };
         if self.session.selected.as_ref() == Some(owner) {
@@ -520,8 +425,7 @@ impl ChatView {
 #[cfg(test)]
 mod tests {
     use super::{
-        Upload, UploadState, Uploads, WaitingSend, image_mime_type, message_paths, remote_path,
-        take_copied,
+        Upload, UploadState, Uploads, WaitingSend, image_mime_type, message_paths, take_copied,
     };
     use std::collections::VecDeque;
     use std::path::{Path, PathBuf};
@@ -550,7 +454,7 @@ mod tests {
         let copying_to = |host: &str| Upload {
             host: host.into(),
             modified: None,
-            state: UploadState::Copying("/tmp/pi-desktop-uploads/9-shot.png".into()),
+            state: UploadState::Copying(9),
         };
         uploads.insert(shot.into(), copying_to("aso"));
         let mut waiting = VecDeque::from([
@@ -566,7 +470,7 @@ mod tests {
             Upload {
                 host: "aso".into(),
                 modified: None,
-                state: UploadState::Copied("/tmp/pi-desktop-uploads/9-shot.png".into()),
+                state: UploadState::Copied("/sessions/s1-files/9-shot.png".into()),
             },
         );
         let sent = take_copied(&mut waiting, Some("aso"), &uploads);
@@ -574,7 +478,7 @@ mod tests {
         assert!(waiting.is_empty());
         assert_eq!(
             message_paths(&sent[0].files, Some("aso"), &uploads).unwrap(),
-            ["/tmp/pi-desktop-uploads/9-shot.png"]
+            ["/sessions/s1-files/9-shot.png"]
         );
 
         // A failed copy ends the wait too; sending it then reports the failure.
@@ -583,7 +487,7 @@ mod tests {
             Upload {
                 host: "aso".into(),
                 modified: None,
-                state: UploadState::Failed("scp to aso: denied".into()),
+                state: UploadState::Failed("the disk is full".into()),
             },
         );
         waiting.push_back(message("retry", &[shot]));
@@ -591,7 +495,7 @@ mod tests {
         assert_eq!(typed(&sent), ["retry"]);
         assert_eq!(
             message_paths(&sent[0].files, Some("aso"), &uploads).unwrap_err(),
-            "Could not copy /tmp/pi-clipboard-1-2.png: scp to aso: denied"
+            "Could not copy /tmp/pi-clipboard-1-2.png: the disk is full"
         );
 
         // A session on this computer reads the file itself: nothing waits.
@@ -601,11 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn copies_keep_a_safe_file_name_under_the_upload_dir() {
-        assert_eq!(
-            remote_path(Path::new("/home/me/My clip (1).mp4"), 42),
-            "/tmp/pi-desktop-uploads/42-My_clip__1_.mp4"
-        );
+    fn image_types_follow_the_extension() {
         assert!(
             image_mime_type(Path::new("/a/B.PNG")) == Some("image/png")
                 && image_mime_type(Path::new("/a/b.mp4")).is_none()
@@ -630,33 +530,26 @@ mod tests {
         };
         uploads.insert(
             clip.clone(),
-            upload(UploadState::Copied(
-                "/tmp/pi-desktop-uploads/1-clip.mp4".into(),
-            )),
+            upload(UploadState::Copied("/sessions/s1-files/1-clip.mp4".into())),
         );
         assert_eq!(
             message_paths(&files, Some("aso"), &uploads).unwrap_err(),
             "/tmp/shot.png is not on aso"
         );
-        uploads.insert(
-            shot.clone(),
-            upload(UploadState::Copying("/tmp/partial".into())),
-        );
+        uploads.insert(shot.clone(), upload(UploadState::Copying(1)));
         assert_eq!(
             message_paths(&files, Some("aso"), &uploads).unwrap_err(),
             "/tmp/shot.png is still copying to aso"
         );
         uploads.insert(
             shot.clone(),
-            upload(UploadState::Copied(
-                "/tmp/pi-desktop-uploads/2-shot.png".into(),
-            )),
+            upload(UploadState::Copied("/sessions/s1-files/2-shot.png".into())),
         );
         assert_eq!(
             message_paths(&files, Some("aso"), &uploads).unwrap(),
             [
-                "/tmp/pi-desktop-uploads/1-clip.mp4",
-                "/tmp/pi-desktop-uploads/2-shot.png"
+                "/sessions/s1-files/1-clip.mp4",
+                "/sessions/s1-files/2-shot.png"
             ]
         );
         assert_eq!(
@@ -665,11 +558,11 @@ mod tests {
         );
         uploads.insert(
             clip.clone(),
-            upload(UploadState::Failed("scp to aso: denied".into())),
+            upload(UploadState::Failed("the disk is full".into())),
         );
         assert_eq!(
             message_paths(&files[..1], Some("aso"), &uploads).unwrap_err(),
-            "Could not copy /home/me/clip.mp4: scp to aso: denied"
+            "Could not copy /home/me/clip.mp4: the disk is full"
         );
     }
 }
