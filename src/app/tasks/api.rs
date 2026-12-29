@@ -5,6 +5,8 @@
 //! replaces the production server, so that tests never reach it.
 
 use std::{
+    fmt,
+    io::Cursor,
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -12,8 +14,8 @@ use std::{
 use anyhow::{Context as _, Result, bail, ensure};
 use reqwest::{
     Method, StatusCode, Url,
-    blocking::{Client, Response},
-    header,
+    blocking::{Body, Client, Response},
+    header, redirect,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -69,6 +71,36 @@ pub fn load(key: &str) -> Result<Board> {
     Api::from_env()?.load(key)
 }
 
+/// Create a task once. If the response does not confirm the outcome, look for
+/// the task among those whose IDs are not in `known`.
+pub fn create(project: &str, title: &str, description: &str, known: &[String]) -> Result<Item> {
+    Api::from_env()?.create(project, title, description, known)
+}
+
+/// Find one exact match that was not in the task list before creation.
+pub fn reconcile(
+    project: &str,
+    title: &str,
+    description: &str,
+    known: &[String],
+) -> Result<Option<Item>> {
+    let api = Api::from_env().context(Uncertain)?;
+    api.reconcile(project, title, description, known)
+        .context(Uncertain)
+}
+
+/// The task might have been created. Check the task list before posting again.
+#[derive(Debug)]
+pub struct Uncertain;
+
+impl fmt::Display for Uncertain {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Task creation is uncertain. Check the task list before trying again.")
+    }
+}
+
+impl std::error::Error for Uncertain {}
+
 /// The images and videos attached to a task, each with its MIME type.
 pub fn media(task_id: &str) -> Result<Vec<(Vec<u8>, String)>> {
     Api::from_env()?.media(task_id)
@@ -96,7 +128,9 @@ impl Api {
 
     fn new(base: Url, token: &str) -> Result<Self> {
         ensure!(!token.is_empty(), "the tasks token is empty");
-        let mut client = Client::builder().timeout(Duration::from_secs(30));
+        let mut client = Client::builder()
+            .timeout(Duration::from_secs(30))
+            .redirect(redirect::Policy::none());
         if base.scheme() == "http" {
             // A proxy would carry the loopback request and its token away.
             client = client.no_proxy();
@@ -123,6 +157,51 @@ impl Api {
             requests,
             tasks,
         })
+    }
+
+    fn create(
+        &self,
+        project: &str,
+        title: &str,
+        description: &str,
+        known: &[String],
+    ) -> Result<Item> {
+        let payload = serde_json::json!({
+            "project": project,
+            "title": title,
+            "description": description,
+        });
+        let response = self.send_raw(Method::POST, "tasks", &[], Some(&payload));
+        if response.as_ref().is_ok_and(|response| {
+            let status = response.status();
+            status.is_client_error() && status != StatusCode::REQUEST_TIMEOUT
+        }) {
+            return read_created_task(response?);
+        }
+        let post_error = match response.and_then(read_created_task) {
+            Ok(item) => return Ok(item),
+            Err(error) => error,
+        };
+        self.reconcile(project, title, description, known)
+            .and_then(|item| item.context("no new matching task was found"))
+            .map_err(|error| post_error.context(format!("could not reconcile the POST: {error:#}")))
+            .context(Uncertain)
+    }
+
+    fn reconcile(
+        &self,
+        project: &str,
+        title: &str,
+        description: &str,
+        known: &[String],
+    ) -> Result<Option<Item>> {
+        let tasks = self.get_list("tasks", &[("project", project)], parse_item)?;
+        let mut matches = tasks.into_iter().filter(|task| {
+            task.title == title && task.description == description && !known.contains(&task.id)
+        });
+        let first = matches.next();
+        ensure!(matches.next().is_none(), "more than one new task matches");
+        Ok(first)
     }
 
     fn media(&self, task_id: &str) -> Result<Vec<(Vec<u8>, String)>> {
@@ -193,9 +272,12 @@ impl Api {
                 .bearer_auth(&self.token)
                 .header("X-LT-Actor", "pi-desktop");
             if let Some(body) = body {
+                let bytes = serde_json::to_vec(body)?;
+                // A non-reusable body also prevents transport-level replays.
+                let len = bytes.len() as u64;
                 request = request
                     .header(header::CONTENT_TYPE, "application/json")
-                    .body(serde_json::to_vec(body)?);
+                    .body(Body::sized(Cursor::new(bytes), len));
             }
             let result = request.send();
             let wait = match &result {
@@ -280,6 +362,17 @@ fn check_status(response: Response, what: &str) -> Result<Response> {
         .and_then(|value| value["error"].as_str().map(str::to_owned))
         .unwrap_or(body);
     bail!("{what}: {status}: {message}")
+}
+
+fn read_created_task(response: Response) -> Result<Item> {
+    let response = check_status(response, "POST /tasks")?;
+    let status = response.status();
+    ensure!(
+        status == StatusCode::CREATED,
+        "POST /tasks: expected 201 Created, got {status}"
+    );
+    let value = read_json(response).context("read POST /tasks")?;
+    parse_item(&value).context("read POST /tasks")
 }
 
 fn read_json<T: DeserializeOwned>(response: Response) -> Result<T> {
@@ -524,6 +617,130 @@ mod tests {
         assert_eq!(api.get_list("tasks", &[], parse_item).unwrap(), []);
         let err = api.get_list("tasks", &[], parse_item).unwrap_err();
         assert_eq!(err.to_string(), "GET /tasks: 409 Conflict: nope");
+    }
+
+    const TASK_TITLE: &str = "  Fix the Café label  ";
+    const TASK_DESCRIPTION: &str = "First line.\nSecond line.";
+    const PROJECT_TASKS: &str = "GET /tasks?project=demo";
+    const CREATED_TASK: &[u8] =
+        br#"{"id":"lt-new","title":"Saved title","description":null,"status":"todo"}"#;
+
+    fn create_exchange(status: &str, body: &[u8]) -> Exchange {
+        Exchange::new("POST /tasks", status, body).with_payload(serde_json::json!({
+            "project": "demo",
+            "title": TASK_TITLE,
+            "description": TASK_DESCRIPTION,
+        }))
+    }
+
+    #[test]
+    fn create_posts_exact_fields_and_reads_created_task() {
+        let api = serve(vec![create_exchange("201 Created", CREATED_TASK)]);
+        let item = api
+            .create("demo", TASK_TITLE, TASK_DESCRIPTION, &[])
+            .unwrap();
+        assert_eq!(
+            item,
+            Item {
+                id: "lt-new".into(),
+                title: "Saved title".into(),
+                description: String::new(),
+                status: "todo".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn create_reconciles_uncertain_post_without_resending_it() {
+        let task = |id, title, description| serde_json::json!({"id": id, "title": title, "description": description, "status": "todo"});
+        let matching_tasks = serde_json::json!([
+            task("lt-known", TASK_TITLE, TASK_DESCRIPTION),
+            task("lt-short-title", TASK_TITLE.trim(), TASK_DESCRIPTION),
+            task("lt-short-description", TASK_TITLE, "First line."),
+            task("lt-new", TASK_TITLE, TASK_DESCRIPTION),
+        ]);
+        let redirect = Exchange {
+            response: b"HTTP/1.1 303 See Other\r\nLocation: /tasks\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+            ..create_exchange("303 See Other", b"")
+        };
+        for post in [create_exchange("503 Service Unavailable", b""), redirect] {
+            let api = serve(vec![
+                post,
+                Exchange::new(
+                    PROJECT_TASKS,
+                    "200 OK",
+                    matching_tasks.to_string().as_bytes(),
+                ),
+            ]);
+            let known = ["lt-known".into()];
+            let item = api
+                .create("demo", TASK_TITLE, TASK_DESCRIPTION, &known)
+                .unwrap();
+            assert_eq!(item.id, "lt-new");
+        }
+    }
+
+    #[test]
+    fn create_reports_uncertainty_when_reconciliation_cannot_confirm() {
+        let matching_task = |id| {
+            serde_json::json!({
+                "id": id, "title": TASK_TITLE, "description": TASK_DESCRIPTION, "status": "todo",
+            })
+        };
+        let duplicates = serde_json::json!([matching_task("lt-1"), matching_task("lt-2")]);
+        let cases = [
+            (
+                create_exchange("200 OK", CREATED_TASK),
+                Exchange::new(PROJECT_TASKS, "200 OK", b"[]"),
+                "expected 201 Created, got 200 OK",
+                "no new matching task was found",
+            ),
+            (
+                create_exchange("201 Created", b"[]"),
+                Exchange::new(PROJECT_TASKS, "200 OK", duplicates.to_string().as_bytes()),
+                "`id` is not a string",
+                "more than one new task matches",
+            ),
+            (
+                Exchange {
+                    response: Vec::new(),
+                    ..create_exchange("201 Created", b"")
+                },
+                Exchange::new(
+                    PROJECT_TASKS,
+                    "403 Forbidden",
+                    br#"{"error":"not allowed"}"#,
+                ),
+                "POST /tasks",
+                "403 Forbidden: not allowed",
+            ),
+        ];
+        for (post, read, post_failure, read_failure) in cases {
+            let api = serve(vec![post, read]);
+            let error = api
+                .create("demo", TASK_TITLE, TASK_DESCRIPTION, &[])
+                .unwrap_err();
+            assert!(error.is::<Uncertain>());
+            let message = format!("{error:#}");
+            assert!(message.contains(post_failure), "{message}");
+            assert!(message.contains(read_failure), "{message}");
+        }
+    }
+
+    #[test]
+    fn create_reports_refusal_without_reconciling() {
+        let api = serve(vec![create_exchange(
+            "422 Unprocessable Entity",
+            br#"{"error":"project rejected"}"#,
+        )]);
+        let error = api
+            .create("demo", TASK_TITLE, TASK_DESCRIPTION, &[])
+            .unwrap_err();
+        assert!(!error.is::<Uncertain>());
+        assert_eq!(
+            error.to_string(),
+            "POST /tasks: 422 Unprocessable Entity: project rejected"
+        );
     }
 
     struct Server(Child);
