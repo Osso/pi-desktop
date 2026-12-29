@@ -99,6 +99,7 @@ fn fit_picture(width: Pixels, ratio: f32, marked: Div) -> Div {
         .h_full()
         .flex()
         .flex_col()
+        .items_center()
         .justify_center()
         .child(
             div()
