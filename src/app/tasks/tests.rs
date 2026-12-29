@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui_kit::{AppContext as _, Task, TestAppContext, VisualTestContext, px, size};
 
 use super::{Drafts, Panel, api, editor};
-use crate::app::tests::{click, draw, open_chat, open_test_window};
+use crate::app::tests::{draw, open_chat, open_test_window};
 
 #[gpui_kit::test]
 fn fill_tasks_stays_asked_until_the_projects_requests_change(cx: &mut TestAppContext) {
@@ -54,38 +54,32 @@ fn board() -> api::Board {
 
 fn correction() -> editor::Edits {
     editor::Edits {
-        fulfillment: "partial".into(),
-        evidence: "Gate opens.\nNo sound.".into(),
-        task_ids: vec!["124".into(), "130".into()],
+        text: "Gate opens.\nNo sound.".into(),
     }
 }
 
 #[gpui_kit::test]
-fn a_failed_correction_keeps_the_edits_and_unlocks_the_form(cx: &mut TestAppContext) {
+fn a_failed_task_comment_keeps_the_change(cx: &mut TestAppContext) {
     let (window, panel) = open_test_window(cx, |_, cx| cx.new(|_| Panel::default()));
     cx.update_window(window, |_, window, cx| {
         panel.update(cx, |panel, cx| {
-            panel.loaded(Ok(board()), cx);
-            panel.select(false, Some("r1".into()), cx);
-            panel.edit("r1".into(), correction(), window, cx);
-            panel.editors["r1"].update(cx, |editor, cx| editor.set_saving(true, cx));
-            panel.saved("r1".into(), Err(anyhow::anyhow!("server offline")), cx);
-        });
+            panel.edit("lt-1".into(), correction(), window, cx);
+            assert!(!panel.comment_result(
+                "lt-1".into(),
+                Err(anyhow::anyhow!("server offline")),
+                cx
+            ));
+            assert_eq!(
+                panel.editors["lt-1"].read(cx).value().to_string(),
+                correction().text
+            );
+            assert_eq!(
+                panel.failures["lt-1"],
+                "Could not save comment: server offline"
+            );
+        })
     })
     .unwrap();
-
-    panel.read_with(cx, |panel, cx| {
-        assert_eq!(panel.editors["r1"].read(cx).edits(cx), correction());
-        assert_eq!(panel.failures["r1"], "Could not save: server offline");
-        assert_eq!(panel.board, Some(board()));
-    });
-
-    click(cx, window, "task-fulfillment-fulfilled");
-    panel.read_with(cx, |panel, cx| {
-        let edits = panel.editors["r1"].read(cx).edits(cx);
-        assert_eq!(edits.fulfillment, "fulfilled");
-        assert_eq!(edits.evidence, correction().evidence);
-    });
 }
 
 #[gpui_kit::test]
@@ -105,7 +99,10 @@ fn a_failed_refresh_keeps_the_board_and_the_open_correction(cx: &mut TestAppCont
     panel.read_with(cx, |panel, cx| {
         assert_eq!(panel.board, Some(board()));
         assert_eq!(panel.expanded.as_deref(), Some("r1"));
-        assert_eq!(panel.editors["r1"].read(cx).edits(cx), correction());
+        assert_eq!(
+            panel.editors["r1"].read(cx).value().to_string(),
+            correction().text
+        );
         assert_eq!(panel.error.as_deref(), Some("server offline"));
     });
 
@@ -146,7 +143,10 @@ fn a_correction_survives_being_serialized_and_restored(cx: &mut TestAppContext) 
 
     panel.read_with(cx, |panel, cx| {
         assert_eq!(panel.expanded.as_deref(), Some("r1"));
-        assert_eq!(panel.editors["r1"].read(cx).edits(cx), correction());
+        assert_eq!(
+            panel.editors["r1"].read(cx).value().to_string(),
+            correction().text
+        );
     });
 }
 

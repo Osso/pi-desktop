@@ -15,6 +15,7 @@ pub(super) enum Action {
     Open(Request, String),
     Ask(Request),
     AskTask(api::Item),
+    Change(Message),
     Fill,
 }
 impl EventEmitter<Action> for Panel {}
@@ -80,6 +81,7 @@ impl ChatView {
                     .map(|r| r.id.clone());
                 self.ask_for_walkthrough(panel, owner, Ask::Task(task.clone(), linked), cx)
             }
+            Action::Change(message) => self.send_correction(panel, message.clone(), cx),
             Action::Fill => {
                 let project = panel.update(cx, |p, cx| p.ask_fill(cx));
                 if let Some(project) = project {

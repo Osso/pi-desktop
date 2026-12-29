@@ -1,7 +1,6 @@
 use super::{
     Close, Panel,
     api::{Board, Item, Request},
-    editor::Edits,
     links,
     presentation::{Action, TaskWalk},
 };
@@ -160,7 +159,13 @@ impl Panel {
             rows.push(self.row(&task.id, &title, &task.status, cx));
             if self.is_expanded(&task.id) {
                 let description = links::description(&task.description, cx);
-                rows.push(self.detail(description, Some(self.task_action(task, cx)), cx));
+                rows.push(self.detail(
+                    &task.id,
+                    &task.title,
+                    description,
+                    self.task_action(task, cx),
+                    cx,
+                ));
             }
         }
         rows
@@ -177,9 +182,13 @@ impl Panel {
             };
             rows.push(self.row(&r.id, &r.title, status, cx));
             if self.is_expanded(&r.id) {
-                let editing = self.editors.contains_key(&r.id);
-                let correct = (!editing).then(|| self.request_actions(r, cx));
-                rows.push(self.detail(self.request(r, b, cx), correct, cx));
+                rows.push(self.detail(
+                    &r.id,
+                    &r.title,
+                    self.request(r, b, cx),
+                    self.request_actions(r, cx),
+                    cx,
+                ));
             }
         }
         rows
@@ -191,7 +200,7 @@ impl Panel {
         } else {
             self.walk_buttons(actions, r, cx)
         };
-        actions.child(correct_button(r, cx)).into_any_element()
+        actions.into_any_element()
     }
     fn task_action(&self, t: &Item, cx: &Context<Self>) -> AnyElement {
         match &self.task_walk {
@@ -282,13 +291,27 @@ impl Panel {
             }))
             .into_any_element()
     }
-    fn detail(&self, body: AnyElement, actions: Option<AnyElement>, cx: &App) -> AnyElement {
+    fn detail(
+        &self,
+        id: &str,
+        title: &str,
+        body: AnyElement,
+        actions: AnyElement,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         v_flex()
             .flex_none()
             .w_full()
             .p_3()
             .gap_2()
-            .children(actions)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(actions)
+                    .child(self.change_button(id, cx)),
+            )
+            .child(self.change_form(id, title, cx))
             .child(body)
             .children(self.attachments.iter().cloned())
             .when(self.loading.is_some(), |el| {
@@ -304,14 +327,6 @@ impl Panel {
             .w_full()
             .gap_2()
             .child(links::description(&r.description, cx));
-        if let Some(editor) = self.editors.get(&r.id) {
-            return body
-                .child(editor.clone())
-                .when_some(self.failures.get(&r.id), |el, err| {
-                    el.child(notice(err.clone(), cx))
-                })
-                .into_any_element();
-        }
         let linked = linked_labels(r, b);
         body.when(r.walkthroughs.is_empty(), |el| {
             el.child(
@@ -377,21 +392,6 @@ fn linked_labels(r: &Request, b: &Board) -> Vec<String> {
             None => Some(id.clone()),
         })
         .collect()
-}
-fn correct_button(r: &Request, cx: &mut Context<Panel>) -> AnyElement {
-    let id = r.id.clone();
-    let edits = Edits {
-        fulfillment: r.fulfillment.clone(),
-        evidence: r.evidence.clone(),
-        task_ids: r.task_ids.clone(),
-    };
-    let button = Button::new("correct-result")
-        .label("Correct result")
-        .small()
-        .on_click(
-            cx.listener(move |p, _, window, cx| p.edit(id.clone(), edits.clone(), window, cx)),
-        );
-    h_flex().child(button).into_any_element()
 }
 fn heading(label: &'static str) -> Div {
     div().font_weight(FontWeight::SEMIBOLD).child(label)

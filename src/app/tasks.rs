@@ -14,7 +14,7 @@ mod view;
 pub(super) mod zoom;
 
 use super::ChatView;
-use editor::{Action, Editor};
+use editor::Editor;
 use gpui_kit::*;
 use media::Media;
 use std::collections::HashMap;
@@ -36,7 +36,7 @@ impl Tasks {
                 p.read(cx)
                     .editors
                     .values()
-                    .any(|e| e.read(cx).is_focused(window, cx))
+                    .any(|e| e.read(cx).focus_handle(cx).contains_focused(window, cx))
             })
     }
     pub fn drafts(&self, cx: &App) -> Drafts {
@@ -47,7 +47,14 @@ impl Tasks {
             .read(cx)
             .editors
             .iter()
-            .map(|(id, e)| (id.clone(), e.read(cx).edits(cx)))
+            .map(|(id, e)| {
+                (
+                    id.clone(),
+                    editor::Edits {
+                        text: e.read(cx).value().to_string(),
+                    },
+                )
+            })
             .collect()
     }
 }
@@ -136,6 +143,8 @@ struct Panel {
     task_walk: Option<Result<presentation::TaskWalk, String>>,
     editors: HashMap<String, Entity<Editor>>,
     failures: HashMap<String, String>,
+    sending: std::collections::HashSet<String>,
+    sent: HashMap<String, String>,
     attachments: Vec<Entity<Media>>,
     loading: Option<Task<()>>,
     media_error: Option<String>,
@@ -265,94 +274,6 @@ impl Panel {
                     }))
             }
             Err(err) => self.media_error = Some(format!("{err:#}")),
-        }
-        cx.notify();
-    }
-    fn edit(
-        &mut self,
-        id: String,
-        edits: editor::Edits,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let editor = cx.new(|cx| {
-            Editor::new(
-                edits.fulfillment,
-                edits.evidence,
-                edits.task_ids,
-                window,
-                cx,
-            )
-        });
-        self.subscribe_editor(id.clone(), &editor, cx);
-        self.editors.insert(id, editor);
-        cx.notify();
-    }
-    fn subscribe_editor(&self, key: String, editor: &Entity<Editor>, cx: &mut Context<Self>) {
-        cx.subscribe(editor, move |panel, editor, event: &Action, cx| {
-            panel.failures.remove(&key);
-            match event.clone() {
-                Action::Cancel => {
-                    panel.editors.remove(&key);
-                }
-                Action::Save {
-                    fulfillment,
-                    evidence,
-                    task_ids,
-                } => {
-                    editor.update(cx, |e, cx| e.set_saving(true, cx));
-                    panel.save(
-                        key.clone(),
-                        editor::Edits {
-                            fulfillment,
-                            evidence,
-                            task_ids,
-                        },
-                        cx,
-                    );
-                }
-            }
-            cx.notify();
-        })
-        .detach();
-    }
-    fn save(&mut self, id: String, edits: editor::Edits, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let key = id.clone();
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    api::save(&key, &edits.fulfillment, &edits.evidence, &edits.task_ids)
-                })
-                .await;
-            let _ = this.update(cx, |p, cx| p.saved(id, result, cx));
-        })
-        .detach();
-    }
-    fn saved(&mut self, id: String, result: anyhow::Result<api::Request>, cx: &mut Context<Self>) {
-        match result {
-            Ok(request) => {
-                self.editors.remove(&id);
-                if let Some(row) = self
-                    .board
-                    .iter_mut()
-                    .flat_map(|b| &mut b.requests)
-                    .find(|r| r.id == id)
-                {
-                    *row = request;
-                    if self.expanded.as_ref() == Some(&id) {
-                        self.select(false, Some(id), cx);
-                    }
-                    if self.poll.is_some() {
-                        self.start(self.project_key.clone(), cx);
-                    }
-                }
-            }
-            Err(err) => {
-                self.failures
-                    .insert(id.clone(), format!("Could not save: {err:#}"));
-                self.editors[&id].update(cx, |e, cx| e.set_saving(false, cx));
-            }
         }
         cx.notify();
     }
