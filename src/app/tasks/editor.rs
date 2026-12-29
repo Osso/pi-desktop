@@ -1,6 +1,7 @@
 //! The form that corrects the recorded result of an original request.
 //! The parent saves the correction and reports errors.
 
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::{Selectable as _, button::*, *};
 use gpui_kit::*;
