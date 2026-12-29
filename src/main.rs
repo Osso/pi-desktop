@@ -8,6 +8,7 @@ mod computer_use;
 mod custom_message;
 mod dialog;
 mod diff;
+mod email_client;
 mod footer;
 mod host;
 mod hub;

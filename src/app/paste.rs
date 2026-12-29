@@ -111,7 +111,13 @@ impl ChatView {
     /// All recipients get attachment paths. Only remote main-session prompts need image bytes.
     fn prepare_message(&self, message: &WaitingSend) -> Result<(String, Vec<Value>), String> {
         let host = self.other_machine();
-        let paths = attach::message_paths(&message.files, host.as_deref(), &self.composer.uploads)?;
+        let mut paths =
+            attach::message_paths(&message.files, host.as_deref(), &self.composer.uploads)?;
+        for (path, file) in paths.iter_mut().zip(&message.files) {
+            if let Some(email) = crate::email_client::reference(file) {
+                *path = format!("{email}\n{path}");
+            }
+        }
         let images = if host.is_some() && message.agent.is_none() {
             image_contents(&message.files)?
         } else {

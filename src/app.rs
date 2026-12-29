@@ -9,6 +9,7 @@ mod composer;
 mod composer_card;
 mod dialog;
 mod diffview;
+mod email_link;
 mod field;
 mod footer;
 mod header;
@@ -505,6 +506,9 @@ impl ChatView {
             || self.composer_pending()
             || !self.composer_recipient_available()
         {
+            return;
+        }
+        if self.wait_for_email(false, cx) {
             return;
         }
         let typed = self.input.read(cx).value().trim().to_owned();

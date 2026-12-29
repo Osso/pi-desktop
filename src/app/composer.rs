@@ -473,7 +473,7 @@ impl ChatView {
 
     /// Alt+Enter: queue the composer text until the agent finishes.
     pub(super) fn submit_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.summary.edit.is_some() {
+        if self.summary.edit.is_some() || self.wait_for_email(true, cx) {
             return;
         }
         let typed = self.input.read(cx).value().trim().to_owned();

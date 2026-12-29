@@ -20,6 +20,7 @@ pub(in crate::app) struct ComposerState {
     /// The session whose draft the composer holds (`None`: no session open).
     pub(in crate::app) draft_owner: Option<crate::app::hosts::Selected>,
     pub(in crate::app) pasted_images: crate::app::paste::PastedImages,
+    pub(in crate::app) emails: crate::app::email_link::EmailLinks,
     /// Pasted images waiting to be sent with the next message.
     pub(in crate::app) files: Vec<std::path::PathBuf>,
     /// Their copies on the session's machine when it is another one.

@@ -37,7 +37,13 @@ fn attachment_preview(path: &Path) -> AnyElement {
 impl ChatView {
     /// Attachments as 64 px chips with a remove button.
     pub(super) fn render_attachments(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.composer.files.is_empty() {
+        let reads = &self.composer.emails.reads;
+        let reading: Vec<_> = reads
+            .iter()
+            .filter(|read| read.owner == self.composer.draft_owner)
+            .map(|read| self.render_email_read(read.id, cx))
+            .collect();
+        if self.composer.files.is_empty() && reading.is_empty() {
             return None;
         }
         let chips = self
@@ -56,8 +62,34 @@ impl ChatView {
                 .flex_wrap()
                 .gap_2()
                 .children(chips)
+                .children(reading)
                 .into_any_element(),
         )
+    }
+
+    /// An email on its way: a chip with a spinner; × cancels it.
+    fn render_email_read(&self, id: u64, cx: &Context<Self>) -> Stateful<Div> {
+        let theme = cx.theme();
+        let tip = "Reading the email from Email Client...";
+        div()
+            .id(("email-read", id))
+            .debug_selector(|| "email-read".into())
+            .relative()
+            .size(rpx(64.))
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.border.opacity(0.8))
+            .bg(theme.background)
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
+            })
+            .child(attachment_spinner(cx))
+            .child(
+                remove_button(cx)
+                    .debug_selector(|| "cancel-email-read".into())
+                    .aria_label("Cancel reading the email")
+                    .on_click(cx.listener(move |this, _, _, cx| this.cancel_email_read(id, cx))),
+            )
     }
 
     fn render_attachment_chip(&self, ix: usize, path: &Path, cx: &Context<Self>) -> Stateful<Div> {
@@ -92,25 +124,11 @@ impl ChatView {
         file: Arc<Path>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let theme = cx.theme();
         let owner = self.composer.draft_owner.clone();
         let name = file.file_name().unwrap_or(file.as_os_str()).to_owned();
-        div()
-            .id("remove-attachment")
+        remove_button(cx)
             .debug_selector(|| format!("remove-attachment-{ix}"))
-            .role(Role::Button)
             .aria_label(format!("Remove {}", name.to_string_lossy()))
-            .absolute()
-            .top_1()
-            .right_1()
-            .size(rpx(20.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_md()
-            .bg(theme.background.opacity(0.8))
-            .hover(|el| el.bg(theme.background.opacity(0.9)))
-            .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.body_view()
                     && this.composer.draft_owner == owner
@@ -119,8 +137,28 @@ impl ChatView {
                     this.remove_attachment(&file, cx);
                 }
             }))
-            .child(Icon::new(Lucide::X).size(rpx(12.)))
     }
+}
+
+/// The × in the corner of a chip.
+fn remove_button(cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+    let background = theme.background;
+    div()
+        .id("remove-attachment")
+        .role(Role::Button)
+        .absolute()
+        .top_1()
+        .right_1()
+        .size(rpx(20.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .bg(background.opacity(0.8))
+        .hover(move |el| el.bg(background.opacity(0.9)))
+        .cursor_pointer()
+        .child(Icon::new(Lucide::X).size(rpx(12.)))
 }
 
 fn attachment_tooltip(path: &Path, state: Option<&UploadState>) -> String {

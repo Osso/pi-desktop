@@ -328,9 +328,14 @@ impl ChatView {
                     this.submit(window, cx);
                 }
             }))
-            .capture_action(cx.listener(|this, _: &Paste, _, cx| {
-                if this.summary.edit.is_none() && this.paste_image(cx) {
+            .capture_action(cx.listener(|this, _: &Paste, window, cx| {
+                if this.summary.edit.is_some() {
+                    return;
+                }
+                if this.paste_image(cx) {
                     cx.stop_propagation();
+                } else {
+                    this.paste_email_link(window, cx);
                 }
             }));
         Self::bind_prompt_navigation(prompt, cx)
