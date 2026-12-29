@@ -160,6 +160,7 @@ impl ChatView {
             self.end_turn_display();
         }
         self.recover_unanswered_sends();
+        self.recover_task_deliveries();
         self.answers_lost_link(|host| host.account == account);
         if let super::View::ProjectMove(page) = &self.view
             && self.hosts.list[page.host].account == account
@@ -226,6 +227,9 @@ impl ChatView {
     }
 
     fn attachment_ended(&mut self, ix: usize, session_id: &str, cx: &mut Context<Self>) {
+        self.mark_task_deliveries_unconfirmed(|owner| {
+            owner.host == ix && owner.session_id == session_id
+        });
         if !self.is_open(ix, session_id) {
             return;
         }

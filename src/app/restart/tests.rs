@@ -297,6 +297,72 @@ fn a_restart_keeps_a_message_its_child_has_not_read(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn task_delivery_survives_restart_even_if_a_composer_attachment_is_missing(
+    cx: &mut TestAppContext,
+) {
+    use crate::app::tasks::delivery::Message;
+
+    let root = tempfile::tempdir().unwrap();
+    let (_, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let paste = tempfile::NamedTempFile::new_in(root.path())
+            .unwrap()
+            .into_temp_path();
+        chat.composer.files.push(paste.to_path_buf());
+        chat.composer.pasted_images.retain(paste);
+        let owner = chat.session.selected.clone().unwrap();
+        chat.deliver_task_message(
+            owner,
+            Message::Ask {
+                title: "Export reports".into(),
+                request_id: "req-8".into(),
+            },
+            cx,
+        );
+        assert_eq!(chat.hosts.take_outbox(0).len(), 1);
+        chat.save_window(root.path(), cx).unwrap();
+    });
+    let saved = read_windows(root.path()).unwrap().pop().unwrap();
+    let image = fs::read_dir(&saved.dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .as_encoded_bytes()
+                .starts_with(b"pi-clipboard-")
+        })
+        .unwrap();
+    fs::remove_file(image).unwrap();
+
+    let (window, restored) = open_chat(cx);
+    cx.update_window(window, |_, window, cx| {
+        restored.update(cx, |chat, cx| {
+            chat.links.clear();
+            let error = chat.restore_window(saved, window, cx).unwrap_err();
+            assert!(error.to_string().contains("open pasted image"), "{error:#}");
+            let mut deliveries = chat.tasks.deliveries.snapshot();
+            let (owner, payload) = deliveries.next().unwrap();
+            assert_eq!(owner, chat.session.selected.as_ref().unwrap());
+            assert_eq!(
+                serde_json::to_value(payload).unwrap(),
+                json!({
+                    "message":{"Ask":{"title":"Export reports","request_id":"req-8"}},
+                    "issue":"Unconfirmed"
+                })
+            );
+            assert!(deliveries.next().is_none());
+            assert!(
+                chat.hosts.take_outbox(0).is_empty(),
+                "nothing is sent on restart"
+            );
+        });
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn a_restored_session_waits_until_another_page_closes(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     draw(cx, window);

@@ -367,21 +367,23 @@ impl Host {
             ("not_attached", RpcAttempt::AttachRead(_)) => {
                 // The next attachment supplies a fresh read.
                 self.reattach();
-                Vec::new()
+                return Vec::new();
             }
             ("not_attached", RpcAttempt::Initial) => {
                 self.reattach();
                 self.outbox.push((session_id, command, RpcAttempt::Retry));
-                Vec::new()
+                return Vec::new();
             }
-            _ => vec![HostEvent::Rpc(json!({
-                "type": "response",
-                "id": command["id"],
-                "command": command["type"],
-                "success": false,
-                "error": text,
-            }))],
+            ("not_attached", RpcAttempt::Once) => self.reattach(),
+            _ => {}
         }
+        vec![HostEvent::Rpc(json!({
+            "type": "response",
+            "id": command["id"],
+            "command": command["type"],
+            "success": false,
+            "error": text,
+        }))]
     }
 
     fn on_attached(

@@ -61,6 +61,10 @@ struct Snapshot {
     questions: Vec<QuestionDraft>,
     #[serde(default)]
     task_edits: super::tasks::Drafts,
+    #[serde(default)]
+    task_notes: super::tasks::Notes,
+    #[serde(default)]
+    task_deliveries: Vec<(SessionKey, super::tasks::delivery::SavedDelivery)>,
     /// Messages a child agent accepted and has not read yet.
     #[serde(default)]
     steers: Vec<(SessionKey, Steered)>,
@@ -237,6 +241,13 @@ impl ChatView {
             drafts,
             questions: self.unsent_question_drafts(cx),
             task_edits: self.tasks.drafts(cx),
+            task_notes: self.tasks.notes(cx),
+            task_deliveries: self
+                .tasks
+                .deliveries
+                .snapshot()
+                .map(|(owner, message)| (key(owner), message))
+                .collect(),
             steers: (self.composer.steered.iter())
                 .filter_map(|steer| Some((key(steer.owner.as_ref()?), steer.clone())))
                 .collect(),
@@ -262,6 +273,14 @@ impl ChatView {
     ) -> Result<()> {
         let snapshot: Snapshot = serde_json::from_reader(&saved.file)
             .with_context(|| format!("read {}", saved.dir.display()))?;
+        let deliveries = snapshot
+            .task_deliveries
+            .into_iter()
+            .map(|(key, message)| Ok((key.resolve(&mut self.hosts)?, message)))
+            .collect::<Result<Vec<_>>>()?;
+        for (owner, message) in deliveries {
+            self.tasks.deliveries.restore(owner, message);
+        }
         let target = snapshot
             .selected
             .map(|key| key.resolve(&mut self.hosts))
@@ -285,6 +304,7 @@ impl ChatView {
             question.validate()?;
         }
         self.restore_task_drafts(snapshot.task_edits, window, cx);
+        self.restore_task_notes(snapshot.task_notes, window, cx);
         self.restart.questions = snapshot.questions;
         self.restart.source = Some(saved);
         self.restart.target = target;

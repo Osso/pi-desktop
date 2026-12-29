@@ -274,6 +274,8 @@ enum Pending {
 enum RpcAttempt {
     Initial,
     Retry,
+    /// Dispatch an explicit action without replay after reattachment.
+    Once,
     /// A new snapshot issues its own refresh; do not replay this read.
     AttachRead(u64),
     /// Consume the receipt without retrying a transcript the user left.
@@ -766,6 +768,18 @@ impl Host {
     /// get one, so their response can be matched.
     fn session_rpc(&mut self, command: Value) -> Result<(), String> {
         self.send_rpc(command, RpcAttempt::Initial).map(|_| ())
+    }
+
+    fn session_rpc_once(&mut self, session_id: &str, command: Value) -> Result<(), String> {
+        self.require_online()?;
+        let attachment = self
+            .attachment()
+            .filter(|attachment| attachment.session_id == session_id)
+            .ok_or("The original session is not attached.")?;
+        if attachment.read_only {
+            return Err("The original session is open read-only.".into());
+        }
+        self.send_rpc(command, RpcAttempt::Once).map(|_| ())
     }
 
     /// True if sent or queued; false if the next snapshot replaces the read.

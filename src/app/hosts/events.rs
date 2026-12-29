@@ -6,7 +6,8 @@ impl ChatView {
         let selected_here = self.session.selected.as_ref().is_some_and(|s| s.host == ix);
         match event {
             HostEvent::Rpc(event) | HostEvent::LeftRpc(event)
-                if self.on_live_answer_response(ix, &event) =>
+                if self.on_task_delivery_response(ix, &event)
+                    || self.on_live_answer_response(ix, &event) =>
             {
                 cx.notify();
             }
@@ -14,6 +15,7 @@ impl ChatView {
             HostEvent::LeftRpc(response) => self.left_send_answered(&response, cx),
             HostEvent::Online => self.host_online(ix, cx),
             HostEvent::Offline { attached } => {
+                self.mark_task_deliveries_unconfirmed(|owner| owner.host == ix);
                 self.clear_login_panels(ix);
                 self.clear_quota_panels(ix);
                 self.project_move_offline(ix, cx);

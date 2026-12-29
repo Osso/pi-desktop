@@ -728,6 +728,15 @@ impl Hosts {
         self.on_host(ix, |host| host.session_rpc(command))
     }
 
+    pub fn session_rpc_once(
+        &mut self,
+        ix: usize,
+        session_id: &str,
+        command: Value,
+    ) -> Result<(), String> {
+        self.on_host(ix, |host| host.session_rpc_once(session_id, command))
+    }
+
     #[cfg(test)]
     pub fn answer(
         &mut self,
