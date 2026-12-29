@@ -127,9 +127,32 @@ fn build_read_call(remote_path: &std::path::Path) -> Value {
     json!({"type":"message_end", "message":{"role":"assistant", "content":[call]}})
 }
 
+// 360 × 720 portrait screenshot.
+const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAWgAAALQAQAAAACV79f9AAAAN0lEQVR42u3BMQEAAADCoPVPbQo/oAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAvgaBYAABXrcrmgAAAABJRU5ErkJggg==";
+
+#[gpui_kit::test]
+fn portrait_prompt_clears_the_following_text(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx,|chat,cx|{
+        chat.apply_rpc(json!({"type":"message_end","message":{"role":"user","content":[{"type":"image","mimeType":"image/png","data":PNG}]}}),cx);
+        chat.apply_rpc(json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Below the portrait"}]}}),cx);
+        cx.notify();
+    });
+    draw(cx, window);
+    cx.run_until_parked();
+    draw(cx, window);
+    let visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    let image = visual.debug_bounds("user-image-0").unwrap();
+    let text = visual.debug_bounds("message-text-1").unwrap();
+    assert!(
+        image.size.height > gpui_kit::px(0.) && image.size.height <= gpui_kit::px(280.),
+        "{image:?}"
+    );
+    assert!(image.bottom() <= text.top(), "{image:?} {text:?}");
+}
+
 #[gpui_kit::test]
 fn a_read_result_image_is_visible_only_while_the_tool_is_expanded(cx: &mut TestAppContext) {
-    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=";
     let directory = tempfile::tempdir().unwrap();
     let remote_path = directory.path().join("remote.png");
     let (window, chat) = open_chat(cx);
@@ -158,7 +181,10 @@ fn a_read_result_image_is_visible_only_while_the_tool_is_expanded(cx: &mut TestA
         .debug_bounds("read-result-image-0")
         .expect("expanded Read card shows the returned image");
     assert!(image.size.width > gpui_kit::px(0.));
-    assert!(image.size.height > gpui_kit::px(0.));
+    assert!(
+        image.size.height > gpui_kit::px(0.) && image.size.height <= gpui_kit::px(360.),
+        "{image:?}"
+    );
 
     visual.simulate_keystrokes("ctrl-o");
     visual.run_until_parked();

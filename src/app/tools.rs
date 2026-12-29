@@ -235,11 +235,7 @@ fn render_read(tool: &ToolRow, rcx: &RowContext, cx: &App) -> AnyElement {
             super::rows::clickable_image(
                 ("read-result-image", ix),
                 rcx.click_image(image),
-                img(image.clone())
-                    .debug_selector(move || format!("read-result-image-{ix}"))
-                    .max_w_full()
-                    .max_h(rpx(360.))
-                    .object_fit(ObjectFit::Contain),
+                image.clone(),
             )
         }))
         .children(footer(facts, cx))
