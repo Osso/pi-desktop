@@ -77,9 +77,14 @@ impl ChatView {
 }
 
 /// The attachments as RPC `ImageContent` (`{type, data, mimeType}`).
-fn image_contents(attachments: &[PathBuf]) -> Result<Vec<Value>, String> {
+fn image_contents(
+    attachments: &[PathBuf],
+    email_store: Option<&Path>,
+) -> Result<Vec<Value>, String> {
+    // Mail images travel as files only, not a second time in the prompt.
     attachments
         .iter()
+        .filter(|path| !email_store.is_some_and(|store| path.starts_with(store)))
         .filter_map(|path| attach::image_mime_type(path).map(|mime| (path, mime)))
         .map(|(path, mime)| {
             let bytes = std::fs::read(path)
@@ -119,7 +124,7 @@ impl ChatView {
             }
         }
         let images = if host.is_some() && message.agent.is_none() {
-            image_contents(&message.files)?
+            image_contents(&message.files, self.composer.emails.client.store.as_deref())?
         } else {
             Vec::new()
         };
@@ -241,14 +246,14 @@ mod tests {
     fn images_for_another_machine_travel_as_base64_content() {
         let path = save_pasted_image(&std::env::temp_dir(), "JpG", b"jpeg!").unwrap();
         let saved = path.to_path_buf();
-        let images = image_contents(&[saved.with_extension("pdf"), saved.clone()]).unwrap();
+        let images = image_contents(&[saved.with_extension("pdf"), saved.clone()], None).unwrap();
         path.close().unwrap();
         assert_eq!(
             images,
             [serde_json::json!({"type": "image", "data": "anBlZyE=", "mimeType": "image/jpeg"})]
         );
         assert!(
-            image_contents(&[saved])
+            image_contents(&[saved], None)
                 .unwrap_err()
                 .starts_with("Could not read")
         );
