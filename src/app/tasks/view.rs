@@ -318,7 +318,7 @@ mod tests {
         draw(cx, window);
         let mut visual = VisualTestContext::from_window(window, cx);
         let first_row = point(px(100.), px(115.));
-        visual.simulate_event(gpui_kit::ScrollWheelEvent {
+        visual.simulate_event(gpui_kit::ScrollEvent {
             position: first_row,
             delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-600.))),
             ..Default::default()
