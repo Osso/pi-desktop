@@ -117,6 +117,8 @@ pub struct ChatView {
     quotas: QuotaState,
     /// The sidebar's project images (see [`crate::project_icons`]).
     project_icons: crate::project_icons::ProjectIcons,
+    /// Web pages of projects, for the header.
+    project_links: crate::project_links::ProjectLinks,
     /// The machines and projects whose fold the user flipped in the
     /// sessions list (offline machines start folded).
     toggled_groups: std::collections::HashSet<sessions_view::Group>,
@@ -331,6 +333,7 @@ impl ChatView {
             logins: Default::default(),
             quotas: Default::default(),
             project_icons: crate::project_icons::ProjectIcons::load(),
+            project_links: crate::project_links::ProjectLinks::load(),
             toggled_groups: Default::default(),
             links: vec![hosts::Link::default()],
             session: Default::default(),

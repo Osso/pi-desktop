@@ -17,6 +17,7 @@ mod narration;
 mod new_session;
 mod picker;
 mod project_icons;
+mod project_links;
 mod questions;
 mod remote_grants;
 mod server;

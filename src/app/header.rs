@@ -160,6 +160,12 @@ impl ChatView {
                         .on_click(cx.listener(|this, _, _, cx| this.select_main(cx))),
                 )
             })
+            .children(
+                body_view
+                    .is_none()
+                    .then(|| self.render_project_link())
+                    .flatten(),
+            )
             .child(
                 Button::new("toggle-diff")
                     .icon(Icon::new(Lucide::Diff).size(rpx(12.)))
@@ -235,6 +241,18 @@ impl ChatView {
 
     /// The branch's pull request (`#4087 ✓ 4 ○ 1`, opens on GitHub) and,
     /// while it is open and the session idle, Ship PR, which runs `/ship`.
+    /// The web page of the open session's project, opened in the browser.
+    fn render_project_link(&self) -> Option<impl IntoElement> {
+        let session = self.selected_session()?;
+        let link = self.project_links.for_cwd(&session.cwd)?.clone();
+        let button = Button::new("project-link")
+            .icon(Icon::new(Lucide::Globe).size(rpx(12.)))
+            .xsmall()
+            .tooltip(link.label)
+            .on_click(move |_, _, cx| cx.open_url(&link.url));
+        Some(div().debug_selector(|| "project-link".into()).child(button))
+    }
+
     fn render_pull_request(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.shown_agent().is_some() {
             return None;

@@ -45,22 +45,23 @@ impl ProjectIcons {
 
     /// The image for a session in `cwd`.
     pub fn for_cwd(&self, cwd: &str) -> Option<PathBuf> {
-        let name = icon_name(&self.names, cwd)?;
+        let name = project_name(self.names.iter().map(String::as_str), cwd)?;
         Some(self.dir.join(format!("{name}.png")))
     }
 }
 
-fn icon_name<'a>(names: &'a [String], cwd: &str) -> Option<&'a str> {
+/// The name that the deepest matching directory of `cwd` has; `names` are longest first.
+pub fn project_name<'a>(
+    names: impl Iterator<Item = &'a str> + Clone,
+    cwd: &str,
+) -> Option<&'a str> {
     Path::new(cwd).components().rev().find_map(|component| {
         let component = component.as_os_str().to_str()?;
-        names
-            .iter()
-            .find(|name| {
-                component
-                    .strip_prefix(name.as_str())
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-            })
-            .map(String::as_str)
+        names.clone().find(|name| {
+            component
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+        })
     })
 }
 
