@@ -165,8 +165,7 @@ impl Api {
             .collect()
     }
 
-    /// Send a request that is safe to repeat (a read, or a review that replaces
-    /// the same fields), retrying transient failures.
+    /// Retry reads only. Repeating a save could overwrite another correction.
     fn send(
         &self,
         method: Method,
@@ -191,7 +190,7 @@ impl Api {
             }
             let result = request.send();
             let wait = match &result {
-                _ if attempt == ATTEMPTS => None,
+                _ if method != Method::GET || attempt == ATTEMPTS => None,
                 Ok(response) => retry_wait(response, attempt),
                 Err(err) => (err.is_connect() || err.is_timeout()).then(|| backoff(attempt)),
             };
@@ -309,17 +308,20 @@ fn parse_item(value: &Value) -> Result<Item> {
     })
 }
 
-/// The project of `cwd`: one that has requests, else (for a project with tasks
-/// only) the managed checkout's name, else the last directory's.
+/// Managed checkout names are exact, even when only a shorter prefix has requests.
 fn project_slug<'a>(with_requests: impl Iterator<Item = &'a str>, cwd: &str) -> Result<String> {
+    if let Some(project) = managed_slug(cwd) {
+        return Ok(project.to_owned());
+    }
     let mut slugs: Vec<_> = with_requests.collect();
     slugs.sort_by_key(|slug| (std::cmp::Reverse(slug.len()), *slug));
     slugs.dedup();
     if let Some(slug) = crate::project_icons::project_name(slugs.iter().copied(), cwd) {
         return Ok(slug.to_owned());
     }
-    managed_slug(cwd)
-        .or_else(|| Path::new(cwd).file_name()?.to_str())
+    Path::new(cwd)
+        .file_name()
+        .and_then(|name| name.to_str())
         .map(str::to_owned)
         .with_context(|| format!("no project name in {cwd}"))
 }
@@ -341,7 +343,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_project_comes_from_requests_then_the_checkout_then_the_directory() {
+    fn the_project_comes_from_the_checkout_then_requests_then_the_directory() {
+        assert_eq!(
+            project_slug(["pi"].into_iter(), "/home/osso/pi-desktop/src").unwrap(),
+            "pi-desktop"
+        );
         let slug = |cwd: &str| project_slug(["pi", "pi-desktop", "pi"].into_iter(), cwd).unwrap();
         assert_eq!(slug("/home/osso/pi-desktop/src"), "pi-desktop");
         assert_eq!(slug("/home/osso/.worktrees/pi-desktop-tasks"), "pi-desktop");

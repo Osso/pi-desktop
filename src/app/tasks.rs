@@ -196,23 +196,28 @@ impl Panel {
                     .background_executor()
                     .spawn(async move { api::media(&id) })
                     .await;
-                let _ = this.update(cx, |p, cx| {
-                    match result {
-                        Ok(files) => {
-                            for (bytes, mime) in files {
-                                p.attachments.push(cx.new(|cx| Media::new(bytes, mime, cx)));
-                            }
-                        }
-                        Err(err) => p.media_error = Some(format!("{err:#}")),
-                    }
-                    cx.notify();
-                });
+                let _ = this.update(cx, |p, cx| p.add_media(result, cx));
             }
             let _ = this.update(cx, |p, cx| {
                 p.loading = None;
                 cx.notify();
             });
         }));
+    }
+    fn add_media(
+        &mut self,
+        result: anyhow::Result<Vec<(Vec<u8>, String)>>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(files) => self.attachments.extend(
+                files
+                    .into_iter()
+                    .map(|(bytes, mime)| cx.new(|cx| Media::new(bytes, mime, cx))),
+            ),
+            Err(err) => self.media_error = Some(format!("{err:#}")),
+        }
+        cx.notify();
     }
     fn edit(
         &mut self,
@@ -230,8 +235,12 @@ impl Panel {
                 cx,
             )
         });
-        let key = id.clone();
-        cx.subscribe(&editor, move |panel, editor, event: &Action, cx| {
+        self.subscribe_editor(id.clone(), &editor, cx);
+        self.editors.insert(id, editor);
+        cx.notify();
+    }
+    fn subscribe_editor(&self, key: String, editor: &Entity<Editor>, cx: &mut Context<Self>) {
+        cx.subscribe(editor, move |panel, editor, event: &Action, cx| {
             panel.failures.remove(&key);
             match event.clone() {
                 Action::Cancel => {
@@ -257,8 +266,6 @@ impl Panel {
             cx.notify();
         })
         .detach();
-        self.editors.insert(id, editor);
-        cx.notify();
     }
     fn save(&mut self, id: String, edits: editor::Edits, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
