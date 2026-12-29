@@ -75,29 +75,38 @@ fn picture_view(image: &Arc<RenderImage>, buttons: impl IntoIterator<Item = Stat
     // Cap the width-based height first, then give the image and areas that same aspect ratio.
     div()
         .flex_none()
-        .flex()
-        .justify_center()
         .w_full()
         .max_w(px(natural.width))
-        .aspect_ratio(ratio)
-        .max_h_full()
+        .h_full()
+        .flex()
+        .flex_col()
+        .justify_center()
         .child(
             div()
-                .relative()
-                .h_full()
+                .flex_none()
+                .flex()
+                .justify_center()
+                .w_full()
                 .aspect_ratio(ratio)
-                .overflow_hidden()
+                .max_h_full()
                 .child(
-                    img(image.clone())
-                        .id("walkthrough-picture")
-                        .debug_selector(|| "walkthrough-picture".into())
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
-                )
-                .children(buttons),
+                    div()
+                        .relative()
+                        .h_full()
+                        .aspect_ratio(ratio)
+                        .overflow_hidden()
+                        .child(
+                            img(image.clone())
+                                .id("walkthrough-picture")
+                                .debug_selector(|| "walkthrough-picture".into())
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .object_fit(ObjectFit::Contain),
+                        )
+                        .children(buttons),
+                ),
         )
 }
 
