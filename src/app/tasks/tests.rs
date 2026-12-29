@@ -1,0 +1,160 @@
+//! `api` is never called: results come in through `Panel::loaded` and
+//! `Panel::saved`, and no request here has linked tasks, which would fetch media.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui_kit::{AppContext as _, TestAppContext};
+
+use super::{Drafts, Panel, api, editor};
+use crate::app::tests::{click, draw, open_chat, open_test_window};
+
+fn board() -> api::Board {
+    api::Board {
+        project: "pi-desktop".into(),
+        requests: vec![api::Request {
+            id: "r1".into(),
+            title: "Open the gate".into(),
+            fulfillment: "partial".into(),
+            evidence: "Gate opens.".into(),
+            ..Default::default()
+        }],
+        tasks: Vec::new(),
+    }
+}
+
+fn correction() -> editor::Edits {
+    editor::Edits {
+        fulfillment: "partial".into(),
+        evidence: "Gate opens.\nNo sound.".into(),
+        task_ids: vec!["124".into(), "130".into()],
+    }
+}
+
+#[gpui_kit::test]
+fn a_failed_correction_keeps_the_edits_and_unlocks_the_form(cx: &mut TestAppContext) {
+    let (window, panel) = open_test_window(cx, |_, cx| cx.new(|_| Panel::default()));
+    cx.update_window(window, |_, window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.loaded(Ok(board()), cx);
+            panel.select(false, Some("r1".into()), cx);
+            panel.edit("r1".into(), correction(), window, cx);
+            panel.editors["r1"].update(cx, |editor, cx| editor.set_saving(true, cx));
+            panel.saved("r1".into(), Err(anyhow::anyhow!("server offline")), cx);
+        });
+    })
+    .unwrap();
+
+    panel.read_with(cx, |panel, cx| {
+        assert_eq!(panel.editors["r1"].read(cx).edits(cx), correction());
+        assert_eq!(panel.failures["r1"], "Could not save: server offline");
+        assert_eq!(panel.board, Some(board()));
+    });
+
+    click(cx, window, "task-fulfillment-fulfilled");
+    panel.read_with(cx, |panel, cx| {
+        let edits = panel.editors["r1"].read(cx).edits(cx);
+        assert_eq!(edits.fulfillment, "fulfilled");
+        assert_eq!(edits.evidence, correction().evidence);
+    });
+}
+
+#[gpui_kit::test]
+fn a_failed_refresh_keeps_the_board_and_the_open_correction(cx: &mut TestAppContext) {
+    let (window, panel) = open_test_window(cx, |_, cx| cx.new(|_| Panel::default()));
+    cx.update_window(window, |_, window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.loaded(Ok(board()), cx);
+            panel.select(false, Some("r1".into()), cx);
+            panel.edit("r1".into(), correction(), window, cx);
+            panel.loaded(Err(anyhow::anyhow!("server offline")), cx);
+        });
+    })
+    .unwrap();
+    draw(cx, window);
+
+    panel.read_with(cx, |panel, cx| {
+        assert_eq!(panel.board, Some(board()));
+        assert_eq!(panel.expanded.as_deref(), Some("r1"));
+        assert_eq!(panel.editors["r1"].read(cx).edits(cx), correction());
+        assert_eq!(panel.error.as_deref(), Some("server offline"));
+    });
+
+    panel.update(cx, |panel, cx| panel.loaded(Ok(board()), cx));
+    panel.read_with(cx, |panel, _| assert_eq!(panel.error, None));
+}
+
+/// Covers what the restart snapshot stores for this panel, not the snapshot
+/// file itself.
+#[gpui_kit::test]
+fn a_correction_survives_being_serialized_and_restored(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let saved = cx
+        .update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.ensure_tasks(cx).update(cx, |panel, cx| {
+                    panel.edit("r1".into(), correction(), window, cx);
+                });
+                serde_json::to_string(&chat.tasks.drafts(cx)).unwrap()
+            })
+        })
+        .unwrap();
+
+    let (window, chat) = open_chat(cx);
+    let panel = cx
+        .update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                // With no open session the restored panel does not start loading.
+                chat.session.selected = None;
+                let drafts: Drafts = serde_json::from_str(&saved).unwrap();
+                chat.restore_task_drafts(drafts, window, cx);
+                assert!(chat.tasks.open);
+                chat.ensure_tasks(cx)
+            })
+        })
+        .unwrap();
+    panel.update(cx, |panel, cx| panel.loaded(Ok(board()), cx));
+
+    panel.read_with(cx, |panel, cx| {
+        assert_eq!(panel.expanded.as_deref(), Some("r1"));
+        assert_eq!(panel.editors["r1"].read(cx).edits(cx), correction());
+    });
+}
+
+/// A counting task stands in for the poll loop, which would call `api::load`.
+#[gpui_kit::test]
+fn closing_the_panel_stops_its_polling(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let polls = Rc::new(Cell::new(0));
+    let count = polls.clone();
+    chat.update(cx, |chat, cx| {
+        let cwd = chat.selected_session().unwrap().cwd.clone();
+        chat.ensure_tasks(cx).update(cx, |panel, cx| {
+            panel.cwd = cwd;
+            panel.poll = Some(cx.spawn(async move |_, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(20))
+                        .await;
+                    count.set(count.get() + 1);
+                }
+            }));
+        });
+        chat.tasks.open = true;
+        cx.notify();
+    });
+    let tick = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(20));
+        cx.run_until_parked();
+    };
+    draw(cx, window);
+    tick(cx);
+    assert_eq!(polls.get(), 1);
+
+    chat.update(cx, |chat, cx| chat.toggle_tasks(cx));
+    draw(cx, window);
+    tick(cx);
+    assert_eq!(polls.get(), 1);
+}
