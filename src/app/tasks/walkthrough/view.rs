@@ -8,6 +8,46 @@ use gpui_kit::{
 
 impl Render for Walkthrough {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = v_flex()
+            .id("walkthrough")
+            .debug_selector(|| "walkthrough".into())
+            .size_full()
+            .overflow_y_scroll()
+            .p_4()
+            .gap_3()
+            .text_sm()
+            .child(self.heading(cx));
+        let content = content.when_some(self.data.as_ref(), |el, data| {
+            el.child(
+                h_flex().gap_2().flex_wrap().children(
+                    data.steps
+                        .iter()
+                        .enumerate()
+                        .map(|(i, s)| self.step_button(i, s, cx)),
+                ),
+            )
+        });
+        content
+            .when_some(self.step(), |el, step| {
+                el.child(self.screen(step, cx))
+                    .child(self.caption(step, cx))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(step.question.clone()),
+                    )
+                    .child(self.answers(step, cx))
+            })
+            .when(self.data.is_none() && self.error.is_none(), |el| {
+                el.child("Loading…")
+            })
+            .when_some(self.error.clone(), |el, error| {
+                el.child(self.retry(error, cx))
+            })
+    }
+}
+impl Walkthrough {
+    fn heading(&self, cx: &Context<Self>) -> Div {
         let title = div()
             .flex_1()
             .text_lg()
@@ -23,55 +63,25 @@ impl Render for Walkthrough {
             .pl_3()
             .child(self.request.description.clone());
         v_flex()
-            .id("walkthrough")
-            .debug_selector(|| "walkthrough".into())
-            .size_full()
-            .overflow_y_scroll()
-            .p_4()
             .gap_3()
-            .text_sm()
             .child(h_flex().gap_2().child(title).child(back))
             .child(words)
-            .when_some(self.data.as_ref(), |el, data| {
-                el.child(
-                    h_flex().gap_2().flex_wrap().children(
-                        data.steps
-                            .iter()
-                            .enumerate()
-                            .map(|(i, step)| self.step_button(i, step, cx)),
-                    ),
-                )
-            })
-            .when_some(self.step(), |el, step| {
-                el.child(self.screen(step, cx))
-                    .child(self.caption(step, cx))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(step.question.clone()),
-                    )
-                    .child(self.answers(step, cx))
-            })
-            .when(self.data.is_none() && self.error.is_none(), |el| {
-                el.child("Loading…")
-            })
-            .when_some(self.error.clone(), |el, error| {
-                el.child(div().text_color(tokens::error(cx)).child(error))
-                    .child(
-                        Button::new("retry-walk")
-                            .label("Try Again")
-                            .on_click(cx.listener(|page, _, _, cx| {
-                                if page.data.is_some() {
-                                    page.show(page.current, cx)
-                                } else {
-                                    page.load(cx)
-                                }
-                            })),
-                    )
-            })
     }
-}
-impl Walkthrough {
+    fn retry(&self, error: String, cx: &Context<Self>) -> Div {
+        h_flex()
+            .child(div().text_color(tokens::error(cx)).child(error))
+            .child(
+                Button::new("retry-walk")
+                    .label("Try Again")
+                    .on_click(cx.listener(|page, _, _, cx| {
+                        if page.data.is_some() {
+                            page.show(page.current, cx)
+                        } else {
+                            page.load(cx)
+                        }
+                    })),
+            )
+    }
     fn step_button(&self, index: usize, step: &Step, cx: &Context<Self>) -> impl IntoElement {
         let id = step.id.clone();
         Button::new(("step", index))
@@ -130,55 +140,14 @@ impl Walkthrough {
             .find(|a| a.step == *step);
         let notes = self.notes.borrow();
         let note = notes.get(&(self.task.clone(), step.id.clone()));
-        let right = Button::new("walk-right")
-            .debug_selector(|| "walk-right".into())
-            .label("Right")
-            .outline()
-            .selected(note.is_none() && saved.is_some_and(|a| a.verdict == Verdict::Right))
-            .disabled(self.saving)
-            .on_click(cx.listener(|page, _, _, cx| page.answer(Verdict::Right, cx)));
-        let change = Button::new("walk-change")
-            .debug_selector(|| "walk-change".into())
-            .label("Change It")
-            .outline()
-            .selected(note.is_some() || saved.is_some_and(|a| a.verdict == Verdict::Change))
-            .disabled(self.saving)
-            .on_click(cx.listener(|page, _, window, cx| page.change(window, cx)));
-        let body = v_flex()
-            .gap_2()
-            .child(h_flex().gap_2().child(right).child(change));
-        let body = body.when_some(self.failed, |el, v| {
-            el.child(
-                div()
-                    .text_color(tokens::error(cx))
-                    .child(if v == Verdict::Change {
-                        "Not sent: the task tracker does not answer. Your note is kept."
-                    } else {
-                        "Not saved. Press Right to try again."
-                    }),
-            )
-        });
+        let selected = if note.is_some() {
+            Some(Verdict::Change)
+        } else {
+            saved.map(|a| a.verdict)
+        };
+        let body = self.choices(selected, cx);
         if let Some(input) = note {
-            let send = Button::new("walk-send")
-                .debug_selector(|| "walk-send".into())
-                .label(if self.failed == Some(Verdict::Change) {
-                    "Send Again"
-                } else {
-                    "Send"
-                })
-                .primary()
-                .disabled(self.saving)
-                .on_click(cx.listener(|page, _, _, cx| page.answer(Verdict::Change, cx)));
-            return body.child(
-                h_flex()
-                    .gap_2()
-                    .child(div().flex_1().child(field(
-                        Textarea::new(input).disabled(self.saving),
-                        input,
-                        cx,
-                    )))
-                    .child(send),
-            );
+            return body.child(self.note_form(input, cx));
         }
         body.when_some(saved, |el, a| {
             el.child(match a.verdict {
@@ -189,5 +158,59 @@ impl Walkthrough {
                 Verdict::Change => format!("Saved: {}", a.note),
             })
         })
+    }
+    fn choices(&self, selected: Option<Verdict>, cx: &Context<Self>) -> Div {
+        let right = Button::new("walk-right")
+            .debug_selector(|| "walk-right".into())
+            .label("Right")
+            .outline()
+            .selected(selected == Some(Verdict::Right))
+            .disabled(self.saving)
+            .on_click(cx.listener(|page, _, _, cx| page.answer(Verdict::Right, cx)));
+        let change = Button::new("walk-change")
+            .debug_selector(|| "walk-change".into())
+            .label("Change It")
+            .outline()
+            .selected(selected == Some(Verdict::Change))
+            .disabled(self.saving)
+            .on_click(cx.listener(|page, _, window, cx| page.change(window, cx)));
+        let body = v_flex()
+            .gap_2()
+            .child(h_flex().gap_2().child(right).child(change));
+        body.when_some(self.failed, |el, v| {
+            el.child(
+                div()
+                    .text_color(tokens::error(cx))
+                    .child(if v == Verdict::Change {
+                        "Not sent: the task tracker does not answer. Your note is kept."
+                    } else {
+                        "Not saved. Press Right to try again."
+                    }),
+            )
+        })
+    }
+    fn note_form(
+        &self,
+        input: &Entity<gpui_kit::component::input::TextareaState>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let send = Button::new("walk-send")
+            .debug_selector(|| "walk-send".into())
+            .label(if self.failed == Some(Verdict::Change) {
+                "Send Again"
+            } else {
+                "Send"
+            })
+            .primary()
+            .disabled(self.saving)
+            .on_click(cx.listener(|page, _, _, cx| page.answer(Verdict::Change, cx)));
+        h_flex()
+            .gap_2()
+            .child(div().flex_1().child(field(
+                Textarea::new(input).disabled(self.saving),
+                input,
+                cx,
+            )))
+            .child(send)
     }
 }

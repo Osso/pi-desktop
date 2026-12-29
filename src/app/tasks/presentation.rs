@@ -92,24 +92,22 @@ impl ChatView {
                     p.asking.remove(&request.id);
                     cx.notify();
                 });
-                match result {
-                    Ok(saved) => {
-                        panel.update(cx, |p, cx| p.saved(request.id.clone(), Ok(saved), cx));
-                        chat.deliver_task_message(
-                            owner,
-                            Message::Ask {
-                                title: request.title,
-                                request_id: request.id,
-                            },
+                let saved = match result {
+                    Ok(saved) => saved,
+                    Err(err) => {
+                        return chat.notice(
+                            format!("Could not ask for a walkthrough: {err:#}"),
+                            true,
                             cx,
                         );
                     }
-                    Err(err) => chat.notice(
-                        format!("Could not ask for a walkthrough: {err:#}"),
-                        true,
-                        cx,
-                    ),
-                }
+                };
+                panel.update(cx, |p, cx| p.asked(saved, cx));
+                let message = Message::Ask {
+                    title: request.title,
+                    request_id: request.id,
+                };
+                chat.deliver_task_message(owner, message, cx);
             });
         })
         .detach();
@@ -118,6 +116,19 @@ impl ChatView {
         self.view = View::Transcript;
         self.composer.focus_after_navigation = true;
         cx.notify();
+    }
+}
+impl Panel {
+    fn asked(&mut self, saved: Request, cx: &mut Context<Self>) {
+        if let Some(row) = self
+            .board
+            .iter_mut()
+            .flat_map(|b| &mut b.requests)
+            .find(|r| r.id == saved.id)
+        {
+            row.walkthrough_asked = saved.walkthrough_asked;
+            self.start(self.cwd.clone(), cx);
+        }
     }
 }
 pub(super) fn note_input(window: &mut Window, cx: &mut App) -> Entity<TextareaState> {

@@ -156,41 +156,50 @@ impl Panel {
     }
     fn request_actions(&self, r: &Request, cx: &mut Context<Self>) -> AnyElement {
         let actions = h_flex().gap_2().flex_wrap();
-        let actions = if r.walkthroughs.is_empty() {
-            if r.walkthrough_asked {
-                actions.child("Walkthrough asked for.")
-            } else {
-                let request = r.clone();
-                actions.child(
-                    Button::new("ask-walk")
-                        .debug_selector(|| "ask-walk".into())
-                        .label("Ask for It")
-                        .small()
-                        .disabled(self.asking.contains(&r.id))
-                        .on_click(
-                            cx.listener(move |_, _, _, cx| cx.emit(Action::Ask(request.clone()))),
-                        ),
-                )
-            }
-        } else {
-            actions.children(r.walkthroughs.iter().enumerate().map(|(i, id)| {
-                let label = if r.walkthroughs.len() == 1 {
-                    "Walk Through".to_owned()
-                } else {
-                    format!("Walk Through {id}")
-                };
-                let request = r.clone();
-                let task = id.clone();
-                Button::new(("open-walk", i))
-                    .debug_selector(move || format!("open-walk-{i}"))
-                    .small()
-                    .label(label)
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(Action::Open(request.clone(), task.clone()))
-                    }))
-            }))
-        };
+        if r.walkthroughs.is_empty() {
+            return actions
+                .child(self.ask_button(r, cx))
+                .child(correct_button(r, cx))
+                .into_any_element();
+        }
+        let actions = self.walk_buttons(actions, r, cx);
         actions.child(correct_button(r, cx)).into_any_element()
+    }
+    fn ask_button(&self, r: &Request, cx: &Context<Self>) -> Div {
+        let actions = h_flex();
+        if r.walkthrough_asked {
+            actions.child("Walkthrough asked for.")
+        } else {
+            let request = r.clone();
+            actions.child(
+                Button::new("ask-walk")
+                    .debug_selector(|| "ask-walk".into())
+                    .label("Ask for It")
+                    .small()
+                    .disabled(self.asking.contains(&r.id))
+                    .on_click(
+                        cx.listener(move |_, _, _, cx| cx.emit(Action::Ask(request.clone()))),
+                    ),
+            )
+        }
+    }
+    fn walk_buttons(&self, actions: Div, r: &Request, cx: &Context<Self>) -> Div {
+        actions.children(r.walkthroughs.iter().enumerate().map(|(i, id)| {
+            let label = if r.walkthroughs.len() == 1 {
+                "Walk Through".to_owned()
+            } else {
+                format!("Walk Through {id}")
+            };
+            let request = r.clone();
+            let task = id.clone();
+            Button::new(("open-walk", i))
+                .debug_selector(move || format!("open-walk-{i}"))
+                .small()
+                .label(label)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(Action::Open(request.clone(), task.clone()))
+                }))
+        }))
     }
     fn row(&self, id: &str, title: &str, status: &str, cx: &Context<Self>) -> AnyElement {
         let expanded = self.is_expanded(id);
