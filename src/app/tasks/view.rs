@@ -27,6 +27,7 @@ impl Render for Panel {
             .text_color(cx.theme().foreground)
             .text_sm()
             .child(self.header(cx))
+            .children(self.add_form(cx))
             .child(self.tabs(cx))
             .when_some(self.error.clone(), |el, error| {
                 el.child(self.retry(error, cx))
@@ -74,6 +75,7 @@ impl Panel {
                     .text_color(tokens::muted_text(cx))
                     .children(project),
             )
+            .child(self.add_button(cx))
             .when_some(self.board.as_ref(), |el, b| {
                 el.child(self.fill_button(b, cx))
             })

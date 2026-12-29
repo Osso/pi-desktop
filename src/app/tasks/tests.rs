@@ -52,6 +52,52 @@ fn board() -> api::Board {
     }
 }
 
+#[gpui_kit::test]
+fn add_task_keeps_failed_text_and_never_changes_another_project(cx: &mut TestAppContext) {
+    let (window, panel) = open_test_window(cx, |_, cx| cx.new(|_| Panel::default()));
+    cx.update_window(window, |_, window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.loaded(Ok(board()), cx);
+            panel.begin_add(window, cx);
+            let project = "pi-desktop";
+            panel.submit_task(cx);
+            let form = &panel.additions[project];
+            assert!(!form.busy);
+            form.title
+                .update(cx, |i, cx| i.set_value("Open a gate", window, cx));
+            form.details.update(cx, |i, cx| {
+                i.set_value("First line\nSecond line", window, cx)
+            });
+            panel.created(project, Err(anyhow::anyhow!("tracker offline")), cx);
+            let form = &panel.additions[project];
+            assert_eq!(form.title.read(cx).value().to_string(), "Open a gate");
+            assert_eq!(
+                form.details.read(cx).value().to_string(),
+                "First line\nSecond line"
+            );
+            assert!(form.error.as_deref().unwrap().contains("tracker offline"));
+            let other = api::Board {
+                project: "other".into(),
+                ..Default::default()
+            };
+            panel.loaded(Ok(other.clone()), cx);
+            panel.created(
+                project,
+                Ok(Some(api::Item {
+                    id: "lt-1".into(),
+                    title: "Open a gate".into(),
+                    ..Default::default()
+                })),
+                cx,
+            );
+            assert_eq!(panel.board.as_ref(), Some(&other));
+            assert!(!panel.implementation);
+            assert!(!panel.additions.contains_key(project));
+        })
+    })
+    .unwrap();
+}
+
 fn correction() -> editor::Edits {
     editor::Edits {
         text: "Gate opens.\nNo sound.".into(),
