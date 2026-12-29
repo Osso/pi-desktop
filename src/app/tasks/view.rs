@@ -264,7 +264,15 @@ impl Panel {
                 .into_any_element();
         }
         let linked = linked_labels(r, b);
-        body.when(!r.evidence.is_empty(), |el| {
+        body.when(r.walkthroughs.is_empty(), |el| {
+            el.child(
+                h_flex()
+                    .gap_2()
+                    .child(heading("Fulfillment"))
+                    .child(status_badge(&r.fulfillment, cx)),
+            )
+        })
+        .when(!r.evidence.is_empty(), |el| {
             el.child(heading("Evidence"))
                 .child(links::description(&r.evidence, cx))
         })

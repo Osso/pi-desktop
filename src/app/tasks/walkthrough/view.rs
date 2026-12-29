@@ -187,20 +187,19 @@ impl Walkthrough {
             .selected(selected == Some(Verdict::Change))
             .disabled(self.saving)
             .on_click(cx.listener(|page, _, window, cx| page.change(window, cx)));
-        let body = v_flex()
+        let buttons = h_flex().gap_2().child(right).child(change);
+        v_flex()
             .gap_2()
-            .child(h_flex().gap_2().child(right).child(change));
-        body.when_some(self.failed, |el, v| {
-            el.child(
-                div()
-                    .text_color(tokens::error(cx))
-                    .child(if v == Verdict::Change {
+            .child(buttons)
+            .when_some(self.failed, |el, v| {
+                let message = match v {
+                    Verdict::Change => {
                         "Not sent: the task tracker does not answer. Your note is kept."
-                    } else {
-                        "Not saved. Press Right to try again."
-                    }),
-            )
-        })
+                    }
+                    Verdict::Right => "Not saved. Press Right to try again.",
+                };
+                el.child(div().text_color(tokens::error(cx)).child(message))
+            })
     }
     fn note_form(
         &self,

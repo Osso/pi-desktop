@@ -1,5 +1,7 @@
 //! A request's interactive presentation. The board keeps polling beside it.
 mod picture;
+#[cfg(test)]
+mod tests;
 mod view;
 
 use super::api::{
