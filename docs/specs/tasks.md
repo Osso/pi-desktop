@@ -1,6 +1,6 @@
 # Tasks panel
 
-Shows the open session's project requests and implementation tasks beside the transcript, and lets the user request changes and answer walkthroughs. Source: `src/app/tasks.rs` and `src/app/tasks/`.
+Shows the open session's project requests and implementation tasks beside the transcript, and lets the user add tasks, request changes and answer walkthroughs. Source: `src/app/tasks.rs` and `src/app/tasks/`.
 
 ## What it must do
 
@@ -18,6 +18,17 @@ Shows the open session's project requests and implementation tasks beside the tr
 - [x] Web addresses open in the browser; `lt-` ids open the task in the panel.
 - **Zoom** opens a request, task or walkthrough picture in the viewer. It opens at **Fit**, which never enlarges the picture. **100%** shows actual screen pixels; **−** and **+** step through 100, 125, 150, 200, 300 and 400%. Scroll or press the arrow keys to move around a larger picture. **Close** or Escape returns to the same step. Marked areas still navigate between steps.
 - [x] Pictures show inline. Videos play, pause, resume and rewind inline. Unreadable videos show the reason.
+
+### Form controls
+
+- [ ] In **Change It**, **Request a Change** and **Add Task**, put the form buttons below the fields and align them to the right. **Ctrl+Enter** submits when the form is valid, including when the **Add Task** title has focus. **Enter** inserts a newline in multiline fields.
+
+### Add Task
+
+- [ ] Show **Add Task** on both **Original requests** and **Implementation tasks**, even when the board is empty. Open a form for the current project.
+- [ ] Require a nonblank title in **What should be done?**. **Details** is optional. **Cancel** closes the form without saving. **Add** saves the task to the tracker.
+- [ ] As soon as the tracker confirms the save, close the form, switch to **Implementation tasks**, and show the stored task without waiting for the next poll.
+- [ ] If a save fails, show the reason and keep the title and details. If the result is uncertain, check the tracker before allowing a retry. If the tracker confirms that it stored the task, show it without saving again. Allow a retry only after confirming that the task was not stored. If the check cannot confirm either result, keep the draft and do not repeat the save.
 
 ### Walkthroughs
 
@@ -92,4 +103,4 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ## Out of scope
 
-- Creating requests or tasks, and editing implementation tasks: the panel only sends change requests, asks the session to fill Tasks, asks for walkthroughs and records step answers.
+- Creating original requests and editing existing implementation tasks directly in the panel.
