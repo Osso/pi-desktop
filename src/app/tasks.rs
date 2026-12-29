@@ -1,8 +1,11 @@
 //! Project requests and implementation work for the selected session.
+mod add;
 mod api;
+mod create;
 pub(super) mod delivery;
 mod presentation;
 mod walkthrough;
+pub(super) use add::AdditionDrafts;
 pub(super) use presentation::Notes;
 pub(super) use walkthrough::Walkthrough;
 mod editor;
@@ -32,11 +35,15 @@ pub(super) struct Tasks {
 impl Tasks {
     pub fn focused(&self, window: &Window, cx: &App) -> bool {
         self.open
-            && self.panel.as_ref().is_some_and(|p| {
-                p.read(cx)
-                    .editors
-                    .values()
-                    .any(|e| e.read(cx).focus_handle(cx).contains_focused(window, cx))
+            && self.panel.as_ref().is_some_and(|panel| {
+                let panel = panel.read(cx);
+                panel
+                    .current_addition()
+                    .is_some_and(|form| form.focused(window, cx))
+                    || panel
+                        .editors
+                        .values()
+                        .any(|editor| editor.focus_handle(cx).contains_focused(window, cx))
             })
     }
     pub fn drafts(&self, cx: &App) -> Drafts {
@@ -142,6 +149,7 @@ struct Panel {
     task_lookup: Option<Task<()>>,
     task_walk: Option<Result<presentation::TaskWalk, String>>,
     editors: HashMap<String, Entity<Editor>>,
+    additions: HashMap<String, add::Form>,
     failures: HashMap<String, String>,
     sending: std::collections::HashSet<String>,
     sent: HashMap<String, String>,

@@ -62,6 +62,8 @@ struct Snapshot {
     #[serde(default)]
     task_edits: super::tasks::Drafts,
     #[serde(default)]
+    task_additions: super::tasks::AdditionDrafts,
+    #[serde(default)]
     task_notes: super::tasks::Notes,
     #[serde(default)]
     task_deliveries: Vec<(SessionKey, super::tasks::delivery::SavedDelivery)>,
@@ -241,6 +243,7 @@ impl ChatView {
             drafts,
             questions: self.unsent_question_drafts(cx),
             task_edits: self.tasks.drafts(cx),
+            task_additions: self.tasks.addition_drafts(cx),
             task_notes: self.tasks.notes(cx),
             task_deliveries: self
                 .tasks
@@ -304,6 +307,7 @@ impl ChatView {
             question.validate()?;
         }
         self.restore_task_drafts(snapshot.task_edits, window, cx);
+        self.restore_task_additions(snapshot.task_additions, window, cx);
         self.restore_task_notes(snapshot.task_notes, window, cx);
         self.restart.questions = snapshot.questions;
         self.restart.source = Some(saved);
