@@ -1,13 +1,8 @@
 use super::{Back, Kind, Step, Verdict, Walkthrough, picture};
-use crate::app::tasks::{api::walkthrough::Answer, zoom};
-use crate::{app::field::field, theme::tokens};
+use crate::app::tasks::{api::walkthrough::Answer, editor::send_note_form, zoom};
+use crate::theme::tokens;
 use gpui_kit::{
-    component::{
-        Selectable as _,
-        button::*,
-        input::{Textarea, TextareaState},
-        *,
-    },
+    component::{Selectable as _, button::*, input::TextareaState, *},
     prelude::FluentBuilder as _,
     *,
 };
@@ -267,27 +262,21 @@ impl Walkthrough {
                 el.child(div().text_color(tokens::error(cx)).child(message))
             })
     }
-    fn note_form(&self, input: &Entity<TextareaState>, cx: &mut Context<Self>) -> Div {
-        let send = Button::new("walk-send")
+    fn note_form(&self, input: &Entity<TextareaState>, cx: &Context<Self>) -> Div {
+        let send = gpui_widgets::Button::new("walk-send")
             .debug_selector(|| "walk-send".into())
             .label(if self.failed == Some(Verdict::Change) {
                 "Send Again"
             } else {
                 "Send"
-            })
-            .primary()
-            .disabled(self.saving)
-            .on_click(cx.listener(|page, _, _, cx| page.answer(Verdict::Change, cx)));
-        h_flex()
-            .gap_2()
-            .child(
-                div()
-                    .id("walk-note")
-                    .debug_selector(|| "walk-note".into())
-                    .flex_1()
-                    .min_w_0()
-                    .child(field(Textarea::new(input).disabled(self.saving), input, cx)),
-            )
-            .child(send)
+            });
+        send_note_form(
+            "walk-note",
+            input,
+            self.saving,
+            send,
+            |page, cx| page.answer(Verdict::Change, cx),
+            cx,
+        )
     }
 }

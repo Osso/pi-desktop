@@ -6,8 +6,8 @@ use crate::app::{
     tests::{click, draw, open_chat},
 };
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Context, Entity, ScrollDelta, ScrollEvent, TestAppContext,
-    VisualTestContext, point, px, size,
+    AnyWindowHandle, AppContext as _, Context, Entity, Keystroke, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 
 const LANDSCAPE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900">
@@ -146,6 +146,34 @@ fn fill_long_walkthrough(page: &mut Walkthrough) {
         title: format!("Review the rendered walkthrough panel and verify the result for case {i}"),
         ..start.clone()
     }));
+}
+
+#[gpui_kit::test]
+fn walkthrough_change_it_keeps_newlines_and_rejects_blank_submission(cx: &mut TestAppContext) {
+    let (window, page) = open_walkthrough(cx, PORTRAIT);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    click(&mut visual, window, "walk-change");
+    draw(&mut visual, window);
+    let right = visual.debug_bounds("walk-right").unwrap();
+    let change = visual.debug_bounds("walk-change").unwrap();
+    let note = visual.debug_bounds("walk-note").unwrap();
+    let send = visual.debug_bounds("walk-send").unwrap();
+    assert_eq!(note.left(), right.left());
+    assert_eq!(note.right(), change.right());
+    assert!(send.top() >= note.bottom());
+    assert_eq!(send.right(), note.right());
+
+    visual.update(|window, cx| {
+        window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+        window.dispatch_keystroke(Keystroke::parse("ctrl-enter").unwrap(), cx);
+        assert!(!page.read(cx).saving);
+    });
+    click(&mut visual, window, "walk-send");
+    page.read_with(&visual, |page, cx| {
+        assert!(!page.saving);
+        let key = ("proof".into(), "details".into());
+        assert_eq!(page.notes.borrow()[&key].read(cx).value(), "\n");
+    });
 }
 
 #[gpui_kit::test]
