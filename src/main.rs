@@ -35,7 +35,10 @@ use app::restart::SavedWindow;
 use futures::StreamExt as _;
 use gpui_kit::*;
 
-const USAGE: &str = "usage: pi-desktop [--session <machine>:<session-id>]";
+const USAGE: &str = "usage: pi-desktop [--help | --session <machine>:<session-id>]";
+const OPTIONS: &str = "options:
+  --help                              Print this help and exit.
+  --session <machine>:<session-id>    Open the specified session.";
 
 /// `--session <machine>:<id>`: the session to open once its machine lists it.
 fn parse_args(args: &[String]) -> Result<Option<(String, String)>, String> {
@@ -146,12 +149,16 @@ fn listen_for_shutdown(mut signals: async_signal::Signals, cx: &mut App) {
 }
 
 fn main() {
-    env_logger::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["--help"] {
+        println!("{USAGE}\n\n{OPTIONS}");
+        return;
+    }
     let open = parse_args(&args).unwrap_or_else(|usage| {
         eprintln!("{usage}");
         std::process::exit(2);
     });
+    env_logger::init();
     let bench = bench::Mode::from_env().unwrap_or_else(|err| exit_with(err, 2));
     let signals =
         async_signal::Signals::new([async_signal::Signal::Term, async_signal::Signal::Hup])
