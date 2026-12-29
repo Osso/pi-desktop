@@ -141,7 +141,7 @@ fn portrait_prompt_clears_the_following_text(cx: &mut TestAppContext) {
     draw(cx, window);
     cx.run_until_parked();
     draw(cx, window);
-    let visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
     let image = visual.debug_bounds("user-image-0").unwrap();
     let text = visual.debug_bounds("message-text-1").unwrap();
     assert!(
