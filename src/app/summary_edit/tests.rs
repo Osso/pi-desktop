@@ -139,3 +139,30 @@ fn compaction_summary_materialized_text_enters_composer(cx: &mut TestAppContext)
         assert_eq!(chat.input.read(cx).value(), "Materialized text")
     });
 }
+
+#[gpui_kit::test]
+fn the_goal_pencil_cannot_replace_a_compaction_summary(cx: &mut TestAppContext) {
+    let (window, chat) = pick_compaction_summary(cx, false);
+    let click_pencil = |cx: &mut TestAppContext| {
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        let pencil = visual.debug_bounds("workflow-edit-goal").unwrap().center();
+        visual.simulate_click(pencil, Default::default());
+        draw(cx, window);
+        chat.read_with(cx, |chat, cx| chat.input.read(cx).value().to_string())
+    };
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(
+            json!({"type":"extension_ui_request", "id":"s", "method":"setStatus",
+            "statusKey":"goal", "statusText":"goal: ship it"}),
+            cx,
+        );
+        cx.notify();
+    });
+    draw(cx, window);
+    assert_eq!(click_pencil(cx), "Original summary");
+    chat.update(cx, |chat, cx| {
+        chat.cancel_summary_edit(false, cx);
+    });
+    draw(cx, window);
+    assert_eq!(click_pencil(cx), "/goal set ship it");
+}

@@ -119,7 +119,12 @@ impl ChatView {
             .child(workflow_expand_button(command, expanded, cx))
             .child(workflow_title(command, cx))
             .child(workflow_text(&status, expanded))
-            .child(workflow_edit_button(command, shown.clone(), cx))
+            .child(workflow_edit_button(
+                command,
+                shown.clone(),
+                self.summary.edit.is_some(),
+                cx,
+            ))
             .child(workflow_toggle_button(command, &status, shown, cx))
             .into_any_element()
     }
@@ -214,9 +219,12 @@ fn workflow_text(status: &WorkflowStatus<'_>, expanded: bool) -> Div {
         .child(text)
 }
 
+/// Off while the prompt box holds a compaction summary: Enter would save the
+/// command as that summary.
 fn workflow_edit_button(
     command: &'static str,
     shown: (Option<super::hosts::Selected>, String),
+    editing_summary: bool,
     cx: &Context<ChatView>,
 ) -> Div {
     div()
@@ -227,9 +235,10 @@ fn workflow_edit_button(
                 Lucide::Pencil,
                 format!("Edit the {command} (/{command} set)"),
             )
+            .disabled(editing_summary)
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                if !this.workflow_card_current(command, &shown) {
+                if this.summary.edit.is_some() || !this.workflow_card_current(command, &shown) {
                     return;
                 }
                 let Some(objective) = this.workflow_objective(command) else {
