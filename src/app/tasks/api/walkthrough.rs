@@ -6,7 +6,9 @@ use anyhow::{Context as _, Result, ensure};
 use reqwest::{Method, StatusCode, blocking::Response};
 use serde::{Deserialize, Serialize};
 
-use super::{Api, Request, parse_request, read_json};
+use super::{Api, Request, check_status, parse_request, read_json, text};
+
+const ASK_COMMENT: &str = "Walkthrough asked by Alessio";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Walkthrough {
@@ -85,6 +87,21 @@ pub fn ask(request_id: &str) -> Result<Request> {
     Api::from_env()?.ask_walkthrough(request_id)
 }
 
+/// Check whether the task has a walkthrough, without parsing it.
+pub fn task_walkthrough_exists(task_id: &str) -> Result<bool> {
+    Api::from_env()?.task_walkthrough_exists(task_id)
+}
+
+/// Check whether the task has the walkthrough request comment.
+pub fn task_asked(task_id: &str) -> Result<bool> {
+    Api::from_env()?.task_asked(task_id)
+}
+
+/// Post the walkthrough request comment on the task.
+pub fn ask_task(task_id: &str) -> Result<()> {
+    Api::from_env()?.ask_task(task_id)
+}
+
 /// Fetch the bytes of a picture by its attachment ID.
 pub fn picture(attachment_id: i64) -> Result<Vec<u8>> {
     Api::from_env()?.fetch_attachment(attachment_id)
@@ -110,23 +127,52 @@ impl Api {
             payload["note"] = note.into();
         }
         let response = self.send(Method::POST, &path, &[], Some(&payload))?;
-        expect_status(&response, &path, StatusCode::CREATED)?;
+        expect_status(&response, Method::POST, &path, StatusCode::CREATED)?;
         read_walkthrough(response).with_context(|| format!("read POST /{path}"))
     }
 
     fn ask_walkthrough(&self, request_id: &str) -> Result<Request> {
         let path = format!("requests/{request_id}/walkthrough/ask");
         let response = self.send(Method::POST, &path, &[], None)?;
-        expect_status(&response, &path, StatusCode::OK)?;
+        expect_status(&response, Method::POST, &path, StatusCode::OK)?;
         parse_request(&read_json(response)?).with_context(|| format!("read POST /{path}"))
+    }
+
+    fn task_walkthrough_exists(&self, task_id: &str) -> Result<bool> {
+        let path = format!("tasks/{task_id}/walkthrough");
+        let response = self.send_raw(Method::GET, &path, &[], None)?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(false);
+        }
+        let response = check_status(response, &format!("GET /{path}"))?;
+        expect_status(&response, Method::GET, &path, StatusCode::OK)?;
+        Ok(true)
+    }
+
+    fn task_asked(&self, task_id: &str) -> Result<bool> {
+        let path = format!("tasks/{task_id}/comments");
+        let contents = self.get_list(&path, &[], |comment| text(comment, "content"))?;
+        Ok(contents.iter().any(|content| content == ASK_COMMENT))
+    }
+
+    fn ask_task(&self, task_id: &str) -> Result<()> {
+        let path = format!("tasks/{task_id}/comments");
+        let payload = serde_json::json!({"content": ASK_COMMENT});
+        let response = self.send(Method::POST, &path, &[], Some(&payload))?;
+        expect_status(&response, Method::POST, &path, StatusCode::CREATED)
     }
 }
 
-fn expect_status(response: &Response, path: &str, expected: StatusCode) -> Result<()> {
+fn expect_status(
+    response: &Response,
+    method: Method,
+    path: &str,
+    expected: StatusCode,
+) -> Result<()> {
     let status = response.status();
     ensure!(
         status == expected,
-        "POST /{path}: expected {expected}, got {status}"
+        "{method} /{path}: expected {expected}, got {status}"
     );
     Ok(())
 }
@@ -162,6 +208,8 @@ mod tests {
 
     const GET: &str = "GET /tasks/lt-demo/walkthrough";
     const POST: &str = "POST /tasks/lt-demo/walkthrough/answers";
+    const GET_COMMENTS: &str = "GET /tasks/lt-demo/comments";
+    const POST_COMMENT: &str = "POST /tasks/lt-demo/comments";
     const ISO: &str = "2026-12-29T12:00:00Z";
 
     fn request(id: &str) -> Value {
@@ -201,6 +249,88 @@ mod tests {
 
     fn json_exchange(method_path: &'static str, status: &str, value: &Value) -> Exchange {
         Exchange::new(method_path, status, &serde_json::to_vec(value).unwrap())
+    }
+
+    #[test]
+    fn task_walkthrough_exists_checks_status_without_parsing_the_body() {
+        let api = serve(vec![
+            Exchange::new(GET, "200 OK", b"not JSON"),
+            Exchange::new(GET, "404 Not Found", b""),
+            Exchange::new(GET, "204 No Content", b""),
+            Exchange::new(GET, "403 Forbidden", br#"{"error":"not allowed"}"#),
+        ]);
+
+        assert!(api.task_walkthrough_exists("lt-demo").unwrap());
+        assert!(!api.task_walkthrough_exists("lt-demo").unwrap());
+        assert_eq!(
+            api.task_walkthrough_exists("lt-demo")
+                .unwrap_err()
+                .to_string(),
+            "GET /tasks/lt-demo/walkthrough: expected 200 OK, got 204 No Content"
+        );
+        assert_eq!(
+            api.task_walkthrough_exists("lt-demo")
+                .unwrap_err()
+                .to_string(),
+            "GET /tasks/lt-demo/walkthrough: 403 Forbidden: not allowed"
+        );
+    }
+
+    #[test]
+    fn task_asked_matches_only_the_exact_comment_content() {
+        let mut comments = vec![
+            json!({"content": "Walkthrough asked by Alessio "}),
+            json!({"content": "Walkthrough asked by alessio"}),
+        ];
+        let without_match = json_exchange(GET_COMMENTS, "200 OK", &json!(comments));
+        comments.push(json!({"content": "Walkthrough asked by Alessio"}));
+        let with_match = json_exchange(GET_COMMENTS, "200 OK", &json!(comments));
+        let api = serve(vec![without_match, with_match]);
+
+        assert!(!api.task_asked("lt-demo").unwrap());
+        assert!(api.task_asked("lt-demo").unwrap());
+    }
+
+    #[test]
+    fn task_asked_reports_http_and_invalid_comment_errors() {
+        let api = serve(vec![
+            Exchange::new(GET_COMMENTS, "404 Not Found", br#"{"error":"no task"}"#),
+            Exchange::new(GET_COMMENTS, "200 OK", br#"[{"content":null}]"#),
+        ]);
+
+        assert_eq!(
+            api.task_asked("lt-demo").unwrap_err().to_string(),
+            "GET /tasks/lt-demo/comments: 404 Not Found: no task"
+        );
+        assert_eq!(
+            api.task_asked("lt-demo").unwrap_err().to_string(),
+            "`content` is not a string"
+        );
+    }
+
+    #[test]
+    fn ask_task_posts_the_comment_once_and_requires_201() {
+        let post = |status, body: &[u8]| {
+            Exchange::new(POST_COMMENT, status, body)
+                .with_payload(json!({"content": "Walkthrough asked by Alessio"}))
+        };
+        let api = serve(vec![
+            post("201 Created", b""),
+            post("200 OK", b""),
+            post("503 Service Unavailable", br#"{"error":"busy"}"#),
+            Exchange::new(GET_COMMENTS, "200 OK", b"[]"),
+        ]);
+
+        api.ask_task("lt-demo").unwrap();
+        assert_eq!(
+            api.ask_task("lt-demo").unwrap_err().to_string(),
+            "POST /tasks/lt-demo/comments: expected 201 Created, got 200 OK"
+        );
+        assert_eq!(
+            api.ask_task("lt-demo").unwrap_err().to_string(),
+            "POST /tasks/lt-demo/comments: 503 Service Unavailable: busy"
+        );
+        assert!(!api.task_asked("lt-demo").unwrap());
     }
 
     #[test]

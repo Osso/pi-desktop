@@ -57,7 +57,6 @@ pub struct Item {
     pub status: String,
 }
 
-/// The requests and tasks of the project that `cwd` belongs to.
 pub fn project_key<'a>(session: &str, cwd: &'a str) -> &'a str {
     // The engine and the game share a checkout, but not a tracker project.
     match session {
@@ -186,7 +185,6 @@ impl Api {
             .collect()
     }
 
-    /// Retry reads only. A write may already have reached the server.
     fn send(
         &self,
         method: Method,
@@ -194,8 +192,20 @@ impl Api {
         query: &[(&str, &str)],
         body: Option<&Value>,
     ) -> Result<Response> {
-        let url = self.base.join(path)?;
         let what = format!("{method} /{path}");
+        let response = self.send_raw(method, path, query, body)?;
+        check_status(response, &what)
+    }
+
+    /// Return the response without checking its status. Retry reads only.
+    fn send_raw(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> Result<Response> {
+        let url = self.base.join(path)?;
         let mut attempt = 1;
         loop {
             let mut request = self
@@ -216,7 +226,7 @@ impl Api {
                 Err(err) => (err.is_connect() || err.is_timeout()).then(|| backoff(attempt)),
             };
             let Some(wait) = wait else {
-                return check_status(result.with_context(|| what.clone())?, &what);
+                return result.with_context(|| format!("{method} /{path}"));
             };
             std::thread::sleep(wait);
             attempt += 1;
