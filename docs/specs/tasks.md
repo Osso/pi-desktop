@@ -1,6 +1,6 @@
 # Tasks panel
 
-Shows the open session's project requests and implementation tasks beside the transcript, and lets the user correct a request's recorded result. Source: `src/app/tasks.rs` and `src/app/tasks/`.
+Shows the open session's project requests and implementation tasks beside the transcript, and lets the user correct a request's recorded result and answer its walkthroughs. Source: `src/app/tasks.rs` and `src/app/tasks/`.
 
 ## What it must do
 
@@ -24,7 +24,14 @@ Shows the open session's project requests and implementation tasks beside the tr
 - **Walk Through** replaces the conversation with the original words, ordered steps, picture, note and question. The Tasks panel stays open. **Back to Conversation** restores the conversation.
 - Show **Real picture**, **Drawing** or **Not shown**. A step without a picture explains why. Selecting a step or pressing a marked picture area opens that step.
 - **Right** saves immediately. **Change It** takes a nonblank note. A refused save keeps the note and offers **Send Again**. Unsent notes survive a normal restart.
-- After a saved change, send the request title, task ID, step title, answer ID and exact note to the original session. A failed session message can be retried without repeating the tracker write. No answer requires approval or blocks the work.
+- After a saved change, send the request title, task ID, step title, answer ID and exact note to the session that opened the walkthrough. **Right** sends no session message. No answer requires approval or blocks the work.
+- Send session messages only after the tracker write succeeds. If the message fails, or its receipt is not confirmed, show the reason and **Retry message** in that session. Retry sends only the message, not the tracker write. After an unconfirmed receipt, warn that a retry may send a duplicate.
+- Keep undelivered messages through a normal restart. A message that was still being sent returns as unconfirmed. Do not resend automatically.
+- API, relative to the Tasks address:
+  - `GET /tasks/{id}/walkthrough`: steps and answers
+  - `POST /tasks/{id}/walkthrough/answers`: `step_id`, `verdict` (`right` or `change`) and, for a change, `note`; returns `201` and the updated walkthrough
+  - `POST /requests/{id}/walkthrough/ask`: no body; returns `200` and the updated request
+  - `GET /attachments/{id}`: step picture
 
 ### Polling
 
@@ -45,11 +52,15 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 - `src/app/tasks.rs`: panel state, polling, drafts and saves
 - `src/app/tasks/api.rs`: HTTP client, token and project mapping
+- `src/app/tasks/api/walkthrough.rs`: walkthrough data and calls
+- `src/app/tasks/presentation.rs`: opens and asks for walkthroughs; keeps step notes
+- `src/app/tasks/walkthrough.rs`, `src/app/tasks/walkthrough/`: walkthrough page and pictures
+- `src/app/tasks/delivery.rs`: session messages and retry
 - `src/app/tasks/view.rs`: tabs, rows and details
 - `src/app/tasks/editor.rs`: correction form
 - `src/app/tasks/links.rs`: links in descriptions
 - `src/app/tasks/media.rs`: pictures and video
-- `src/app/restart.rs`: saves and restores correction drafts
+- `src/app/restart.rs`: saves and restores correction drafts, step notes and undelivered messages
 - `src/app/header.rs`: Tasks button
 - `src/app/keys.rs`, `src/app/render.rs`: keyboard focus and panel placement
 
@@ -61,4 +72,4 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ## Out of scope
 
-- Creating requests or tasks, and editing implementation tasks: the panel only corrects request results.
+- Creating requests or tasks, and editing implementation tasks: the panel only corrects request results, asks for walkthroughs and records step answers.
