@@ -20,6 +20,7 @@ gpui_kit::assets::icon_assets!(
         CornerDownRight,
         Diff,
         Download,
+        Film,
         Folder,
         Gauge,
         Hammer,
@@ -27,6 +28,8 @@ gpui_kit::assets::icon_assets!(
         Keyboard,
         KeyRound,
         LogIn,
+        Link,
+        ListChecks,
         ListEnd,
         MessageCircle,
         MessageCircleQuestionMark,
@@ -97,7 +100,7 @@ mod tests {
     use gpui_kit::AssetSource as _;
     use gpui_kit::assets::IconName;
 
-    const APP_ICONS: [IconName; 48] = [
+    const APP_ICONS: [IconName; 49] = [
         IconName::Bell,
         IconName::Keyboard,
         IconName::Sun,
@@ -133,7 +136,7 @@ mod tests {
         IconName::CircleStop,
         IconName::SquareTerminal,
         IconName::CircleAlert,
-        IconName::Terminal,
+        IconName::Film,
         IconName::Eye,
         IconName::Globe,
         IconName::MessageCircle,
@@ -142,7 +145,8 @@ mod tests {
         IconName::MessageCircleQuestionMark,
         IconName::MessageSquareReply,
         IconName::Moon,
-        IconName::Diff,
+        IconName::Link,
+        IconName::ListChecks,
         IconName::Paperclip,
         IconName::Gauge,
         IconName::File,
