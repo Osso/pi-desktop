@@ -72,11 +72,30 @@ pub(super) fn picture(
 fn picture_view(image: &Arc<RenderImage>, buttons: impl IntoIterator<Item = Stateful<Div>>) -> Div {
     let natural = image.size(0).map(|side| side.0 as f32);
     let ratio = natural.width / natural.height;
-    // Cap the width-based height first, then give the image and areas that same aspect ratio.
+    let picture = img(image.clone())
+        .id("walkthrough-picture")
+        .debug_selector(|| "walkthrough-picture".into())
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .object_fit(ObjectFit::Contain);
+    let marked = div()
+        .relative()
+        .h_full()
+        .aspect_ratio(ratio)
+        .overflow_hidden()
+        .child(picture)
+        .children(buttons);
+    fit_picture(px(natural.width), ratio, marked)
+}
+
+// Resolve width first, then use the available height to size the marked image.
+fn fit_picture(width: Pixels, ratio: f32, marked: Div) -> Div {
     div()
         .flex_none()
         .w_full()
-        .max_w(px(natural.width))
+        .max_w(width)
         .h_full()
         .flex()
         .flex_col()
@@ -89,24 +108,7 @@ fn picture_view(image: &Arc<RenderImage>, buttons: impl IntoIterator<Item = Stat
                 .w_full()
                 .aspect_ratio(ratio)
                 .max_h_full()
-                .child(
-                    div()
-                        .relative()
-                        .h_full()
-                        .aspect_ratio(ratio)
-                        .overflow_hidden()
-                        .child(
-                            img(image.clone())
-                                .id("walkthrough-picture")
-                                .debug_selector(|| "walkthrough-picture".into())
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .size_full()
-                                .object_fit(ObjectFit::Contain),
-                        )
-                        .children(buttons),
-                ),
+                .child(marked),
         )
 }
 
