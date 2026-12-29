@@ -5,11 +5,17 @@ use crate::app::{
     tasks::api::{Request, walkthrough as api},
     tests::{click, draw, open_chat},
 };
-use gpui_kit::{AppContext as _, Context, Entity, TestAppContext, VisualTestContext, px, size};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Context, Entity, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px, size,
+};
 
-fn walkthrough(owner: Selected, cx: &mut Context<ChatView>) -> Entity<Walkthrough> {
-    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900">
-        <rect width="1200" height="900" fill="black"/></svg>"#;
+const LANDSCAPE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900">
+    <rect width="1200" height="900" fill="black"/></svg>"#;
+const PORTRAIT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="1200">
+    <rect width="300" height="1200" fill="black"/></svg>"#;
+
+fn walkthrough(owner: Selected, svg: &[u8], cx: &mut Context<ChatView>) -> Entity<Walkthrough> {
     let image = picture::decode_picture(svg.to_vec(), cx.svg_renderer()).unwrap();
     let chat = cx.weak_entity();
     let start = Step {
@@ -61,15 +67,20 @@ fn walkthrough(owner: Selected, cx: &mut Context<ChatView>) -> Entity<Walkthroug
     })
 }
 
-#[gpui_kit::test]
-fn walkthrough_zoom_reaches_real_pixels_pans_and_returns_to_the_same_step(cx: &mut TestAppContext) {
+fn open_walkthrough(cx: &mut TestAppContext, svg: &[u8]) -> (AnyWindowHandle, Entity<Walkthrough>) {
     let (window, chat) = open_chat(cx);
     let page = chat.update(cx, |chat, cx| {
-        let page = walkthrough(chat.session.selected.clone().unwrap(), cx);
+        let page = walkthrough(chat.session.selected.clone().unwrap(), svg, cx);
         chat.view = View::Walkthrough(page.clone());
         cx.notify();
         page
     });
+    (window, page)
+}
+
+#[gpui_kit::test]
+fn walkthrough_zoom_reaches_real_pixels_pans_and_returns_to_the_same_step(cx: &mut TestAppContext) {
+    let (window, page) = open_walkthrough(cx, LANDSCAPE);
     let natural = cx
         .update_window(window, |_, window, cx| {
             let image = page.read(cx).image.as_ref().unwrap();
@@ -118,4 +129,84 @@ fn walkthrough_zoom_reaches_real_pixels_pans_and_returns_to_the_same_step(cx: &m
     );
     draw(&mut visual, window);
     assert!(visual.debug_bounds("walk-zoom").is_none());
+}
+
+fn fill_long_walkthrough(page: &mut Walkthrough) {
+    page.request.description = "2026-12-25: Show the original request.\n\
+        2026-12-26: Include dated changes.\n\
+        2026-12-27: Keep the step buttons.\n\
+        2026-12-28: Fit the portrait picture.\n\
+        2026-12-29: Keep the answer editor in view."
+        .into();
+    let steps = &mut page.data.as_mut().unwrap().steps;
+    steps[1].note = "Compare the portrait picture with the expected result.\n".repeat(32);
+    let start = steps[0].clone();
+    steps.extend((3..=9).map(|i| Step {
+        id: format!("check-{i}"),
+        title: format!("Review the rendered walkthrough panel and verify the result for case {i}"),
+        ..start.clone()
+    }));
+}
+
+#[gpui_kit::test]
+fn walkthrough_change_editor_stays_visible_with_long_content_and_a_portrait(
+    cx: &mut TestAppContext,
+) {
+    let (window, page) = open_walkthrough(cx, PORTRAIT);
+    page.update(cx, |page, cx| {
+        fill_long_walkthrough(page);
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(size(px(800.), px(600.)));
+    draw(&mut visual, window);
+    let preview = visual.debug_bounds("walk-request").unwrap();
+    click(&mut visual, window, "walk-request-toggle");
+    draw(&mut visual, window);
+    let full = visual.debug_bounds("walk-request").unwrap();
+    assert!((preview.size.height * 5. - full.size.height * 3.).abs() < px(3.));
+
+    assert!(visual.debug_bounds("walk-note").is_none());
+    click(&mut visual, window, "walk-change");
+    draw(&mut visual, window);
+    let frame = visual.debug_bounds("walkthrough").unwrap();
+    let details = visual.debug_bounds("walkthrough-details").unwrap();
+    let controls = ["walk-right", "walk-change", "walk-note", "walk-send"].map(|selector| {
+        let bounds = visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing {selector}"));
+        assert!(
+            bounds.top() >= details.bottom(),
+            "overlapping {selector}: {bounds:?}"
+        );
+        assert!(
+            frame.contains(&bounds.origin) && frame.contains(&bounds.bottom_right()),
+            "clipped {selector}: {bounds:?} outside {frame:?}"
+        );
+        (selector, bounds)
+    });
+    click(&mut visual, window, "walk-note");
+    visual.simulate_input(window, "Keep the portrait in view.");
+    page.read_with(&visual, |page, cx| {
+        let key = ("proof".into(), "details".into());
+        assert_eq!(
+            page.notes.borrow()[&key].read(cx).value(),
+            "Keep the portrait in view."
+        );
+    });
+
+    let picture = visual.debug_bounds("walkthrough-picture").unwrap();
+    visual.simulate_event(ScrollEvent {
+        position: details.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), details.top() + px(8.) - picture.top())),
+        ..Default::default()
+    });
+    draw(&mut visual, window);
+    let scrolled = visual.debug_bounds("walkthrough-picture").unwrap();
+    assert!(scrolled.top() < picture.top());
+    assert!(details.contains(&scrolled.origin) && details.contains(&scrolled.bottom_right()));
+    assert!((scrolled.size.height - scrolled.size.width * 4.).abs() <= px(2.));
+    for (selector, bounds) in controls {
+        assert_eq!(visual.debug_bounds(selector), Some(bounds));
+    }
 }

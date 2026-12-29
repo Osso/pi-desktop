@@ -1,8 +1,13 @@
 use super::{Back, Kind, Step, Verdict, Walkthrough, picture};
-use crate::app::tasks::zoom;
+use crate::app::tasks::{api::walkthrough::Answer, zoom};
 use crate::{app::field::field, theme::tokens};
 use gpui_kit::{
-    component::{Selectable as _, button::*, input::Textarea, *},
+    component::{
+        Selectable as _,
+        button::*,
+        input::{Textarea, TextareaState},
+        *,
+    },
     prelude::FluentBuilder as _,
     *,
 };
@@ -11,16 +16,39 @@ use gpui_kit::{
 mod zoom_tests;
 
 impl Render for Walkthrough {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = v_flex()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let expanded = window.use_state(cx, |_, _| false);
+        let step = self.step();
+        let saved = step.and_then(|step| self.saved_answer(step));
+        let notes = self.notes.borrow();
+        let note = step.and_then(|step| notes.get(&(self.task.clone(), step.id.clone())));
+        let details = self.details(expanded, cx).when(note.is_none(), |el| {
+            el.when_some(saved, |el, answer| el.child(self.answer_status(answer, cx)))
+        });
+        v_flex()
             .id("walkthrough")
             .debug_selector(|| "walkthrough".into())
             .size_full()
-            .overflow_y_scroll()
             .p_4()
             .gap_3()
             .text_sm()
-            .child(self.heading(cx));
+            .child(details)
+            .when_some(step, |el, _| el.child(self.answers(saved, note, cx)))
+    }
+}
+impl Walkthrough {
+    fn details(&self, expanded: Entity<bool>, cx: &Context<Self>) -> Stateful<Div> {
+        let content = v_flex()
+            .id("walkthrough-details")
+            .debug_selector(|| "walkthrough-details".into())
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap_3()
+            .child(self.heading(cx))
+            .when(!self.request.description.is_empty(), |el| {
+                el.child(self.request_words(expanded, cx))
+            });
         let content = content.when_some(self.data.as_ref(), |el, data| {
             el.child(self.steps(&data.steps, cx))
         });
@@ -33,7 +61,6 @@ impl Render for Walkthrough {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(step.question.clone()),
                     )
-                    .child(self.answers(step, cx))
             })
             .when(self.data.is_none() && self.error.is_none(), |el| {
                 el.child("Loading…")
@@ -42,8 +69,6 @@ impl Render for Walkthrough {
                 el.child(self.retry(error, cx))
             })
     }
-}
-impl Walkthrough {
     fn steps(&self, steps: &[Step], cx: &Context<Self>) -> Div {
         h_flex().gap_2().flex_wrap().children(
             steps
@@ -67,15 +92,36 @@ impl Walkthrough {
             .image
             .as_ref()
             .and_then(|image| zoom::button("walk-zoom", image, self.chat.as_ref()));
+        h_flex().gap_2().child(title).children(zoom).child(back)
+    }
+    fn request_words(&self, expanded: Entity<bool>, cx: &App) -> Div {
+        let show_all = *expanded.read(cx);
         let words = div()
+            .id("walk-request")
+            .debug_selector(|| "walk-request".into())
+            .flex_1()
+            .min_w_0()
             .border_l_2()
             .border_color(cx.theme().primary)
             .pl_3()
+            .when(!show_all, |el| el.text_ellipsis().line_clamp(3))
             .child(self.request.description.clone());
-        v_flex()
-            .gap_3()
-            .child(h_flex().gap_2().child(title).children(zoom).child(back))
-            .child(words)
+        let toggle = Button::new("walk-request-toggle")
+            .debug_selector(|| "walk-request-toggle".into())
+            .label(if show_all {
+                "Show less"
+            } else {
+                "Show full request"
+            })
+            .xsmall()
+            .ghost()
+            .on_click(move |_, _, cx| {
+                expanded.update(cx, |value, cx| {
+                    *value = !*value;
+                    cx.notify();
+                });
+            });
+        h_flex().items_start().gap_2().child(words).child(toggle)
     }
     fn retry(&self, error: String, cx: &Context<Self>) -> Div {
         h_flex()
@@ -147,31 +193,37 @@ impl Walkthrough {
                     .child(kind),
             )
     }
-    fn answers(&self, step: &Step, cx: &mut Context<Self>) -> Div {
-        let saved = self
-            .data
+    fn saved_answer(&self, step: &Step) -> Option<&Answer> {
+        self.data
+            .as_ref()?
+            .answers
             .iter()
-            .flat_map(|d| &d.answers)
             .rev()
-            .find(|a| a.step == *step);
-        let notes = self.notes.borrow();
-        let note = notes.get(&(self.task.clone(), step.id.clone()));
+            .find(|a| a.step == *step)
+    }
+    fn answer_status(&self, answer: &Answer, cx: &Context<Self>) -> Div {
+        match answer.verdict {
+            Verdict::Right => div().child(format!(
+                "Saved. The agents see that you accepted step {}.",
+                self.current + 1
+            )),
+            Verdict::Change => self.saved_note(&answer.note, cx),
+        }
+    }
+    fn answers(
+        &self,
+        saved: Option<&Answer>,
+        note: Option<&Entity<TextareaState>>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let selected = if note.is_some() {
             Some(Verdict::Change)
         } else {
             saved.map(|a| a.verdict)
         };
-        let body = self.choices(selected, cx);
-        if let Some(input) = note {
-            return body.child(self.note_form(input, cx));
-        }
-        body.when_some(saved, |el, a| match a.verdict {
-            Verdict::Right => el.child(format!(
-                "Saved. The agents see that you accepted step {}.",
-                self.current + 1
-            )),
-            Verdict::Change => el.child(self.saved_note(&a.note, cx)),
-        })
+        self.choices(selected, cx)
+            .flex_none()
+            .when_some(note, |el, input| el.child(self.note_form(input, cx)))
     }
     fn saved_note(&self, note: &str, cx: &Context<Self>) -> Div {
         let see = Button::new("walk-see")
@@ -215,11 +267,7 @@ impl Walkthrough {
                 el.child(div().text_color(tokens::error(cx)).child(message))
             })
     }
-    fn note_form(
-        &self,
-        input: &Entity<gpui_kit::component::input::TextareaState>,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn note_form(&self, input: &Entity<TextareaState>, cx: &mut Context<Self>) -> Div {
         let send = Button::new("walk-send")
             .debug_selector(|| "walk-send".into())
             .label(if self.failed == Some(Verdict::Change) {
@@ -232,11 +280,14 @@ impl Walkthrough {
             .on_click(cx.listener(|page, _, _, cx| page.answer(Verdict::Change, cx)));
         h_flex()
             .gap_2()
-            .child(div().flex_1().child(field(
-                Textarea::new(input).disabled(self.saving),
-                input,
-                cx,
-            )))
+            .child(
+                div()
+                    .id("walk-note")
+                    .debug_selector(|| "walk-note".into())
+                    .flex_1()
+                    .min_w_0()
+                    .child(field(Textarea::new(input).disabled(self.saving), input, cx)),
+            )
             .child(send)
     }
 }
