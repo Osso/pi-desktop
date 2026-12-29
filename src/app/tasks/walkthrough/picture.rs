@@ -164,7 +164,12 @@ mod tests {
                 clicks: 0,
             })
         });
-        for (step, (available, shown)) in [(128., 128.), (320., 256.)].into_iter().enumerate() {
+        // GPUI rasterizes SVGs at the renderer's scale, not necessarily 1:1.
+        let natural = view.read_with(cx, |test, _| test.image.size(0).width.0 as f32);
+        for (step, (available, shown)) in [(128., 128.), (natural + 64., natural)]
+            .into_iter()
+            .enumerate()
+        {
             view.update(cx, |test, cx| {
                 test.width = px(available);
                 cx.notify();

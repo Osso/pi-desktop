@@ -95,11 +95,8 @@ impl ChatView {
                 let saved = match result {
                     Ok(saved) => saved,
                     Err(err) => {
-                        return chat.notice(
-                            format!("Could not ask for a walkthrough: {err:#}"),
-                            true,
-                            cx,
-                        );
+                        let reason = format!("Could not ask for a walkthrough: {err:#}");
+                        return chat.notice(reason, true, cx);
                     }
                 };
                 panel.update(cx, |p, cx| p.asked(saved, cx));

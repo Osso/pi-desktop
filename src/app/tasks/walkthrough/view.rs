@@ -18,14 +18,7 @@ impl Render for Walkthrough {
             .text_sm()
             .child(self.heading(cx));
         let content = content.when_some(self.data.as_ref(), |el, data| {
-            el.child(
-                h_flex().gap_2().flex_wrap().children(
-                    data.steps
-                        .iter()
-                        .enumerate()
-                        .map(|(i, s)| self.step_button(i, s, cx)),
-                ),
-            )
+            el.child(self.steps(&data.steps, cx))
         });
         content
             .when_some(self.step(), |el, step| {
@@ -47,6 +40,14 @@ impl Render for Walkthrough {
     }
 }
 impl Walkthrough {
+    fn steps(&self, steps: &[Step], cx: &Context<Self>) -> Div {
+        h_flex().gap_2().flex_wrap().children(
+            steps
+                .iter()
+                .enumerate()
+                .map(|(i, s)| self.step_button(i, s, cx)),
+        )
+    }
     fn heading(&self, cx: &Context<Self>) -> Div {
         let title = div()
             .flex_1()
