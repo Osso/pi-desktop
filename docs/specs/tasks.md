@@ -20,8 +20,10 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Walkthroughs
 
+- A request without a walkthrough shows **No walkthrough** or **Asked for** in its row and its fulfillment in the opened details. A request with a walkthrough shows its fulfillment in the row.
 - **No walkthrough** offers **Ask for It**. After the tracker accepts the request, show **Asked for** and send the request title and ID to the session that opened the panel.
-- **Walk Through** replaces the conversation with the original words, ordered steps, picture, note and question. The Tasks panel stays open. **Back to Conversation** restores the conversation.
+- **Walk Through** replaces the conversation with the original words, ordered steps, picture, note and question. The Tasks panel stays open. **Back to Conversation** restores the conversation. A request with several walkthroughs has one button for each, labeled with its task ID.
+- If the steps or a picture do not load, show the reason and **Try Again**.
 - Show **Real picture**, **Drawing** or **Not shown**. A step without a picture explains why. Selecting a step or pressing a marked picture area opens that step.
 - **Right** saves immediately. **Change It** takes a nonblank note. A refused save keeps the note and offers **Send Again**. Unsent notes survive a normal restart.
 - After a saved change, send the request title, task ID, step title, answer ID and exact note to the session that opened the walkthrough. **Right** sends no session message. No answer requires approval or blocks the work.
@@ -36,7 +38,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 ### Polling
 
 - [ ] Load when the panel opens or the session directory changes, then again 20 s after each load ends. Closing the panel stops polling.
-- [x] A failed refresh shows its error and keeps the last loaded lists. The next poll tries again.
+- [x] A failed refresh shows its error and keeps the last loaded lists. The next poll, or **Try Again**, loads them again.
 
 ### Project mapping
 
@@ -69,6 +71,9 @@ Shows the open session's project requests and implementation tasks beside the tr
 - Unit tests in `src/app/tasks/api.rs`, `editor.rs`, `links.rs` and `media.rs`. The `lt serve` round trip in `api.rs` is ignored by default because it needs `~/.cache/panel-kit/{lt,sample.db}`.
 
 - `src/app/tasks/tests.rs` checks stopping the poll, failed refresh and save, and restoring serialized correction drafts.
+- `src/app/tasks/api/walkthrough.rs` checks the walkthrough calls and invalid steps.
+- `src/app/tasks/walkthrough/picture.rs` checks that marked areas follow the picture size and accept clicks; `src/app/tasks/walkthrough/tests.rs` checks restoring step notes.
+- `src/app/tasks/delivery.rs` checks the receiving session, message text, retry and no automatic resend; `src/app/restart/tests.rs` checks that undelivered messages survive a restart.
 
 ## Out of scope
 
