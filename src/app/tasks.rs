@@ -11,6 +11,7 @@ mod media;
 #[cfg(test)]
 mod tests;
 mod view;
+pub(super) mod zoom;
 
 use super::ChatView;
 use editor::{Action, Editor};
@@ -257,11 +258,12 @@ impl Panel {
         cx: &mut Context<Self>,
     ) {
         match result {
-            Ok(files) => self.attachments.extend(
-                files
-                    .into_iter()
-                    .map(|(bytes, mime)| cx.new(|cx| Media::new(bytes, mime, cx))),
-            ),
+            Ok(files) => {
+                self.attachments
+                    .extend(files.into_iter().map(|(bytes, mime)| {
+                        cx.new(|cx| Media::new(bytes, mime, self.chat.clone(), cx))
+                    }))
+            }
             Err(err) => self.media_error = Some(format!("{err:#}")),
         }
         cx.notify();
