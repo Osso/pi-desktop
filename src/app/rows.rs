@@ -420,7 +420,7 @@ fn render_incoming(
     let content = if expanded {
         render_expanded_incoming(ix, text, markdown, rcx, toggle, cx)
     } else {
-        render_collapsed_incoming(ix, text, toggle, cx)
+        render_collapsed_incoming(ix, text, rcx, toggle, cx)
     };
     user_row(user_bubble(content, cx))
 }
@@ -465,18 +465,26 @@ fn render_expanded_incoming(
 fn render_collapsed_incoming(
     ix: usize,
     text: &str,
+    rcx: &RowContext,
     toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
-    let (sender, preview) = incoming_preview(text);
+    let (header, preview) = incoming_preview(text);
+    let sender = rcx
+        .view
+        .upgrade()
+        .and_then(|view| view.read(cx).mailbox_sender(header))
+        .unwrap_or_else(|| header.to_owned());
     h_flex()
         .gap_2()
         .min_w_0()
         .child(
             div()
                 .flex_none()
+                .max_w(relative(0.6))
+                .truncate()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(sender.to_owned()),
+                .child(sender.clone()),
         )
         .child(
             div()
@@ -499,6 +507,28 @@ fn render_collapsed_incoming(
         .cursor_pointer()
         .on_click(toggle)
         .into_any_element()
+}
+
+impl ChatView {
+    pub(super) fn mailbox_sender(&self, header: &str) -> Option<String> {
+        let sender = header.strip_prefix("From ")?.strip_suffix(':')?;
+        let (source, id) = sender.rsplit_once(" / ")?;
+        let host = self.hosts.list.get(self.session.selected.as_ref()?.host)?;
+        if let Some((_, machine)) = source.split_once(" @ ") {
+            let user = host.user();
+            let host = self
+                .hosts
+                .list
+                .iter()
+                .find(|h| h.user() == user && h.host_id == machine)?;
+            return Some(format!("From {} @ {machine}:", host.session(id)?.label()));
+        }
+        if let Some(session) = host.session(id) {
+            return Some(format!("From {}:", session.label()));
+        }
+        let agent = self.agents.get(source)?;
+        Some(format!("From {}:", agent.name))
+    }
 }
 
 /// The sender line ("From main:") and the first non-empty line after it.

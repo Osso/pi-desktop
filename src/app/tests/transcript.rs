@@ -167,6 +167,19 @@ fn a_read_result_image_is_visible_only_while_the_tool_is_expanded(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn collapsed_mailbox_sender_uses_session_and_completed_child_names(cx: &mut TestAppContext) {
+    let (_, chat) = open_chat(cx);
+    chat.update(cx, |chat, _| {
+        chat.hosts.list[0].sessions[0].name = Some("Pi Desktop".into());
+        chat.agents.load(&[json!({"id":"agent_522", "displayName":"Documentation", "agentType":"documentation-update", "lifecycle":"completed"})]);
+        assert_eq!(chat.mailbox_sender("From main / s1:").as_deref(), Some("From Pi Desktop:"));
+        assert_eq!(chat.mailbox_sender("From main @ agent-server / s1:").as_deref(), Some("From Pi Desktop @ agent-server:"));
+        assert_eq!(chat.mailbox_sender("From agent_522 / child-id:").as_deref(), Some("From Documentation:"));
+        assert_eq!(chat.mailbox_sender("From main @ other / s1:"), None);
+    });
+}
+
+#[gpui_kit::test]
 fn late_status_keeps_the_clicked_mailbox_message_expanded(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     let message = |name: &str, timestamp: i64| {
