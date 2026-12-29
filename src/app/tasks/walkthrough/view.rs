@@ -51,6 +51,7 @@ impl Walkthrough {
     fn heading(&self, cx: &Context<Self>) -> Div {
         let title = div()
             .flex_1()
+            .min_w_0()
             .text_lg()
             .font_weight(FontWeight::SEMIBOLD)
             .child(self.request.title.clone());
@@ -70,7 +71,13 @@ impl Walkthrough {
     }
     fn retry(&self, error: String, cx: &Context<Self>) -> Div {
         h_flex()
-            .child(div().text_color(tokens::error(cx)).child(error))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(tokens::error(cx))
+                    .child(error),
+            )
             .child(
                 Button::new("retry-walk")
                     .label("Try Again")
@@ -122,7 +129,7 @@ impl Walkthrough {
         };
         h_flex()
             .gap_2()
-            .child(div().flex_1().child(step.note.clone()))
+            .child(div().flex_1().min_w_0().child(step.note.clone()))
             .child(
                 div()
                     .text_xs()
@@ -165,7 +172,7 @@ impl Walkthrough {
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)));
         h_flex()
             .gap_2()
-            .child(div().flex_1().child(format!("Saved: {note}")))
+            .child(div().flex_1().min_w_0().child(format!("Saved: {note}")))
             .child(see)
     }
     fn choices(&self, selected: Option<Verdict>, cx: &Context<Self>) -> Div {
