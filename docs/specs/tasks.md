@@ -59,6 +59,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 - [x] **Request a Change** in an opened request or task opens an empty **What should change?** field. **Send** needs nonblank text. Fulfillment, evidence and linked tasks are read-only in the panel; the project session updates them.
 - [x] For a task, first save the exact text as a task comment. If that fails, send no session message, show the reason and keep the text. A request has no comment step.
 - [x] Then steer the selected project session with the item type, ID, title and text, and instructions to record the user's words, update state and evidence, and make the correction.
+- [ ] In the steering message for a request or task, start the user's exact words on a separate line from the surrounding instructions. Preserve whitespace and line breaks, and add no punctuation to the user's text.
 - [x] Keep the text in the disabled field until the session accepts the message. Then close the field and show **Sent:** with the text. A failed or unconfirmed message keeps the text and offers **Retry message**, which does not repeat the comment.
 - [ ] Unsent text survives a normal Desktop close and restart in the window snapshot. The panel reopens, and the first listed request with a draft expands. Drafts are not sent until **Send**.
 

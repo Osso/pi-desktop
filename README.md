@@ -13,6 +13,8 @@ cargo run --release                                   # restore saved windows, i
 cargo run --release -- --session aso:<session-id>     # open that session once the hub lists it on aso
 ```
 
+Command-line help is not implemented yet. `pi-desktop --help` currently prints the usage line to stderr and exits with status `2`. The required behavior is to print usage and all options, then exit with status `0` without opening a window.
+
 ### Graceful restart
 
 Closing a window or stopping Desktop with `SIGTERM` or `SIGHUP` saves each affected window’s selected account, machine, session, and agent, along with unsent composer drafts and their attachments. Desktop copies temporary pasted attachments and keeps references to ordinary files. Snapshot files and attachment copies use mode `0600` under `~/.local/state/pi-desktop/`.
@@ -48,7 +50,7 @@ The debug service logs to `/tmp/pi-desktop.log`. Its `session open` line reports
 
 The local debug build optimizes the Markdown parser because link detection runs on the UI thread as replies stream. The release profile is unchanged.
 
-`PI_DESKTOP_BENCH=scroll` (wheel up then down, 40 px per frame) or `PI_DESKTOP_BENCH=stream` (grow one markdown message per frame) measures inside the real window and prints one `PI_DESKTOP_BENCH {json}` line to stderr, then quits. `PI_DESKTOP_BENCH_FRAMES` sets the frame count (default 600). Use a long session, e.g. `-- --session <path>`.
+`PI_DESKTOP_BENCH=scroll` (wheel up then down, 40 px per frame) or `PI_DESKTOP_BENCH=stream` (grow one markdown message per frame) measures inside the real window and prints one `PI_DESKTOP_BENCH {json}` line to stderr, then quits. `PI_DESKTOP_BENCH_FRAMES` sets the frame count (default 600). Use a long session, e.g. `-- --session <machine>:<session-id>`.
 
 The working directory is the project a new session starts in when you type with no session open (on this computer's machine).
 
