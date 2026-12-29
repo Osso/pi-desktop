@@ -77,7 +77,7 @@ impl Message {
             } => {
                 let kind = if *task { "task" } else { "request" };
                 format!(
-                    "Alessio requests a change to {kind} {id} \"{title}\": {text}. Add his words with the date to the request, set the state and evidence to what is true now, then make the correction. {WALKTHROUGH_SKILL}; if a walkthrough exists, update it."
+                    "Alessio requests a change to {kind} {id} \"{title}\":\n\n{text}\n\nAdd his words with the date to the request, set the state and evidence to what is true now, then make the correction. {WALKTHROUGH_SKILL}; if a walkthrough exists, update it."
                 )
             }
         }
@@ -448,7 +448,7 @@ mod tests {
         assert_eq!(
             sent["command"]["message"],
             format!(
-                "Alessio requests a change to request req-8 \"Export reports\": {text}. Add his words with the date to the request, set the state and evidence to what is true now, then make the correction. Use the skill walkthrough (~/.config/pi/agent/skills/walkthrough/SKILL.md); if a walkthrough exists, update it."
+                "Alessio requests a change to request req-8 \"Export reports\":\n\n{text}\n\nAdd his words with the date to the request, set the state and evidence to what is true now, then make the correction. Use the skill walkthrough (~/.config/pi/agent/skills/walkthrough/SKILL.md); if a walkthrough exists, update it."
             )
         );
 
@@ -506,9 +506,9 @@ mod tests {
                     task: true,
                     id: "lt-42".into(),
                     title: "Export reports".into(),
-                    text: "Show the filters".into(),
+                    text: "Can you reach the session?".into(),
                 },
-                "Alessio requests a change to task lt-42 \"Export reports\": Show the filters. Add his words with the date to the request, set the state and evidence to what is true now, then make the correction. Use the skill walkthrough (~/.config/pi/agent/skills/walkthrough/SKILL.md); if a walkthrough exists, update it.",
+                "Alessio requests a change to task lt-42 \"Export reports\":\n\nCan you reach the session?\n\nAdd his words with the date to the request, set the state and evidence to what is true now, then make the correction. Use the skill walkthrough (~/.config/pi/agent/skills/walkthrough/SKILL.md); if a walkthrough exists, update it.",
             ),
         ];
         chat.update(cx, |chat, cx| {
