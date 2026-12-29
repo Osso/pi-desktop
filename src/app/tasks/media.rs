@@ -181,28 +181,28 @@ impl Render for Media {
                 .child(picture(image))
                 .children(zoom::button("media-zoom", image, self.chat.as_ref()))
                 .into_any_element(),
-            Content::Video(video) => {
-                let label = if video.playback.is_some() {
-                    "Pause"
-                } else {
-                    "Play"
-                };
-                v_flex()
-                    .w_full()
-                    .items_start()
-                    .gap_2()
-                    .child(picture(&video.frame))
-                    .child(
-                        Button::new("media-play")
-                            .debug_selector(|| "media-play".into())
-                            .small()
-                            .label(label)
-                            .on_click(cx.listener(|media, _, _, cx| media.toggle_playback(cx))),
-                    )
-                    .into_any_element()
-            }
+            Content::Video(video) => video_player(video, cx).into_any_element(),
         }
     }
+}
+
+fn video_player(video: &Video, cx: &Context<Media>) -> Div {
+    let label = if video.playback.is_some() {
+        "Pause"
+    } else {
+        "Play"
+    };
+    let play = Button::new("media-play")
+        .debug_selector(|| "media-play".into())
+        .small()
+        .label(label)
+        .on_click(cx.listener(|media, _, _, cx| media.toggle_playback(cx)));
+    v_flex()
+        .w_full()
+        .items_start()
+        .gap_2()
+        .child(picture(&video.frame))
+        .child(play)
 }
 
 /// As wide as its parent, never larger than the picture itself.
@@ -421,9 +421,15 @@ mod tests {
     use std::time::{Duration, Instant};
 
     // Not `super::*`: gpui's own `test` macro would replace the standard one.
-    use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, px};
+    use gpui_kit::{
+        AppContext as _, Entity, Modifiers, Task, TestAppContext, VisualTestContext, px,
+    };
 
     use super::{Command, Content, Media};
+    use crate::app::{
+        tasks::api::{Board, Item, Request},
+        tests::{click, draw, open_chat},
+    };
 
     fn open<'a>(
         cx: &'a mut TestAppContext,
@@ -521,6 +527,49 @@ mod tests {
         let drawn = cx.debug_bounds("media-picture").unwrap().size;
         assert_eq!(drawn, gpui_kit::size(px(20.), px(10.)));
         assert!(cx.debug_bounds("media-play").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn task_and_request_details_open_their_picture_zoom(cx: &mut TestAppContext) {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="36" height="24">
+            <rect width="36" height="24" fill="red"/></svg>"#;
+        let (window, chat) = open_chat(cx);
+        for implementation in [false, true] {
+            chat.update(cx, |chat, cx| {
+                let project = chat.selected_session().unwrap().cwd.clone();
+                chat.tasks.open = true;
+                chat.ensure_tasks(cx).update(cx, |panel, cx| {
+                    panel.project_key = project;
+                    panel.poll = Some(Task::ready(()));
+                    panel.implementation = implementation;
+                    panel.expanded = Some("proof".into());
+                    panel.board = Some(Board {
+                        requests: vec![Request {
+                            id: "proof".into(),
+                            ..Request::default()
+                        }],
+                        tasks: vec![Item {
+                            id: "proof".into(),
+                            ..Item::default()
+                        }],
+                        ..Board::default()
+                    });
+                    panel.attachments.clear();
+                    panel.add_media(Ok(vec![(svg.to_vec(), "image/svg+xml".into())]), cx);
+                });
+                cx.notify();
+            });
+            cx.run_until_parked();
+            click(cx, window, "media-zoom");
+            draw(cx, window);
+            let mut visual = VisualTestContext::from_window(window, cx);
+            let shown = visual.debug_bounds("image-preview").unwrap().size;
+            assert!(shown.width > px(0.) && shown.height > px(0.));
+            visual.simulate_keystrokes("escape");
+            draw(&mut visual, window);
+            assert!(visual.debug_bounds("image-preview").is_none());
+            assert!(visual.debug_bounds("media-zoom").is_some());
+        }
     }
 
     #[gpui_kit::test]

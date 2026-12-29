@@ -7,6 +7,9 @@ use gpui_kit::{
     *,
 };
 
+#[cfg(test)]
+mod zoom_tests;
+
 impl Render for Walkthrough {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = v_flex()
