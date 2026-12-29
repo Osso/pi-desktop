@@ -25,7 +25,6 @@ Shows the open session's project requests and implementation tasks beside the tr
 - **Walk Through** replaces the conversation with the original words, ordered steps, picture, note and question. The Tasks panel stays open. **Back to Conversation** restores the conversation. A request with several walkthroughs has one button for each, labeled with its task ID.
 - If the steps or a picture do not load, show the reason and **Try Again**.
 - Long request titles, step notes, saved answers and load errors wrap within the page. They do not push the controls or labels beside them out of view.
-- Fit the picture and its marked areas in the space above the note and question. At 1280×720 a tall picture must not push **Right** or **Change It** below the window.
 - Show **Real picture**, **Drawing** or **Not shown**. A step without a picture explains why. Selecting a step or pressing a marked picture area opens that step.
 - **Right** saves immediately. **Change It** takes a nonblank note. A refused save keeps the note and offers **Send Again**. Unsent notes survive a normal restart.
 - After a saved change, send the request title, task ID, step title, answer ID and exact note to the session that opened the walkthrough. **Right** sends no session message. No answer requires approval or blocks the work.

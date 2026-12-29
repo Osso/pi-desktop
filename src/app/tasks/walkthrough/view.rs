@@ -103,7 +103,8 @@ impl Walkthrough {
     fn screen(&self, step: &Step, cx: &Context<Self>) -> impl IntoElement {
         let pane = v_flex()
             .w_full()
-            .flex_1()
+            .flex_grow(1.)
+            .flex_shrink_0()
             .min_h_32()
             .items_center()
             .justify_center()
