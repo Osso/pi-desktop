@@ -21,7 +21,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 ### Polling
 
 - [ ] Load when the panel opens or the session directory changes, then again 20 s after each load ends. Closing the panel stops polling.
-- [ ] A failed refresh shows its error and keeps the last loaded lists. The next poll tries again.
+- [x] A failed refresh shows its error and keeps the last loaded lists. The next poll tries again.
 
 ### Project mapping
 
@@ -30,7 +30,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 ### Corrections
 
 - [x] **Correct result** edits fulfillment, evidence and linked task ids. The form ignores clicks while it saves.
-- [ ] A failed save keeps the form and its text, and shows the error.
+- [x] A failed save keeps the form and its text, and shows the error.
 - [ ] Unsaved corrections survive a normal Desktop close and restart in the window snapshot. The panel reopens, and the first listed request with a draft expands. Drafts are not sent until **Save**.
 
 ## Implementation inventory
@@ -49,9 +49,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 - Unit tests in `src/app/tasks/api.rs`, `editor.rs`, `links.rs` and `media.rs`. The `lt serve` round trip in `api.rs` is ignored by default because it needs `~/.cache/panel-kit/{lt,sample.db}`.
 
-## Known gaps (current cycle)
-
-- [ ] No test covers polling, failed saves or the correction draft restart.
+- `src/app/tasks/tests.rs` checks stopping the poll, failed refresh and save, and restoring serialized correction drafts.
 
 ## Out of scope
 

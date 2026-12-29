@@ -176,6 +176,7 @@ impl Panel {
             .p_3()
             .gap_2()
             .child(body)
+            .children(footer)
             .children(self.attachments.iter().cloned())
             .when(self.loading.is_some(), |el| {
                 el.child("Loading attachments…")
@@ -183,7 +184,6 @@ impl Panel {
             .when_some(self.media_error.clone(), |el, err| {
                 el.child(notice(err, cx))
             })
-            .children(footer)
             .into_any_element()
     }
     fn request(&self, r: &Request, b: &Board, cx: &mut Context<Self>) -> AnyElement {

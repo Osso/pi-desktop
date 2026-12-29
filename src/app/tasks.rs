@@ -3,6 +3,8 @@ mod api;
 mod editor;
 mod links;
 mod media;
+#[cfg(test)]
+mod tests;
 mod view;
 
 use super::ChatView;
@@ -82,7 +84,13 @@ impl ChatView {
             .map(|s| s.cwd.clone());
         let Some(cwd) = cwd else {
             if let Some(panel) = &self.tasks.panel {
-                panel.update(cx, |p, _| p.poll = None);
+                if panel.read(cx).poll.is_some() {
+                    panel.update(cx, |p, cx| {
+                        p.poll = None;
+                        p.board = None;
+                        p.select(false, None, cx);
+                    });
+                }
             }
             return None;
         };
@@ -142,17 +150,7 @@ impl Panel {
     fn loaded(&mut self, result: anyhow::Result<api::Board>, cx: &mut Context<Self>) {
         match result {
             Ok(board) => {
-                let restored = self
-                    .board
-                    .is_none()
-                    .then(|| {
-                        board
-                            .requests
-                            .iter()
-                            .find(|r| self.editors.contains_key(&r.id))
-                            .map(|r| r.id.clone())
-                    })
-                    .flatten();
+                let restored = self.selection_after_refresh(&board);
                 self.board = Some(board);
                 self.error = None;
                 if restored.is_some() {
@@ -162,6 +160,19 @@ impl Panel {
             Err(err) => self.error = Some(format!("{err:#}")),
         }
         cx.notify();
+    }
+    fn selection_after_refresh(&self, board: &api::Board) -> Option<String> {
+        let Some(previous) = &self.board else {
+            return board
+                .requests
+                .iter()
+                .find(|r| self.editors.contains_key(&r.id))
+                .map(|r| r.id.clone());
+        };
+        let id = self.expanded.as_ref()?;
+        let old = previous.requests.iter().find(|r| &r.id == id)?;
+        let new = board.requests.iter().find(|r| &r.id == id)?;
+        (old.task_ids != new.task_ids).then(|| id.clone())
     }
     fn open_task(&mut self, id: String, cx: &mut Context<Self>) {
         self.select(true, Some(id), cx);
