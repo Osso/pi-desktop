@@ -24,6 +24,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 - **No walkthrough** offers **Ask for It**. After the tracker accepts the request, show **Asked for** and send the request title and ID to the session that opened the panel.
 - **Walk Through** replaces the conversation with the original words, ordered steps, picture, note and question. The Tasks panel stays open. **Back to Conversation** restores the conversation. A request with several walkthroughs has one button for each, labeled with its task ID.
 - If the steps or a picture do not load, show the reason and **Try Again**.
+- Long request titles, step notes, saved answers and load errors wrap within the page. They do not push the controls or labels beside them out of view.
 - Show **Real picture**, **Drawing** or **Not shown**. A step without a picture explains why. Selecting a step or pressing a marked picture area opens that step.
 - **Right** saves immediately. **Change It** takes a nonblank note. A refused save keeps the note and offers **Send Again**. Unsent notes survive a normal restart.
 - After a saved change, send the request title, task ID, step title, answer ID and exact note to the session that opened the walkthrough. **Right** sends no session message. No answer requires approval or blocks the work.
@@ -37,7 +38,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Polling
 
-- [ ] Load when the panel opens or the session directory changes, then again 20 s after each load ends. Closing the panel stops polling.
+- [ ] Load when the panel opens or the selected session's directory or mapped project changes, then again 20 s after each load ends. Closing the panel stops polling.
 - [x] A failed refresh shows its error and keeps the last loaded lists. The next poll, or **Try Again**, loads them again.
 
 ### Project mapping
