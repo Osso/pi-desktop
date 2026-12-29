@@ -10,6 +10,34 @@ use gpui_kit::{AppContext as _, Task, TestAppContext, VisualTestContext, px, siz
 use super::{Drafts, Panel, api, editor};
 use crate::app::tests::{click, draw, open_chat, open_test_window};
 
+#[gpui_kit::test]
+fn fill_tasks_stays_asked_until_the_projects_requests_change(cx: &mut TestAppContext) {
+    let panel = cx.new(|_| Panel::default());
+    panel.update(cx, |panel, cx| {
+        let mut empty = api::Board {
+            project: "new-project".into(),
+            ..Default::default()
+        };
+        panel.loaded(Ok(empty.clone()), cx);
+        assert_eq!(panel.ask_fill(cx).as_deref(), Some("new-project"));
+        empty.tasks.push(api::Item {
+            id: "lt-1".into(),
+            ..Default::default()
+        });
+        panel.loaded(Ok(empty.clone()), cx);
+        assert_eq!(panel.ask_fill(cx), None);
+        panel.loaded(Ok(board()), cx);
+        panel.loaded(Ok(empty.clone()), cx);
+        assert_eq!(panel.ask_fill(cx), None);
+        empty.requests.push(api::Request {
+            id: "r1".into(),
+            ..Default::default()
+        });
+        panel.loaded(Ok(empty), cx);
+        assert_eq!(panel.ask_fill(cx).as_deref(), Some("new-project"));
+    });
+}
+
 fn board() -> api::Board {
     api::Board {
         project: "pi-desktop".into(),

@@ -3,7 +3,7 @@ use super::{
     api::{Board, Item, Request},
     editor::Edits,
     links,
-    presentation::Action,
+    presentation::{Action, TaskWalk},
 };
 use crate::{app::rpx, theme::tokens};
 use gpui_kit::{
@@ -68,8 +68,27 @@ impl Panel {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(title)
-            .child(div().text_color(tokens::muted_text(cx)).children(project))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(tokens::muted_text(cx))
+                    .children(project),
+            )
+            .when_some(self.board.as_ref(), |el, b| {
+                el.child(self.fill_button(b, cx))
+            })
             .child(close)
+    }
+    fn fill_button(&self, b: &Board, cx: &Context<Self>) -> impl IntoElement {
+        let asked = self.fill_requests.contains_key(&b.project);
+        Button::new("fill-tasks")
+            .debug_selector(|| "fill-tasks".into())
+            .label(if asked { "Asked" } else { "Fill Tasks" })
+            .small()
+            .when(b.requests.is_empty(), |button| button.primary())
+            .disabled(asked)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(Action::Fill)))
     }
     fn tabs(&self, cx: &Context<Self>) -> Div {
         h_flex()
@@ -117,6 +136,9 @@ impl Panel {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .when(!self.implementation, |el| {
+                el.track_scroll(&self.request_scroll)
+            })
             .px_2()
             .py_2()
             .when(no_rows, |el| el.child(div().p_3().child(empty)))
@@ -138,7 +160,7 @@ impl Panel {
             rows.push(self.row(&task.id, &title, &task.status, cx));
             if self.is_expanded(&task.id) {
                 let description = links::description(&task.description, cx);
-                rows.push(self.detail(description, None, cx));
+                rows.push(self.detail(description, Some(self.task_action(task, cx)), cx));
             }
         }
         rows
@@ -165,29 +187,56 @@ impl Panel {
     fn request_actions(&self, r: &Request, cx: &mut Context<Self>) -> AnyElement {
         let actions = h_flex().gap_2().flex_wrap();
         let actions = if r.walkthroughs.is_empty() {
-            actions.child(self.ask_button(r, cx))
+            actions.child(self.ask_button(&r.id, r.walkthrough_asked, Action::Ask(r.clone()), cx))
         } else {
             self.walk_buttons(actions, r, cx)
         };
         actions.child(correct_button(r, cx)).into_any_element()
     }
-    fn ask_button(&self, r: &Request, cx: &Context<Self>) -> Div {
-        let actions = h_flex();
-        if r.walkthrough_asked {
-            actions.child("Walkthrough asked for.")
-        } else {
-            let request = r.clone();
-            actions.child(
-                Button::new("ask-walk")
-                    .debug_selector(|| "ask-walk".into())
-                    .label("Ask for It")
-                    .small()
-                    .disabled(self.asking.contains(&r.id))
-                    .on_click(
-                        cx.listener(move |_, _, _, cx| cx.emit(Action::Ask(request.clone()))),
-                    ),
-            )
+    fn task_action(&self, t: &Item, cx: &Context<Self>) -> AnyElement {
+        match &self.task_walk {
+            None => div().child("Checking walkthrough…").into_any_element(),
+            Some(Err(error)) => h_flex()
+                .child(notice(error.clone(), cx))
+                .child(
+                    Button::new("retry-walk-check")
+                        .label("Try Again")
+                        .on_click(cx.listener(|p, _, _, cx| p.refresh_task_walk(cx))),
+                )
+                .into_any_element(),
+            Some(Ok(TaskWalk::Ready)) => {
+                let request = Request {
+                    id: t.id.clone(),
+                    title: t.title.clone(),
+                    description: t.description.clone(),
+                    walkthroughs: vec![t.id.clone()],
+                    ..Default::default()
+                };
+                self.walk_buttons(h_flex(), &request, cx).into_any_element()
+            }
+            Some(Ok(state)) => self
+                .ask_button(
+                    &t.id,
+                    matches!(state, TaskWalk::Asked),
+                    Action::AskTask(t.clone()),
+                    cx,
+                )
+                .into_any_element(),
         }
+    }
+    fn ask_button(&self, id: &str, asked: bool, action: Action, cx: &Context<Self>) -> Div {
+        h_flex().child(
+            Button::new("ask-walk")
+                .debug_selector(|| "ask-walk".into())
+                .label(if asked {
+                    "Asked"
+                } else {
+                    "Ask for Walkthrough"
+                })
+                .small()
+                .disabled(asked || self.asking.contains(id))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(action.clone()))),
+        )
     }
     fn walk_buttons(&self, actions: Div, r: &Request, cx: &Context<Self>) -> Div {
         actions.children(r.walkthroughs.iter().enumerate().map(|(i, id)| {
@@ -233,14 +282,14 @@ impl Panel {
             }))
             .into_any_element()
     }
-    fn detail(&self, body: AnyElement, footer: Option<AnyElement>, cx: &App) -> AnyElement {
+    fn detail(&self, body: AnyElement, actions: Option<AnyElement>, cx: &App) -> AnyElement {
         v_flex()
             .flex_none()
             .w_full()
             .p_3()
             .gap_2()
+            .children(actions)
             .child(body)
-            .children(footer)
             .children(self.attachments.iter().cloned())
             .when(self.loading.is_some(), |el| {
                 el.child("Loading attachments…")
@@ -370,7 +419,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn opening_a_scrolled_request_keeps_it_under_the_pointer(cx: &mut TestAppContext) {
+    fn opening_a_scrolled_request_brings_its_actions_to_the_top(cx: &mut TestAppContext) {
         let requests = (0..80)
             .map(|n| Request {
                 id: format!("r{n}"),
@@ -400,7 +449,9 @@ mod tests {
         let id = panel.read_with(cx, |p, _| p.expanded.clone()).unwrap();
         assert!(id[1..].parse::<usize>().unwrap() > 10);
         draw(cx, window);
-        visual.simulate_click(cursor, Modifiers::default());
+        let ask = visual.debug_bounds("ask-walk").unwrap();
+        assert!(ask.bottom() < px(220.), "{ask:?}");
+        visual.simulate_click(point(px(100.), px(115.)), Modifiers::default());
         assert_eq!(panel.read_with(cx, |p, _| p.expanded.clone()), None);
     }
 

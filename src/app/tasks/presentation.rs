@@ -10,9 +10,12 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 pub(super) type Inputs = Rc<RefCell<HashMap<(String, String), Entity<TextareaState>>>>;
 pub(in crate::app) type Notes = Vec<(String, String, String)>;
+#[derive(Clone)]
 pub(super) enum Action {
     Open(Request, String),
     Ask(Request),
+    AskTask(api::Item),
+    Fill,
 }
 impl EventEmitter<Action> for Panel {}
 pub(super) struct Deliver(pub Selected, pub Message);
@@ -54,8 +57,10 @@ impl ChatView {
         match action {
             Action::Open(request, task) => {
                 let notes = self.tasks.inputs.clone();
-                let page =
-                    cx.new(|cx| Walkthrough::new(owner, request.clone(), task.clone(), notes, cx));
+                let chat = cx.weak_entity();
+                let page = cx.new(|cx| {
+                    Walkthrough::new(owner, request.clone(), task.clone(), notes, chat, cx)
+                });
                 cx.subscribe(&page, |chat, _, _: &Back, cx| chat.back_to_conversation(cx))
                     .detach();
                 cx.subscribe(&page, |chat, _, msg: &Deliver, cx| {
@@ -65,17 +70,32 @@ impl ChatView {
                 self.view = View::Walkthrough(page);
                 cx.notify();
             }
-            Action::Ask(request) => self.ask_for_walkthrough(panel, owner, request.clone(), cx),
+            Action::Ask(request) => {
+                self.ask_for_walkthrough(panel, owner, Ask::Request(request.clone()), cx)
+            }
+            Action::AskTask(task) => {
+                let linked = panel
+                    .read(cx)
+                    .linked_request(&task.id)
+                    .map(|r| r.id.clone());
+                self.ask_for_walkthrough(panel, owner, Ask::Task(task.clone(), linked), cx)
+            }
+            Action::Fill => {
+                let project = panel.update(cx, |p, cx| p.ask_fill(cx));
+                if let Some(project) = project {
+                    self.deliver_task_message(owner, Message::Fill { project }, cx);
+                }
+            }
         }
     }
     fn ask_for_walkthrough(
         &mut self,
         panel: Entity<Panel>,
         owner: Selected,
-        request: Request,
+        ask: Ask,
         cx: &mut Context<Self>,
     ) {
-        let key = request.id.clone();
+        let key = ask.id().to_owned();
         if !panel.update(cx, |p, cx| {
             cx.notify();
             p.asking.insert(key.clone())
@@ -83,28 +103,22 @@ impl ChatView {
             return;
         }
         cx.spawn(async move |chat, cx| {
-            let result = cx
+            let (ask, result) = cx
                 .background_executor()
-                .spawn(async move { api::walkthrough::ask(&key) })
+                .spawn(async move {
+                    let result = ask.save();
+                    (ask, result)
+                })
                 .await;
             let _ = chat.update(cx, |chat, cx| {
-                panel.update(cx, |p, cx| {
-                    p.asking.remove(&request.id);
-                    cx.notify();
-                });
-                let saved = match result {
-                    Ok(saved) => saved,
-                    Err(err) => {
-                        let reason = format!("Could not ask for a walkthrough: {err:#}");
-                        return chat.notice(reason, true, cx);
-                    }
-                };
-                panel.update(cx, |p, cx| p.asked(saved, cx));
-                let message = Message::Ask {
-                    title: request.title,
-                    request_id: request.id,
-                };
-                chat.deliver_task_message(owner, message, cx);
+                match panel.update(cx, |p, cx| p.finish_ask(ask.id(), result, cx)) {
+                    Ok(()) => chat.deliver_task_message(owner, ask.message(), cx),
+                    Err(err) => chat.notice(
+                        format!("Could not ask for a walkthrough: {err:#}"),
+                        true,
+                        cx,
+                    ),
+                }
             });
         })
         .detach();
@@ -115,8 +129,103 @@ impl ChatView {
         cx.notify();
     }
 }
+enum Ask {
+    Request(Request),
+    Task(api::Item, Option<String>),
+}
+impl Ask {
+    fn id(&self) -> &str {
+        match self {
+            Self::Request(r) => &r.id,
+            Self::Task(t, _) => &t.id,
+        }
+    }
+    fn save(&self) -> anyhow::Result<Option<Request>> {
+        match self {
+            Self::Request(r) => api::walkthrough::ask(&r.id).map(Some),
+            Self::Task(_, Some(id)) => api::walkthrough::ask(id).map(Some),
+            Self::Task(t, None) => api::walkthrough::ask_task(&t.id).map(|_| None),
+        }
+    }
+    fn message(self) -> Message {
+        match self {
+            Self::Request(r) => Message::Ask {
+                title: r.title,
+                request_id: r.id,
+            },
+            Self::Task(t, _) => Message::AskTask {
+                title: t.title,
+                task_id: t.id,
+            },
+        }
+    }
+}
+pub(super) enum TaskWalk {
+    Ready,
+    Asked,
+    Missing,
+}
+impl TaskWalk {
+    fn load(id: &str, linked: Option<bool>) -> anyhow::Result<Self> {
+        if api::walkthrough::task_walkthrough_exists(id)? {
+            return Ok(Self::Ready);
+        }
+        let asked = match linked {
+            Some(value) => value,
+            None => api::walkthrough::task_asked(id)?,
+        };
+        Ok(if asked { Self::Asked } else { Self::Missing })
+    }
+}
 impl Panel {
-    fn asked(&mut self, saved: Request, cx: &mut Context<Self>) {
+    fn linked_request(&self, id: &str) -> Option<&Request> {
+        self.board
+            .as_ref()?
+            .requests
+            .iter()
+            .find(|r| r.task_ids.iter().any(|t| t == id))
+    }
+    pub(super) fn refresh_task_walk(&mut self, cx: &mut Context<Self>) {
+        self.task_lookup = None;
+        let Some(id) = self.expanded.clone().filter(|_| self.implementation) else {
+            return;
+        };
+        let linked = self.linked_request(&id).map(|r| r.walkthrough_asked);
+        self.task_lookup = Some(cx.spawn(async move |panel, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { TaskWalk::load(&id, linked) })
+                .await;
+            let _ = panel.update(cx, |p, cx| {
+                p.task_walk = Some(result.map_err(|e| format!("{e:#}")));
+                cx.notify();
+            });
+        }));
+    }
+    pub(super) fn ask_fill(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let board = self.board.as_ref()?;
+        if self.fill_requests.contains_key(&board.project) {
+            return None;
+        }
+        self.fill_requests
+            .insert(board.project.clone(), board.requests.clone());
+        cx.notify();
+        Some(board.project.clone())
+    }
+    fn finish_ask(
+        &mut self,
+        id: &str,
+        result: anyhow::Result<Option<Request>>,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        self.asking.remove(id);
+        cx.notify();
+        let saved = result?;
+        if self.implementation && self.expanded.as_deref() == Some(id) {
+            self.task_lookup = None;
+            self.task_walk = Some(Ok(TaskWalk::Asked));
+        }
+        let Some(saved) = saved else { return Ok(()) };
         if let Some(row) = self
             .board
             .iter_mut()
@@ -126,6 +235,7 @@ impl Panel {
             row.walkthrough_asked = saved.walkthrough_asked;
             self.start(self.project_key.clone(), cx);
         }
+        Ok(())
     }
 }
 pub(super) fn note_input(window: &mut Window, cx: &mut App) -> Entity<TextareaState> {

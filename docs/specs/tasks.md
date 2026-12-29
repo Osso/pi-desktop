@@ -14,17 +14,20 @@ Shows the open session's project requests and implementation tasks beside the tr
 ### Panel
 
 - [ ] The checklist button in the session header opens and closes the panel. While open, it takes the place of the diff panel. It uses at most 34% of the window width to leave room for the conversation.
-- [ ] **Original requests** lists `partial` and `missing` requests first. Opening or closing a request keeps the list order and scroll position. **Implementation tasks** hides completed tasks whose title starts with `Pictures: `; their media shows under the linked request.
+- [ ] **Original requests** lists `partial` and `missing` requests first. Opening an entry scrolls its title and actions to the top without reordering requests. **Implementation tasks** hides completed tasks whose title starts with `Pictures: `; their media shows under the linked request.
 - [x] Web addresses open in the browser; `lt-` ids open the task in the panel.
 - [x] Pictures show inline. Videos play, pause, resume and rewind inline. Unreadable videos show the reason.
 
 ### Walkthroughs
 
 - A request without a walkthrough shows **No walkthrough** or **Asked for** in its row and its fulfillment in the opened details. A request with a walkthrough shows its fulfillment in the row.
-- **No walkthrough** offers **Ask for It**. After the tracker accepts the request, show **Asked for** and send the request title and ID to the session that opened the panel.
+- Put **Walk Through** or **Ask for Walkthrough** above the evidence in each request and task. On a task, check for a walkthrough when the detail opens. Only a 404 means none exists. Save an ask on the linked request or, for an unlinked task, as the exact comment `Walkthrough asked by Alessio`. Show **Asked** after the tracker accepts it.
+- **Fill Tasks** stays in the header, including for empty or new projects. Show **Asked** until the project's request list changes. Do not write a tracker record for this action.
+- Send each ask to the selected project session without confirmation or stopping its turn. Include the walkthrough skill and the requested item type, ID and title, or the project slug and instructions to fill requests and link tasks.
 - **Walk Through** replaces the conversation with the original words, ordered steps, picture, note and question. The Tasks panel stays open. **Back to Conversation** restores the conversation. A request with several walkthroughs has one button for each, labeled with its task ID.
 - If the steps or a picture do not load, show the reason and **Try Again**.
 - Long request titles, step notes, saved answers and load errors wrap within the page. They do not push the controls or labels beside them out of view.
+- Fit the picture and its marked areas in the space above the note and question. At 1280×720 a tall picture must not push **Right** or **Change It** below the window.
 - Show **Real picture**, **Drawing** or **Not shown**. A step without a picture explains why. Selecting a step or pressing a marked picture area opens that step.
 - **Right** saves immediately. **Change It** takes a nonblank note. A refused save keeps the note and offers **Send Again**. Unsent notes survive a normal restart.
 - After a saved change, send the request title, task ID, step title, answer ID and exact note to the session that opened the walkthrough. **Right** sends no session message. No answer requires approval or blocks the work.

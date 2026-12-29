@@ -21,6 +21,7 @@ impl EventEmitter<Back> for Walkthrough {}
 
 pub(in crate::app) struct Walkthrough {
     owner: Selected,
+    chat: Option<WeakEntity<super::ChatView>>,
     request: Request,
     task: String,
     data: Option<api::Walkthrough>,
@@ -39,10 +40,12 @@ impl Walkthrough {
         request: Request,
         task: String,
         notes: Inputs,
+        chat: WeakEntity<super::ChatView>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut page = Self {
             owner,
+            chat: Some(chat),
             request,
             task,
             data: None,

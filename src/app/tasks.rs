@@ -64,7 +64,11 @@ impl ChatView {
         self.tasks
             .panel
             .get_or_insert_with(|| {
-                let panel = cx.new(|_| Panel::default());
+                let chat = Some(cx.weak_entity());
+                let panel = cx.new(|_| Panel {
+                    chat,
+                    ..Default::default()
+                });
                 cx.subscribe(&panel, Self::presentation).detach();
                 cx.subscribe(&panel, |this, _, _: &Close, cx| this.toggle_tasks(cx))
                     .detach();
@@ -117,13 +121,18 @@ struct Close;
 impl EventEmitter<Close> for Panel {}
 #[derive(Default)]
 struct Panel {
+    chat: Option<WeakEntity<ChatView>>,
     project_key: String,
     board: Option<api::Board>,
     poll: Option<Task<()>>,
     error: Option<String>,
     implementation: bool,
+    request_scroll: ScrollHandle,
     expanded: Option<String>,
     asking: std::collections::HashSet<String>,
+    fill_requests: HashMap<String, Vec<api::Request>>,
+    task_lookup: Option<Task<()>>,
+    task_walk: Option<Result<presentation::TaskWalk, String>>,
     editors: HashMap<String, Entity<Editor>>,
     failures: HashMap<String, String>,
     attachments: Vec<Entity<Media>>,
@@ -163,7 +172,11 @@ impl Panel {
         match result {
             Ok(board) => {
                 let restored = self.selection_after_refresh(&board);
+                if self.fill_requests.get(&board.project) != Some(&board.requests) {
+                    self.fill_requests.remove(&board.project);
+                }
                 self.board = Some(board);
+                self.refresh_task_walk(cx);
                 self.error = None;
                 if restored.is_some() {
                     self.select(false, restored, cx);
@@ -191,7 +204,18 @@ impl Panel {
     }
     fn select(&mut self, implementation: bool, id: Option<String>, cx: &mut Context<Self>) {
         self.implementation = implementation;
+        if !implementation
+            && let Some(id) = &id
+            && let Some(index) = self
+                .board
+                .as_ref()
+                .and_then(|b| b.requests.iter().position(|r| r.id == *id))
+        {
+            self.request_scroll.scroll_to_top_of_item(index);
+        }
         self.expanded = id;
+        self.task_walk = None;
+        self.refresh_task_walk(cx);
         self.loading = None;
         self.attachments.clear();
         self.media_error = None;
