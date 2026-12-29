@@ -85,6 +85,10 @@ impl ChatView {
                     ..Default::default()
                 });
                 cx.subscribe(&panel, Self::presentation).detach();
+                cx.subscribe(&panel, |chat, _, msg: &presentation::Deliver, cx| {
+                    chat.deliver_task_message(msg.0.clone(), msg.1.clone(), cx)
+                })
+                .detach();
                 cx.subscribe(&panel, |this, _, _: &Close, cx| this.toggle_tasks(cx))
                     .detach();
                 panel

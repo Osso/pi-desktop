@@ -26,6 +26,7 @@ pub(in crate::app) struct SavedForm {
     details: String,
     error: Option<String>,
     known: Option<Vec<String>>,
+    owner: Option<String>,
 }
 
 pub(super) struct Form {
@@ -34,6 +35,7 @@ pub(super) struct Form {
     pub(super) busy: bool,
     pub(super) error: Option<String>,
     pub(super) known: Option<Vec<String>>,
+    pub(super) owner: Option<String>,
 }
 
 impl Form {
@@ -60,6 +62,7 @@ impl Form {
             busy: false,
             error: draft.error,
             known: draft.known,
+            owner: draft.owner,
         }
     }
 
@@ -77,6 +80,7 @@ impl Form {
             details: self.details.read(cx).value().to_string(),
             error,
             known: self.known.clone(),
+            owner: self.owner.clone(),
         }
     }
 

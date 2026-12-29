@@ -1,5 +1,7 @@
 //! A task write belongs to the project displayed when Add was pressed.
-use super::{Panel, api};
+use super::{Panel, api, delivery::Message, presentation::Deliver};
+
+impl EventEmitter<Deliver> for Panel {}
 use gpui_kit::*;
 
 impl Panel {
@@ -13,6 +15,25 @@ impl Panel {
         if form.busy || title.is_empty() {
             return;
         }
+        let Some(owner) = self
+            .chat
+            .as_ref()
+            .and_then(WeakEntity::upgrade)
+            .and_then(|chat| chat.read(cx).session.selected.clone())
+        else {
+            return;
+        };
+        if form.known.is_some()
+            && form
+                .owner
+                .as_ref()
+                .is_some_and(|id| id != &owner.session_id)
+        {
+            form.error = Some("Check this task in the session where you added it.".into());
+            cx.notify();
+            return;
+        }
+        form.owner = Some(owner.session_id.clone());
         let details = form.details.read(cx).value().to_string();
         let check = form.known.is_some();
         let known = form
@@ -34,7 +55,19 @@ impl Panel {
                     }
                 })
                 .await;
-            let _ = this.update(cx, |panel, cx| panel.created(&project, result, cx));
+            let _ = this.update(cx, |panel, cx| {
+                if let Ok(Some(item)) = &result {
+                    cx.emit(Deliver(
+                        owner,
+                        Message::Added {
+                            id: item.id.clone(),
+                            title: item.title.clone(),
+                            details: item.description.clone(),
+                        },
+                    ));
+                }
+                panel.created(&project, result, cx);
+            });
         })
         .detach();
     }
