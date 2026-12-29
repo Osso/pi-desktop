@@ -107,21 +107,24 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let escape = keystroke.key == "escape";
+        if self.image_viewer.is_open() {
+            if escape {
+                self.close_image(window, cx);
+                return true;
+            }
+            return self
+                .task_image_zoom()
+                .is_none_or(|zoom| zoom.key(keystroke, window));
+        }
         if self.tasks.focused(window, cx) {
             return false;
         }
-        let escape = keystroke.key == "escape";
         if matches!(self.view, super::View::Walkthrough(_)) {
             if escape {
                 self.back_to_conversation(cx);
             }
             return escape;
-        }
-        if self.image_viewer.is_open() {
-            if escape {
-                self.close_image(window, cx);
-            }
-            return true;
         }
         if self.on_inbox_key(keystroke, window, cx)
             || self.on_sessions_key(keystroke, window, cx)

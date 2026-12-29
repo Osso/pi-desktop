@@ -12,10 +12,10 @@ use gpui_kit::*;
 use markdown::{ParseOptions, mdast::Node, to_mdast};
 use reqwest::Url;
 
-use super::{ChatView, linked_file::LinkedFile};
+use super::{ChatView, linked_file::LinkedFile, tasks::zoom::Zoom};
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
-const OVERLAY_MARGIN: f32 = 24.;
+pub(super) const OVERLAY_MARGIN: Pixels = px(24.);
 
 enum ImageRef<'a> {
     Web(Url, ImageFormat),
@@ -433,7 +433,8 @@ fn fetch_image(url: Url) -> Result<Vec<u8>> {
 struct Overlay {
     image: Option<Arc<RenderImage>>,
     previous_focus: Option<FocusHandle>,
-    _load: Task<()>,
+    zoom: Option<Zoom>,
+    _load: Option<Task<()>>,
 }
 
 pub(super) struct ImageViewer {
@@ -516,8 +517,6 @@ impl ChatView {
     }
 
     fn load_image(&mut self, source: ImageSource, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_image(window, cx);
-        let previous_focus = window.focused(cx);
         let renderer = cx.svg_renderer();
         let executor = cx.background_executor().clone();
         let loading = executor.spawn(source.load(renderer, executor.clone()));
@@ -527,13 +526,51 @@ impl ChatView {
                 chat.finish_image_load(result, window, cx)
             });
         });
-        self.image_viewer.open = Some(Overlay {
-            image: None,
-            previous_focus,
-            _load: load,
-        });
+        self.open_image_overlay(
+            Overlay {
+                image: None,
+                previous_focus: None,
+                zoom: None,
+                _load: Some(load),
+            },
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn show_task_image(
+        &mut self,
+        image: Arc<RenderImage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_image_overlay(
+            Overlay {
+                image: Some(image),
+                previous_focus: None,
+                zoom: Some(Zoom::default()),
+                _load: None,
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn open_image_overlay(
+        &mut self,
+        mut overlay: Overlay,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_image(window, cx);
+        overlay.previous_focus = window.focused(cx);
+        self.image_viewer.open = Some(overlay);
         window.focus(&self.image_viewer.focus, cx);
         cx.notify();
+    }
+
+    pub(super) fn task_image_zoom(&mut self) -> Option<&mut Zoom> {
+        self.image_viewer.open.as_mut()?.zoom.as_mut()
     }
 
     fn finish_image_load(
@@ -573,9 +610,10 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let overlay = self.image_viewer.open.as_ref()?;
-        let content = match &overlay.image {
-            Some(image) => render_image(image, window.viewport_size()),
-            None => div()
+        let content = match (&overlay.image, &overlay.zoom) {
+            (Some(image), Some(zoom)) => zoom.render(image, window, cx).into_any_element(),
+            (Some(image), None) => render_image(image, window.viewport_size()),
+            (None, _) => div()
                 .occlude()
                 .px_4()
                 .py_2()
@@ -628,16 +666,21 @@ fn show_image_error(err: &anyhow::Error, window: &mut Window, cx: &mut App) {
 
 fn render_image(image: &Arc<RenderImage>, viewport: Size<Pixels>) -> AnyElement {
     let natural = image.size(0).map(|dimension| px(dimension.0 as f32));
-    let available = viewport.map(|dimension| (dimension - px(2. * OVERLAY_MARGIN)).max(px(1.)));
-    let scale = (available.width / natural.width)
-        .min(available.height / natural.height)
-        .min(1.);
+    let available = viewport.map(|dimension| (dimension - 2. * OVERLAY_MARGIN).max(px(1.)));
+    let shown = fit_image(natural, available);
     img(image.clone())
-        .w(natural.width * scale)
-        .h(natural.height * scale)
+        .w(shown.width)
+        .h(shown.height)
         .occlude()
         .debug_selector(|| "image-preview".into())
         .into_any_element()
+}
+
+pub(super) fn fit_image(natural: Size<Pixels>, available: Size<Pixels>) -> Size<Pixels> {
+    let scale = (available.width / natural.width)
+        .min(available.height / natural.height)
+        .min(1.);
+    natural.map(|side| side * scale)
 }
 
 #[cfg(test)]

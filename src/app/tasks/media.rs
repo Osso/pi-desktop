@@ -18,7 +18,8 @@ use gpui_kit::*;
 use gpui_widgets::Button;
 use tempfile::TempPath;
 
-use crate::app::temp_file::write_private_file;
+use super::zoom;
+use crate::app::{ChatView, temp_file::write_private_file};
 
 const VIDEO_FPS: u32 = 15;
 /// The panel is narrower than this. Larger frames only make decoding slower.
@@ -26,6 +27,7 @@ const VIDEO_MAX_WIDTH: u32 = 640;
 
 pub(crate) struct Media {
     content: Content,
+    chat: Option<WeakEntity<ChatView>>,
     /// Video frames to remove from the GPU atlas at the next draw.
     retired: Vec<Arc<RenderImage>>,
     _load: Task<()>,
@@ -67,7 +69,12 @@ impl Drop for Playback {
 
 impl Media {
     /// Show `bytes`, an `image/*` or `video/*` file as `mime` says.
-    pub(crate) fn new(bytes: Vec<u8>, mime: String, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        bytes: Vec<u8>,
+        mime: String,
+        chat: Option<WeakEntity<ChatView>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let renderer = cx.svg_renderer();
         let loading = cx
             .background_executor()
@@ -95,6 +102,7 @@ impl Media {
         .detach();
         Self {
             content: Content::Loading,
+            chat,
             retired: Vec::new(),
             _load: load,
         }
@@ -166,7 +174,13 @@ impl Render for Media {
                 .text_color(cx.theme().danger)
                 .child(format!("Could not show media: {err}"))
                 .into_any_element(),
-            Content::Picture(image) => picture(image),
+            Content::Picture(image) => v_flex()
+                .w_full()
+                .items_start()
+                .gap_2()
+                .child(picture(image))
+                .children(zoom::button("media-zoom", image, self.chat.as_ref()))
+                .into_any_element(),
             Content::Video(video) => {
                 let label = if video.playback.is_some() {
                     "Pause"
@@ -420,7 +434,7 @@ mod tests {
         cx.executor().allow_parking();
         cx.update(gpui_kit::component::init);
         let mime = mime.to_string();
-        let (media, cx) = cx.add_window_view(|_, cx| Media::new(bytes, mime, cx));
+        let (media, cx) = cx.add_window_view(|_, cx| Media::new(bytes, mime, None, cx));
         cx.run_until_parked();
         (media, cx)
     }

@@ -1,4 +1,5 @@
 use super::{Back, Kind, Step, Verdict, Walkthrough, picture};
+use crate::app::tasks::zoom;
 use crate::{app::field::field, theme::tokens};
 use gpui_kit::{
     component::{Selectable as _, button::*, input::Textarea, *},
@@ -59,6 +60,10 @@ impl Walkthrough {
             .debug_selector(|| "walk-back".into())
             .label("Back to Conversation")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)));
+        let zoom = self
+            .image
+            .as_ref()
+            .and_then(|image| zoom::button("walk-zoom", image, self.chat.as_ref()));
         let words = div()
             .border_l_2()
             .border_color(cx.theme().primary)
@@ -66,7 +71,7 @@ impl Walkthrough {
             .child(self.request.description.clone());
         v_flex()
             .gap_3()
-            .child(h_flex().gap_2().child(title).child(back))
+            .child(h_flex().gap_2().child(title).children(zoom).child(back))
             .child(words)
     }
     fn retry(&self, error: String, cx: &Context<Self>) -> Div {
