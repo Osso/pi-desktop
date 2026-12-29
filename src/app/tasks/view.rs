@@ -15,33 +15,6 @@ use gpui_widgets::Button;
 
 impl Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let project = self
-            .board
-            .as_ref()
-            .map(|b| b.project.clone())
-            .unwrap_or_default();
-        let header = h_flex()
-            .h(rpx(52.))
-            .flex_none()
-            .px_3()
-            .gap_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                div()
-                    .flex_1()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Tasks"),
-            )
-            .child(div().text_color(tokens::muted_text(cx)).child(project))
-            .child(
-                Button::new("tasks-close")
-                    .icon(Icon::new(Lucide::X))
-                    .ghost()
-                    .xsmall()
-                    .tooltip("Close Tasks")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Close))),
-            );
         v_flex()
             .w(rpx(520.))
             .flex_none()
@@ -51,15 +24,8 @@ impl Render for Panel {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_sm()
-            .child(header)
-            .child(
-                h_flex()
-                    .flex_none()
-                    .px_3()
-                    .gap_3()
-                    .child(self.tab(false, "Original requests", cx))
-                    .child(self.tab(true, "Implementation tasks", cx)),
-            )
+            .child(self.header(cx))
+            .child(self.tabs(cx))
             .when_some(self.error.clone(), |el, error| el.child(notice(error, cx)))
             .when_some(self.board.as_ref(), |el, b| el.child(self.body(b, cx)))
             .when(self.board.is_none() && self.error.is_none(), |el| {
@@ -71,6 +37,37 @@ fn notice(text: String, cx: &App) -> Div {
     div().p_2().text_color(tokens::error(cx)).child(text)
 }
 impl Panel {
+    fn header(&self, cx: &Context<Self>) -> Div {
+        let project = self.board.as_ref().map(|b| b.project.clone());
+        let title = div()
+            .flex_1()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child("Tasks");
+        let close = Button::new("tasks-close")
+            .icon(Icon::new(Lucide::X))
+            .ghost()
+            .xsmall()
+            .tooltip("Close Tasks")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(Close)));
+        h_flex()
+            .h(rpx(52.))
+            .flex_none()
+            .px_3()
+            .gap_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(title)
+            .child(div().text_color(tokens::muted_text(cx)).children(project))
+            .child(close)
+    }
+    fn tabs(&self, cx: &Context<Self>) -> Div {
+        h_flex()
+            .flex_none()
+            .px_3()
+            .gap_3()
+            .child(self.tab(false, "Original requests", cx))
+            .child(self.tab(true, "Implementation tasks", cx))
+    }
     fn tab(
         &self,
         implementation: bool,
@@ -93,67 +90,65 @@ impl Panel {
             .on_click(cx.listener(move |panel, _, _, cx| panel.select(implementation, None, cx)))
     }
     fn body(&self, b: &Board, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut rows = Vec::new();
-        if self.implementation {
-            for task in b
-                .tasks
-                .iter()
-                .filter(|t| !pictures(t) || self.expanded.as_ref() == Some(&t.id))
-            {
-                rows.push(self.row(
-                    &task.id,
-                    &format!("{}  {}", task.id, task.title),
-                    &task.status,
-                    cx,
-                ));
-                if self.expanded.as_ref() == Some(&task.id) {
-                    rows.push(self.detail(links::description(&task.description, cx), cx));
-                }
-            }
+        let (rows, empty) = if self.implementation {
+            (self.task_rows(b, cx), "No implementation tasks")
         } else {
-            for r in &b.requests {
-                rows.push(self.row(&r.id, &r.title, &r.fulfillment, cx));
-                if self.expanded.as_ref() == Some(&r.id) {
-                    rows.push(self.detail(self.request(r, b, cx), cx));
-                }
-            }
-        }
-        let empty = rows.is_empty();
+            (self.request_rows(b, cx), "No original requests")
+        };
+        let no_rows = rows.is_empty();
+        // A list with a new id starts at the top, where the expanded row is.
+        let list_id = format!("task-list-{:?}", self.expanded);
         v_flex()
-            .id("task-list")
+            .id(SharedString::from(list_id))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .px_2()
             .py_2()
-            .when(empty, |el| {
-                el.child(div().p_3().child(if self.implementation {
-                    "No implementation tasks"
-                } else {
-                    "No original requests"
-                }))
-            })
+            .when(no_rows, |el| el.child(div().p_3().child(empty)))
             .children(rows)
     }
+    fn is_expanded(&self, id: &str) -> bool {
+        self.expanded.as_deref() == Some(id)
+    }
+    fn task_rows(&self, b: &Board, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut tasks: Vec<&Item> = b
+            .tasks
+            .iter()
+            .filter(|t| !pictures(t) || self.is_expanded(&t.id))
+            .collect();
+        tasks.sort_by_key(|t| !self.is_expanded(&t.id));
+        let mut rows = Vec::new();
+        for task in tasks {
+            let title = format!("{}  {}", task.id, task.title);
+            rows.push(self.row(&task.id, &title, &task.status, cx));
+            if self.is_expanded(&task.id) {
+                let description = links::description(&task.description, cx);
+                rows.push(self.detail(description, None, cx));
+            }
+        }
+        rows
+    }
+    fn request_rows(&self, b: &Board, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut requests: Vec<&Request> = b.requests.iter().collect();
+        requests.sort_by_key(|r| !self.is_expanded(&r.id));
+        let mut rows = Vec::new();
+        for r in requests {
+            rows.push(self.row(&r.id, &r.title, &r.fulfillment, cx));
+            if self.is_expanded(&r.id) {
+                let editing = self.editors.contains_key(&r.id);
+                let correct = (!editing).then(|| correct_button(r, cx));
+                rows.push(self.detail(self.request(r, b, cx), correct, cx));
+            }
+        }
+        rows
+    }
     fn row(&self, id: &str, title: &str, status: &str, cx: &Context<Self>) -> AnyElement {
-        let id = id.to_string();
-        let expanded = self.expanded.as_ref() == Some(&id);
-        let icon = if expanded {
-            Lucide::ChevronDown
-        } else {
-            Lucide::ChevronRight
-        };
+        let expanded = self.is_expanded(id);
+        let target = (!expanded).then(|| id.to_owned());
         let theme = cx.theme();
-        let color = match status {
-            "partial" => theme.warning,
-            "missing" => theme.danger,
-            "fulfilled" | "completed" => theme.success,
-            _ => theme.foreground,
-        };
-        let label = status.replace('_', " ");
-        let label = label[..1].to_ascii_uppercase() + &label[1..];
         h_flex()
-            .id(SharedString::from(id.clone()))
+            .id(SharedString::from(id.to_owned()))
             .role(Role::Button)
             .aria_label(title.to_owned())
             .flex_none()
@@ -166,23 +161,15 @@ impl Panel {
             .cursor_pointer()
             .when(expanded, |el| el.bg(theme.accent))
             .hover(|el| el.bg(theme.accent))
-            .child(Icon::new(icon).size(rpx(14.)))
+            .child(chevron(expanded))
             .child(div().flex_1().min_w_0().child(title.to_owned()))
-            .child(
-                div()
-                    .flex_none()
-                    .rounded_md()
-                    .px_1()
-                    .text_xs()
-                    .bg(color.opacity(0.13))
-                    .child(label),
-            )
+            .child(status_badge(status, cx))
             .on_click(cx.listener(move |panel, _, _, cx| {
-                panel.select(panel.implementation, (!expanded).then(|| id.clone()), cx)
+                panel.select(panel.implementation, target.clone(), cx)
             }))
             .into_any_element()
     }
-    fn detail(&self, body: AnyElement, cx: &App) -> AnyElement {
+    fn detail(&self, body: AnyElement, footer: Option<AnyElement>, cx: &App) -> AnyElement {
         v_flex()
             .flex_none()
             .w_full()
@@ -196,10 +183,11 @@ impl Panel {
             .when_some(self.media_error.clone(), |el, err| {
                 el.child(notice(err, cx))
             })
+            .children(footer)
             .into_any_element()
     }
     fn request(&self, r: &Request, b: &Board, cx: &mut Context<Self>) -> AnyElement {
-        let mut body = v_flex()
+        let body = v_flex()
             .w_full()
             .gap_2()
             .child(links::description(&r.description, cx));
@@ -211,46 +199,139 @@ impl Panel {
                 })
                 .into_any_element();
         }
-        if !r.evidence.is_empty() {
-            body = body
-                .child(heading("Evidence"))
-                .child(links::description(&r.evidence, cx));
-        }
-        let mut linked = false;
-        for id in &r.task_ids {
-            let task = b.tasks.iter().find(|t| t.id == *id);
-            if task.is_some_and(pictures) {
-                continue;
-            }
-            if !linked {
-                body = body.child(heading("Linked tasks"));
-                linked = true;
-            }
-            let label = task.map_or_else(|| id.clone(), |t| format!("{id}  {}", t.title));
-            body = body.child(links::description(&label, cx));
-        }
-        let id = r.id.clone();
-        let edits = Edits {
-            fulfillment: r.fulfillment.clone(),
-            evidence: r.evidence.clone(),
-            task_ids: r.task_ids.clone(),
-        };
-        body.child(
-            h_flex().child(
-                Button::new("correct-result")
-                    .label("Correct result")
-                    .small()
-                    .on_click(cx.listener(move |p, _, window, cx| {
-                        p.edit(id.clone(), edits.clone(), window, cx)
-                    })),
-            ),
-        )
+        let linked = linked_labels(r, b);
+        body.when(!r.evidence.is_empty(), |el| {
+            el.child(heading("Evidence"))
+                .child(links::description(&r.evidence, cx))
+        })
+        .when(!linked.is_empty(), |el| {
+            el.child(heading("Linked tasks"))
+                .children(linked.iter().map(|label| links::description(label, cx)))
+        })
         .into_any_element()
     }
+}
+fn chevron(expanded: bool) -> Icon {
+    let name = if expanded {
+        Lucide::ChevronDown
+    } else {
+        Lucide::ChevronRight
+    };
+    Icon::new(name).size(rpx(14.))
+}
+fn status_badge(status: &str, cx: &App) -> Div {
+    let theme = cx.theme();
+    let color = match status {
+        "partial" => theme.warning,
+        "missing" => theme.danger,
+        "fulfilled" | "completed" => theme.success,
+        _ => theme.foreground,
+    };
+    div()
+        .flex_none()
+        .rounded_md()
+        .px_1()
+        .text_xs()
+        .bg(color.opacity(0.13))
+        .child(status_label(status))
+}
+/// The status as words, the first one capitalized; any server string is valid.
+fn status_label(status: &str) -> String {
+    let words = status.replace('_', " ");
+    let mut rest = words.chars();
+    let first = rest.next();
+    first
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .chain(rest)
+        .collect()
+}
+/// The tasks linked to `r`; completed picture tasks show as media only.
+fn linked_labels(r: &Request, b: &Board) -> Vec<String> {
+    r.task_ids
+        .iter()
+        .filter_map(|id| match b.tasks.iter().find(|t| t.id == *id) {
+            Some(task) if pictures(task) => None,
+            Some(task) => Some(format!("{id}  {}", task.title)),
+            None => Some(id.clone()),
+        })
+        .collect()
+}
+fn correct_button(r: &Request, cx: &mut Context<Panel>) -> AnyElement {
+    let id = r.id.clone();
+    let edits = Edits {
+        fulfillment: r.fulfillment.clone(),
+        evidence: r.evidence.clone(),
+        task_ids: r.task_ids.clone(),
+    };
+    let button = Button::new("correct-result")
+        .label("Correct result")
+        .small()
+        .on_click(
+            cx.listener(move |p, _, window, cx| p.edit(id.clone(), edits.clone(), window, cx)),
+        );
+    h_flex().child(button).into_any_element()
 }
 fn heading(label: &'static str) -> Div {
     div().font_weight(FontWeight::SEMIBOLD).child(label)
 }
 fn pictures(t: &Item) -> bool {
     t.status == "completed" && t.title.starts_with("Pictures: ")
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
+
+    use super::super::{
+        Panel,
+        api::{Board, Item},
+    };
+    use super::status_label;
+    use crate::app::tests::{draw, open_test_window};
+
+    #[test]
+    fn labels_any_status() {
+        assert_eq!(status_label("in_progress"), "In progress");
+        assert_eq!(status_label("éteint"), "Éteint");
+        assert_eq!(status_label(""), "");
+    }
+
+    #[gpui_kit::test]
+    fn an_opened_task_is_the_first_row_of_a_scrolled_list(cx: &mut TestAppContext) {
+        let tasks = (0..80).map(|n| Item {
+            id: format!("lt-{n}"),
+            title: "Task".into(),
+            ..Default::default()
+        });
+        let board = Board {
+            tasks: tasks.collect(),
+            ..Default::default()
+        };
+        let (window, panel) = open_test_window(cx, |_, cx| {
+            cx.new(|_| Panel {
+                board: Some(board),
+                implementation: true,
+                ..Default::default()
+            })
+        });
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let first_row = point(px(100.), px(115.));
+        visual.simulate_event(gpui_kit::ScrollWheelEvent {
+            position: first_row,
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-600.))),
+            ..Default::default()
+        });
+        draw(cx, window);
+        // Without media ids the panel makes no request.
+        panel.update(cx, |p, cx| {
+            p.expanded = Some("lt-60".into());
+            cx.notify();
+        });
+        draw(cx, window);
+        visual.simulate_click(first_row, Modifiers::default());
+        // A click on an expanded row closes it.
+        assert_eq!(panel.read_with(cx, |p, _| p.expanded.clone()), None);
+    }
 }
