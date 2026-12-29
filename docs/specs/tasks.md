@@ -26,8 +26,10 @@ Shows the open session's project requests and implementation tasks beside the tr
 ### Add Task
 
 - [ ] Show **Add Task** on both **Original requests** and **Implementation tasks**, even when the board is empty. Open a form for the current project.
-- [ ] Require a nonblank title in **What should be done?**. **Details** is optional. **Cancel** closes the form without saving. **Add** saves the task to the tracker.
+- [ ] Require a nonblank title in **What should be done?**. **Details** is optional. **Cancel** closes the form without saving. **Add** captures the selected project session at submission and saves the task to the tracker.
 - [ ] As soon as the tracker confirms the save, close the form, switch to **Implementation tasks**, and show the stored task without waiting for the next poll.
+- [ ] After the tracker confirms the save, send a steer message to the captured session to start work on the stored task. Include the task ID, title and details. Do not wait for the active turn to end or redirect the message if the user switches sessions.
+- [ ] If the message fails or its receipt is unconfirmed, show the reason and **Retry message** in the captured session. Retry only the steer message to that session; do not send a second task-creation POST. Warn that retrying an unconfirmed message can send a duplicate message.
 - [ ] If a save fails, show the reason and keep the title and details. If the result is uncertain, check the tracker before allowing a retry. If the tracker confirms that it stored the task, show it without saving again. Allow a retry only after confirming that the task was not stored. If the check cannot confirm either result, keep the draft and do not repeat the save.
 
 ### Walkthroughs
