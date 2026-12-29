@@ -71,24 +71,34 @@ pub(super) fn picture(
 
 fn picture_view(image: &Arc<RenderImage>, buttons: impl IntoIterator<Item = Stateful<Div>>) -> Div {
     let natural = image.size(0).map(|side| side.0 as f32);
-    div().flex_none().w_full().max_w(px(natural.width)).child(
-        div()
-            .relative()
-            .w_full()
-            .aspect_ratio(natural.width / natural.height)
-            .overflow_hidden()
-            .child(
-                img(image.clone())
-                    .id("walkthrough-picture")
-                    .debug_selector(|| "walkthrough-picture".into())
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .object_fit(ObjectFit::Contain),
-            )
-            .children(buttons),
-    )
+    let ratio = natural.width / natural.height;
+    // Cap the width-based height first, then give the image and areas that same aspect ratio.
+    div()
+        .flex_none()
+        .flex()
+        .justify_center()
+        .w_full()
+        .max_w(px(natural.width))
+        .aspect_ratio(ratio)
+        .max_h_full()
+        .child(
+            div()
+                .relative()
+                .h_full()
+                .aspect_ratio(ratio)
+                .overflow_hidden()
+                .child(
+                    img(image.clone())
+                        .id("walkthrough-picture")
+                        .debug_selector(|| "walkthrough-picture".into())
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Contain),
+                )
+                .children(buttons),
+        )
 }
 
 fn area_button(index: usize, area: &Area) -> Stateful<Div> {
@@ -127,6 +137,7 @@ mod tests {
     struct PictureTest {
         image: Arc<RenderImage>,
         width: Pixels,
+        height: Pixels,
         clicks: usize,
     }
 
@@ -146,6 +157,7 @@ mod tests {
             div().size_full().child(
                 div()
                     .w(self.width)
+                    .h(self.height)
                     .child(picture_view(&self.image, [button])),
             )
         }
@@ -161,17 +173,23 @@ mod tests {
             cx.new(|cx| PictureTest {
                 image: decode_picture(svg.to_vec(), cx.svg_renderer()).unwrap(),
                 width: px(128.),
+                height: px(300.),
                 clicks: 0,
             })
         });
         // GPUI rasterizes SVGs at the renderer's scale, not necessarily 1:1.
         let natural = view.read_with(cx, |test, _| test.image.size(0).width.0 as f32);
-        for (step, (available, shown)) in [(128., 128.), (natural + 64., natural)]
-            .into_iter()
-            .enumerate()
+        for (step, (available, height, shown)) in [
+            (128., 300., 128.),
+            (natural + 64., 300., natural),
+            (300., 48., 96.),
+        ]
+        .into_iter()
+        .enumerate()
         {
             view.update(cx, |test, cx| {
                 test.width = px(available);
+                test.height = px(height);
                 cx.notify();
             });
             draw(cx, window);
