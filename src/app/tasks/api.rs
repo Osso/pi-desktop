@@ -212,8 +212,9 @@ fn trust_tasks_ca(
     client: reqwest::blocking::ClientBuilder,
     pem: &[u8],
 ) -> Result<reqwest::blocking::ClientBuilder> {
-    let cert = reqwest::Certificate::from_pem(pem)?;
-    Ok(client.add_root_certificate(cert))
+    let mut certs = reqwest::Certificate::from_pem_bundle(pem)?;
+    ensure!(certs.len() == 1, "expected one Tasks CA certificate");
+    Ok(client.add_root_certificate(certs.remove(0)))
 }
 
 fn loopback_url(url: &str) -> Result<Url> {
