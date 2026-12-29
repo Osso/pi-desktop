@@ -8,7 +8,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 - [ ] Use `https://tasks.sakuin.org` with the bearer token in `~/.config/llm-tasks/token` on the computer that runs Desktop. A missing or empty token shows an error in the panel.
 - [ ] Require `ffmpeg` and `ffprobe` on `PATH` for video attachments. If either is missing, that video shows an error; requests, tasks and pictures still work.
-- [x] Retry transient server failures and report refusals.
+- [x] Retry transient read failures and report refusals. Do not repeat a save automatically.
 - [x] Accept only a loopback `http` address in `PI_DESKTOP_TASKS_URL`. Only debug builds read this variable.
 
 ### Panel
@@ -25,17 +25,13 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Project mapping
 
-- [x] Map the session directory to a project in this order: a project that has requests and matches the directory (including worktrees such as `pi-desktop-tasks`), `<slug>` in `/home/osso/<slug>/src`, then the last directory name.
+- [x] Map the session directory to a project in this order: `<slug>` in `/home/osso/<slug>/src`, a project with requests matching the directory (including worktrees such as `pi-desktop-tasks`), then the last directory name.
 
 ### Corrections
 
 - [x] **Correct result** edits fulfillment, evidence and linked task ids. The form ignores clicks while it saves.
 - [ ] A failed save keeps the form and its text, and shows the error.
 - [ ] Unsaved corrections survive a normal Desktop close and restart in the window snapshot. The panel reopens, and the first listed request with a draft expands. Drafts are not sent until **Save**.
-
-## How it works
-
-- [Tasks panel](../wiki/systems/tasks.md) (not written yet)
 
 ## Implementation inventory
 
