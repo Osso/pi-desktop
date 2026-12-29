@@ -42,6 +42,32 @@ fn a_file_for_another_machine_is_stored_there_and_the_message_names_the_copy(
 }
 
 #[gpui_kit::test]
+fn files_for_another_machine_go_one_after_the_other(cx: &mut TestAppContext) {
+    let (_, chat) = open_chat(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let files = ["a.txt", "b.txt"].map(|name| fixture_file(dir.path(), name));
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.hosts.take_outbox(0);
+        chat.attach_files(&files, cx);
+    });
+    let mut names = Vec::new();
+    for _ in &files {
+        cx.run_until_parked();
+        let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+        let [store] = frames.as_slice() else {
+            panic!("one file at a time: {frames:?}");
+        };
+        names.push(store["name"].as_str().unwrap().to_owned());
+        let reply = json!({"type": "response", "command": "write_session_file", "id": store["id"],
+            "success": true, "data": {"path": "/sessions/s1-files/x"}});
+        apply_frame(&chat, cx, reply);
+    }
+    names.sort();
+    assert_eq!(names, ["a.txt", "b.txt"]);
+}
+
+#[gpui_kit::test]
 fn a_refused_or_too_large_copy_returns_the_message_to_the_composer(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     let dir = tempfile::tempdir().unwrap();

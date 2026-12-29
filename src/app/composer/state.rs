@@ -26,6 +26,8 @@ pub(in crate::app) struct ComposerState {
     /// Their copies on the session's machine when it is another one.
     pub(in crate::app) uploads: crate::app::attach::Uploads,
     pub(in crate::app) next_upload: u64,
+    /// Held while a file goes to a pi server, until its reply.
+    pub(in crate::app) upload_turn: std::sync::Arc<futures::lock::Mutex<()>>,
     /// Messages sent while their attachments still copied, oldest first.
     pub(in crate::app) waiting: std::collections::VecDeque<crate::app::attach::WaitingSend>,
     /// While a turn runs, Enter queues a follow-up instead of steering.

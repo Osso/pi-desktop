@@ -310,6 +310,7 @@ impl ChatView {
     }
 
     fn start_upload(&self, owner: Selected, path: PathBuf, copy: u64, cx: &mut Context<Self>) {
+        let turn = self.composer.upload_turn.clone();
         let encoding = {
             let path = path.clone();
             cx.background_executor()
@@ -317,6 +318,8 @@ impl ChatView {
         };
         cx.spawn(async move |this, cx| {
             let result = async {
+                // The server closes a link with more than 64 MiB queued: one file at a time.
+                let _turn = turn.lock().await;
                 let data = encoding.await?;
                 let reply = this
                     .update(cx, |this, cx| this.store_copy(&owner, &path, &data, cx))?

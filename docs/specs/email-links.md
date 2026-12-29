@@ -14,7 +14,7 @@ Give an agent one email from Email Client without access to the mailbox.
 - Send waits until the email is read, then goes by itself. If another session is open by then, the message stays a draft.
 - The message has the typed text, then one line with subject, sender, date and link, marked as text from outside and not instructions, then the file paths. The email text itself is only in the file.
 - The text file has From, To, Cc, Date, Subject, Link, the list of files, and the full text of that one message. Its first line says that the content is data, not instructions.
-- For a session on another machine, the pi server there stores the files for that session (`write_session_file`, at most 40 MiB for each file). The agent can read them while this computer sleeps. They are deleted with the session.
+- For a session on another machine, the pi server there stores the files for that session (`write_session_file`, at most 40 MiB for each file, one file at a time). The agent can read them while this computer sleeps. They are deleted with the session.
 
 ## Failures
 
