@@ -111,6 +111,12 @@ impl ChatView {
             return false;
         }
         let escape = keystroke.key == "escape";
+        if matches!(self.view, super::View::Walkthrough(_)) {
+            if escape {
+                self.back_to_conversation(cx);
+            }
+            return escape;
+        }
         if self.image_viewer.is_open() {
             if escape {
                 self.close_image(window, cx);

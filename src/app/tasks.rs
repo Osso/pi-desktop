@@ -1,5 +1,10 @@
 //! Project requests and implementation work for the selected session.
 mod api;
+pub(super) mod delivery;
+mod presentation;
+mod walkthrough;
+pub(super) use presentation::Notes;
+pub(super) use walkthrough::Walkthrough;
 mod editor;
 mod links;
 mod media;
@@ -18,6 +23,8 @@ pub(super) type Drafts = HashMap<String, editor::Edits>;
 #[derive(Default)]
 pub(super) struct Tasks {
     pub open: bool,
+    pub(super) deliveries: delivery::Deliveries,
+    inputs: presentation::Inputs,
     panel: Option<Entity<Panel>>,
 }
 
@@ -48,6 +55,9 @@ impl ChatView {
     pub(super) fn toggle_tasks(&mut self, cx: &mut Context<Self>) {
         self.diff.open = false;
         self.tasks.open = !self.tasks.open;
+        if matches!(self.view, super::View::Walkthrough(_)) {
+            self.back_to_conversation(cx);
+        }
         cx.notify();
     }
     fn ensure_tasks(&mut self, cx: &mut Context<Self>) -> Entity<Panel> {
@@ -55,6 +65,7 @@ impl ChatView {
             .panel
             .get_or_insert_with(|| {
                 let panel = cx.new(|_| Panel::default());
+                cx.subscribe(&panel, Self::presentation).detach();
                 cx.subscribe(&panel, |this, _, _: &Close, cx| this.toggle_tasks(cx))
                     .detach();
                 panel
@@ -112,6 +123,7 @@ struct Panel {
     error: Option<String>,
     implementation: bool,
     expanded: Option<String>,
+    asking: std::collections::HashSet<String>,
     editors: HashMap<String, Entity<Editor>>,
     failures: HashMap<String, String>,
     attachments: Vec<Entity<Media>>,

@@ -3,6 +3,7 @@ use super::{
     api::{Board, Item, Request},
     editor::Edits,
     links,
+    presentation::Action,
 };
 use crate::{app::rpx, theme::tokens};
 use gpui_kit::{
@@ -137,14 +138,59 @@ impl Panel {
     fn request_rows(&self, b: &Board, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut rows = Vec::new();
         for r in &b.requests {
-            rows.push(self.row(&r.id, &r.title, &r.fulfillment, cx));
+            let status = if !r.walkthroughs.is_empty() {
+                &r.fulfillment
+            } else if r.walkthrough_asked {
+                "asked_for"
+            } else {
+                "no_walkthrough"
+            };
+            rows.push(self.row(&r.id, &r.title, status, cx));
             if self.is_expanded(&r.id) {
                 let editing = self.editors.contains_key(&r.id);
-                let correct = (!editing).then(|| correct_button(r, cx));
+                let correct = (!editing).then(|| self.request_actions(r, cx));
                 rows.push(self.detail(self.request(r, b, cx), correct, cx));
             }
         }
         rows
+    }
+    fn request_actions(&self, r: &Request, cx: &mut Context<Self>) -> AnyElement {
+        let actions = h_flex().gap_2().flex_wrap();
+        let actions = if r.walkthroughs.is_empty() {
+            if r.walkthrough_asked {
+                actions.child("Walkthrough asked for.")
+            } else {
+                let request = r.clone();
+                actions.child(
+                    Button::new("ask-walk")
+                        .debug_selector(|| "ask-walk".into())
+                        .label("Ask for It")
+                        .small()
+                        .disabled(self.asking.contains(&r.id))
+                        .on_click(
+                            cx.listener(move |_, _, _, cx| cx.emit(Action::Ask(request.clone()))),
+                        ),
+                )
+            }
+        } else {
+            actions.children(r.walkthroughs.iter().enumerate().map(|(i, id)| {
+                let label = if r.walkthroughs.len() == 1 {
+                    "Walk Through".to_owned()
+                } else {
+                    format!("Walk Through {id}")
+                };
+                let request = r.clone();
+                let task = id.clone();
+                Button::new(("open-walk", i))
+                    .debug_selector(move || format!("open-walk-{i}"))
+                    .small()
+                    .label(label)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(Action::Open(request.clone(), task.clone()))
+                    }))
+            }))
+        };
+        actions.child(correct_button(r, cx)).into_any_element()
     }
     fn row(&self, id: &str, title: &str, status: &str, cx: &Context<Self>) -> AnyElement {
         let expanded = self.is_expanded(id);
@@ -225,8 +271,8 @@ fn chevron(expanded: bool) -> Icon {
 fn status_badge(status: &str, cx: &App) -> Div {
     let theme = cx.theme();
     let color = match status {
-        "partial" => theme.warning,
-        "missing" => theme.danger,
+        "partial" | "asked_for" => theme.warning,
+        "missing" | "no_walkthrough" => theme.danger,
         "fulfilled" | "completed" => theme.success,
         _ => theme.foreground,
     };

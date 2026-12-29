@@ -77,6 +77,7 @@ const MANUAL_DETACH_PREFIX: &str = "manual-detach-";
 /// highlighted. Settings replaces the whole chat window.
 enum View {
     Transcript,
+    Walkthrough(Entity<tasks::Walkthrough>),
     Settings,
     AccessRequests,
     Logins,
@@ -674,6 +675,7 @@ impl ChatView {
         matches!(
             self.view,
             View::Inbox { .. }
+                | View::Walkthrough(_)
                 | View::Settings
                 | View::AccessRequests
                 | View::Logins

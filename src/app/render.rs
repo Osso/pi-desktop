@@ -375,6 +375,13 @@ impl Render for ChatView {
             return self.render_settings(window, cx).into_any_element();
         }
         self.settings = Default::default();
+        if let View::Walkthrough(page) = &self.view {
+            let column = v_flex().flex_1().min_w_0().h_full().child(page.clone());
+            let panel = self.task_panel(cx);
+            return self
+                .render_chat_root(None, column, panel, window, cx)
+                .into_any_element();
+        }
         let questions_visible = self.questions.is_some() && !self.inbox_list_only();
         let show_composer = self.composer_visible();
         self.restore_focus_after_navigation(show_composer, window, cx);
@@ -423,6 +430,7 @@ impl ChatView {
                     .child(super::link_menu::with_link_menu(column, cx.weak_entity()))
                     .children(side_panel),
             )
+            .children(self.task_delivery_status(cx))
             .children(self.render_image_viewer(window, cx))
     }
 

@@ -18,6 +18,14 @@ Shows the open session's project requests and implementation tasks beside the tr
 - [x] Web addresses open in the browser; `lt-` ids open the task in the panel.
 - [x] Pictures show inline. Videos play, pause, resume and rewind inline. Unreadable videos show the reason.
 
+### Walkthroughs
+
+- **No walkthrough** offers **Ask for It**. After the tracker accepts the request, show **Asked for** and send the request title and ID to the session that opened the panel.
+- **Walk Through** replaces the conversation with the original words, ordered steps, picture, note and question. The Tasks panel stays open. **Back to Conversation** restores the conversation.
+- Show **Real picture**, **Drawing** or **Not shown**. A step without a picture explains why. Selecting a step or pressing a marked picture area opens that step.
+- **Right** saves immediately. **Change It** takes a nonblank note. A refused save keeps the note and offers **Send Again**. Unsent notes survive a normal restart.
+- After a saved change, send the request title, task ID, step title, answer ID and exact note to the original session. A failed session message can be retried without repeating the tracker write. No answer requires approval or blocks the work.
+
 ### Polling
 
 - [ ] Load when the panel opens or the session directory changes, then again 20 s after each load ends. Closing the panel stops polling.
