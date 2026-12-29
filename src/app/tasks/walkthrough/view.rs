@@ -96,7 +96,8 @@ impl Walkthrough {
     fn screen(&self, step: &Step, cx: &Context<Self>) -> impl IntoElement {
         let pane = v_flex()
             .w_full()
-            .flex_none()
+            .flex_grow(1.)
+            .flex_shrink_0()
             .min_h_32()
             .items_center()
             .justify_center()
@@ -150,20 +151,29 @@ impl Walkthrough {
         if let Some(input) = note {
             return body.child(self.note_form(input, cx));
         }
-        body.when_some(saved, |el, a| {
-            el.child(match a.verdict {
-                Verdict::Right => format!(
-                    "Saved. The agents see that you accepted step {}.",
-                    self.current + 1
-                ),
-                Verdict::Change => format!("Saved: {}", a.note),
-            })
+        body.when_some(saved, |el, a| match a.verdict {
+            Verdict::Right => el.child(format!(
+                "Saved. The agents see that you accepted step {}.",
+                self.current + 1
+            )),
+            Verdict::Change => el.child(self.saved_note(&a.note, cx)),
         })
+    }
+    fn saved_note(&self, note: &str, cx: &Context<Self>) -> Div {
+        let see = Button::new("walk-see")
+            .label("See It There")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)));
+        h_flex()
+            .gap_2()
+            .child(div().flex_1().child(format!("Saved: {note}")))
+            .child(see)
     }
     fn choices(&self, selected: Option<Verdict>, cx: &Context<Self>) -> Div {
         let right = Button::new("walk-right")
             .debug_selector(|| "walk-right".into())
             .label("Right")
+            .flex_1()
+            .h_12()
             .outline()
             .selected(selected == Some(Verdict::Right))
             .disabled(self.saving)
@@ -171,6 +181,8 @@ impl Walkthrough {
         let change = Button::new("walk-change")
             .debug_selector(|| "walk-change".into())
             .label("Change It")
+            .flex_1()
+            .h_12()
             .outline()
             .selected(selected == Some(Verdict::Change))
             .disabled(self.saving)

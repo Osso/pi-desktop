@@ -29,7 +29,9 @@ impl Render for Panel {
             .text_sm()
             .child(self.header(cx))
             .child(self.tabs(cx))
-            .when_some(self.error.clone(), |el, error| el.child(notice(error, cx)))
+            .when_some(self.error.clone(), |el, error| {
+                el.child(self.retry(error, cx))
+            })
             .when_some(self.board.as_ref(), |el, b| el.child(self.body(b, cx)))
             .when(self.board.is_none() && self.error.is_none(), |el| {
                 el.child(div().p_3().child("Loading…"))
@@ -40,6 +42,12 @@ fn notice(text: String, cx: &App) -> Div {
     div().p_2().text_color(tokens::error(cx)).child(text)
 }
 impl Panel {
+    fn retry(&self, error: String, cx: &Context<Self>) -> Div {
+        let retry = Button::new("tasks-retry")
+            .label("Try Again")
+            .on_click(cx.listener(|panel, _, _, cx| panel.start(panel.cwd.clone(), cx)));
+        v_flex().items_start().child(notice(error, cx)).child(retry)
+    }
     fn header(&self, cx: &Context<Self>) -> Div {
         let project = self.board.as_ref().map(|b| b.project.clone());
         let title = div()
@@ -156,13 +164,11 @@ impl Panel {
     }
     fn request_actions(&self, r: &Request, cx: &mut Context<Self>) -> AnyElement {
         let actions = h_flex().gap_2().flex_wrap();
-        if r.walkthroughs.is_empty() {
-            return actions
-                .child(self.ask_button(r, cx))
-                .child(correct_button(r, cx))
-                .into_any_element();
-        }
-        let actions = self.walk_buttons(actions, r, cx);
+        let actions = if r.walkthroughs.is_empty() {
+            actions.child(self.ask_button(r, cx))
+        } else {
+            self.walk_buttons(actions, r, cx)
+        };
         actions.child(correct_button(r, cx)).into_any_element()
     }
     fn ask_button(&self, r: &Request, cx: &Context<Self>) -> Div {
