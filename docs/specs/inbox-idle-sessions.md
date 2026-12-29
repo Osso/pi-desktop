@@ -2,7 +2,7 @@
 
 The inbox lists running server sessions that wait for a prompt, under the questions, so one place keeps every session moving. The user approved this behavior on 2026-12-05.
 
-An idle session is a server worker on an online machine whose summary reports `turn.busy: false` and that has no [working child agents](session-turn-status.md#what-it-must-do). The Supervisor session, terminal (TUI) sessions and summaries without turn state are not listed.
+An idle session is a server worker on an online machine whose summary reports `turn.busy: false` and that has no [working child agents](session-turn-status.md#what-it-must-do). Sessions with an active goal (`goalActive: true`) do not appear in the idle list, badge count or Ctrl+I cycle, even between turns. This does not change scheduled wake-ups or the server's manual unload guard. The Supervisor session, terminal (TUI) sessions and summaries without turn state are not listed.
 
 ## What it must do
 

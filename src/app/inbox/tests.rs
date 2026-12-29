@@ -469,8 +469,8 @@ fn a_supervisor_wait_keeps_a_session_out_of_the_inbox_until_it_ends(
     chat.update(cx, |chat, _| {
         chat.agents.load(&[]);
         // `s1` is the open session, `s2` is known from its summary only.
-        let mut show = |turn: serde_json::Value| {
-            let row = |id| listed(id, None, json!({"turn": turn}));
+        let mut show = |turn: serde_json::Value, active: bool| {
+            let row = |id| listed(id, None, json!({"turn": turn, "goalActive": active}));
             chat.hosts.list[0].sessions = vec![row("s1"), row("s2")];
             let idle = chat.idle_sessions().into_iter();
             let ids: Vec<_> = idle.map(|item| item.session_id).collect();
@@ -479,9 +479,10 @@ fn a_supervisor_wait_keeps_a_session_out_of_the_inbox_until_it_ends(
         };
         let ended = "2026-12-28T07:00:00Z";
         let waiting = json!({"busy": false, "since": ended, "supervisorWait": true});
-        assert!(show(waiting).is_empty());
+        assert!(show(waiting, false).is_empty());
         let wait_over = json!({"busy": false, "since": ended});
-        assert_eq!(show(wait_over), ["s1", "s2"]);
+        assert!(show(wait_over.clone(), true).is_empty());
+        assert_eq!(show(wait_over, false), ["s1", "s2"]);
     });
 }
 

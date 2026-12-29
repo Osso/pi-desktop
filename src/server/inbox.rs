@@ -144,7 +144,10 @@ impl Hosts {
                 host.sessions
                     .iter()
                     .filter(|session| {
-                        session.is_live() && !session.supervisor && !session.supervisor_wait
+                        session.is_live()
+                            && !session.supervisor
+                            && !session.supervisor_wait
+                            && !session.goal_active
                     })
                     .filter_map(move |session| {
                         let turn = session.turn?;

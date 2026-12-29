@@ -77,6 +77,7 @@ pub struct SessionSummary {
     pub turn: Option<SessionTurn>,
     /// `turn.supervisorWait`: the turn ended, and the Supervisor will review the goal later.
     pub supervisor_wait: bool,
+    pub goal_active: bool,
     pub session_path: Option<String>,
     /// `"<provider>/<modelId>"` of the main thread; absent until the session records one.
     pub model: Option<String>,
@@ -145,6 +146,7 @@ impl SessionSummary {
             last_active_ms: unix_millis_of(&value["lastActiveAt"]),
             turn: SessionTurn::from_value(&value["turn"]),
             supervisor_wait: value["turn"]["supervisorWait"].as_bool() == Some(true),
+            goal_active: value["goalActive"].as_bool() == Some(true),
             session_path: text("sessionPath"),
             model: text("model"),
             agents: value["agents"]
