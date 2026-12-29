@@ -160,7 +160,7 @@ impl ChatView {
             ));
             return;
         }
-        let mut command = prompt_command(&delivery.message.prompt(), Vec::new(), "followUp");
+        let mut command = prompt_command(&delivery.message.prompt(), Vec::new(), "steer");
         command["id"] = Value::String(delivery.id.clone());
         let owner = &delivery.owner;
         if let Err(reason) = self
@@ -342,7 +342,7 @@ mod tests {
         assert_eq!(sent["sessionId"], "s1");
         assert_eq!(sent["runtimeInstanceId"], "r1");
         assert_eq!(sent["command"]["type"], "prompt");
-        assert_eq!(sent["command"]["streamingBehavior"], "followUp");
+        assert_eq!(sent["command"]["streamingBehavior"], "steer");
         assert_eq!(
             sent["command"]["message"],
             format!(
@@ -377,7 +377,7 @@ mod tests {
         });
         assert_eq!(retried["sessionId"], sent["sessionId"]);
         assert_eq!(retried["command"]["message"], sent["command"]["message"]);
-        assert_eq!(retried["command"]["streamingBehavior"], "followUp");
+        assert_eq!(retried["command"]["streamingBehavior"], "steer");
         assert_ne!(retried["command"]["id"], sent["command"]["id"]);
         chat.update(cx, |chat, cx| chat.leave_session(cx));
         // A reply after leaving the parent still acknowledges this delivery.
@@ -420,7 +420,7 @@ mod tests {
                 assert_eq!(frame["sessionId"], owner.session_id);
                 assert_eq!(frame["command"]["type"], "prompt");
                 assert_eq!(frame["command"]["message"], expected_prompt);
-                assert_eq!(frame["command"]["streamingBehavior"], "followUp");
+                assert_eq!(frame["command"]["streamingBehavior"], "steer");
 
                 assert!(chat.on_task_delivery_response(
                     owner.host,
@@ -442,7 +442,7 @@ mod tests {
                 };
                 assert_eq!(retried["sessionId"], frame["sessionId"]);
                 assert_eq!(retried["command"]["message"], expected_prompt);
-                assert_eq!(retried["command"]["streamingBehavior"], "followUp");
+                assert_eq!(retried["command"]["streamingBehavior"], "steer");
 
                 chat.mark_task_deliveries_unconfirmed(|selected| selected == &owner);
                 let delivery = chat.tasks.deliveries.items.last().unwrap();
