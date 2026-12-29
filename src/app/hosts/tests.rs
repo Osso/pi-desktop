@@ -416,7 +416,7 @@ fn a_message_wakes_the_open_sleeping_session_and_is_sent_once(cx: &mut gpui_kit:
         open_ended_session(cx, json!({"unloaded":true, "scheduledResumeAt":wakes}));
     let at = crate::server::unix_millis_of(&json!(wakes)).unwrap();
     let text = format!(
-        "session-sleeping:Sleeping until {}. A message wakes it earlier and cancels this plan.",
+        "session-sleeping:Sleeping until {}. A message wakes it earlier. The scheduled prompt still arrives.",
         crate::picker::wake_time(at, 0)
     );
     let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);

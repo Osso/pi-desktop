@@ -55,7 +55,7 @@ impl ChatView {
     pub(super) fn render_sleeping(session: &SessionSummary, cx: &App) -> AnyElement {
         let text = match session.wakes_at_ms() {
             Some(at) => format!(
-                "Sleeping until {}. A message wakes it earlier and cancels this plan.",
+                "Sleeping until {}. A message wakes it earlier. The scheduled prompt still arrives.",
                 crate::picker::wake_time(at, crate::app::sidebar::unix_now())
             ),
             None => "This session is unloaded. A message wakes it.".into(),
