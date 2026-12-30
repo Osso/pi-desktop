@@ -13,9 +13,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui_kit::{
-    App, AppContext, Entity, PlatformInput, ScrollDelta, ScrollEvent, Window, point, px,
-};
+use gpui_kit::{App, Entity, PlatformInput, ScrollDelta, ScrollEvent, Window, point, px};
 use serde_json::json;
 
 use crate::app::ChatView;
