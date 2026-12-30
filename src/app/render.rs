@@ -368,9 +368,44 @@ impl ChatView {
     }
 }
 
+impl ChatView {
+    fn sync_render_tick(&mut self, sidebar_shown: bool, cx: &mut Context<Self>) {
+        if matches!(self.view, View::Settings | View::Walkthrough(_)) {
+            self.render_tick = None;
+            return;
+        }
+        let now = sidebar::unix_now();
+        let page_timer = self.new_session_start_host().is_some() || self.transcript_needs_tick(now);
+        if page_timer || self.hub_retry_counting_down(sidebar_shown) {
+            self.schedule_tick(now, cx);
+        } else {
+            self.render_tick = None;
+        }
+    }
+
+    fn hub_retry_counting_down(&self, sidebar_shown: bool) -> bool {
+        let now = std::time::Instant::now();
+        let mut errors = (0..self.hosts.accounts.len()).filter(|&ix| self.link_error(ix).is_some());
+        let retry_pending = |ix: usize| {
+            self.links
+                .get(ix)
+                .and_then(|link| link.retry_at)
+                .is_some_and(|at| at > now)
+        };
+        if sidebar_shown {
+            errors.any(retry_pending)
+        } else {
+            // Without the sidebar, only the first hub error has a header tooltip.
+            errors.next().is_some_and(retry_pending)
+        }
+    }
+}
+
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_before_render(window, cx);
+        let sidebar_shown = self.sidebar.is_shown(window.viewport_size().width);
+        self.sync_render_tick(sidebar_shown, cx);
         if matches!(self.view, View::Settings) {
             return self.render_settings(window, cx).into_any_element();
         }
@@ -388,10 +423,7 @@ impl Render for ChatView {
         self.keep_root_focus(show_composer, questions_visible, window, cx);
         let (sessions_search, sessions_body) = self.render_sessions_view(cx).unzip();
         let transcript = self.render_body(sessions_body, window, cx);
-        let sidebar = self
-            .sidebar
-            .is_shown(window.viewport_size().width)
-            .then(|| self.render_sidebar(window, cx));
+        let sidebar = sidebar_shown.then(|| self.render_sidebar(window, cx));
         let side_panel = self
             .task_panel(cx)
             .or_else(|| self.diff.open.then(|| self.render_diff_panel(cx)));

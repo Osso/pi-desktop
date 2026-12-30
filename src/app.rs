@@ -106,6 +106,7 @@ enum InboxOpen {
 
 /// How often the window checks that the local server still answers.
 const LOCAL_SERVER_POLL: std::time::Duration = std::time::Duration::from_secs(10);
+const UI_TICK: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub struct ChatView {
     /// The hub connection's state and the machines it reports: status,
@@ -165,18 +166,22 @@ pub struct ChatView {
     pdf_copies: Vec<tempfile::TempPath>,
     /// Keeps the window's shortcuts working while no composer is shown.
     root_focus: FocusHandle,
+    render_tick: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
-/// Refresh only rows that display a running timer or a review countdown.
-fn timer_row_updates(rows: &[Row]) -> Vec<Splice> {
+fn review_counting_down(row: &Row, now: i64) -> bool {
+    matches!(row, Row::Supervisor { review_at: Some(at), .. } if *at > now)
+}
+
+/// Refresh timers that were counting when this tick was scheduled.
+fn timer_row_updates(rows: &[Row], scheduled_at: i64) -> Vec<Splice> {
     rows.iter()
         .enumerate()
         .filter(|(_, row)| match row {
             Row::Tool(tool) => tool.status == ToolStatus::Running,
             Row::Thinking(_, ThinkingTime::Running { .. }, _) => true,
-            Row::Supervisor { review_at, .. } => review_at.is_some(),
-            _ => false,
+            _ => review_counting_down(row, scheduled_at),
         })
         .map(|(ix, _)| Splice {
             range: ix..ix + 1,
@@ -296,7 +301,6 @@ impl ChatView {
                     }
                 });
             }));
-        view.tick(cx);
         view
     }
 
@@ -367,51 +371,44 @@ impl ChatView {
             image_viewer: image_view::ImageViewer::new(cx),
             hovered_link: None,
             pdf_copies: Vec::new(),
+            render_tick: None,
             _subscriptions: vec![subscription],
         }
     }
 
-    /// Once a second while the shown transcript works (a turn of the main
-    /// session, a busy child agent): advance "Thinking..." and the elapsed
-    /// time of running tool calls; while the hub is down, its retry countdown;
-    /// while a new session starts, the time it takes.
-    fn tick(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(1))
-                    .await;
-                let alive = this.update(cx, |this, cx| {
-                    if this.working_status().is_some() || this.has_review_countdown() {
-                        let splices = timer_row_updates(this.shown().rows());
-                        this.refresh_rows(splices, cx);
-                        cx.notify();
-                    } else if this.links.iter().any(|link| link.retry_at.is_some())
-                        || this.new_session_start_host().is_some()
-                    {
-                        // The hub error counts down to the next attempt.
-                        cx.notify();
-                    }
-                });
-                if alive.is_err() {
-                    break;
+    /// Render decides whether to request another tick after this one.
+    fn schedule_tick(&mut self, scheduled_at: i64, cx: &mut Context<Self>) {
+        if self.render_tick.is_some() {
+            return;
+        }
+        self.render_tick = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UI_TICK).await;
+            let _ = this.update(cx, |this, cx| {
+                this.render_tick = None;
+                if this.transcript_shown() {
+                    // Include the last transition to "Review due…".
+                    let splices = timer_row_updates(this.shown().rows(), scheduled_at);
+                    this.refresh_rows(splices, cx);
                 }
-            }
-        })
-        .detach();
+                cx.notify();
+            });
+        }));
     }
 
-    /// The latest `[Supervisor]` line counts down to the next review.
-    fn has_review_countdown(&self) -> bool {
-        self.shown().rows().iter().any(|row| {
-            matches!(
-                row,
-                Row::Supervisor {
-                    review_at: Some(_),
-                    ..
-                }
-            )
-        })
+    fn transcript_shown(&self) -> bool {
+        let loading_main = self.session.loading && self.session.child.is_none();
+        !self.body_view() && !loading_main
+    }
+
+    fn transcript_needs_tick(&self, now: i64) -> bool {
+        self.transcript_shown()
+            && (self.working_status().is_some()
+                || self
+                    .shown()
+                    .rows()
+                    .iter()
+                    .rev()
+                    .any(|row| review_counting_down(row, now)))
     }
 
     fn shown(&self) -> &Transcript {

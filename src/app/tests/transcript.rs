@@ -50,7 +50,7 @@ fn timer_refreshes_only_rows_with_changing_times() {
         review_at,
     };
     let rows = [
-        tool(ToolStatus::Done),
+        review(Some(59)),
         review(Some(60)),
         Row::Text("Ready".into()),
         tool(ToolStatus::Running),
@@ -66,9 +66,10 @@ fn timer_refreshes_only_rows_with_changing_times() {
             None,
         ),
         Row::Thinking("History".into(), ThinkingTime::Unknown, None),
+        tool(ToolStatus::Done),
     ];
     assert_eq!(
-        super::super::timer_row_updates(&rows),
+        super::super::timer_row_updates(&rows, 59),
         [
             Splice {
                 range: 1..2,
@@ -84,6 +85,96 @@ fn timer_refreshes_only_rows_with_changing_times() {
             }
         ]
     );
+}
+
+#[gpui_kit::test]
+fn the_render_timer_runs_only_while_work_is_shown(cx: &mut TestAppContext) {
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    let (window, chat) = open_chat(cx);
+    let ticking = |cx: &TestAppContext| chat.read_with(cx, |chat, _| chat.render_tick.is_some());
+    draw(cx, window);
+    assert!(!ticking(cx), "an idle transcript must not schedule a tick");
+
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(json!({"type":"agent_start"}), cx);
+        cx.notify();
+    });
+    draw(cx, window);
+    draw(cx, window);
+    assert!(ticking(cx));
+    let redraws = Rc::new(Cell::new(0));
+    let observed = redraws.clone();
+    let _observer = cx.update(|cx| cx.observe(&chat, move |_, _| observed.set(observed.get() + 1)));
+    cx.run_until_parked();
+    cx.background_executor.advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(redraws.get(), 1, "two renders must request only one tick");
+
+    chat.update(cx, |chat, cx| chat.toggle_settings(cx));
+    draw(cx, window);
+    assert!(!ticking(cx), "Settings hides the still-running transcript");
+    chat.update(cx, |chat, cx| chat.toggle_settings(cx));
+    draw(cx, window);
+    assert!(
+        ticking(cx),
+        "returning to the transcript restarts the clock"
+    );
+
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(json!({"type":"agent_settled"}), cx);
+        cx.notify();
+    });
+    draw(cx, window);
+    assert!(!ticking(cx), "the settled working line does not change");
+    let before = redraws.get();
+    cx.background_executor.advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(redraws.get(), before);
+}
+
+#[gpui_kit::test]
+fn live_countdowns_schedule_ticks_but_expired_countdowns_do_not(cx: &mut TestAppContext) {
+    use std::time::{Duration, Instant};
+
+    let (window, chat) = open_chat(cx);
+    let ticking = |cx: &TestAppContext| chat.read_with(cx, |chat, _| chat.render_tick.is_some());
+    let now_ms = super::super::sidebar::unix_now_ms();
+    let review = |cx: &mut TestAppContext, id, review_at| {
+        chat.update(cx, |chat, cx| {
+            let entry = json!({
+                "type": "custom",
+                "customType": "supervisor-status",
+                "id": id,
+                "timestamp": now_ms,
+                "data": {"displayId": "review", "message": "Waiting", "reviewAt": review_at}
+            });
+            chat.apply_rpc(json!({"type": "entry_appended", "entry": entry}), cx);
+            cx.notify();
+        });
+        draw(cx, window);
+    };
+    review(cx, "future", now_ms + 60_000);
+    assert!(ticking(cx));
+    review(cx, "past", now_ms - 1_000);
+    assert!(
+        !ticking(cx),
+        "a live row can keep an expired review deadline"
+    );
+
+    chat.update(cx, |chat, cx| {
+        chat.hosts.disconnected(0, "connection lost".into());
+        chat.links[0].retry_at = Some(Instant::now() + Duration::from_secs(60));
+        cx.notify();
+    });
+    draw(cx, window);
+    assert!(ticking(cx));
+    chat.update(cx, |chat, cx| {
+        chat.links[0].retry_at = Some(Instant::now());
+        cx.notify();
+    });
+    draw(cx, window);
+    assert!(!ticking(cx), "the reconnecting label no longer counts down");
 }
 
 fn build_step_message(index: usize) -> Value {

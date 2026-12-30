@@ -573,6 +573,8 @@ fn a_failed_start_keeps_the_directory_and_accepts_one_retry(cx: &mut TestAppCont
     cx.simulate_keystrokes(window, "enter enter");
     let first = take_only_start(&chat, cx);
     assert_eq!(first["cwd"], "/work/retry");
+    draw(cx, window);
+    assert!(chat.read_with(cx, |chat, _| chat.render_tick.is_some()));
     chat.update(cx, |chat, cx| {
         let reply = json!({"type":"response", "command":"start_session", "id":first["id"], "success":false, "error":{"code":"not_found","message":"No such directory"}});
         for event in chat.hosts.receive(0, reply) { chat.on_hub_event(0, event, cx); }
@@ -580,6 +582,7 @@ fn a_failed_start_keeps_the_directory_and_accepts_one_retry(cx: &mut TestAppCont
     draw(cx, window);
     let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
     assert!(visual.debug_bounds("new-session-note-Could not start a session on agent-server: No such directory (not_found)").is_some());
+    assert!(chat.read_with(cx, |chat, _| chat.render_tick.is_none()));
     cx.simulate_keystrokes(window, "enter");
     let retry = take_only_start(&chat, cx);
     assert_eq!(retry["cwd"], "/work/retry");
