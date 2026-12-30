@@ -369,7 +369,13 @@ impl Capabilities {
         let reason = match (unsupported, lookup) {
             (Some(machine), _) => format!("set on {machine}"),
             (None, None) => CHECKING.into(),
-            (None, Some(Err(error))) => authsudo_failure(error).into(),
+            (None, Some(Err(error))) => {
+                let reason = authsudo_failure(error);
+                match &self.authsudo_hub {
+                    Some(hub) => format!("{hub}: {reason}"),
+                    None => reason.into(),
+                }
+            }
             (None, Some(Ok(None))) => "not available".into(),
             (None, Some(Ok(Some(false)))) if !self.live => "session not running".into(),
             (None, Some(Ok(Some(granted)))) => {
@@ -480,11 +486,11 @@ impl Capabilities {
 }
 
 /// Why the server did not report an authd grant.
-fn authsudo_failure(error: &str) -> &'static str {
+fn authsudo_failure(error: &str) -> &str {
     if error.starts_with("Authsudo needs an active local main session") {
         "needs active local session"
     } else {
-        "check failed"
+        error
     }
 }
 

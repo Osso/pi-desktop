@@ -435,7 +435,7 @@ fn computer_use_on_agent_server_requires_an_aso_tools_grant_to_enable() {
 }
 
 #[test]
-fn signed_hub_grant_toggle_keeps_its_destination_and_session() {
+fn signed_hub_authsudo_keeps_its_destination_in_actions_and_errors() {
     let hosts = machines();
     let mut capabilities = Capabilities::read_for_row(&hosts, &row(1, "s1"), None).unwrap();
     capabilities.authsudo_hub = Some("agent-server".into());
@@ -456,6 +456,16 @@ fn signed_hub_grant_toggle_keeps_its_destination_and_session() {
         assert_eq!(session_id, "s1");
         assert_eq!(enable, !granted);
     }
+    let failure = Some(Err("The Pi server did not respond in time".into()));
+    let item = capabilities.authsudo_item(&failure);
+    assert_eq!(
+        shown(&[item]),
+        [(
+            "authsudo (agent-server: The Pi server did not respond in time)",
+            false,
+            false,
+        )]
+    );
 }
 
 #[test]
@@ -477,7 +487,7 @@ fn authsudo_on_this_computer_shows_its_state_and_toggles_it() {
         ),
         (
             "The local Pi server did not respond in time",
-            "authsudo (check failed)",
+            "authsudo (The Pi server did not respond in time)",
         ),
     ] {
         let refused = Lookups {
@@ -522,7 +532,7 @@ fn config_guard_access_can_be_revoked_but_not_added() {
         (Some(Ok(Some(false))), "Config-guard access (none)"),
         (
             Some(Err("Could not read the grant (grant_failed)".into())),
-            "Config-guard access (check failed)",
+            "Config-guard access (Could not read the grant (grant_failed))",
         ),
         (
             Some(Err(not_active.into())),
