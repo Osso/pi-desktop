@@ -205,20 +205,14 @@ impl ChatView {
             .iter()
             .map(|&(agent, depth)| render(agent, depth, agent_detail(agent)))
             .collect();
-        if !agents.jobs.is_empty() {
-            rows.push(background_label(
-                host,
-                &session.session_id,
-                agents.jobs.len(),
-                cx,
-            ));
-            let now = unix_now_ms();
-            rows.extend(
-                agents
-                    .job_details(now)
-                    .map(|(job, detail)| render(job, 0, detail)),
-            );
+        let count = agents.jobs.len();
+        if count == 0 {
+            return rows;
         }
+        rows.push(background_label(host, &session.session_id, count, cx));
+        let now = unix_now_ms();
+        let jobs = agents.job_details(now);
+        rows.extend(jobs.map(|(job, detail)| render(job, 0, detail)));
         rows
     }
 
