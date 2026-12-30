@@ -33,6 +33,13 @@ An idle session is a server worker on an online machine whose summary reports `t
 
 Both actions save to `~/.config/pi-desktop/inbox-dismissed` (or `$XDG_CONFIG_HOME/pi-desktop/inbox-dismissed` if set). On a save error, Desktop shows a notice and keeps the change for the current run. To undo **Always ignore**, close Desktop, remove the entry for that host and session from the file, then start Desktop again.
 
+### Broker prompts
+
+- [ ] Open a broker prompt in the existing masked secret panel in the source session's transcript. Only Pi server can mark a prompt as a broker prompt and supply its broker metadata (`host`, `command`, and `purpose`). Show those three fields in the panel. Show the fixed title **Secrets Broker** and submit label **Send to broker**. Ordinary `ask_secret` prompts keep their existing behavior.
+- [ ] Keep the value masked at all times. Allow paste, but do not offer a reveal control. Keep the value only in the open input field until it is sent or cleared. Do not put it in drafts, logs, or saved session or application state.
+- [ ] Send `answer_secret_prompt` with the prompt's `dialogId`. Route it to the source server with the outer host field, not the host shown in the panel. Send either `value` (1 to 8192 UTF-8 bytes, inclusive) or `cancelled: true`, never both. Do not send an invalid value.
+- [ ] Clear the input and close the panel on submission or cancellation. When Pi server removes a timed-out prompt, remove its Inbox row and clear and close its panel if open. Do not send an answer on timeout.
+
 ## How it works
 
 - [Inbox question forms](../../README.md#keys) are separate from the list of questions and idle sessions.
