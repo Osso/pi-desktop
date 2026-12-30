@@ -1,7 +1,6 @@
 //! A main session row's Capabilities submenu (user request
 //! 2026-12-11): tools and sub-agents on this computer for a session of
-//! another machine, computer use, session flags, authsudo,
-//! config-guard access, and session grants.
+//! another machine, computer use, session flags, authsudo, and session grants.
 //! Use local stdio, or direct primary SSH stdio for agent-server
 //! computer use, session flags and signed authsudo. The menu shows "checking…" for what it
 //! asks the server, then rebuilds with the answers.
@@ -28,7 +27,6 @@ type Lookup<T> = Option<Result<T, String>>;
 pub(super) struct Lookups {
     pub(super) remote: Lookup<Change>,
     pub(super) authsudo: Lookup<Option<bool>>,
-    pub(super) config_access: Lookup<Option<bool>>,
     pub(super) grants: Lookup<SessionGrants>,
 }
 
@@ -121,10 +119,6 @@ pub(super) enum CapabilityAction {
         session_id: String,
         session_label: String,
         enable: bool,
-    },
-    RevokeConfigAccess {
-        session_id: String,
-        session_label: String,
     },
     Revoke {
         session_id: String,
@@ -253,18 +247,9 @@ impl Capabilities {
                     .await;
             Some(state.map_err(|err| failed("check authsudo access", &err)))
         };
-        let config_access = async {
-            if self.elsewhere.is_some() {
-                return None;
-            }
-            let state = crate::authsudo::fetch_config_access(&self.session_id, &executor).await;
-            Some(state.map_err(|err| failed("check config-guard access", &err)))
-        };
-        let (remote, grants, authsudo, config_access) =
-            futures::join!(remote, grants, authsudo, config_access);
+        let (remote, grants, authsudo) = futures::join!(remote, grants, authsudo);
         Lookups {
             authsudo,
-            config_access,
             remote: remote.map(|result| result.map_err(|err| failed("list remote grants", &err))),
             grants: grants.map(|result| result.map_err(|err| failed("list session grants", &err))),
         }
@@ -289,7 +274,6 @@ impl Capabilities {
             }
         }
         items.push(self.authsudo_item(&lookups.authsudo));
-        items.extend(self.config_access_item(&lookups.config_access));
         items.push(self.grants_item(&lookups.grants));
         items
     }
@@ -389,29 +373,6 @@ impl Capabilities {
             }
         };
         CapabilityItem::disabled(format!("authsudo ({reason})"))
-    }
-
-    /// Access can only be revoked here. No item for another machine's session,
-    /// or when this computer cannot report the access.
-    fn config_access_item(&self, lookup: &Lookup<Option<bool>>) -> Option<CapabilityItem> {
-        if self.elsewhere.is_some() {
-            return None;
-        }
-        let title = "Config-guard access";
-        let reason = match lookup {
-            None => CHECKING,
-            Some(Err(error)) => authsudo_failure(error),
-            Some(Ok(None)) => return None,
-            Some(Ok(Some(false))) => "none",
-            Some(Ok(Some(true))) => {
-                let action = CapabilityAction::RevokeConfigAccess {
-                    session_id: self.session_id.clone(),
-                    session_label: self.session_label.clone(),
-                };
-                return Some(CapabilityItem::toggle(title.into(), true, action));
-            }
-        };
-        Some(CapabilityItem::disabled(format!("{title} ({reason})")))
     }
 
     fn grants_item(&self, lookup: &Lookup<SessionGrants>) -> CapabilityItem {
@@ -613,10 +574,6 @@ impl CapabilityAction {
                     "update authsudo access",
                 )
             }
-            Self::RevokeConfigAccess { session_label, .. } => (
-                format!("Config-guard access revoked for {session_label}"),
-                "revoke config-guard access",
-            ),
             Self::Revoke { done, .. } => (done.clone(), "revoke session grants"),
         }
     }
@@ -643,9 +600,6 @@ impl CapabilityAction {
             } => {
                 vec![crate::authsudo::change_frame(session_id, *enable)]
             }
-            Self::RevokeConfigAccess { session_id, .. } => {
-                vec![crate::authsudo::revoke_config_access_frame(session_id)]
-            }
             Self::Revoke {
                 session_id,
                 revokes,
@@ -667,9 +621,6 @@ impl CapabilityAction {
             if let Self::Authsudo { enable, hub, .. } = &self {
                 let reply = remote_grants::request_at(frame, hub.as_deref(), &executor).await?;
                 crate::authsudo::check_change(&reply, *enable)?;
-            } else if let Self::RevokeConfigAccess { .. } = &self {
-                let reply = remote_grants::request(frame, &executor).await?;
-                crate::authsudo::check_config_access_revoked(&reply)?;
             } else if let Self::ComputerUse { hub, .. } | Self::SetFlag { hub, .. } = &self {
                 remote_grants::request_at(frame, hub.as_deref(), &executor).await?;
             } else {
