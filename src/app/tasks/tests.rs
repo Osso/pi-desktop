@@ -123,6 +123,10 @@ fn restart_checks_an_unconfirmed_add_before_allowing_another_write(cx: &mut Test
     cx.update_window(window, |_, window, cx| {
         chat.update(cx, |chat, cx| {
             chat.restore_task_additions(serde_json::from_str(&saved).unwrap(), window, cx);
+            assert!(!chat.tasks.open);
+            assert!(chat.task_panel(cx).is_none());
+            chat.session.selected = None;
+            chat.toggle_tasks(cx);
             chat.ensure_tasks(cx).update(cx, |panel, cx| {
                 panel.loaded(Ok(board()), cx);
                 let form = panel.current_addition().unwrap();
@@ -217,10 +221,12 @@ fn a_correction_survives_being_serialized_and_restored(cx: &mut TestAppContext) 
     let panel = cx
         .update_window(window, |_, window, cx| {
             chat.update(cx, |chat, cx| {
-                // With no open session the restored panel does not start loading.
-                chat.session.selected = None;
                 let drafts: Drafts = serde_json::from_str(&saved).unwrap();
                 chat.restore_task_drafts(drafts, window, cx);
+                assert!(!chat.tasks.open);
+                assert!(chat.task_panel(cx).is_none());
+                chat.session.selected = None; // Keep the manual open on the fixture board.
+                chat.toggle_tasks(cx);
                 assert!(chat.tasks.open);
                 chat.ensure_tasks(cx)
             })

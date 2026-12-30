@@ -104,7 +104,6 @@ impl ChatView {
         if drafts.is_empty() {
             return;
         }
-        self.tasks.open = true;
         self.ensure_tasks(cx).update(cx, |panel, cx| {
             for (id, edits) in drafts {
                 panel.edit(id, edits, window, cx);
