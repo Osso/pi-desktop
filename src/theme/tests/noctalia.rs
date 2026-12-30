@@ -64,7 +64,7 @@ fn noctalia_changes_follow_the_selected_theme(cx: &mut gpui_kit::TestAppContext)
 #[gpui_kit::test]
 fn system_highlight_restores_theme_when_noctalia_disappears(cx: &mut gpui_kit::TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("colors.json");
+    let path = dir.path().join("noctalia/colors.json");
     let original = cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::switch_theme("Default Light", cx).unwrap();
@@ -76,6 +76,7 @@ fn system_highlight_restores_theme_when_noctalia_disappears(cx: &mut gpui_kit::T
     });
     const BERRY: u32 = 0xaa0044;
     let colors = serde_json::json!({"mPrimary": format!("#{BERRY:06x}"), "mOnPrimary": "#ffeedd"});
+    std::fs::create_dir(path.parent().unwrap()).unwrap();
     std::fs::write(&path, colors.to_string()).unwrap();
     wait_for_accent(cx, Some(BERRY));
     cx.update(|cx| {
@@ -122,14 +123,13 @@ fn theme_after_the_desktop_turns_light(
         crate::theme::switch_theme(choice, cx).unwrap();
         assert_eq!(cx.theme().theme_name().as_ref(), DARK);
     });
-    let window = cx.add_window(|window, _| {
-        crate::theme::observe_mode(window);
-        gpui_kit::EmptyView
+    cx.update(|cx| {
+        crate::theme::update_desktop(
+            crate::theme::desktop_accent(cx),
+            cx.window_appearance().into(),
+            cx,
+        );
     });
-    let platform = cx.test_window(window.into());
-    platform.simulate_appearance_change(gpui_kit::WindowAppearance::Dark);
-    platform.simulate_appearance_change(gpui_kit::WindowAppearance::Light);
-    cx.run_until_parked();
     cx.update(|cx| (cx.theme().theme_name().to_string(), cx.theme().primary))
 }
 

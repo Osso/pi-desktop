@@ -81,35 +81,40 @@ fn watch_colors(path: PathBuf, cx: &mut App) -> Result<()> {
             }
             _ => {}
         })?;
-    let parent = path
-        .parent()
-        .context("missing palette directory")?
-        .to_owned();
-    let mut watched = parent
-        .ancestors()
-        .find(|p| p.is_dir())
-        .context("missing config directory")?
-        .to_owned();
+    let mut watched = palette_directory(&path)?;
     watcher.watch(&watched, RecursiveMode::NonRecursive)?;
     cx.spawn(async move |cx| {
         while changes.next().await.is_some() {
-            let Some(dir) = parent.ancestors().find(|p| p.is_dir()) else {
-                continue;
-            };
-            if dir != watched {
-                if let Err(error) = watcher.watch(dir, RecursiveMode::NonRecursive) {
-                    log::error!("watch {}: {error}", dir.display());
-                    continue;
-                }
-                if let Err(error) = watcher.unwatch(&watched) {
-                    log::warn!("unwatch {}: {error}", watched.display());
-                }
-                watched = dir.to_owned();
+            if let Err(error) = follow_directory(&path, &mut watcher, &mut watched) {
+                log::error!("watch {}: {error:#}", path.display());
             }
             cx.update(|cx| update_desktop(read_accent(&path), cx.global::<Desktop>().mode, cx));
         }
     })
     .detach();
+    Ok(())
+}
+
+// Noctalia may first create its directory after Desktop has started.
+fn palette_directory(path: &std::path::Path) -> Result<PathBuf> {
+    path.ancestors()
+        .skip(1)
+        .find(|p| p.is_dir())
+        .map(PathBuf::from)
+        .context("missing config directory")
+}
+
+fn follow_directory(
+    path: &std::path::Path,
+    watcher: &mut notify::RecommendedWatcher,
+    watched: &mut PathBuf,
+) -> Result<()> {
+    let dir = palette_directory(path)?;
+    if dir != *watched {
+        watcher.watch(&dir, RecursiveMode::NonRecursive)?;
+        let previous = std::mem::replace(watched, dir);
+        watcher.unwatch(&previous)?;
+    }
     Ok(())
 }
 
