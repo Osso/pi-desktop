@@ -174,7 +174,7 @@ fn review_counting_down(row: &Row, now: i64) -> bool {
     matches!(row, Row::Supervisor { review_at: Some(at), .. } if *at > now)
 }
 
-/// Refresh timers that were counting when this tick was scheduled.
+/// Use the scheduling time to include the review's last update at expiry.
 fn timer_row_updates(rows: &[Row], scheduled_at: i64) -> Vec<Splice> {
     rows.iter()
         .enumerate()
@@ -386,7 +386,6 @@ impl ChatView {
             let _ = this.update(cx, |this, cx| {
                 this.render_tick = None;
                 if this.transcript_shown() {
-                    // Include the last transition to "Review due…".
                     let splices = timer_row_updates(this.shown().rows(), scheduled_at);
                     this.refresh_rows(splices, cx);
                 }

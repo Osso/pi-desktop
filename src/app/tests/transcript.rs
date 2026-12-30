@@ -50,7 +50,7 @@ fn timer_refreshes_only_rows_with_changing_times() {
         review_at,
     };
     let rows = [
-        review(Some(59)),
+        tool(ToolStatus::Done),
         review(Some(60)),
         Row::Text("Ready".into()),
         tool(ToolStatus::Running),
@@ -66,24 +66,28 @@ fn timer_refreshes_only_rows_with_changing_times() {
             None,
         ),
         Row::Thinking("History".into(), ThinkingTime::Unknown, None),
-        tool(ToolStatus::Done),
+    ];
+    let review_and_work_rows = [
+        Splice {
+            range: 1..2,
+            count: 1,
+        },
+        Splice {
+            range: 3..4,
+            count: 1,
+        },
+        Splice {
+            range: 6..7,
+            count: 1,
+        },
     ];
     assert_eq!(
         super::super::timer_row_updates(&rows, 59),
-        [
-            Splice {
-                range: 1..2,
-                count: 1
-            },
-            Splice {
-                range: 3..4,
-                count: 1
-            },
-            Splice {
-                range: 6..7,
-                count: 1
-            }
-        ]
+        review_and_work_rows
+    );
+    assert_eq!(
+        super::super::timer_row_updates(&rows, 60),
+        review_and_work_rows[1..]
     );
 }
 
