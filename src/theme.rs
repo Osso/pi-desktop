@@ -180,6 +180,12 @@ fn switch_theme(choice: &str, cx: &mut App) -> Result<()> {
         Some(palette) => pi_theme::install(&palette, cx)?,
         None => select(name, cx)?,
     }
+    // An unshown window can retain input focus and keep the blink timer alive.
+    Theme::update(cx, |theme| {
+        theme.cursor_blink = theme
+            .cursor_blink
+            .with_idle_timeout(std::time::Duration::from_secs(5));
+    });
     cx.set_global(ThemeChoice(choice.to_owned()));
     apply_highlight(cx);
     Ok(())

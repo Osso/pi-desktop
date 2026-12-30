@@ -18,7 +18,8 @@
 - [x] A tooltip or hint names no key for an action that has none.
 - [x] Escape cancels recording first. Outside recording, Escape closes Settings and returns to chat without inserting shortcut search text into the composer.
 
-- [ ] After the initial appearance is applied, use window appearance events for light and dark mode changes and use Noctalia file events for palette changes, including creation, replacement, and removal of `colors.json`. Do not poll for appearance changes once per second.
+- [x] After five seconds without input activity, keep the focused caret visible without blinking. Resume blinking on focus, editing or cursor movement.
+- [x] After the initial appearance is applied, use window appearance events for light and dark mode changes and use Noctalia file events for palette changes, including creation, replacement, and removal of `colors.json`. Do not poll for appearance changes once per second.
 
 ## How it works
 

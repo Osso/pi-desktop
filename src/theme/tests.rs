@@ -50,6 +50,10 @@ fn changing_to_the_shared_dark_theme_keeps_the_desktop_highlight(
         cx.set_global(super::Highlight("Emerald"));
         super::switch_theme(DARK, cx).unwrap();
         assert_eq!(cx.theme().mode, gpui_kit::component::ThemeMode::Dark);
+        assert_eq!(
+            cx.theme().cursor_blink.idle_timeout(),
+            Some(std::time::Duration::from_secs(5))
+        );
         assert_eq!(cx.theme().primary, gpui_kit::rgb(EMERALD_500).into());
     });
 }
