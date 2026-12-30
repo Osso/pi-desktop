@@ -6,7 +6,8 @@ Wire: the `get_agent_messages` success `data` may include `"backgroundJob": {"to
 
 ## What it must do
 
-- [x] Identify the selected job as a background job, not an agent with a missing model. Show the job lifecycle.
+- [ ] In the sidebar job row and the selected job detail, the header identifies the entry as a `background job` and shows its lifecycle, not agent model information.
+- [ ] Show the elapsed time in both headers as `in background for …`. Measure it from `createdAt` to the current time while the job runs. When the job finishes, freeze the duration at `updatedAt` minus `createdAt`. Omit the elapsed text if a timestamp necessary for the calculation is not available.
 - [x] While a direct child background job runs, show the job name in the parent agent’s sidebar row instead of the parent’s last activity. When the job ends, stop showing it as running.
 - [x] Use the job’s `parentId` (`main` for the session) and `worker.toolCallId` (`result.toolCallId` after completion) to open and expand its original call. Keep that call visible and marked `running in background` while the job runs, even after the detach result. Do not mark a later call or another agent’s call.
 
