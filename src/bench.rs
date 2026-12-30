@@ -7,13 +7,15 @@
 //!   message, as `message_update` events do while pi streams.
 //!
 //! Frame intervals come from chained `on_next_frame` callbacks. CPU time is
-//! the whole process (`/proc/self/stat` utime + stime), so it includes layout,
+//! the whole process (`ps` on macOS, `/proc/self/stat` on Linux), including layout,
 //! paint, GPU submission and driver threads. The summary goes to stderr as one
 //! JSON line, then the app quits.
 
 use std::time::{Duration, Instant};
 
-use gpui_kit::*;
+use gpui_kit::{
+    App, AppContext, Entity, PlatformInput, ScrollDelta, ScrollEvent, Window, point, px,
+};
 use serde_json::json;
 
 use crate::app::ChatView;
