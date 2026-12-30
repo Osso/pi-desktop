@@ -36,12 +36,15 @@ The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to
 - [x] A Thinking row shows the first line of the thought as its title, without the `**` marks around it. The opened text is unchanged.
 - [x] Show Pi’s rate for each Thinking block beside its chevron, collapsed or expanded, including after reopening the session. Mark estimated rates with `≈`. Leave the rate blank if the block has none. Never substitute the whole reply’s speed.
 
+- [ ] Run the ChatView one-second clock only while it has a live timer to refresh: work in the shown main or child transcript, a Supervisor review countdown, a hub retry countdown, or the elapsed time for a new session that is starting. Start it when one of these needs updates and stop it when none do. A settled `Worked for` line or an idle transcript alone must not keep the clock running.
+
 ## How it works
 
 - [Pi server protocol design](../pi-server-design.md#4-minimal-api-contract-and-desktop-slice)
 
 ## Implementation inventory
 
+- `src/app.rs`: ChatView clock for live timers and countdowns.
 - `src/server/summary.rs`: session summary parsing.
 - `src/picker.rs`: turn label and tooltip.
 - `src/app/sidebar.rs`, `src/app/sessions_view.rs`: session row details.
