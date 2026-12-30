@@ -139,6 +139,42 @@ fn report(run: &Run, rows: usize) {
 }
 
 /// User + system CPU time of the whole process.
+#[cfg(target_os = "macos")]
+fn process_cpu_time() -> Duration {
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-o", "cputime=", "-p", &std::process::id().to_string()])
+        .output()
+        .expect("run ps for benchmark CPU time");
+    assert!(
+        output.status.success(),
+        "ps failed: {}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    mac_cpu_time(&String::from_utf8_lossy(&output.stdout))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn mac_cpu_time(text: &str) -> Duration {
+    let (minutes, seconds) = text
+        .trim()
+        .split_once(':')
+        .expect("expected ps minutes:seconds");
+    let minutes: u64 = minutes.parse().expect("parse ps minutes");
+    let seconds: f64 = seconds.parse().expect("parse ps seconds");
+    Duration::from_secs(minutes * 60) + Duration::from_secs_f64(seconds)
+}
+
+#[test]
+fn mac_ps_reports_unbounded_minutes_and_hundredths() {
+    assert_eq!(mac_cpu_time("  0:00.01\n"), Duration::from_millis(10));
+    assert_eq!(
+        mac_cpu_time("1124:29.95"),
+        Duration::from_millis(67_469_950)
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
 fn process_cpu_time() -> Duration {
     let stat = std::fs::read_to_string("/proc/self/stat").expect("read /proc/self/stat");
     // Fields after the parenthesised command name; utime and stime are fields 14 and 15.
