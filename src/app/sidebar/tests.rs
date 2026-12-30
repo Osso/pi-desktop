@@ -358,17 +358,15 @@ fn early_child_updates_replace_only_matching_summary_rows(cx: &mut gpui_kit::Tes
 }
 
 #[gpui_kit::test]
-fn sidebar_groups_children_under_their_parent_before_the_next_sibling(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn sidebar_groups_background_jobs_after_the_model_tree(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::{draw, open_chat};
-    use gpui_kit::VisualTestContext;
     let (window, chat) = open_chat(cx);
     let created = [
         json!({"lifecycle":"running","id":"f", "displayName":"foreman", "agentType":"foreman"}),
-        json!({"lifecycle":"running","id":"job", "parentId":"f", "displayName":"job", "agentType":"background"}),
-        json!({"lifecycle":"running","id":"periodic", "displayName":"periodic-checks-audit"}),
-        json!({"lifecycle":"running","id":"review", "parentId":"f", "displayName":"nsfw-review"}),
+        json!({"lifecycle":"running","id":"job-z", "parentId":"f", "displayName":"Compile", "agentType":"background"}),
+        json!({"lifecycle":"running","id":"periodic", "displayName":"background", "agentType":"implement"}),
+        json!({"lifecycle":"running","id":"review", "parentId":"f", "displayName":"review"}),
+        json!({"lifecycle":"running","id":"job-a", "parentId":"f", "displayName":"Archive", "agentType":"background"}),
     ];
     chat.update(cx, |chat, cx| {
         chat.hosts.list[0].sessions[0].agents = created
@@ -377,58 +375,77 @@ fn sidebar_groups_children_under_their_parent_before_the_next_sibling(
             .collect();
         cx.notify();
     });
-    let assert_order = |cx: &mut gpui_kit::TestAppContext, selectors: [&'static str; 4]| {
-        draw(cx, window);
-        let mut visual = VisualTestContext::from_window(window, cx);
-        let ys = selectors.map(|id| {
-            visual
-                .debug_bounds(id)
-                .unwrap_or_else(|| panic!("missing row {id}"))
-                .origin
-                .y
-        });
-        assert!(
-            ys.windows(2).all(|pair| pair[0] < pair[1]),
-            "{selectors:?} displayed out of order, y: {ys:?}"
-        );
-    };
-    assert_order(
-        cx,
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert_rows_in_order(
+        &mut visual,
         [
             "agent:0:s1:f",
-            "agent:0:s1:job",
             "agent:0:s1:review",
             "agent:0:s1:periodic",
+            "background-jobs:0:s1:2 background jobs",
+            "agent:0:s1:job-z",
+            "agent:0:s1:job-a",
         ],
     );
+    let root = visual
+        .debug_bounds("thread-label:agent:0:s1:f:foreman")
+        .unwrap();
+    let nested = visual
+        .debug_bounds("thread-label:agent:0:s1:review:review")
+        .unwrap();
+    let job = visual
+        .debug_bounds("thread-label:agent:0:s1:job-z:Compile")
+        .unwrap();
+    assert_eq!(job.left(), root.left());
+    assert!(nested.left() > job.left());
+
     chat.update(cx, |chat, cx| {
         for agent in &created[..3] {
             chat.agents.update(agent);
         }
         cx.notify();
     });
-    assert_order(
-        cx,
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert_rows_in_order(
+        &mut visual,
         [
             "live-agent:0:s1:f",
-            "live-agent:0:s1:job",
             "agent:0:s1:review",
             "live-agent:0:s1:periodic",
+            "background-jobs:0:s1:2 background jobs",
+            "live-agent:0:s1:job-z",
+            "agent:0:s1:job-a",
         ],
     );
+    assert!(visual.debug_bounds("agent:0:s1:job-z").is_none());
+
     chat.update(cx, |chat, cx| {
         chat.agents.load(&created);
         cx.notify();
     });
-    assert_order(
-        cx,
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert_rows_in_order(
+        &mut visual,
         [
             "live-agent:0:s1:f",
-            "live-agent:0:s1:job",
             "live-agent:0:s1:review",
             "live-agent:0:s1:periodic",
+            "background-jobs:0:s1:2 background jobs",
+            "live-agent:0:s1:job-z",
+            "live-agent:0:s1:job-a",
         ],
     );
+    let at = visual
+        .debug_bounds("live-agent:0:s1:job-a")
+        .unwrap()
+        .center();
+    visual.simulate_click(at, Default::default());
+    chat.read_with(&visual, |chat, _| {
+        assert_eq!(chat.session.child.as_ref().unwrap().id, "job-a");
+    });
 }
 
 #[test]
@@ -546,7 +563,7 @@ fn parent_rows_show_a_running_background_job_in_summary_mixed_and_live_rows(
     );
     assert_selector(
         &mut visual,
-        "thread-detail:agent:0:s1:pyrun:background".into(),
+        "thread-detail:agent:0:s1:pyrun:running".into(),
         true,
     );
     assert_selector(
@@ -556,7 +573,12 @@ fn parent_rows_show_a_running_background_job_in_summary_mixed_and_live_rows(
     );
     assert_rows_in_order(
         &mut visual,
-        ["agent:0:s1:q", "agent:0:s1:pyrun", "agent:0:s1:other"],
+        [
+            "agent:0:s1:q",
+            "agent:0:s1:other",
+            "background-jobs:0:s1:1 background job",
+            "agent:0:s1:pyrun",
+        ],
     );
 
     chat.update(cx, |chat, cx| {
@@ -577,7 +599,12 @@ fn parent_rows_show_a_running_background_job_in_summary_mixed_and_live_rows(
     );
     assert_rows_in_order(
         &mut visual,
-        ["agent:0:s1:q", "live-agent:0:s1:pyrun", "agent:0:s1:other"],
+        [
+            "agent:0:s1:q",
+            "agent:0:s1:other",
+            "background-jobs:0:s1:1 background job",
+            "live-agent:0:s1:pyrun",
+        ],
     );
 
     chat.update(cx, |chat, cx| {
@@ -610,8 +637,9 @@ fn parent_rows_show_a_running_background_job_in_summary_mixed_and_live_rows(
         &mut visual,
         [
             "live-agent:0:s1:q",
-            "live-agent:0:s1:pyrun",
             "live-agent:0:s1:other",
+            "background-jobs:0:s1:1 background job",
+            "live-agent:0:s1:pyrun",
         ],
     );
 }
@@ -675,7 +703,8 @@ fn parent_running_background_job_ends_when_the_child_completes(cx: &mut gpui_kit
     let parent = json!({"id":"q", "displayName":"quarry-gap", "agentType":"implement",
         "lifecycle":"running", "activity":"Contacted parent"});
     let running = json!({"id":"pyrun", "parentId":"q", "displayName":"Pyrun evaluation",
-        "agentType":"background", "lifecycle":"running", "revision":1});
+        "agentType":"background", "lifecycle":"running", "revision":1,
+        "createdAt":"2026-12-30T10:30:05.123Z"});
     let completed = json!({"id":"pyrun", "parentId":"q", "displayName":"Pyrun evaluation",
         "agentType":"background", "lifecycle":"completed", "revision":2});
     let set_summary = |chat: &mut crate::app::ChatView, job: &serde_json::Value| {
@@ -686,6 +715,7 @@ fn parent_running_background_job_ends_when_the_child_completes(cx: &mut gpui_kit
     };
     chat.update(cx, |chat, cx| {
         set_summary(chat, &running);
+        assert!(chat.sidebar_has_job_timer());
         cx.notify();
     });
     draw(cx, window);
@@ -717,6 +747,7 @@ fn parent_running_background_job_ends_when_the_child_completes(cx: &mut gpui_kit
         "lifecycle":"running", "revision":1, "lastActivity":{"description":"Contacted parent"}});
     chat.update(cx, |chat, cx| {
         chat.agents.load(&[parent_live, running]);
+        assert!(chat.sidebar_has_job_timer());
         cx.notify();
     });
     draw(cx, window);
@@ -729,6 +760,7 @@ fn parent_running_background_job_ends_when_the_child_completes(cx: &mut gpui_kit
 
     chat.update(cx, |chat, cx| {
         chat.agents.update(&completed);
+        assert!(!chat.sidebar_has_job_timer());
         cx.notify();
     });
     draw(cx, window);
@@ -742,6 +774,11 @@ fn parent_running_background_job_ends_when_the_child_completes(cx: &mut gpui_kit
         &mut visual,
         "thread-detail:live-agent:0:s1:q:implement · Contacted parent".into(),
         true,
+    );
+    assert!(
+        visual
+            .debug_bounds("background-jobs:0:s1:1 background job")
+            .is_none()
     );
 }
 

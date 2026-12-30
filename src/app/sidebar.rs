@@ -154,6 +154,10 @@ fn is_narrow(window_width: Pixels) -> bool {
     window_width < px(NARROW_WINDOW)
 }
 
+fn shown_session(session: &SessionSummary) -> bool {
+    session.running || session.loading
+}
+
 /// Running and loading sessions by machine, newest started first. Start order
 /// never changes while they run, unlike the last activity time, so rows keep their place.
 fn running_sessions(hosts: &[Host]) -> Vec<(usize, &SessionSummary)> {
@@ -164,7 +168,7 @@ fn running_sessions(hosts: &[Host]) -> Vec<(usize, &SessionSummary)> {
             let mut running: Vec<_> = hosts[ix]
                 .sessions
                 .iter()
-                .filter(|s| s.running || s.loading)
+                .filter(|session| shown_session(session))
                 .collect();
             running.sort_by(|a, b| started_at(b).cmp(started_at(a)));
             running.into_iter().map(move |s| (ix, s))
@@ -454,6 +458,25 @@ impl ChatView {
             )
     }
 
+    pub(super) fn sidebar_has_job_timer(&self) -> bool {
+        let selected = self.session.child.as_ref().map(|child| child.id.as_str());
+        crate::server::shown_order(&self.hosts.list)
+            .into_iter()
+            .any(|host| {
+                let sessions = &self.hosts.list[host].sessions;
+                sessions
+                    .iter()
+                    .filter(|session| shown_session(session))
+                    .any(|session| {
+                        let live = self
+                            .is_open(host, &session.session_id)
+                            .then_some(&self.agents);
+                        thread_rows::visible_agents(session, live, selected)
+                            .any(crate::agents::Agent::has_background_timer)
+                    })
+            })
+    }
+
     pub(super) fn is_open(&self, host: usize, session_id: &str) -> bool {
         self.session
             .selected
@@ -462,15 +485,15 @@ impl ChatView {
     }
 }
 
-/// `SidebarGroupLabel`: small muted caps above a section.
-pub(super) fn section_label(text: &'static str, cx: &App) -> Div {
+/// `SidebarGroupLabel`: small muted text above a section.
+pub(super) fn section_label(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .mb_1()
         .pl_2()
         .text_size(rems(0.75))
         .font_weight(FontWeight::MEDIUM)
         .text_color(tokens::muted_text(cx).opacity(0.8))
-        .child(text)
+        .child(text.into())
 }
 
 /// A muted one-line note inside a group.

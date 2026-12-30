@@ -13,7 +13,7 @@ use gpui_widgets::{Palette, list_row};
 use super::super::ChatView;
 use super::super::row_menu::{RowAction, RowTarget, agent_actions, session_actions};
 use super::super::rpx;
-use super::{icon_button, unix_now};
+use super::{icon_button, section_label, unix_now, unix_now_ms};
 use crate::agents::{self, Agent};
 use crate::picker::{age, turn_label, turn_tooltip};
 use crate::server::SessionSummary;
@@ -191,34 +191,30 @@ impl ChatView {
         let owner = self.session.selected.as_ref().filter(|_| open);
         let selected = self.session.child.as_ref().map(|c| c.id.as_str());
         let live = open.then_some(&self.agents);
-        let rows = agent_rows(session, live, selected);
-        let mut jobs: HashMap<&str, &str> = HashMap::new();
-        for &(child, _) in &rows {
-            if child.agent_type == "background"
-                && child.is_active()
-                && let Some(parent) = child.parent_id.as_deref()
+        let (background, models): (Vec<_>, Vec<_>) = agent_rows(session, live, selected)
+            .into_iter()
+            .partition(|(agent, _)| agent.is_background());
+        let jobs = running_jobs_by_parent(&background);
+        let render = |(agent, depth): (&Agent, usize)| {
+            let job = jobs.get(agent.id.as_str()).copied();
+            if let Some(owner) = owner
+                && self.agents.get(&agent.id).is_some()
             {
-                jobs.entry(parent).or_insert(child.name.as_str());
+                return self.live_agent_row(owner, agent, depth, job, cx);
             }
+            summary_agent_row(host, &session.session_id, agent, depth, job, cx)
+        };
+        let mut rows: Vec<_> = models.into_iter().map(&render).collect();
+        if !background.is_empty() {
+            rows.push(background_label(
+                host,
+                &session.session_id,
+                background.len(),
+                cx,
+            ));
+            rows.extend(background.into_iter().map(|(agent, _)| render((agent, 0))));
         }
-        rows.into_iter()
-            .map(|(agent, depth)| {
-                let job = jobs.get(agent.id.as_str()).copied();
-                if let Some(owner) = owner
-                    && self.agents.get(&agent.id).is_some()
-                {
-                    return self.live_agent_row(owner, agent, depth, job, cx);
-                }
-                let id = format!("agent:{host}:{}:{}", session.session_id, agent.id);
-                let session_id = session.session_id.clone();
-                let agent_id = agent.id.clone();
-                agent_row(id, agent, depth, RowLook::default(), job, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_session_agent(host, &session_id, agent_id.clone(), cx)
-                    }))
-                    .into_any_element()
-            })
-            .collect()
+        rows
     }
 
     fn live_agent_row(
@@ -269,17 +265,71 @@ pub(super) fn agent_rows<'a>(
     live: Option<&'a agents::Agents>,
     selected: Option<&'a str>,
 ) -> Vec<(&'a Agent, usize)> {
+    agents::tree_rows(visible_agents(session, live, selected))
+}
+
+pub(super) fn visible_agents<'a>(
+    session: &'a SessionSummary,
+    live: Option<&'a agents::Agents>,
+    selected: Option<&'a str>,
+) -> impl Iterator<Item = &'a Agent> {
     let summary = if session.running {
         session.agents.as_slice()
     } else {
         &[]
     };
     let active = live.into_iter().flat_map(|agents| agents.visible(selected));
-    agents::tree_rows(active.chain(agents::remaining_summary(summary, live)))
+    active.chain(agents::remaining_summary(summary, live))
 }
 
-/// An agent row, indented by `depth`: status dot and name, and below the name
-/// "type · model · activity", or the background job it runs.
+fn running_jobs_by_parent<'a>(background: &[(&'a Agent, usize)]) -> HashMap<&'a str, &'a str> {
+    let mut jobs = HashMap::new();
+    for &(job, _) in background {
+        if job.is_active()
+            && let Some(parent) = job.parent_id.as_deref()
+        {
+            jobs.entry(parent).or_insert(job.name.as_str());
+        }
+    }
+    jobs
+}
+
+fn background_label(host: usize, session_id: &str, count: usize, cx: &App) -> AnyElement {
+    let text = if count == 1 {
+        "1 background job".to_owned()
+    } else {
+        format!("{count} background jobs")
+    };
+    let selector = format!("background-jobs:{host}:{session_id}:{text}");
+    section_label(text, cx)
+        .pl(agent_indent(0))
+        .debug_selector(move || selector.clone())
+        .into_any_element()
+}
+
+fn summary_agent_row(
+    host: usize,
+    session_id: &str,
+    agent: &Agent,
+    depth: usize,
+    job: Option<&str>,
+    cx: &Context<ChatView>,
+) -> AnyElement {
+    let id = format!("agent:{host}:{session_id}:{}", agent.id);
+    let session_id = session_id.to_owned();
+    let agent_id = agent.id.clone();
+    agent_row(id, agent, depth, RowLook::default(), job, cx)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.open_session_agent(host, &session_id, agent_id.clone(), cx)
+        }))
+        .into_any_element()
+}
+
+fn agent_indent(depth: usize) -> Pixels {
+    rpx(8. + 12. * (1 + depth) as f32)
+}
+
+/// An agent row: status dot and name, with model activity or background detail below.
 fn agent_row(
     id: String,
     agent: &Agent,
@@ -293,14 +343,17 @@ fn agent_row(
         two_lines: true,
         ..look
     };
-    let detail = match job {
-        Some(job) => format!("running: {job}"),
-        None => agent_detail(agent),
+    let detail = if agent.is_background() {
+        agent.background_detail(unix_now_ms())
+    } else if let Some(job) = job {
+        format!("running: {job}")
+    } else {
+        agent_detail(agent)
     };
     thread_row(id.clone().into(), look, agent.name.clone(), detail, cx)
         .debug_selector(move || id.clone())
         .cursor_pointer()
-        .pl(rpx(8. + 12. * (1 + depth) as f32))
+        .pl(agent_indent(depth))
 }
 
 /// "type · model · activity", without the parts the agent does not report.
