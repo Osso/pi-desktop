@@ -486,7 +486,7 @@ fn authsudo_on_this_computer_shows_its_state_and_toggles_it() {
             "authsudo (needs active local session)",
         ),
         (
-            "The local Pi server did not respond in time",
+            "The Pi server did not respond in time",
             "authsudo (The Pi server did not respond in time)",
         ),
     ] {
