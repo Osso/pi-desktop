@@ -23,7 +23,8 @@ try:
     response = conn.getresponse()
     data = response.read()
 except (OSError, http.client.HTTPException) as error:
-    sys.exit(f'Error: {error}')
+    print(f'Error: no complete answer from the server: {error}', file=sys.stderr)
+    sys.exit(4)
 status = f'HTTP {response.status} {response.reason}'
 if not 200 <= response.status < 300:
     delay = response.getheader('Retry-After')

@@ -94,11 +94,10 @@ impl Response {
         let report = match output.status.code() {
             Some(0) => line.strip_prefix("HTTP "),
             Some(1) => line.strip_prefix("Error: HTTP "),
+            Some(4) => return Err(anyhow::anyhow!("lt: {line}").context(Incomplete)),
             _ => bail!("lt {}: {line}", output.status),
         };
-        let Some(report) = report else {
-            return Err(anyhow::anyhow!("lt: {line}").context(Incomplete));
-        };
+        let report = report.with_context(|| format!("lt: {line}"))?;
         let code = report
             .split([' ', ':'])
             .next()
@@ -154,6 +153,20 @@ fn retry_delay(delay: &str) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn broker_refusal_is_permanent_and_keeps_the_reason() {
+        use std::os::unix::process::ExitStatusExt;
+        let refusal = Output {
+            status: std::process::ExitStatus::from_raw(1 << 8),
+            stdout: vec![],
+            stderr: b"Error: cannot read settings\nCaused by:\n    secret lt: not registered\n"
+                .to_vec(),
+        };
+        let error = Response::decode(refusal).err().unwrap();
+        assert!(!error.is::<Incomplete>());
+        assert!(error.to_string().contains("secret lt: not registered"));
+    }
 
     #[test]
     fn lt_deadline_stops_a_stalled_child() {

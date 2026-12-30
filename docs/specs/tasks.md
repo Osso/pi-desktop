@@ -8,7 +8,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 - [x] Use `/usr/local/bin/lt api --status` as `pi-desktop` for all tracker calls, including attachments. Only `lt` obtains the address, CA and token from Secrets Broker. Desktop must not read the token. Send JSON on stdin. Ignore `LT_DB` and stop each attempt after 30 seconds. Show errors in the panel.
 - [ ] Require `ffmpeg` and `ffprobe` on `PATH` for video attachments. If either is missing, that video shows an error; requests, tasks and pictures still work.
-- [x] Try a read at most three times for an incomplete reply or HTTP 429, 502, 503 or 504. Honor `Retry-After`; report the error instead of waiting more than five seconds. Do not repeat a save automatically.
+- [x] Try a read at most three times for a timeout, an incomplete reply (`lt` exit 4), or HTTP 429, 502, 503 or 504. Honor `Retry-After`; report the error instead of waiting more than five seconds. Do not retry a broker refusal or repeat a save automatically.
 
 ### Panel
 

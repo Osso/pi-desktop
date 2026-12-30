@@ -480,6 +480,10 @@ mod tests {
     #[test]
     fn a_transient_failure_is_retried_and_a_refusal_is_reported() {
         let api = serve(vec![
+            Exchange {
+                response: Vec::new(),
+                ..Exchange::new("GET /tasks", "200 OK", b"")
+            },
             Exchange::new("GET /tasks", "503 Service Unavailable", b""),
             Exchange::new("GET /tasks", "200 OK", b"[]"),
             Exchange::new("GET /tasks", "409 Conflict", br#"{"error":"nope"}"#),
