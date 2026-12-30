@@ -191,28 +191,33 @@ impl ChatView {
         let owner = self.session.selected.as_ref().filter(|_| open);
         let selected = self.session.child.as_ref().map(|c| c.id.as_str());
         let live = open.then_some(&self.agents);
-        let (background, models): (Vec<_>, Vec<_>) = agent_rows(session, live, selected)
-            .into_iter()
-            .partition(|(agent, _)| agent.is_background());
-        let jobs = running_jobs_by_parent(&background);
-        let render = |(agent, depth): (&Agent, usize)| {
-            let job = jobs.get(agent.id.as_str()).copied();
+        let agents = agent_rows(session, live, selected);
+        let render = |agent: &Agent, depth, detail| {
             if let Some(owner) = owner
                 && self.agents.get(&agent.id).is_some()
             {
-                return self.live_agent_row(owner, agent, depth, job, cx);
+                return self.live_agent_row(owner, agent, depth, detail, cx);
             }
-            summary_agent_row(host, &session.session_id, agent, depth, job, cx)
+            summary_agent_row(host, &session.session_id, agent, depth, detail, cx)
         };
-        let mut rows: Vec<_> = models.into_iter().map(&render).collect();
-        if !background.is_empty() {
+        let mut rows: Vec<_> = agents
+            .models
+            .iter()
+            .map(|&(agent, depth)| render(agent, depth, agent_detail(agent)))
+            .collect();
+        if !agents.jobs.is_empty() {
             rows.push(background_label(
                 host,
                 &session.session_id,
-                background.len(),
+                agents.jobs.len(),
                 cx,
             ));
-            rows.extend(background.into_iter().map(|(agent, _)| render((agent, 0))));
+            let now = unix_now_ms();
+            rows.extend(
+                agents
+                    .job_details(now)
+                    .map(|(job, detail)| render(job, 0, detail)),
+            );
         }
         rows
     }
@@ -222,7 +227,7 @@ impl ChatView {
         owner: &super::super::hosts::Selected,
         agent: &Agent,
         depth: usize,
-        job: Option<&str>,
+        detail: String,
         cx: &Context<Self>,
     ) -> AnyElement {
         let selected = self.session.child.as_ref().map(|c| c.id.as_str());
@@ -234,7 +239,7 @@ impl ChatView {
             ..Default::default()
         };
         let row_id = format!("live-agent:{}:{}:{id}", owner.host, owner.session_id);
-        let row = agent_row(row_id, agent, depth, look, job, cx);
+        let row = agent_row(row_id, agent, depth, look, detail, cx);
         let actions = agent_actions(true, agent);
         let menu = (!actions.is_empty()).then(|| {
             self.row_menu(
@@ -259,13 +264,39 @@ impl ChatView {
     }
 }
 
-/// An early live update and its summary-only relatives belong in the same tree.
+pub(super) struct AgentRows<'a> {
+    pub(super) models: Vec<(&'a Agent, usize)>,
+    jobs: Vec<&'a Agent>,
+}
+
+impl<'a> AgentRows<'a> {
+    fn job_details(&self, now: u64) -> impl Iterator<Item = (&'a Agent, String)> {
+        let agents = self
+            .models
+            .iter()
+            .map(|&(agent, _)| agent)
+            .chain(self.jobs.iter().copied());
+        let names: HashMap<_, _> = agents
+            .map(|agent| (agent.id.as_str(), agent.name.as_str()))
+            .collect();
+        self.jobs
+            .iter()
+            .map(move |&job| (job, background_detail(job, &names, now)))
+    }
+}
+
+/// Model agents form a tree; the flat job group keeps the merged list's order.
 pub(super) fn agent_rows<'a>(
     session: &'a SessionSummary,
     live: Option<&'a agents::Agents>,
     selected: Option<&'a str>,
-) -> Vec<(&'a Agent, usize)> {
-    agents::tree_rows(visible_agents(session, live, selected))
+) -> AgentRows<'a> {
+    let (jobs, models): (Vec<_>, Vec<_>) =
+        visible_agents(session, live, selected).partition(|agent| agent.is_background());
+    AgentRows {
+        models: agents::tree_rows(models.into_iter()),
+        jobs,
+    }
 }
 
 pub(super) fn visible_agents<'a>(
@@ -278,20 +309,19 @@ pub(super) fn visible_agents<'a>(
     } else {
         &[]
     };
-    let active = live.into_iter().flat_map(|agents| agents.visible(selected));
+    let active = live
+        .into_iter()
+        .flat_map(move |agents| agents.visible(selected));
     active.chain(agents::remaining_summary(summary, live))
 }
 
-fn running_jobs_by_parent<'a>(background: &[(&'a Agent, usize)]) -> HashMap<&'a str, &'a str> {
-    let mut jobs = HashMap::new();
-    for &(job, _) in background {
-        if job.is_active()
-            && let Some(parent) = job.parent_id.as_deref()
-        {
-            jobs.entry(parent).or_insert(job.name.as_str());
-        }
+fn background_detail(job: &Agent, names: &HashMap<&str, &str>, now: u64) -> String {
+    let detail = job.background_detail(now);
+    let parent = job.parent_id.as_deref().and_then(|id| names.get(id));
+    match parent {
+        Some(name) if !name.is_empty() => format!("{detail} · {name}"),
+        _ => detail,
     }
-    jobs
 }
 
 fn background_label(host: usize, session_id: &str, count: usize, cx: &App) -> AnyElement {
@@ -312,20 +342,20 @@ fn summary_agent_row(
     session_id: &str,
     agent: &Agent,
     depth: usize,
-    job: Option<&str>,
+    detail: String,
     cx: &Context<ChatView>,
 ) -> AnyElement {
     let id = format!("agent:{host}:{session_id}:{}", agent.id);
     let session_id = session_id.to_owned();
     let agent_id = agent.id.clone();
-    agent_row(id, agent, depth, RowLook::default(), job, cx)
+    agent_row(id, agent, depth, RowLook::default(), detail, cx)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.open_session_agent(host, &session_id, agent_id.clone(), cx)
         }))
         .into_any_element()
 }
 
-fn agent_indent(depth: usize) -> Pixels {
+fn agent_indent(depth: usize) -> Rems {
     rpx(8. + 12. * (1 + depth) as f32)
 }
 
@@ -335,20 +365,13 @@ fn agent_row(
     agent: &Agent,
     depth: usize,
     look: RowLook,
-    job: Option<&str>,
+    detail: String,
     cx: &App,
 ) -> Stateful<Div> {
     let look = RowLook {
         lead: agent_status(agent, cx).map_or(Lead::None, Lead::Status),
         two_lines: true,
         ..look
-    };
-    let detail = if agent.is_background() {
-        agent.background_detail(unix_now_ms())
-    } else if let Some(job) = job {
-        format!("running: {job}")
-    } else {
-        agent_detail(agent)
     };
     thread_row(id.clone().into(), look, agent.name.clone(), detail, cx)
         .debug_selector(move || id.clone())
