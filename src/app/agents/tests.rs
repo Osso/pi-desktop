@@ -407,8 +407,10 @@ fn background_link_opens_the_parent_call_and_tracks_job_completion(
     };
     chat.update(cx, |chat, cx| {
         chat.links.clear();
-        chat.agents
-            .load(&[snapshot("foreman", 1), job(1, "running", "worker")]);
+        let parent = json!({"id":"foreman", "displayName":"wowless-restart", "agentType":"foreman",
+            "lifecycle":"running", "revision":1, "model":{"providerId":"proxy","modelId":"foreman"},
+            "currentActivity":{"phase":"tool", "toolName":"wait_agent", "startedAt":"2026-12-30T10:00:00Z"}});
+        chat.agents.load(&[parent, job(1, "running", "worker")]);
         chat.select_agent(Some("job".into()), cx);
         let id = pending_read_id(chat);
         chat.apply_rpc(
@@ -423,7 +425,7 @@ fn background_link_opens_the_parent_call_and_tracks_job_completion(
     chat.read_with(cx, |chat, _| {
         assert!(chat.render_tick.is_some());
         assert!(
-            chat.agent_details(chat.shown_agent().unwrap())
+            super::ChatView::agent_details(chat.shown_agent().unwrap())
                 .starts_with("Build release · background job · in background for ")
         );
     });
@@ -431,6 +433,12 @@ fn background_link_opens_the_parent_call_and_tracks_job_completion(
     let source = visual.debug_bounds("job-source").unwrap();
     visual.simulate_click(source.center(), Default::default());
     visual.run_until_parked();
+    draw(&mut visual, window);
+    assert!(
+        visual
+            .debug_bounds("agent-detail-wowless-restart · foreman · proxy/foreman · wait_agent")
+            .is_some()
+    );
     chat.update(&mut visual, |chat,cx| {
         assert_eq!(chat.shown_agent().unwrap().id,"foreman");
         let id = pending_read_id(chat);

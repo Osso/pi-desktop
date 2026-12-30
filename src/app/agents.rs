@@ -475,7 +475,7 @@ impl ChatView {
     /// Compact details for the selected agent, including its model when known.
     pub(super) fn render_agent_details(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let agent = self.shown_agent()?;
-        let details = self.agent_details(agent);
+        let details = Self::agent_details(agent);
         Some(
             h_flex()
                 .gap_3()
@@ -495,22 +495,16 @@ impl ChatView {
         )
     }
 
-    fn agent_details(&self, agent: &Agent) -> String {
+    fn agent_details(agent: &Agent) -> String {
         if agent.is_background() {
             let detail = agent.background_detail(super::sidebar::unix_now_ms());
             return format!("{} · background job · {detail}", agent.name);
         }
         let model = agent.model.as_deref().unwrap_or("model unavailable");
-        let activity = if let Some(job) = self
-            .agents
-            .visible(None)
-            .find(|a| a.is_background() && a.parent_id.as_ref() == Some(&agent.id))
-        {
-            format!("running: {}", job.name)
-        } else if agent.activity.is_empty() {
-            agent.lifecycle.clone()
+        let activity = if agent.activity.is_empty() {
+            &agent.lifecycle
         } else {
-            agent.activity.clone()
+            &agent.activity
         };
         format!(
             "{} · {} · {model} · {activity}",
