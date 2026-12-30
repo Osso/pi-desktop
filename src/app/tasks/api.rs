@@ -1,30 +1,16 @@
-//! The shared task tracker's HTTP API, for one project's requests, tasks and
-//! their pictures. Every call blocks: run it off the UI thread.
-//!
-//! Debug builds read `PI_DESKTOP_TASKS_URL`, a loopback `http` URL that
-//! replaces the production server, so that tests never reach it.
-
+//! Blocking tracker calls. Run them off the UI thread.
+use anyhow::{Context as _, Result, bail, ensure};
+use reqwest::{Method, StatusCode};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 use std::{
     fmt,
-    io::Cursor,
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-
-use anyhow::{Context as _, Result, bail, ensure};
-use reqwest::{
-    Method, StatusCode, Url,
-    blocking::{Body, Client, Response},
-    header, redirect,
-};
-use serde::de::DeserializeOwned;
-use serde_json::Value;
-
+mod lt;
+use lt::Response;
 pub mod walkthrough;
-
-const PRODUCTION_URL: &str = "https://tasks.localdomain";
-const NAS_CA: &str = "/etc/ssl/osso/nas-ca.pem";
-const URL_OVERRIDE: &str = "PI_DESKTOP_TASKS_URL";
 /// A project at `<root>/<slug>/src` is named by `<slug>`.
 const MANAGED_ROOT: &str = "/home/osso";
 const ATTEMPTS: u32 = 3;
@@ -68,13 +54,13 @@ pub fn project_key<'a>(session: &str, cwd: &'a str) -> &'a str {
 }
 
 pub fn load(key: &str) -> Result<Board> {
-    Api::from_env()?.load(key)
+    Api::default().load(key)
 }
 
 /// Create a task once. If the response does not confirm the outcome, look for
 /// the task among those whose IDs are not in `known`.
 pub fn create(project: &str, title: &str, description: &str, known: &[String]) -> Result<Item> {
-    Api::from_env()?.create(project, title, description, known)
+    Api::default().create(project, title, description, known)
 }
 
 /// Find one exact match that was not in the task list before creation.
@@ -84,7 +70,7 @@ pub fn reconcile(
     description: &str,
     known: &[String],
 ) -> Result<Option<Item>> {
-    let api = Api::from_env().context(Uncertain)?;
+    let api = Api::default();
     api.reconcile(project, title, description, known)
         .context(Uncertain)
 }
@@ -103,49 +89,15 @@ impl std::error::Error for Uncertain {}
 
 /// The images and videos attached to a task, each with its MIME type.
 pub fn media(task_id: &str) -> Result<Vec<(Vec<u8>, String)>> {
-    Api::from_env()?.media(task_id)
+    Api::default().media(task_id)
 }
 
+#[derive(Default)]
 struct Api {
-    base: Url,
-    token: String,
-    client: Client,
+    #[cfg(test)]
+    fixture: Option<std::net::SocketAddr>,
 }
-
 impl Api {
-    fn from_env() -> Result<Self> {
-        let injected = std::env::var_os(URL_OVERRIDE).filter(|_| cfg!(debug_assertions));
-        let base = match &injected {
-            Some(url) => loopback_url(url.to_str().context("the tasks URL is not UTF-8")?)?,
-            None => Url::parse(PRODUCTION_URL)?,
-        };
-        let home = std::env::var_os("HOME").context("HOME is not set")?;
-        let path = Path::new(&home).join(".config/llm-tasks/token");
-        let token = std::fs::read_to_string(&path)
-            .with_context(|| format!("read the tasks token {}", path.display()))?;
-        Self::new(base, token.trim())
-    }
-
-    fn new(base: Url, token: &str) -> Result<Self> {
-        ensure!(!token.is_empty(), "the tasks token is empty");
-        let mut client = Client::builder()
-            .timeout(Duration::from_secs(30))
-            .redirect(redirect::Policy::none());
-        if base.scheme() == "http" {
-            // A proxy would carry the loopback request and its token away.
-            client = client.no_proxy();
-        } else {
-            let pem = std::fs::read(NAS_CA).with_context(|| format!("read Tasks CA {NAS_CA}"))?;
-            client =
-                trust_tasks_ca(client, &pem).with_context(|| format!("load Tasks CA {NAS_CA}"))?;
-        }
-        Ok(Self {
-            base,
-            token: token.to_owned(),
-            client: client.build()?,
-        })
-    }
-
     fn load(&self, key: &str) -> Result<Board> {
         let all = self.get_list("requests", &[], parse_request)?;
         let project = project_slug(all.iter().map(|r| r.project.as_str()), key)?;
@@ -221,9 +173,7 @@ impl Api {
 
     fn fetch_attachment(&self, id: i64) -> Result<Vec<u8>> {
         let path = format!("attachments/{id}");
-        let response = self.send(Method::GET, &path, &[], None)?;
-        let bytes = response.bytes().with_context(|| format!("read {path}"))?;
-        Ok(bytes.to_vec())
+        Ok(self.send(Method::GET, &path, &[], None)?.body)
     }
 
     fn get_list<T>(
@@ -262,28 +212,21 @@ impl Api {
         query: &[(&str, &str)],
         body: Option<&Value>,
     ) -> Result<Response> {
-        let url = self.base.join(path)?;
+        let mut route = format!("/{path}");
+        if !query.is_empty() {
+            route.push('?');
+            form_urlencoded::Serializer::new(&mut route)
+                .extend_pairs(query)
+                .finish();
+        }
         let mut attempt = 1;
         loop {
-            let mut request = self
-                .client
-                .request(method.clone(), url.clone())
-                .query(query)
-                .bearer_auth(&self.token)
-                .header("X-LT-Actor", "pi-desktop");
-            if let Some(body) = body {
-                let bytes = serde_json::to_vec(body)?;
-                // A non-reusable body also prevents transport-level replays.
-                let len = bytes.len() as u64;
-                request = request
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::sized(Cursor::new(bytes), len));
-            }
-            let result = request.send();
+            let result = self.call_lt(&method, &route, body);
             let wait = match &result {
                 _ if method != Method::GET || attempt == ATTEMPTS => None,
-                Ok(response) => retry_wait(response, attempt),
-                Err(err) => (err.is_connect() || err.is_timeout()).then(|| backoff(attempt)),
+                Ok(response) => response.retry_wait(attempt),
+                Err(error) if error.is::<lt::Incomplete>() => Some(backoff(attempt)),
+                Err(_) => None,
             };
             let Some(wait) = wait else {
                 return result.with_context(|| format!("{method} /{path}"));
@@ -291,54 +234,6 @@ impl Api {
             std::thread::sleep(wait);
             attempt += 1;
         }
-    }
-}
-
-fn trust_tasks_ca(
-    client: reqwest::blocking::ClientBuilder,
-    pem: &[u8],
-) -> Result<reqwest::blocking::ClientBuilder> {
-    let mut certs = reqwest::Certificate::from_pem_bundle(pem)?;
-    ensure!(certs.len() == 1, "expected one Tasks CA certificate");
-    Ok(client.add_root_certificate(certs.remove(0)))
-}
-
-fn loopback_url(url: &str) -> Result<Url> {
-    let url = Url::parse(url).context("parse the tasks URL")?;
-    let loopback = url.host_str().is_some_and(|host| {
-        host.trim_matches(['[', ']'])
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
-    });
-    ensure!(
-        url.scheme() == "http" && loopback,
-        "{URL_OVERRIDE} must be an http URL of a loopback address"
-    );
-    Ok(url)
-}
-
-/// How long to wait before another attempt; `None` when the answer stands.
-fn retry_wait(response: &Response, attempt: u32) -> Option<Duration> {
-    let transient = matches!(
-        response.status(),
-        StatusCode::TOO_MANY_REQUESTS
-            | StatusCode::BAD_GATEWAY
-            | StatusCode::SERVICE_UNAVAILABLE
-            | StatusCode::GATEWAY_TIMEOUT
-    );
-    if !transient {
-        return None;
-    }
-    let asked = response
-        .headers()
-        .get(header::RETRY_AFTER)
-        .and_then(|value| value.to_str().ok()?.parse().ok())
-        .map(Duration::from_secs);
-    match asked {
-        // Too long to hold the panel: report the failure instead.
-        Some(wait) if wait > LONGEST_RETRY_AFTER => None,
-        Some(wait) => Some(wait),
-        None => Some(backoff(attempt)),
     }
 }
 
@@ -354,14 +249,10 @@ fn check_status(response: Response, what: &str) -> Result<Response> {
     if status.is_success() {
         return Ok(response);
     }
-    let body = response
-        .text()
-        .with_context(|| format!("{what}: {status}"))?;
-    let message = serde_json::from_str::<Value>(&body)
-        .ok()
-        .and_then(|value| value["error"].as_str().map(str::to_owned))
-        .unwrap_or(body);
-    bail!("{what}: {status}: {message}")
+    bail!(
+        "{what}: {status}: {}",
+        String::from_utf8_lossy(&response.body)
+    )
 }
 
 fn read_created_task(response: Response) -> Result<Item> {
@@ -376,8 +267,7 @@ fn read_created_task(response: Response) -> Result<Item> {
 }
 
 fn read_json<T: DeserializeOwned>(response: Response) -> Result<T> {
-    let bytes = response.bytes().context("read the tasks response")?;
-    serde_json::from_slice(&bytes).context("parse the tasks response")
+    serde_json::from_slice(&response.body).context("parse the tasks response")
 }
 
 fn text(value: &Value, field: &str) -> Result<String> {
@@ -465,7 +355,6 @@ mod tests {
     use std::{
         io::{BufRead as _, BufReader, Read as _, Write as _},
         net::{TcpListener, TcpStream},
-        process::{Child, Command, Stdio},
     };
 
     use super::*;
@@ -510,26 +399,6 @@ mod tests {
         assert_eq!(slug("/home/osso/llm-tasks/src/ui"), "llm-tasks");
         assert_eq!(slug("/syncthing/Sync/Projects/cli/slack"), "slack");
         assert!(project_slug(std::iter::empty(), "/").is_err());
-    }
-
-    #[test]
-    fn tasks_reject_an_invalid_ca_before_sending_a_request() {
-        assert!(trust_tasks_ca(Client::builder(), b"not a certificate").is_err());
-    }
-
-    #[test]
-    fn only_a_loopback_http_url_can_replace_the_server() {
-        assert!(loopback_url("http://127.0.0.1:8095").is_ok());
-        assert!(loopback_url("http://[::1]:8095").is_ok());
-        for url in [
-            PRODUCTION_URL,
-            "http://192.168.1.2:8095",
-            "http://127.0.0.1.example.com",
-            "http://127.0.0.1@example.com",
-            "nonsense",
-        ] {
-            assert!(loopback_url(url).is_err(), "{url}");
-        }
     }
 
     pub(super) struct Exchange {
@@ -597,14 +466,14 @@ mod tests {
     /// Check and answer one request per response, each on its own connection.
     pub(super) fn serve(exchanges: Vec<Exchange>) -> Api {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
+        let fixture = Some(listener.local_addr().unwrap());
         std::thread::spawn(move || {
             for exchange in exchanges {
                 let (stream, _) = listener.accept().unwrap();
                 exchange.reply(stream);
             }
         });
-        Api::new(loopback_url(&url).unwrap(), "token").unwrap()
+        Api { fixture }
     }
 
     #[test]
@@ -663,7 +532,11 @@ mod tests {
             response: b"HTTP/1.1 303 See Other\r\nLocation: /tasks\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
             ..create_exchange("303 See Other", b"")
         };
-        for post in [create_exchange("503 Service Unavailable", b""), redirect] {
+        for post in [
+            create_exchange("503 Service Unavailable", b""),
+            create_exchange("408 Request Timeout", b""),
+            redirect,
+        ] {
             let api = serve(vec![
                 post,
                 Exchange::new(
@@ -743,88 +616,23 @@ mod tests {
         );
     }
 
-    struct Server(Child);
-
-    impl Drop for Server {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-
-    const CHILD: &str = "PI_DESKTOP_TASKS_TEST_CHILD";
-
-    /// Runs `lt serve` on a copy of the sample database, then this test again
-    /// with a temporary HOME and the injected URL, to use the public functions.
     #[test]
-    #[ignore = "needs ~/.cache/panel-kit/{lt,sample.db}"]
-    fn a_local_lt_server_serves_requests_tasks_and_media() {
-        if std::env::var_os(CHILD).is_some() {
-            return use_the_public_functions();
-        }
-        let kit = Path::new(&std::env::var_os("HOME").unwrap()).join(".cache/panel-kit");
-        let home = tempfile::tempdir().unwrap();
-        let config = home.path().join(".config/llm-tasks");
-        std::fs::create_dir_all(&config).unwrap();
-        std::fs::write(config.join("token"), "test-token\n").unwrap();
-        let db = home.path().join("tasks.db");
-        std::fs::copy(kit.join("sample.db"), &db).unwrap();
-        let address = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
-        let _server = Server(
-            Command::new(kit.join("lt"))
-                .arg("--db")
-                .arg(&db)
-                .args(["serve", "--addr", &address.to_string(), "--token-file"])
-                .arg(config.join("token"))
-                .stdout(Stdio::null())
-                .spawn()
-                .unwrap(),
-        );
-        let started = std::time::Instant::now();
-        while TcpStream::connect(address).is_err() {
-            assert!(started.elapsed() < Duration::from_secs(10), "lt serve");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let status = Command::new(std::env::current_exe().unwrap())
-            .args(["a_local_lt_server", "--ignored", "--nocapture"])
-            .env("HOME", home.path())
-            .env(URL_OVERRIDE, format!("http://{address}"))
-            .env(CHILD, "1")
-            .status()
-            .unwrap();
-        assert!(status.success());
-    }
-
-    fn use_the_public_functions() {
-        let board = load("/home/osso/osso-kernel/src").unwrap();
-        assert_eq!(board.project, "osso-kernel");
-        assert!(board.requests.iter().all(|r| r.project == board.project));
-        let open: Vec<_> = board
-            .requests
-            .iter()
-            .map(|r| matches!(r.fulfillment.as_str(), "partial" | "missing"))
-            .collect();
-        assert!(open.is_sorted_by(|a, b| a >= b), "{open:?}");
-        assert!(open.contains(&true) && open.contains(&false), "{open:?}");
-        let picture = board.tasks.iter().find(|t| t.id == "lt-0ab7").unwrap();
-        assert_eq!(picture.title, "Pictures: Run Discord as it is");
-
-        let pictures = media("lt-0ab7").unwrap();
-        assert_eq!(pictures.len(), 1);
-        assert_eq!(pictures[0].1, "image/png");
-        assert_eq!(pictures[0].0.len(), 346475);
-        assert!(pictures[0].0.starts_with(b"\x89PNG"));
-
-        let tasks_only = load("/nowhere/no-such-project").unwrap();
-        assert_eq!(tasks_only.project, "no-such-project");
-        assert!(tasks_only.requests.is_empty() && tasks_only.tasks.is_empty());
-        println!(
-            "lt proof: {} requests, {} tasks",
-            board.requests.len(),
-            board.tasks.len()
+    fn board_and_binary_media_use_lt_with_encoded_project() {
+        let picture = [0, 255, 10, 13];
+        let api = serve(vec![
+            Exchange::new("GET /requests", "200 OK", b"[]"),
+            Exchange::new("GET /tasks?project=a%26b+c", "200 OK", b"[]"),
+            Exchange::new(
+                "GET /tasks/lt-1/attachments",
+                "200 OK",
+                br#"[{"id":42,"mime_type":"image/png"}]"#,
+            ),
+            Exchange::new("GET /attachments/42", "200 OK", &picture),
+        ]);
+        assert_eq!(api.load("a&b c").unwrap().project, "a&b c");
+        assert_eq!(
+            api.media("lt-1").unwrap(),
+            [(picture.to_vec(), "image/png".into())]
         );
     }
 }

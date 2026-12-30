@@ -3,10 +3,10 @@
 use std::collections::HashSet;
 
 use anyhow::{Context as _, Result, ensure};
-use reqwest::{Method, StatusCode, blocking::Response};
+use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 
-use super::{Api, Request, check_status, parse_request, read_json, text};
+use super::{Api, Request, Response, check_status, parse_request, read_json, text};
 
 const ASK_COMMENT: &str = "Walkthrough asked by Alessio";
 
@@ -69,7 +69,7 @@ pub enum Verdict {
 
 /// Load the walkthrough and its answer history for a task.
 pub fn load(task_id: &str) -> Result<Walkthrough> {
-    Api::from_env()?.load_walkthrough(task_id)
+    Api::default().load_walkthrough(task_id)
 }
 
 /// Record an answer and return the updated walkthrough.
@@ -79,27 +79,27 @@ pub fn answer(
     verdict: Verdict,
     note: Option<&str>,
 ) -> Result<Walkthrough> {
-    Api::from_env()?.answer_walkthrough(task_id, step_id, verdict, note)
+    Api::default().answer_walkthrough(task_id, step_id, verdict, note)
 }
 
 /// Ask for a walkthrough and return the updated request.
 pub fn ask(request_id: &str) -> Result<Request> {
-    Api::from_env()?.ask_walkthrough(request_id)
+    Api::default().ask_walkthrough(request_id)
 }
 
 /// Check whether the task has a walkthrough, without parsing it.
 pub fn task_walkthrough_exists(task_id: &str) -> Result<bool> {
-    Api::from_env()?.task_walkthrough_exists(task_id)
+    Api::default().task_walkthrough_exists(task_id)
 }
 
 /// Check whether the task has the walkthrough request comment.
 pub fn task_asked(task_id: &str) -> Result<bool> {
-    Api::from_env()?.task_asked(task_id)
+    Api::default().task_asked(task_id)
 }
 
 /// Post a comment on the task.
 pub fn comment(task_id: &str, content: &str) -> Result<()> {
-    Api::from_env()?.comment(task_id, content)
+    Api::default().comment(task_id, content)
 }
 
 /// Post the walkthrough request comment on the task.
@@ -109,7 +109,7 @@ pub fn ask_task(task_id: &str) -> Result<()> {
 
 /// Fetch the bytes of a picture by its attachment ID.
 pub fn picture(attachment_id: i64) -> Result<Vec<u8>> {
-    Api::from_env()?.fetch_attachment(attachment_id)
+    Api::default().fetch_attachment(attachment_id)
 }
 
 impl Api {

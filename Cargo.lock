@@ -5479,10 +5479,13 @@ version = "0.6.1"
 dependencies = [
  "anstyle-parse",
  "anyhow",
+ "async-io",
+ "async-process",
  "async-signal",
  "base64 0.22.1",
  "chrono",
  "env_logger",
+ "form_urlencoded",
  "futures",
  "gethostname",
  "gpui-kit",

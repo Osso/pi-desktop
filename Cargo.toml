@@ -7,6 +7,10 @@ edition = "2024"
 # Keep only printable text from terminal-formatted extension statuses (already used by env_logger).
 anstyle-parse = "1"
 anyhow = "1.0.105"
+# Run lt with cancellable pipes and a deadline; encode its query parameters.
+async-io = "2.6"
+async-process = "2.6"
+form_urlencoded = "1.2"
 # Deliver Unix shutdown requests to the GPUI thread outside the signal handler.
 async-signal = "0.2.14"
 # Decodes Claude thinking signatures to show public narration as text.
