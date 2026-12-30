@@ -255,8 +255,7 @@ impl QuestionSummary {
         )?;
         let root_ref = value["rootRef"]
             .as_str()
-            .and_then(|root| root.split_once('/'))
-            .filter(|(host, session)| !host.is_empty() && !session.is_empty())
+            .and_then(split_root_ref)
             .map(|(host, session)| (host.to_owned(), session.to_owned()));
         Some(Self {
             request,
@@ -295,25 +294,65 @@ impl QuestionSummary {
     }
 }
 
-/// An open password prompt of a session: only where it is, never its value.
-/// The session's own dialog answers it.
+pub(super) fn split_root_ref(root_ref: &str) -> Option<(&str, &str)> {
+    root_ref
+        .split_once('/')
+        .filter(|(host, session)| !host.is_empty() && !session.is_empty())
+}
+
+/// Server-supplied context for a secrets-broker prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrokerPrompt {
+    pub host_id: String,
+    pub command: String,
+    pub purpose: String,
+    pub root_ref: String,
+}
+
+impl BrokerPrompt {
+    fn from_prompt(prompt: &Value) -> Option<Self> {
+        let broker = &prompt["broker"];
+        Some(Self {
+            host_id: inventory_id(&broker["hostId"])?.to_owned(),
+            command: inventory_id(&broker["command"])?.to_owned(),
+            purpose: broker["purpose"].as_str()?.to_owned(),
+            root_ref: inventory_id(&prompt["rootRef"])?.to_owned(),
+        })
+    }
+}
+
+/// An open secret prompt: its location and context, never its value.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SecretPrompt {
     pub session_id: String,
     pub dialog_id: String,
     pub title: String,
+    /// A server-owned prompt, not a dialog of the session.
+    pub broker: Option<BrokerPrompt>,
     /// Unix milliseconds.
     pub created_at_ms: Option<i64>,
 }
 
 impl SecretPrompt {
     pub fn from_value(value: &Value) -> Option<Self> {
+        let (title, broker) = if value["broker"].is_null() {
+            (label_line(value["title"].as_str()?).to_owned(), None)
+        } else {
+            let broker = BrokerPrompt::from_prompt(value)?;
+            let title = format!("Broker: {}", label_line(&broker.command));
+            (title, Some(broker))
+        };
         Some(Self {
             session_id: inventory_id(&value["sessionId"])?.to_owned(),
             dialog_id: inventory_id(&value["dialogId"])?.to_owned(),
-            title: label_line(value["title"].as_str()?).to_owned(),
+            title,
+            broker,
             created_at_ms: unix_millis_of(&value["createdAt"]),
         })
+    }
+
+    pub(super) fn is_broker_dialog(&self, dialog_id: &str) -> bool {
+        self.broker.is_some() && self.dialog_id == dialog_id
     }
 }
 
