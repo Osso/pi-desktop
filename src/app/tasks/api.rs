@@ -215,7 +215,8 @@ impl Api {
         let mut route = format!("/{path}");
         if !query.is_empty() {
             route.push('?');
-            form_urlencoded::Serializer::new(&mut route)
+            let start = route.len();
+            form_urlencoded::Serializer::for_suffix(&mut route, start)
                 .extend_pairs(query)
                 .finish();
         }
