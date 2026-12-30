@@ -35,10 +35,10 @@ Both actions save to `~/.config/pi-desktop/inbox-dismissed` (or `$XDG_CONFIG_HOM
 
 ### Broker prompts
 
-- [ ] Open a broker prompt in the existing masked secret panel in the source session's transcript. Only Pi server can mark a prompt as a broker prompt and supply its broker metadata (`host`, `command`, and `purpose`). Show those three fields in the panel. Show the fixed title **Secrets Broker** and submit label **Send to broker**. Ordinary `ask_secret` prompts keep their existing behavior.
-- [ ] Keep the value masked at all times. Allow paste, but do not offer a reveal control. Keep the value only in the open input field until it is sent or cleared. Do not put it in drafts, logs, or saved session or application state.
-- [ ] Send `answer_secret_prompt` with the prompt's `dialogId`. Route it to the source server with the outer host field, not the host shown in the panel. Send either `value` (1 to 8192 UTF-8 bytes, inclusive) or `cancelled: true`, never both. Do not send an invalid value.
-- [ ] Clear the input and close the panel on submission or cancellation. When Pi server removes a timed-out prompt, remove its Inbox row and clear and close its panel if open. Do not send an answer on timeout.
+- [x] Open a broker prompt in its own Inbox dialog without attaching to a session. Use the top-level `rootRef` to link to the originating session by name when listed. Otherwise show the reference as text. Only Pi server can mark a prompt as a broker prompt and supply its broker metadata (`hostId`, `command`, and `purpose`). Show those three fields in the panel. Show the fixed title **Secrets Broker** and submit label **Send to broker**. Ordinary `ask_secret` prompts keep their existing behavior.
+- [x] Keep the value masked at all times. Allow paste, but do not offer a reveal control. Keep the value only in the open input field until it is sent or cleared. Do not put it in drafts, logs, or saved session or application state.
+- [x] Send `answer_secret_prompt` with the prompt's `dialogId`. Route it to the source server with the outer host field, not the host shown in the panel. Send either `value` (1 to 8192 UTF-8 bytes, inclusive) or `cancelled: true`, never both. Do not send an invalid value.
+- [x] Clear the input and close the panel on submission or cancellation. When Pi server removes a timed-out prompt, remove its Inbox row and clear and close its panel if open. Do not send an answer on timeout.
 
 ## How it works
 

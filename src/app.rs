@@ -3,6 +3,7 @@
 mod access_requests;
 mod agents;
 mod attach;
+mod broker;
 mod builtins;
 mod child_background;
 mod composer;
@@ -95,8 +96,8 @@ enum View {
 }
 
 /// An inbox entry, with its machine index and id. A question's form and an
-/// idle session's last reply open in the inbox; a password prompt (session,
-/// dialog) opens its session instead, where the password is typed.
+/// idle session's last reply and broker prompts open in the inbox.
+/// Only an extension password prompt opens its session instead.
 #[derive(Clone, Debug, PartialEq)]
 enum InboxOpen {
     Secret(usize, String, String),
@@ -138,6 +139,7 @@ pub struct ChatView {
     /// What the main body shows.
     view: View,
     inbox_cursor: Option<InboxOpen>,
+    broker: Option<broker::BrokerPanel>,
     inbox_scroll: ScrollHandle,
     settings: settings::Settings,
     composer: composer::ComposerState,
@@ -353,6 +355,7 @@ impl ChatView {
             agent_sync: Default::default(),
             view: View::Transcript,
             inbox_cursor: None,
+            broker: None,
             inbox_scroll: ScrollHandle::new(),
             settings: Default::default(),
             rollback_state: Default::default(),
@@ -698,8 +701,10 @@ impl ChatView {
             Some(InboxOpen::Session(host, id)) => self.hosts.list[*host]
                 .session(id)
                 .is_some_and(|s| s.is_live()),
-            // It never opens in the inbox.
-            Some(InboxOpen::Secret(..)) => false,
+            Some(InboxOpen::Secret(host, session, id)) => self.hosts.list[*host]
+                .secret_prompts
+                .iter()
+                .any(|p| p.session_id == *session && p.dialog_id == *id && p.broker.is_some()),
             None => true,
         };
         if !current {
