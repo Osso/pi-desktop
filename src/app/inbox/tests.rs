@@ -1173,7 +1173,7 @@ fn an_unlisted_sessions_broker_row_opens_without_attaching_and_clears_on_exit(
                 .as_ref()
                 .expect("independent broker panel")
                 .input;
-            assert!(field.read(cx).is_masked());
+            assert!(field.read(cx).presentation().is_masked());
             field.clone()
         });
 
@@ -1182,7 +1182,8 @@ fn an_unlisted_sessions_broker_row_opens_without_attaching_and_clears_on_exit(
         draw(cx, window);
         chat.update(cx, |chat, cx| {
             assert_eq!(field.read(cx).value(), SECRET);
-            assert!(field.read(cx).is_masked());
+            assert!(field.read(cx).presentation().is_masked());
+            assert!(!field.read(cx).is_copyable());
             assert_eq!(chat.input.read(cx).value(), DRAFT);
             assert!(chat.hosts.take_outbox(0).is_empty(), "paste sent a command");
         });
