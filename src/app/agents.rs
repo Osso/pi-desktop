@@ -496,14 +496,15 @@ impl ChatView {
     }
 
     fn agent_details(&self, agent: &Agent) -> String {
-        if agent.agent_type == "background" {
-            return format!("{} · background job · {}", agent.name, agent.lifecycle);
+        if agent.is_background() {
+            let detail = agent.background_detail(super::sidebar::unix_now_ms());
+            return format!("{} · background job · {detail}", agent.name);
         }
         let model = agent.model.as_deref().unwrap_or("model unavailable");
         let activity = if let Some(job) = self
             .agents
             .visible(None)
-            .find(|a| a.agent_type == "background" && a.parent_id.as_ref() == Some(&agent.id))
+            .find(|a| a.is_background() && a.parent_id.as_ref() == Some(&agent.id))
         {
             format!("running: {}", job.name)
         } else if agent.activity.is_empty() {

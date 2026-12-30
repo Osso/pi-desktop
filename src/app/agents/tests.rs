@@ -399,6 +399,9 @@ fn background_link_opens_the_parent_call_and_tracks_job_completion(
     let job = |revision, lifecycle, source: &str| {
         let mut job = background_snapshot("job", revision, lifecycle);
         job["parentId"] = json!("foreman");
+        job["displayName"] = json!("Build release");
+        job["createdAt"] = json!("2026-12-30T10:00:00.000Z");
+        job["updatedAt"] = json!("2026-12-30T10:01:05.000Z");
         job[source] = json!({"toolCallId":"deploy"});
         job
     };
@@ -417,12 +420,14 @@ fn background_link_opens_the_parent_call_and_tracks_job_completion(
         );
     });
     draw(cx, window);
+    chat.read_with(cx, |chat, _| {
+        assert!(chat.render_tick.is_some());
+        assert!(
+            chat.agent_details(chat.shown_agent().unwrap())
+                .starts_with("Build release · background job · in background for ")
+        );
+    });
     let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
-    assert!(
-        visual
-            .debug_bounds("agent-detail-Pyrun evaluation · background job · running")
-            .is_some()
-    );
     let source = visual.debug_bounds("job-source").unwrap();
     visual.simulate_click(source.center(), Default::default());
     visual.run_until_parked();

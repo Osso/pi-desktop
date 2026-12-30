@@ -12,6 +12,8 @@ pub struct Agent {
     pub agent_type: String,
     /// Originating tool call in the parent transcript for a detached job.
     pub background_call: Option<String>,
+    background_since_ms: Option<u64>,
+    background_end_ms: Option<u64>,
     pub lifecycle: String,
     /// What the agent is doing now, else what it did last.
     pub activity: String,
@@ -38,6 +40,8 @@ impl Agent {
             name: text("displayName"),
             agent_type: text("agentType"),
             background_call: None,
+            background_since_ms: timestamp_ms(&summary["createdAt"]),
+            background_end_ms: None,
             lifecycle: text("lifecycle"),
             activity: text("activity"),
             live: None,
@@ -50,10 +54,11 @@ impl Agent {
 
     fn from_snapshot(snapshot: &Value) -> Option<Self> {
         let mut agent = Self::from_summary(snapshot)?;
-        if agent.agent_type == "background" {
+        if agent.is_background() {
             let source = if agent.is_active() {
                 "worker"
             } else {
+                agent.background_end_ms = timestamp_ms(&snapshot["updatedAt"]);
                 "result"
             };
             agent.background_call = snapshot[source]["toolCallId"].as_str().map(str::to_owned);
@@ -76,9 +81,35 @@ impl Agent {
         })
     }
 
+    pub fn is_background(&self) -> bool {
+        self.agent_type == "background"
+    }
+
+    pub fn has_background_timer(&self) -> bool {
+        self.is_background() && self.is_active() && self.background_since_ms.is_some()
+    }
+
+    /// The call may have run in the foreground before Pi created its job.
+    pub fn background_detail(&self, now_ms: u64) -> String {
+        let end = if self.is_active() {
+            Some(now_ms)
+        } else {
+            self.background_end_ms
+        };
+        let Some((start, end)) = self.background_since_ms.zip(end) else {
+            return self.lifecycle.clone();
+        };
+        let elapsed = crate::worklog::working_timer(end.saturating_sub(start) / 1000);
+        if self.is_active() {
+            format!("in background for {elapsed}")
+        } else {
+            format!("{} · in background for {elapsed}", self.lifecycle)
+        }
+    }
+
     /// Only a live model-backed agent accepts effort changes.
     pub fn can_set_effort(&self) -> bool {
-        self.is_active() && self.agent_type != "background"
+        self.is_active() && !self.is_background()
     }
 
     pub fn is_working(&self) -> bool {
@@ -103,13 +134,14 @@ pub enum LiveActivity {
     },
 }
 
+fn timestamp_ms(value: &Value) -> Option<u64> {
+    u64::try_from(crate::server::unix_millis_of(value)?).ok()
+}
+
 impl LiveActivity {
     fn from_snapshot(snapshot: &Value) -> Option<Self> {
         let current = &snapshot["currentActivity"];
-        let started_ms = current["startedAt"]
-            .as_str()
-            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-            .and_then(|at| u64::try_from(at.timestamp_millis()).ok())?;
+        let started_ms = timestamp_ms(&current["startedAt"])?;
         match current["phase"].as_str()? {
             "thinking" => Some(Self::Thinking { started_ms }),
             "tool" => Some(Self::Tool {
@@ -296,6 +328,37 @@ mod tests {
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
         value
+    }
+
+    #[test]
+    fn background_age_starts_at_detachment_and_stops_at_completion() {
+        let mut job = snapshot(
+            "job",
+            1,
+            "running",
+            json!({
+                "agentType":"background", "displayName":"Build Desktop",
+                "createdAt":"2026-12-30T10:30:05.123Z",
+                "currentActivity":{"phase":"tool", "startedAt":"2026-12-30T10:20:05.123Z"}
+            }),
+        );
+        let now = timestamp_ms(&json!("2026-12-30T10:31:10.123Z")).unwrap();
+        let active = Agent::from_snapshot(&job).unwrap();
+        assert!(active.has_background_timer());
+        assert_eq!(active.background_detail(now), "in background for 1m 5s");
+        job["lifecycle"] = json!("completed");
+        job["updatedAt"] = json!("2026-12-30T10:30:25.123Z");
+        let done = Agent::from_snapshot(&job).unwrap();
+        assert!(!done.has_background_timer());
+        assert_eq!(
+            done.background_detail(now),
+            "completed · in background for 20s"
+        );
+        job["createdAt"] = Value::Null;
+        assert_eq!(
+            Agent::from_snapshot(&job).unwrap().background_detail(now),
+            "completed"
+        );
     }
 
     #[test]

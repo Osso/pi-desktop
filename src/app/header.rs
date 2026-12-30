@@ -225,7 +225,13 @@ impl ChatView {
             (None, Some(agent)) => agent.name.clone(),
             (None, None) => self.session_title(),
         };
-        let detail = agent.map(|a| format!("{} agent · {}", a.agent_type, a.lifecycle));
+        let detail = agent.map(|a| {
+            if a.is_background() {
+                format!("background job · {}", a.lifecycle)
+            } else {
+                format!("{} agent · {}", a.agent_type, a.lifecycle)
+            }
+        });
         let cwd = self.session_cwd();
         let machine = self.selected_host().map(|h| h.host_id.clone());
         v_flex()

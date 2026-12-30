@@ -376,7 +376,12 @@ impl ChatView {
         }
         let now = sidebar::unix_now();
         let page_timer = self.new_session_start_host().is_some() || self.transcript_needs_tick(now);
-        if page_timer || self.hub_retry_counting_down(sidebar_shown) {
+        let job_timer = (!self.body_view()
+            && self
+                .shown_agent()
+                .is_some_and(|job| job.has_background_timer()))
+            || (sidebar_shown && self.sidebar_has_job_timer());
+        if page_timer || job_timer || self.hub_retry_counting_down(sidebar_shown) {
             self.schedule_tick(now, cx);
         } else {
             self.render_tick = None;
