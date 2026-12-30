@@ -22,6 +22,7 @@ fn wait_for_accent(cx: &mut gpui_kit::TestAppContext, expected: Option<u32>) {
 
 #[gpui_kit::test]
 fn noctalia_changes_follow_the_selected_theme(cx: &mut gpui_kit::TestAppContext) {
+    cx.executor().allow_parking(); // The native file watcher wakes GPUI from another thread.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("colors.json");
     const INK: u32 = 0x0b0e14;
@@ -63,6 +64,7 @@ fn noctalia_changes_follow_the_selected_theme(cx: &mut gpui_kit::TestAppContext)
 
 #[gpui_kit::test]
 fn system_highlight_restores_theme_when_noctalia_disappears(cx: &mut gpui_kit::TestAppContext) {
+    cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("noctalia/colors.json");
     let original = cx.update(|cx| {
