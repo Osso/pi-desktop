@@ -82,6 +82,7 @@ fn open_main_window(
     cx: &mut App,
 ) {
     let opening = gpui_kit::open_window(main_window_options(), cx, move |window, cx| {
+        theme::observe_mode(window);
         cx.new(|cx| app::ChatView::new(open, window, cx))
     });
     cx.spawn(async move |cx| {

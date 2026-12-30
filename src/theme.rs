@@ -4,11 +4,12 @@
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
+use futures::StreamExt;
 use gpui_kit::App;
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
+use notify::{RecursiveMode, Watcher};
 use pi_theme::noctalia::{self, Accent};
 use pi_theme::{DARK, LIGHT, register_fonts, select};
-use std::time::Duration;
 
 /// The accent and mode of the desktop, as last seen.
 struct Desktop {
@@ -37,31 +38,79 @@ pub fn theme_choice(cx: &App) -> &str {
 // pi_theme::follow_accent selects a pi theme on every change. Desktop also offers
 // other themes, so apply the current choice again instead.
 fn follow_desktop(colors: Option<PathBuf>, mode: ThemeMode, cx: &mut App) {
-    let modified =
-        |path: &Option<PathBuf>| path.as_ref()?.metadata().and_then(|m| m.modified()).ok();
-    let mut seen = (modified(&colors), mode);
+    if let Some(path) = &colors
+        && let Err(error) = watch_colors(path.clone(), cx)
+    {
+        log::error!("watch {}: {error:#}", path.display());
+    }
     let accent = colors.as_deref().and_then(read_accent);
     cx.set_global(Desktop { accent, mode });
+}
+
+pub fn observe_mode(window: &gpui_kit::Window) {
+    window
+        .observe_window_appearance(|window, cx| {
+            update_desktop(desktop_accent(cx), window.appearance().into(), cx);
+        })
+        .detach();
+}
+
+fn update_desktop(accent: Option<Accent>, mode: ThemeMode, cx: &mut App) {
+    let desktop = cx.global::<Desktop>();
+    if desktop.accent == accent && desktop.mode == mode {
+        return;
+    }
+    cx.set_global(Desktop { accent, mode });
+    let choice = theme_choice(cx).to_owned();
+    if let Err(error) = switch_theme(&choice, cx) {
+        log::error!("apply the desktop's accent and mode: {error:#}");
+    }
+}
+
+// Watch the directory so an atomic replacement does not lose the watch.
+fn watch_colors(path: PathBuf, cx: &mut App) -> Result<()> {
+    let (tx, mut changes) = futures::channel::mpsc::unbounded();
+    let target = path.clone();
+    let mut watcher =
+        notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
+            Err(error) => log::error!("watch Noctalia: {error}"),
+            Ok(event)
+                if !event.kind.is_access() && event.paths.iter().any(|p| target.starts_with(p)) =>
+            {
+                let _ = tx.unbounded_send(());
+            }
+            _ => {}
+        })?;
+    let parent = path
+        .parent()
+        .context("missing palette directory")?
+        .to_owned();
+    let mut watched = parent
+        .ancestors()
+        .find(|p| p.is_dir())
+        .context("missing config directory")?
+        .to_owned();
+    watcher.watch(&watched, RecursiveMode::NonRecursive)?;
     cx.spawn(async move |cx| {
-        loop {
-            cx.background_executor().timer(Duration::from_secs(1)).await;
-            cx.update(|cx| {
-                let mode = cx.window_appearance().into();
-                let now = (modified(&colors), mode);
-                if now == seen {
-                    return;
+        while changes.next().await.is_some() {
+            let Some(dir) = parent.ancestors().find(|p| p.is_dir()) else {
+                continue;
+            };
+            if dir != watched {
+                if let Err(error) = watcher.watch(dir, RecursiveMode::NonRecursive) {
+                    log::error!("watch {}: {error}", dir.display());
+                    continue;
                 }
-                seen = now;
-                let accent = colors.as_deref().and_then(read_accent);
-                cx.set_global(Desktop { accent, mode });
-                let choice = theme_choice(cx).to_owned();
-                if let Err(error) = switch_theme(&choice, cx) {
-                    log::error!("apply the desktop's accent and mode: {error:#}");
+                if let Err(error) = watcher.unwatch(&watched) {
+                    log::warn!("unwatch {}: {error}", watched.display());
                 }
-            });
+                watched = dir.to_owned();
+            }
+            cx.update(|cx| update_desktop(read_accent(&path), cx.global::<Desktop>().mode, cx));
         }
     })
     .detach();
+    Ok(())
 }
 
 fn read_accent(path: &std::path::Path) -> Option<Accent> {

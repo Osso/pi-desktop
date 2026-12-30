@@ -40,6 +40,8 @@ gpui-widgets = { git = "https://github.com/Osso/gpui-widgets", rev = "30f20f9e71
 log = "0.4.35"
 # Match TextView's Markdown parser so linkification skips code blocks and existing links.
 markdown = "1"
+# Follow Noctalia palette replacements without polling (also used by gpui-component).
+notify = "9"
 # Shared GPUI theme and bundled fonts.
 pi-theme = { git = "https://github.com/Osso/pi-theme" }
 # Desktop GPUI has no default HTTP client; fetch clicked image links off the UI thread.

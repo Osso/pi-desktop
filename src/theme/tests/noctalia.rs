@@ -4,6 +4,22 @@ use pi_theme::{DARK, LIGHT};
 
 const GOLD: u32 = 0xe6b450;
 
+fn wait_for_accent(cx: &mut gpui_kit::TestAppContext, expected: Option<u32>) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        cx.run_until_parked();
+        let actual = cx.update(|cx| crate::theme::desktop_accent(cx).map(|a| a.color));
+        if actual == expected {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "expected {expected:?}, got {actual:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 #[gpui_kit::test]
 fn noctalia_changes_follow_the_selected_theme(cx: &mut gpui_kit::TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -11,19 +27,16 @@ fn noctalia_changes_follow_the_selected_theme(cx: &mut gpui_kit::TestAppContext)
     const INK: u32 = 0x0b0e14;
     const GREEN: u32 = 0xaad94c;
     const PURPLE: u32 = 0xab12cd;
-    let write = |color: u32, seconds| {
+    let write = |color: u32| {
         let palette = serde_json::json!({
             "mPrimary": format!("#{color:06x}"),
             "mOnPrimary": format!("#{INK:06x}"),
         });
-        std::fs::write(&path, palette.to_string()).unwrap();
-        let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
-        std::fs::File::open(&path)
-            .unwrap()
-            .set_modified(time)
-            .unwrap();
+        let tmp = path.with_extension("new");
+        std::fs::write(&tmp, palette.to_string()).unwrap();
+        std::fs::rename(tmp, &path).unwrap();
     };
-    write(GOLD, 1);
+    write(GOLD);
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::follow_desktop(Some(path.clone()), ThemeMode::Light, cx);
@@ -31,18 +44,14 @@ fn noctalia_changes_follow_the_selected_theme(cx: &mut gpui_kit::TestAppContext)
         assert_eq!(cx.theme().primary, gpui_kit::rgb(GOLD).into());
         assert_eq!(cx.theme().primary_foreground, gpui_kit::rgb(INK).into());
     });
-    write(GREEN, 2);
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    cx.run_until_parked();
+    write(GREEN);
+    wait_for_accent(cx, Some(GREEN));
     cx.update(|cx| {
         assert_eq!(cx.theme().primary, gpui_kit::rgb(GREEN).into());
         crate::theme::switch_theme("Default Light", cx).unwrap();
     });
-    write(PURPLE, 3);
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    cx.run_until_parked();
+    write(PURPLE);
+    wait_for_accent(cx, Some(PURPLE));
     cx.update(|cx| {
         assert_eq!(cx.theme().theme_name().as_ref(), "Default Light");
         assert_eq!(cx.theme().primary, gpui_kit::rgb(PURPLE).into());
@@ -68,12 +77,7 @@ fn system_highlight_restores_theme_when_noctalia_disappears(cx: &mut gpui_kit::T
     const BERRY: u32 = 0xaa0044;
     let colors = serde_json::json!({"mPrimary": format!("#{BERRY:06x}"), "mOnPrimary": "#ffeedd"});
     std::fs::write(&path, colors.to_string()).unwrap();
-    let tick = |cx: &mut gpui_kit::TestAppContext| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(1));
-        cx.run_until_parked();
-    };
-    tick(cx);
+    wait_for_accent(cx, Some(BERRY));
     cx.update(|cx| {
         assert_eq!(cx.theme().primary, gpui_kit::rgb(EMERALD_500).into());
         cx.set_global(crate::theme::Highlight("Theme"));
@@ -81,7 +85,7 @@ fn system_highlight_restores_theme_when_noctalia_disappears(cx: &mut gpui_kit::T
         assert_eq!(cx.theme().primary, gpui_kit::rgb(BERRY).into());
     });
     std::fs::remove_file(path).unwrap();
-    tick(cx);
+    wait_for_accent(cx, None);
     cx.update(|cx| assert_eq!(cx.theme().primary, original));
 }
 
@@ -118,8 +122,13 @@ fn theme_after_the_desktop_turns_light(
         crate::theme::switch_theme(choice, cx).unwrap();
         assert_eq!(cx.theme().theme_name().as_ref(), DARK);
     });
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
+    let window = cx.add_window(|window, _| {
+        crate::theme::observe_mode(window);
+        gpui_kit::EmptyView
+    });
+    let platform = cx.test_window(window.into());
+    platform.simulate_appearance_change(gpui_kit::WindowAppearance::Dark);
+    platform.simulate_appearance_change(gpui_kit::WindowAppearance::Light);
     cx.run_until_parked();
     cx.update(|cx| (cx.theme().theme_name().to_string(), cx.theme().primary))
 }

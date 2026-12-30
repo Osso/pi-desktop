@@ -5490,6 +5490,7 @@ dependencies = [
  "gpui-widgets",
  "log",
  "markdown",
+ "notify",
  "pi-theme",
  "ring",
  "serde",
