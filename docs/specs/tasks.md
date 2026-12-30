@@ -14,6 +14,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 ### Panel
 
 - [ ] The checklist button in the session header opens and closes the panel. While open, it takes the place of the diff panel. It uses at most 34% of the window width to leave room for the conversation.
+- [ ] The panel starts closed, even if it was open when Desktop closed or Desktop restores unsent drafts.
 - [ ] **Original requests** lists `partial` and `missing` requests first. Opening an entry scrolls its title and actions to the top without reordering requests. **Implementation tasks** hides completed tasks whose title starts with `Pictures: `; their media shows under the linked request.
 - [x] Web addresses open in the browser; `lt-` ids open the task in the panel.
 - **Zoom** opens a request, task or walkthrough picture in the viewer. It opens at **Fit**, which never enlarges the picture. **100%** shows actual screen pixels; **−** and **+** step through 100, 125, 150, 200, 300 and 400%. Scroll or press the arrow keys to move around a larger picture. **Close** or Escape returns to the same step. Marked areas still navigate between steps.
@@ -74,7 +75,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 - [x] Then steer the selected project session with the item type, ID, title and text, and instructions to record the user's words, update state and evidence, and make the correction.
 - [x] In the steering message for a request or task, start the user's exact words on a separate line from the surrounding instructions. Preserve whitespace and line breaks, and add no punctuation to the user's text.
 - [x] Keep the text in the disabled field until the session accepts the message. Then close the field and show **Sent:** with the text. A failed or unconfirmed message keeps the text and offers **Retry message**, which does not repeat the comment.
-- [ ] Unsent text survives a normal Desktop close and restart in the window snapshot. The panel reopens, and the first listed request with a draft expands. Drafts are not sent until **Send**.
+- [ ] Unsent text survives a normal Desktop close and restart in the window snapshot. When the user opens the panel manually, the restored drafts are available and the first listed request with a draft expands. Drafts are not sent until **Send**.
 
 ## Implementation inventory
 
