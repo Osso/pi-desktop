@@ -1108,3 +1108,123 @@ fn a_password_prompt_row_opens_its_session_and_ctrl_i_goes_on_from_there(
         assert!(sent.iter().all(|f| f["type"] != "answer_question"));
     });
 }
+
+#[gpui_kit::test]
+fn an_unlisted_sessions_broker_row_opens_without_attaching_and_clears_on_exit(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::app::tests::{apply_frame, click, draw, open_chat};
+    use gpui_kit::{AppContext as _, ClipboardItem, VisualTestContext};
+    use serde_json::json;
+
+    const DIALOG: &str = "broker-secret-test";
+    const ROW: &str = "inbox-secret-0-broker-worker-broker-secret-test";
+    const DRAFT: &str = "Keep this draft";
+    const SECRET: &str = "dummy Ω phrase";
+
+    enum Exit {
+        Enter,
+        Cancel,
+        Timeout,
+    }
+
+    for exit in [Exit::Enter, Exit::Cancel, Exit::Timeout] {
+        let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.update(cx, |chat, cx| {
+                chat.input
+                    .update(cx, |input, cx| input.set_value(DRAFT, window, cx));
+                open_inbox(chat, cx);
+                chat.hosts.take_outbox(0);
+            });
+        })
+        .unwrap();
+        apply_frame(
+            &chat,
+            cx,
+            json!({
+                "type": "secret_prompts_updated", "revision": 10,
+                "secretPrompts": [{
+                    "sessionId": "broker-worker", "dialogId": DIALOG, "hostId": "agent-server",
+                    "rootRef": "agent-server/s1", "createdAt": "2026-12-30T13:00:00Z",
+                    "broker": {"hostId": "aso", "command": "secrets-broker-admin recover",
+                               "purpose": "Dummy purpose"}
+                }]
+            }),
+        );
+        chat.read_with(cx, |chat, _| assert!(chat.broker.is_none()));
+        click(cx, window, ROW);
+        draw(cx, window);
+        assert!(
+            VisualTestContext::from_window(window, cx)
+                .debug_bounds("broker-root")
+                .is_some(),
+            "the listed root is linked even though the worker is unlisted"
+        );
+        let field = chat.update(cx, |chat, cx| {
+            assert!(chat.is_open(0, "s1"));
+            assert!(chat.session.dialog.is_none());
+            assert!(
+                chat.hosts.take_outbox(0).is_empty(),
+                "opening sent a command"
+            );
+            let field = &chat
+                .broker
+                .as_ref()
+                .expect("independent broker panel")
+                .input;
+            assert!(field.read(cx).is_masked());
+            field.clone()
+        });
+
+        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(SECRET.into())));
+        cx.simulate_keystrokes(window, "secondary-v");
+        draw(cx, window);
+        chat.update(cx, |chat, cx| {
+            assert_eq!(field.read(cx).value(), SECRET);
+            assert!(field.read(cx).is_masked());
+            assert_eq!(chat.input.read(cx).value(), DRAFT);
+            assert!(chat.hosts.take_outbox(0).is_empty(), "paste sent a command");
+        });
+
+        match exit {
+            Exit::Enter => cx.simulate_keystrokes(window, "enter"),
+            Exit::Cancel => click(cx, window, "broker-cancel"),
+            Exit::Timeout => apply_frame(
+                &chat,
+                cx,
+                json!({"type": "secret_prompts_updated", "revision": 11, "secretPrompts": []}),
+            ),
+        }
+        draw(cx, window);
+        let frames = chat.update(cx, |chat, cx| {
+            assert!(chat.broker.is_none());
+            assert!(matches!(chat.view, super::View::Inbox { open: None }));
+            assert!(chat.is_open(0, "s1"));
+            assert_eq!(field.read(cx).value(), "");
+            assert_eq!(chat.input.read(cx).value(), DRAFT);
+            chat.hosts.take_outbox(0)
+        });
+        if matches!(exit, Exit::Timeout) {
+            assert!(frames.is_empty(), "timeout sent a command");
+            assert!(
+                VisualTestContext::from_window(window, cx)
+                    .debug_bounds(ROW)
+                    .is_none()
+            );
+            continue;
+        }
+        assert_eq!(frames.len(), 1);
+        let answer = &frames[0];
+        assert_eq!(answer["type"], "answer_secret_prompt");
+        assert_eq!(answer["hostId"], "agent-server");
+        assert_eq!(answer["dialogId"], DIALOG);
+        if matches!(exit, Exit::Enter) {
+            assert_eq!(answer["value"], SECRET);
+            assert!(answer.get("cancelled").is_none());
+        } else {
+            assert_eq!(answer["cancelled"], true);
+            assert!(answer.get("value").is_none());
+        }
+    }
+}
