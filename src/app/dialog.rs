@@ -16,6 +16,7 @@ use crate::dialog::{Dialog, DialogKind};
 
 pub(super) struct DialogPanel {
     dialog: Dialog,
+    broker: Option<crate::server::SecretPrompt>,
     /// Highlighted `select` option.
     selected: usize,
     focus: FocusHandle,
@@ -45,10 +46,40 @@ impl ChatView {
         true
     }
 
+    fn broker_prompt(&self) -> Option<&crate::server::SecretPrompt> {
+        let selected = self.session.selected.as_ref()?;
+        self.hosts.list[selected.host]
+            .secret_prompts
+            .iter()
+            .find(|prompt| {
+                prompt.session_id == selected.session_id
+                    && prompt.broker.is_some()
+                    && !self
+                        .hosts
+                        .secret_answer_in_flight(selected.host, &prompt.dialog_id)
+            })
+    }
+
+    fn displayed_broker(&self) -> Option<&crate::server::SecretPrompt> {
+        self.session.dialog.as_ref()?.broker.as_ref()
+    }
+
     /// Rebuild the dialog panel when the active dialog changed.
     pub(super) fn sync_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(prompt) = self.broker_prompt() {
+            if self.displayed_broker() != Some(prompt) {
+                self.session.dialog = Some(open_broker(prompt.clone(), window, cx));
+            }
+            return;
+        }
         let active = self.session.main.active_dialog();
-        if active.map(|d| &d.id) == self.session.dialog.as_ref().map(|p| &p.dialog.id) {
+        let panel = self.session.dialog.as_ref();
+        if let Some(TextEntry::Input(input)) = panel
+            .filter(|p| p.broker.is_some())
+            .and_then(|p| p.text.as_ref())
+        {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        } else if active.map(|d| &d.id) == panel.map(|p| &p.dialog.id) {
             return;
         }
         let closed = self.session.dialog.is_some();
@@ -96,15 +127,47 @@ impl ChatView {
         }
     }
 
+    fn finish_broker(&mut self, cancel: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = &self.session.dialog else {
+            return;
+        };
+        let Some(TextEntry::Input(input)) = &panel.text else {
+            return;
+        };
+        let Some(selected) = &self.session.selected else {
+            return;
+        };
+        if panel.broker.as_ref() != self.broker_prompt() {
+            return;
+        }
+        let value = (!cancel).then(|| input.read(cx).value().to_string());
+        if let Err(error) = self
+            .hosts
+            .answer_secret_prompt(selected.host, &panel.dialog.id, value)
+        {
+            self.session_action_errors.push(error);
+        } else {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+            self.session.dialog = None;
+            self.flush(cx);
+            self.input.update(cx, |input, cx| input.focus(window, cx));
+        }
+        cx.notify();
+    }
+
     fn answer_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(response) = self.dialog_answer(cx) {
+        if self.displayed_broker().is_some() {
+            self.finish_broker(false, window, cx);
+        } else if let Some(response) = self.dialog_answer(cx) {
             self.finish_dialog(response, window, cx);
         }
     }
 
     /// Esc (see `ChatView::render`) or Cancel.
     pub(super) fn cancel_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(response) = self
+        if self.displayed_broker().is_some() {
+            self.finish_broker(true, window, cx);
+        } else if let Some(response) = self
             .session
             .dialog
             .as_ref()
@@ -168,13 +231,15 @@ impl ChatView {
                 &LinkOrigin::Session,
             )
         };
+        let broker = panel.broker.as_ref().and_then(|p| p.broker.as_ref());
         let body = match (&panel.dialog.kind, &panel.text) {
             (DialogKind::Select { options }, _) => Self::render_dialog_options(panel, options, cx),
             (DialogKind::Confirm { message }, _) => {
                 dialog_text("message", message).into_any_element()
             }
             (DialogKind::Input { secret, .. }, Some(TextEntry::Input(input))) => {
-                super::field::field(dialog_input(input, *secret), input, cx).into_any_element()
+                let reveal = *secret && broker.is_none();
+                super::field::field(dialog_input(input, reveal), input, cx).into_any_element()
             }
             (_, Some(TextEntry::Editor(editor))) => {
                 super::field::field(Textarea::new(editor), editor, cx).into_any_element()
@@ -183,6 +248,7 @@ impl ChatView {
         };
         let (answer, cancel) = match panel.dialog.kind {
             DialogKind::Confirm { .. } => ("Yes", "No"),
+            _ if broker.is_some() => ("Send to broker", "Cancel"),
             _ => ("Answer", "Cancel"),
         };
         let confirm = matches!(panel.dialog.kind, DialogKind::Confirm { .. });
@@ -198,6 +264,16 @@ impl ChatView {
                         .debug_selector(|| "dialog-title".into())
                         .child(dialog_text("title", &panel.dialog.title)),
                 )
+                .when_some(broker, |panel, broker| {
+                    panel.child(
+                        v_flex()
+                            .gap_1()
+                            .debug_selector(|| "broker-context".into())
+                            .child(format!("Host: {}", broker.host_id))
+                            .child(format!("Command: {}", broker.command))
+                            .child(format!("Purpose: {}", broker.purpose)),
+                    )
+                })
                 .child(body)
                 .child(
                     h_flex()
@@ -267,6 +343,24 @@ fn dialog_input(input: &Entity<InputState>, secret: bool) -> Input {
     Input::new(input).when(secret, |input| input.mask_toggle())
 }
 
+fn open_broker(
+    prompt: crate::server::SecretPrompt,
+    window: &mut Window,
+    cx: &mut Context<ChatView>,
+) -> DialogPanel {
+    let dialog = Dialog {
+        id: prompt.dialog_id.clone(),
+        title: "Secrets Broker".into(),
+        kind: DialogKind::Input {
+            placeholder: String::new(),
+            secret: true,
+        },
+    };
+    let mut panel = open_panel(dialog, window, cx);
+    panel.broker = Some(prompt);
+    panel
+}
+
 fn open_panel(dialog: Dialog, window: &mut Window, cx: &mut Context<ChatView>) -> DialogPanel {
     let focus = cx.focus_handle();
     let mut subscriptions = Vec::new();
@@ -294,6 +388,7 @@ fn open_panel(dialog: Dialog, window: &mut Window, cx: &mut Context<ChatView>) -
     };
     DialogPanel {
         dialog,
+        broker: None,
         selected: 0,
         focus,
         text,
@@ -469,6 +564,72 @@ mod tests {
             assert!(chat.session.dialog.is_none());
             assert!(chat.session.main.active_dialog().is_none());
         });
+    }
+
+    #[gpui_kit::test]
+    fn broker_paste_is_masked_and_sent_only_to_the_server(cx: &mut TestAppContext) {
+        for action in ["enter", "escape", "timeout"] {
+            let (window, chat) = open_chat(cx);
+            chat.update(cx, |chat, cx| {
+                chat.links.clear();
+                chat.hosts.receive(0, json!({"type":"secret_prompts_updated","revision":10,
+                    "secretPrompts":[{"sessionId":"s1","dialogId":"broker-secret-test","hostId":"agent-server",
+                    "title":"secrets-broker-admin recover","createdAt":"2026-12-30T13:00:00.000Z",
+                    "broker":{"hostId":"agent-server","command":"secrets-broker-admin recover","purpose":"Dummy purpose"}}]}));
+                cx.notify();
+            });
+            draw(cx, window);
+            let field = chat.read_with(cx, |chat, cx| {
+                let panel = chat.session.dialog.as_ref().unwrap();
+                let Some(TextEntry::Input(input)) = &panel.text else {
+                    panic!("missing broker input")
+                };
+                assert!(input.read(cx).is_masked());
+                input.clone()
+            });
+            let dummy = "dummy Ω phrase";
+            cx.update(|cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(dummy.into()))
+            });
+            cx.simulate_keystrokes(window, "secondary-v");
+            draw(cx, window);
+            chat.read_with(cx, |chat, cx| {
+                assert_eq!(field.read(cx).value(), dummy);
+                assert_eq!(chat.input.read(cx).value(), "");
+            });
+            if action == "timeout" {
+                chat.update(cx, |chat, cx| {
+                    chat.hosts.receive(
+                        0,
+                        json!({"type":"secret_prompts_updated","revision":11,"secretPrompts":[]}),
+                    );
+                    cx.notify();
+                });
+            } else {
+                cx.simulate_keystrokes(window, action);
+            }
+            draw(cx, window);
+            chat.update(cx, |chat, cx| {
+                assert!(chat.session.dialog.is_none(), "{action}");
+                assert_eq!(chat.input.read(cx).value(), "");
+                let frames = chat.hosts.take_outbox(0);
+                assert_eq!(field.read(cx).value(), "");
+                if action == "timeout" {
+                    assert!(frames.is_empty());
+                    return;
+                }
+                assert_eq!(frames.len(), 1);
+                let frame = &frames[0];
+                assert_eq!(frame["type"], "answer_secret_prompt");
+                assert_eq!(frame["dialogId"], "broker-secret-test");
+                if action == "enter" {
+                    assert_eq!(frame["value"], dummy);
+                } else {
+                    assert_eq!(frame["cancelled"], true);
+                    assert!(frame.get("value").is_none());
+                }
+            });
+        }
     }
 
     #[gpui_kit::test]
