@@ -158,6 +158,9 @@ const STRONG_LIGHT: [(u32, u32); 9] = [
 fn pi_themes(cx: &App) -> serde_json::Value {
     let mut set = pi_theme::theme_set_in(desktop_accent(cx));
     for theme in set["themes"].as_array_mut().into_iter().flatten() {
+        if cfg!(target_os = "macos") {
+            theme["mono_font.family"] = "Menlo".into();
+        }
         if theme["name"] == LIGHT {
             pi_theme::replace_colors(theme, &STRONG_LIGHT);
             theme["colors"]["border"] = "#00000038".into();

@@ -298,7 +298,14 @@ fn the_strong_colors_leave_other_themes_alone(cx: &mut gpui_kit::TestAppContext)
             let themes = set["themes"].as_array().unwrap().iter();
             themes.cloned().find(|theme| theme["name"] == DARK).unwrap()
         };
-        assert_eq!(dark(&ours), dark(&shared));
+        let mut expected = dark(&shared);
+        if cfg!(target_os = "macos") {
+            expected["mono_font.family"] = "Menlo".into();
+        }
+        assert_eq!(dark(&ours), expected);
+        for theme in ours["themes"].as_array().unwrap() {
+            assert_eq!(theme["mono_font.family"], expected["mono_font.family"]);
+        }
         let error = super::tokens::error(cx);
         assert_eq!(super::tokens::small_text(error, cx), error);
 
