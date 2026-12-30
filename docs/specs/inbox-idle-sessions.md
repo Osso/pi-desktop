@@ -6,7 +6,7 @@ An idle session is a server worker on an online machine whose summary reports `t
 
 ## What it must do
 
-- [x] List open password prompts (`ask_secret`) of every machine above the questions, oldest first, with the first line of the title, the machine and the session (user decision 2026-12-24). They count in the sidebar Inbox badge. A click, Enter or Ctrl+I opens the prompt's session, where the password is typed. The Inbox never takes or sends the password. The rows come from `secretPrompts` in the `list_questions` reply; a server without that list shows none.
+- [x] List open password prompts from every machine above the questions, oldest first, with a title, the machine and the session. They count in the sidebar Inbox badge. For an ordinary `ask_secret` prompt, show the first line of its title. A click, Enter or Ctrl+I opens its session, where the password is entered and sent outside the Inbox (user decision 2026-12-24). Broker prompts use the separate Inbox dialog below. The rows come from `secretPrompts` in the `list_questions` reply; a server without that list shows none.
 - [x] Add and remove these rows as soon as a prompt opens or closes: `secret_prompts_updated` carries the full list of the hub's online machines and replaces the old one, unless its `revision` is not newer.
 - [x] A question row shows only the first paragraph of the question, on one line.
 - [x] An image or PDF link in a question opens without opening the question's session (user report 2026-12-27). The file comes from the machine of the session that asked, never from the machine of the open session. On another machine its pi server reads the file as that session sees it, also when the session is unloaded. If no connected machine lists that session, nothing is read and an error is shown. A file that cannot be read gives an error with the machine and the cause.
@@ -35,10 +35,11 @@ Both actions save to `~/.config/pi-desktop/inbox-dismissed` (or `$XDG_CONFIG_HOM
 
 ### Broker prompts
 
-- [x] Open a broker prompt in its own Inbox dialog without attaching to a session. Use the top-level `rootRef` to link to the originating session by name when listed. Otherwise show the reference as text. Only Pi server can mark a prompt as a broker prompt and supply its broker metadata (`hostId`, `command`, and `purpose`). Show those three fields in the panel. Show the fixed title **Secrets Broker** and submit label **Send to broker**. Ordinary `ask_secret` prompts keep their existing behavior.
+- [x] Use the server-supplied `broker` object (`hostId`, `command`, and `purpose`) and require `rootRef` at the top level of the prompt, not inside `broker`. Title the Inbox row `Broker: <command>` using the first line of the command, not the prompt title.
+- [x] A click, Enter or Ctrl+I on a broker row opens a separate Inbox dialog without attaching to or switching sessions. Show **Secrets Broker**, the broker host, command and purpose, and the **Send to broker** button. Show the root session's label as a link if that session is listed in the same account. Only following that link opens the session. If it is not listed, show the `rootRef` as plain text.
 - [x] Keep the value masked at all times. Allow paste, but do not offer a reveal control. Keep the value only in the open input field until it is sent or cleared. Do not put it in drafts, logs, or saved session or application state.
-- [x] Send `answer_secret_prompt` with the prompt's `dialogId`. Route it to the source server with the outer host field, not the host shown in the panel. Send either `value` (1 to 8192 UTF-8 bytes, inclusive) or `cancelled: true`, never both. Do not send an invalid value.
-- [x] Clear the input and close the panel on submission or cancellation. When Pi server removes a timed-out prompt, remove its Inbox row and clear and close its panel if open. Do not send an answer on timeout.
+- [x] Send `answer_secret_prompt` with the prompt's `dialogId` to the server that owns the prompt, not to the host shown in the dialog. Through the hub, use the prompt's outer `hostId`. On a direct connection, omit `hostId`. Send either `value` (1 to 8192 UTF-8 bytes, inclusive) or `cancelled: true`, never both. Do not send an invalid value.
+- [x] When Desktop queues a valid answer or cancellation, clear the input and return to the Inbox list. When Pi server removes a timed-out prompt, remove its Inbox row and clear and close its dialog if open. Do not send an answer on timeout.
 
 ## How it works
 
@@ -49,6 +50,7 @@ Both actions save to `~/.config/pi-desktop/inbox-dismissed` (or `$XDG_CONFIG_HOM
 
 - `src/server/inbox.rs`: `Hosts::secret_prompts` orders the password prompts; `Hosts::idle_sessions` filters and orders the listed sessions.
 - `src/app/inbox.rs`: the session panel and dismissal actions.
+- `src/app/broker.rs`: the separate broker dialog, its masked field and its root session link.
 - `src/app/inbox/list.rs`: rows, Unload, Stop, Dismiss, the Always ignore menu, Ctrl+I and the badge count.
 - `src/server/dismissed.rs`: the saved dismissals.
 - `src/app/linked_file.rs`: `ChatView::link_source` finds the machine and session behind a link; `linked_file` reads the file here or asks for it with `read_session_file`.
@@ -59,6 +61,8 @@ Both actions save to `~/.config/pi-desktop/inbox-dismissed` (or `$XDG_CONFIG_HOM
 - `src/server/tests.rs`: idle sessions of an offline machine are left out.
 - `src/app/inbox.rs`: prompt from the panel with the last reply shown (the already open session, and one that attaches first), a shell command from the panel, badge and Ctrl+I order with excluded sessions, Stop on one row, Dismiss until the next turn, and a held click on a session that started working.
 - `src/server/tests/inbox.rs`: password prompts from the question list, their order, an older server without them, and updates that replace them on every machine.
+- `src/server/tests/broker_prompts.rs`: top-level `rootRef`, broker row title and root label, answer routing, value limits, and prompt removal.
+- `src/app/inbox/tests.rs`: `an_unlisted_sessions_broker_row_opens_without_attaching_and_clears_on_exit` checks the root link, no session attachment, masked paste, and cleanup on submit, cancel or timeout.
 - `src/app/inbox/tests.rs`: a password prompt row opens its session, and Ctrl+I goes on from there; a Supervisor wait hides the open session and another one until it ends; Unload on one row is sent once and a refusal shows a notification; choose Always ignore from the idle row menu and check the badge, questions and worker.
 - `src/app/image_view/tests.rs`: image and PDF links in a question while another session is open, on this computer and on another machine; a question whose session is not listed.
 - `src/app/linked_file.rs`: the error names the machine and the cause; an older pi server; a lost connection.
