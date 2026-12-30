@@ -39,19 +39,7 @@ pub struct Account {
     /// Outer command ids: the machine they were for (None: the hub's own
     /// commands) and what they were for.
     pending: HashMap<String, (Option<usize>, Pending)>,
-    outbox: Outbox,
-}
-
-#[derive(Default)]
-struct Outbox(Vec<Value>);
-
-impl std::fmt::Debug for Outbox {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // A queued frame can carry a broker secret.
-        f.debug_struct("Outbox")
-            .field("len", &self.0.len())
-            .finish()
-    }
+    outbox: Vec<Value>,
 }
 
 impl Account {
@@ -77,7 +65,7 @@ impl Account {
             direct: false,
             lost: false,
             pending: HashMap::new(),
-            outbox: Outbox::default(),
+            outbox: Vec::new(),
         }
     }
 
@@ -218,7 +206,7 @@ impl Hosts {
     pub fn connected(&mut self, account: usize) {
         let acc = &mut self.accounts[account];
         acc.pending.clear();
-        acc.outbox.0.clear();
+        acc.outbox.clear();
         acc.authsudo_proof = AuthsudoProof::NotRequired;
         acc.status = Status::Unknown;
         self.request(
@@ -235,7 +223,7 @@ impl Hosts {
     pub fn disconnected(&mut self, account: usize, reason: String) -> Option<(usize, String)> {
         let acc = &mut self.accounts[account];
         acc.pending.clear();
-        acc.outbox.0.clear();
+        acc.outbox.clear();
         acc.authsudo_proof = AuthsudoProof::NotRequired;
         acc.status = Status::Offline(reason);
         acc.lost = true;
@@ -288,7 +276,7 @@ impl Hosts {
 
     /// Commands to write to account `account`'s hub, in order.
     pub fn take_outbox(&mut self, account: usize) -> Vec<Value> {
-        std::mem::take(&mut self.accounts[account].outbox.0)
+        std::mem::take(&mut self.accounts[account].outbox)
     }
 
     fn request(
@@ -323,7 +311,7 @@ impl Hosts {
     ) {
         let acc = &mut self.accounts[account];
         acc.pending.insert(id, (host, pending));
-        acc.outbox.0.push(command);
+        acc.outbox.push(command);
     }
 
     /// Sign an authsudo approval's answer on the primary account's own hub;
@@ -780,48 +768,6 @@ impl Hosts {
         self.send_answer(ix, question_id, command, pending)
     }
 
-    /// Submit or cancel a broker prompt. Its value goes only in the frame,
-    /// never in the pending receipt.
-    pub fn answer_secret_prompt(
-        &mut self,
-        host: usize,
-        dialog_id: &str,
-        value: Option<String>,
-    ) -> Result<(), String> {
-        let machine = &self.list[host];
-        let account = machine.account;
-        self.require_hub(account)?;
-        machine.require_online()?;
-        let is_current = machine
-            .secret_prompts
-            .iter()
-            .any(|prompt| prompt.is_broker_dialog(dialog_id));
-        if !is_current {
-            return Err("The broker prompt is no longer open".into());
-        }
-        if self.secret_answer_in_flight(host, dialog_id) {
-            return Err("An answer is already being sent for this broker prompt".into());
-        }
-        let mut command = secret_answer_frame(dialog_id, value)?;
-        let route = (!machine.direct).then_some(host);
-        let (_, id) = self.address_command(route, &mut command);
-        let pending = Pending::SecretAnswer {
-            dialog_id: dialog_id.to_owned(),
-        };
-        self.enqueue(account, Some(host), id, command, pending);
-        Ok(())
-    }
-
-    pub(crate) fn secret_answer_in_flight(&self, host: usize, dialog_id: &str) -> bool {
-        self.account_of(host)
-            .pending
-            .values()
-            .any(|(target, pending)| {
-                *target == Some(host)
-                    && matches!(pending, Pending::SecretAnswer { dialog_id: id } if id == dialog_id)
-            })
-    }
-
     /// Assign the request id, sign when required, and enqueue. On failure
     /// nothing is enqueued and the question can be answered again.
     fn send_answer(
@@ -1223,23 +1169,6 @@ impl Hosts {
             }
         }
     }
-}
-
-fn secret_answer_frame(dialog_id: &str, value: Option<String>) -> Result<Value, String> {
-    const MAX_BROKER_SECRET_BYTES: usize = 8192;
-    let mut command = json!({"type": "answer_secret_prompt", "dialogId": dialog_id});
-    match value {
-        Some(value) if (1..=MAX_BROKER_SECRET_BYTES).contains(&value.len()) => {
-            command["value"] = Value::String(value);
-        }
-        Some(_) => {
-            return Err(format!(
-                "The broker secret must contain 1 to {MAX_BROKER_SECRET_BYTES} UTF-8 bytes"
-            ));
-        }
-        None => command["cancelled"] = Value::Bool(true),
-    }
-    Ok(command)
 }
 
 /// A hello's authsudo proof state: required only on the primary account's

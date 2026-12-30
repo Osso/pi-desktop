@@ -329,25 +329,17 @@ impl ChatView {
     /// A password prompt is open while its session's transcript shows.
     fn is_open_inbox_entry(&self, entry: &InboxOpen) -> bool {
         match entry {
-            InboxOpen::Secret(host, session_id, id) if !self.is_broker_entry(*host, id) => {
+            InboxOpen::Secret(host, session_id, _) => {
                 matches!(self.view, View::Transcript) && self.is_open(*host, session_id)
             }
             _ => self.inbox_entry() == Some(entry),
         }
     }
 
-    fn is_broker_entry(&self, host: usize, id: &str) -> bool {
-        self.hosts.list[host]
-            .secret_prompts
-            .iter()
-            .any(|p| p.dialog_id == id && p.broker.is_some())
-    }
-
-    /// Only extension prompts require a session attachment.
+    /// Show `entry`'s panel; an idle session is opened (attached) first. A
+    /// password prompt shows in its session, which replaces the inbox.
     fn open_inbox_entry(&mut self, entry: InboxOpen, cx: &mut Context<Self>) {
-        if let InboxOpen::Secret(host, session_id, id) = &entry
-            && !self.is_broker_entry(*host, id)
-        {
+        if let InboxOpen::Secret(host, session_id, _) = &entry {
             self.open_session(*host, session_id, cx);
             return;
         }

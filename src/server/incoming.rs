@@ -61,7 +61,6 @@ impl Host {
             } => self.on_attached(session_id, attempt, mode, data),
             Pending::Rpc { .. } => vec![HostEvent::Rpc(data["response"].take())],
             Pending::Answer { question_id } => self.on_answer_reply(question_id, data),
-            Pending::SecretAnswer { dialog_id } => self.remove_broker_prompt(&dialog_id),
             Pending::ListDirectory { path } => vec![HostEvent::Listed {
                 path,
                 dirs: subdirectories(&data["entries"]),
@@ -184,24 +183,8 @@ impl Host {
         vec![HostEvent::Moved(Box::new(moved)), HostEvent::Changed]
     }
 
-    fn remove_broker_prompt(&mut self, dialog_id: &str) -> Vec<HostEvent> {
-        self.secret_prompts
-            .retain(|prompt| !prompt.is_broker_dialog(dialog_id));
-        vec![HostEvent::Changed]
-    }
-
     pub(super) fn on_failure(&mut self, pending: Pending, error: &Value) -> Vec<HostEvent> {
         let code = error["code"].as_str().unwrap_or_default();
-        if let Pending::SecretAnswer { dialog_id } = pending {
-            if code == "already_resolved" {
-                return self.remove_broker_prompt(&dialog_id);
-            }
-            // A server error could echo the submitted value.
-            return vec![HostEvent::Failed(format!(
-                "Could not answer the broker prompt on {}",
-                self.host_id
-            ))];
-        }
         let text = error_text(error);
         let machine = self.host_id.clone();
         let failure = Failure {

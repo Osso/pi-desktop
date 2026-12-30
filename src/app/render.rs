@@ -99,7 +99,6 @@ impl ChatView {
         window.set_rem_size(cx.theme().font_size);
         self.open_restored_session(cx);
         self.sync_questions(window, cx);
-        self.sync_broker(window, cx);
         for error in self.session_action_errors.drain(..) {
             log::warn!("{error}");
             window.push_notification(Notification::error(error), cx);
@@ -135,7 +134,6 @@ impl ChatView {
     ) {
         let input_owns_keyboard = self.tasks.focused(window, cx)
             || show_composer
-            || self.broker.is_some()
             || questions_visible
             || self.sessions_view().is_some()
             || self.new_session_shown()
@@ -180,9 +178,6 @@ impl ChatView {
         }
         if let View::Subscriptions(timeline) = self.view {
             return self.render_subscriptions(timeline, cx);
-        }
-        if let Some(panel) = self.render_broker(cx) {
-            return panel;
         }
         if let Some(inbox) = self.render_inbox_view(cx) {
             return self.body_with_questions(inbox, cx);

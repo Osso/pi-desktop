@@ -19,12 +19,7 @@ impl ChatView {
     fn wanted_questions(&self) -> Option<(Option<usize>, &crate::questions::QuestionsRequest)> {
         if matches!(
             self.view,
-            View::AccessRequests
-                | View::Sessions(_)
-                | View::NewSession(_)
-                | View::Inbox {
-                    open: Some(super::InboxOpen::Secret(..))
-                }
+            View::AccessRequests | View::Sessions(_) | View::NewSession(_)
         ) {
             return None;
         }

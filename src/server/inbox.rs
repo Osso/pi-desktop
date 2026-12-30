@@ -1,7 +1,6 @@
 //! The merged inbox: open questions for the user from every machine, and
 //! idle server sessions waiting for a prompt.
 
-use super::summary::split_root_ref;
 use super::*;
 
 /// One open question in the merged inbox, keyed by `(host_id, question_id)`.
@@ -94,8 +93,8 @@ impl Hosts {
         items
     }
 
-    /// Open secret prompts from every machine, oldest first, excluding
-    /// broker prompts whose answer is in flight.
+    /// Open password prompts from every machine, oldest first; those of an
+    /// unreachable hub stay as last known (a hub lists only online machines).
     pub fn secret_prompts(&self) -> Vec<SecretPromptItem> {
         let mut items: Vec<_> = self
             .list
@@ -104,15 +103,12 @@ impl Hosts {
             .flat_map(|(ix, host)| {
                 host.secret_prompts
                     .iter()
-                    .filter(move |prompt| {
-                        let sending = prompt.broker.is_some()
-                            && self.secret_answer_in_flight(ix, &prompt.dialog_id);
-                        !sending
-                    })
                     .map(move |prompt| SecretPromptItem {
                         host: ix,
                         host_id: host.host_id.clone(),
-                        session: self.secret_prompt_session_label(ix, prompt),
+                        session: host
+                            .session(&prompt.session_id)
+                            .map_or_else(|| short_id(&prompt.session_id), SessionSummary::label),
                         prompt: prompt.clone(),
                         state: match host.is_online() {
                             true => InboxState::Waiting,
@@ -123,17 +119,6 @@ impl Hosts {
             .collect();
         items.sort_by_key(|item| item.prompt.created_at_ms);
         items
-    }
-
-    fn secret_prompt_session_label(&self, host: usize, prompt: &SecretPrompt) -> String {
-        if let Some(broker) = &prompt.broker {
-            return self
-                .broker_root_session(host, &broker.root_ref)
-                .map_or_else(|| broker.root_ref.clone(), |(_, session)| session.label());
-        }
-        self.list[host]
-            .session(&prompt.session_id)
-            .map_or_else(|| short_id(&prompt.session_id), SessionSummary::label)
     }
 
     /// Idle server workers on every online machine, idle longest first. The
@@ -249,8 +234,10 @@ impl Hosts {
 
     fn question_label(&self, host: &Host, machine: &str, id: &str, q: &QuestionSummary) -> String {
         let lookup = |machine: &str, id: &str| {
-            self.listed_session(host.user(), machine, id)
-                .map(|(_, session)| session)
+            self.list
+                .iter()
+                .find(|h| h.user() == host.user() && h.host_id == machine)
+                .and_then(|h| h.session(id))
         };
         let summary = lookup(machine, id);
         if q.approval_root().is_some() {
@@ -268,30 +255,6 @@ impl Hosts {
             return format!("{source} ({owner} · {})", parent.label());
         }
         source
-    }
-
-    fn listed_session(
-        &self,
-        user: usize,
-        machine: &str,
-        id: &str,
-    ) -> Option<(usize, &SessionSummary)> {
-        let (ix, host) = self
-            .list
-            .iter()
-            .enumerate()
-            .find(|(_, host)| host.user() == user && host.host_id == machine)?;
-        Some((ix, host.session(id)?))
-    }
-
-    /// The listed root session that started a broker prompt, within its own account.
-    pub(crate) fn broker_root_session(
-        &self,
-        host: usize,
-        root_ref: &str,
-    ) -> Option<(usize, &SessionSummary)> {
-        let (machine, id) = split_root_ref(root_ref)?;
-        self.listed_session(self.list.get(host)?.user(), machine, id)
     }
 
     /// The machine and ID of the session that asked an open question.

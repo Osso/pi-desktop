@@ -252,9 +252,6 @@ enum Pending {
     Answer {
         question_id: String,
     },
-    SecretAnswer {
-        dialog_id: String,
-    },
     ListDirectory {
         path: String,
     },
@@ -366,7 +363,7 @@ pub struct Host {
     pub archived: Vec<SessionSummary>,
     /// Open questions by id; kept while offline.
     pub questions: BTreeMap<String, QuestionSummary>,
-    /// Open secret prompts; only session dialogs stay cached when the link ends.
+    /// Open password prompts; kept while the hub is unreachable.
     pub secret_prompts: Vec<SecretPrompt>,
     /// Questions with an `answer_question` in flight.
     answering: HashSet<String>,
@@ -453,7 +450,6 @@ impl Host {
     /// last known. Returns the session that was attached.
     fn reset_link(&mut self) -> Option<String> {
         self.answering.clear();
-        self.secret_prompts.retain(|prompt| prompt.broker.is_none());
         self.device_requests.clear();
         self.logins = LoginList::default();
         self.quotas = ProjectQuotaList::default();
@@ -947,8 +943,8 @@ pub use subscriptions::{LimitUse, Subscription, Subscriptions};
 #[cfg(test)]
 pub use summary::FolderAction;
 pub use summary::{
-    AttachedTurn, BrokerPrompt, DiskSpace, Load, QuestionSummary, SecretPrompt, SessionMove,
-    SessionSummary, SessionTurn, session_busy,
+    AttachedTurn, DiskSpace, Load, QuestionSummary, SecretPrompt, SessionMove, SessionSummary,
+    SessionTurn, session_busy,
 };
 use summary::{SessionIdSource, short_id};
 pub(crate) use summary::{unix_millis_of, unix_seconds_of};

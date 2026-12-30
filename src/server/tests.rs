@@ -3,7 +3,6 @@ use crate::questions::QuestionsRequest;
 
 mod attachment_recovery;
 mod authsudo_answers;
-mod broker_prompts;
 mod device_requests;
 mod direct_link;
 mod directories_and_moves;
