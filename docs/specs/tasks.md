@@ -6,9 +6,9 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Access and dependencies
 
-- [x] Use `/usr/local/bin/lt` as `pi-desktop` for all tracker calls, including attachments. Only `lt` obtains the address, CA and token from Secrets Broker. Desktop must not read the token. Send JSON on stdin. Ignore `LT_DB` and stop each attempt after 30 seconds. Show errors in the panel.
+- [x] Use `/usr/local/bin/lt api --status` as `pi-desktop` for all tracker calls, including attachments. Only `lt` obtains the address, CA and token from Secrets Broker. Desktop must not read the token. Send JSON on stdin. Ignore `LT_DB` and stop each attempt after 30 seconds. Show errors in the panel.
 - [ ] Require `ffmpeg` and `ffprobe` on `PATH` for video attachments. If either is missing, that video shows an error; requests, tasks and pictures still work.
-- [x] Retry transient read failures and report refusals. Do not repeat a save automatically.
+- [x] Try a read at most three times for an incomplete reply or HTTP 429, 502, 503 or 504. Honor `Retry-After`; report the error instead of waiting more than five seconds. Do not repeat a save automatically.
 
 ### Panel
 
@@ -80,6 +80,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 - `src/app/tasks.rs`: panel state, polling and drafts
 - `src/app/tasks/api.rs`: tracker calls and project mapping
+- `src/app/tasks/api/lt.rs`: run `lt`, limit request time and interpret status and `Retry-After`
 - `src/app/tasks/api/walkthrough.rs`: walkthrough data and calls
 - `src/app/tasks/presentation.rs`: opens and asks for walkthroughs; keeps step notes
 - `src/app/tasks/walkthrough.rs`, `src/app/tasks/walkthrough/`: walkthrough page and pictures
@@ -95,7 +96,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ## Tests asserting this spec
 
-- Unit tests in `src/app/tasks/api.rs`, `links.rs` and `media.rs`. The API tests use a test-only `lt` stand-in and a loopback server.
+- Unit tests in `src/app/tasks/api.rs`, `links.rs` and `media.rs`. The API tests use `tests/fixtures/tasks_lt.py` as a test-only `lt` stand-in and a loopback server.
 
 - `src/app/tasks/view.rs` checks that an opened request scrolls its actions to the top.
 - `src/app/tasks/tests.rs` checks when **Fill Tasks** can be used again, stopping the poll, keeping the text after a failed refresh or task comment, and restoring serialized change drafts.

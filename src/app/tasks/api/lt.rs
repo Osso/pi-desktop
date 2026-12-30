@@ -144,7 +144,11 @@ fn retry_delay(delay: &str) -> Option<Duration> {
         return Some(Duration::from_secs(seconds));
     }
     let date = chrono::DateTime::parse_from_rfc2822(delay).ok()?;
-    Some((date - chrono::Utc::now()).to_std().unwrap_or_default())
+    Some(
+        (date.to_utc() - chrono::Utc::now())
+            .to_std()
+            .unwrap_or_default(),
+    )
 }
 
 #[cfg(test)]
