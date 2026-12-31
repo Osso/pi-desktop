@@ -350,6 +350,51 @@ pub(super) fn with_image_links(
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct TrackerLink<'a> {
+    id: &'a str,
+    walkthrough: bool,
+}
+
+impl<'a> TrackerLink<'a> {
+    fn parse(url: &'a str) -> Option<Self> {
+        // Check the original text so URL normalization cannot repair an invalid link.
+        let (kind, id) = url.strip_prefix("pi://")?.split_once('/')?;
+        let (prefix, suffix) = id.split_once('-')?;
+        match (kind, prefix) {
+            ("task" | "walkthrough", "lt") | ("request" | "walkthrough", "req") => {}
+            _ => return None,
+        }
+        let valid_suffix = suffix
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+        if suffix.is_empty() || !valid_suffix {
+            return None;
+        }
+        Some(Self {
+            id,
+            walkthrough: kind == "walkthrough",
+        })
+    }
+}
+
+fn is_pi_link(url: &str) -> bool {
+    url.split_once(':')
+        .is_some_and(|(scheme, _)| scheme.trim_ascii_start().eq_ignore_ascii_case("pi"))
+}
+
+fn open_pi_link(view: &WeakEntity<ChatView>, url: &str, window: &mut Window, cx: &mut App) {
+    let Some(link) = TrackerLink::parse(url) else {
+        window.push_notification(Notification::error("Invalid Pi tracker link."), cx);
+        return;
+    };
+    if let Err(err) = view.update(cx, |chat, cx| {
+        chat.open_tracker_link(link.id.to_owned(), link.walkthrough, cx);
+    }) {
+        log::warn!("Could not open Pi tracker link: {err}");
+    }
+}
+
 fn open_link(
     view: &WeakEntity<ChatView>,
     origin: &LinkOrigin,
@@ -357,6 +402,10 @@ fn open_link(
     window: &mut Window,
     cx: &mut App,
 ) {
+    if is_pi_link(url) {
+        open_pi_link(view, url, window, cx);
+        return;
+    }
     if is_file_path(url) && is_pdf_path(url) {
         if let Err(err) = view.update(cx, |chat, cx| chat.open_pdf(url, origin, window, cx)) {
             log::warn!("Could not open PDF link: {err}");

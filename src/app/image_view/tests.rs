@@ -1,7 +1,10 @@
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
 
-use super::{ChatView, LinkOrigin, fetch_image, is_image_ref, linkify_markdown, open_link};
+use super::{
+    ChatView, LinkOrigin, TrackerLink, fetch_image, is_image_ref, is_pi_link, linkify_markdown,
+    open_link,
+};
 use crate::app::tests::{apply_frame, draw, open_chat};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use gpui_kit::component::WindowExt as _;
@@ -12,6 +15,56 @@ use serde_json::json;
 
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=";
 const WINDOWS_SCREENSHOT: &str = r"C:\Users\adeia\Pictures\screenshot-2026-12-19_02-36-58.png";
+
+#[test]
+fn tracker_links_keep_the_id_and_distinguish_walkthroughs() {
+    for (url, id, walkthrough) in [
+        ("pi://task/lt-A0_z-7", "lt-A0_z-7", false),
+        ("pi://request/req-7A", "req-7A", false),
+        ("pi://walkthrough/lt-17", "lt-17", true),
+        ("pi://walkthrough/req-b_9", "req-b_9", true),
+    ] {
+        assert!(is_pi_link(url), "{url}");
+        assert_eq!(
+            TrackerLink::parse(url),
+            Some(TrackerLink { id, walkthrough }),
+            "{url}"
+        );
+    }
+}
+
+#[test]
+fn malformed_pi_links_stay_internal_but_do_not_resolve_to_a_tracker_id() {
+    for url in [
+        "pi://",
+        "pi://tasks/lt-42",
+        "pi://task/req-42",
+        "pi://request/lt-42",
+        "pi://walkthrough/other-42",
+        "pi://task/lt-",
+        "pi://request/req-",
+        "pi://task/lt-42?",
+        "pi://task/lt-42#step",
+        "pi://task/lt-42/",
+        "pi://task//lt-42",
+        "pi://task/../lt-42",
+        "pi://task/lt-4.2",
+        "pi://task/lt-%34%32",
+        "pi://task/lt-４２",
+        "pi://task/lt-4 2",
+        "pi://task/lt-42\n",
+        r"pi://task/lt-4\2",
+        "pi://user@task/lt-42",
+        "pi://task:80/lt-42",
+        "pi://Task/lt-42",
+        "pi:/task/lt-42",
+        " PI://task/lt-42",
+    ] {
+        assert!(is_pi_link(url), "{url}");
+        assert_eq!(TrackerLink::parse(url), None, "{url}");
+    }
+    assert!(!is_pi_link("https://example.org/pi://task/lt-42"));
+}
 
 #[test]
 fn image_references_use_the_path_suffix_not_the_query_or_fragment() {
@@ -233,6 +286,26 @@ fn assert_decoded(chat: &Entity<ChatView>, cx: &mut TestAppContext) {
             Some([0, 0, 255, 255, 0, 255, 0, 255].as_slice())
         );
     });
+}
+
+#[gpui_kit::test]
+fn clicking_a_malformed_tracker_link_in_rendered_chat_shows_a_notice(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.apply_rpc(
+            json!({"type": "message_end", "message": {"role": "assistant", "content": [
+                {"type": "text", "text": "[Open task](pi://task/lt-42?view=details)"}
+            ]}}),
+            cx,
+        );
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    click_first_text(&mut visual, "message-text-0");
+    assert_eq!(cx.opened_url(), None);
+    let notices = cx.update_window(window, |_, window, cx| window.notifications(cx).len());
+    assert_eq!(notices.unwrap(), 1);
 }
 
 #[gpui_kit::test]
