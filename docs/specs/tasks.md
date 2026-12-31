@@ -19,6 +19,13 @@ Shows the open session's project requests and implementation tasks beside the tr
 - **Zoom** opens a request, task or walkthrough picture in the viewer. It opens at **Fit**, which never enlarges the picture. **100%** shows actual screen pixels; **−** and **+** step through 100, 125, 150, 200, 300 and 400%. Scroll or press the arrow keys to move around a larger picture. **Close** or Escape returns to the same step. Marked areas still navigate between steps.
 - [x] Pictures show inline. Videos play, pause, resume and rewind inline. Unreadable videos show the reason.
 
+### Markdown chat links
+
+- [ ] Follow `[Task](pi://task/lt-716d)` or `[Request](pi://request/req-...)` to open the Tasks board for the item's project and show the item. Replace `req-...` with the full request ID.
+- [ ] Follow `[Task walkthrough](pi://walkthrough/lt-716d)` to open that task's walkthrough, or `[Request walkthrough](pi://walkthrough/req-...)` to open the first walkthrough for that request. The Tasks board shows the item's project.
+- [ ] Following a link does not change the selected chat, even when the item belongs to a different project. Messages still go to the selected session. Closing and reopening the Tasks panel with the checklist button shows the selected session's project again.
+- [ ] If the link has no ID or the ID does not match an item, show a clear error instead of opening a different item.
+
 ### Form controls
 
 - [ ] In **Change It**, **Request a Change** and **Add Task**, put the form buttons below the fields and align them to the right. **Ctrl+Enter** submits when the form is valid, including when the **Add Task** title has focus. **Enter** inserts a newline in multiline fields.
