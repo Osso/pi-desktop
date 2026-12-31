@@ -301,7 +301,10 @@ impl ChatView {
                     // A click that lands before the repaint must not ship
                     // another session's branch, or one that is busy or closed.
                     if this.session.selected == shown.0 && this.can_ship(&shown.1) {
-                        this.send(json!({"type": "prompt", "message": "/ship"}), cx)
+                        this.send(
+                            json!({"type": "prompt", "message": "/ship", "automatic": true}),
+                            cx,
+                        )
                     }
                 }))
         })
@@ -503,10 +506,13 @@ mod tests {
                 .update(cx, |chat, _| chat.hosts.take_outbox(0))
                 .into_iter()
                 .filter(|frame| frame["command"]["type"] == "prompt")
-                .map(|frame| frame["command"]["message"].clone())
+                .map(|frame| {
+                    let command = &frame["command"];
+                    (command["message"].clone(), command["automatic"].clone())
+                })
                 .collect();
             let expected = if change.is_none() {
-                vec![json!("/ship")]
+                vec![(json!("/ship"), json!(true))]
             } else {
                 Vec::new()
             };

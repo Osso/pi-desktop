@@ -65,7 +65,11 @@ fn fast_selector_follows_session_status_and_preserves_the_draft(cx: &mut gpui_ki
     chat.update(&mut visual, |chat, cx| {
         let frames = chat.hosts.take_outbox(0);
         assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0]["command"]["message"], "/fast off");
+        let command = &frames[0]["command"];
+        assert_eq!(command["type"], "prompt");
+        assert_eq!(command["message"], "/fast off");
+        assert_eq!(command["streamingBehavior"], "steer");
+        assert_eq!(command["automatic"], true);
         assert_eq!(chat.input.read(cx).value(), "unsent draft");
         chat.apply_rpc(
             json!({"type":"extension_ui_request","method":"setStatus","statusKey":"codex-fast"}),

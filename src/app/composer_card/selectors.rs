@@ -112,7 +112,10 @@ impl ChatView {
         {
             return;
         }
-        self.send(json!({"type":"prompt", "message":format!("/fast {mode}"), "streamingBehavior":"steer"}), cx);
+        self.send(
+            json!({"type":"prompt", "message":format!("/fast {mode}"), "streamingBehavior":"steer", "automatic":true}),
+            cx,
+        );
     }
 
     pub(super) fn apply_composer_effort(

@@ -281,7 +281,7 @@ fn workflow_toggle_button(
                 }
                 let message = format!("/{command} {toggle}");
                 this.send(
-                    serde_json::json!({"type": "prompt", "message": message}),
+                    serde_json::json!({"type": "prompt", "message": message, "automatic": true}),
                     cx,
                 );
             })),
@@ -418,9 +418,11 @@ mod tests {
     fn workflow_clicks_only_act_on_the_displayed_status(cx: &mut gpui_kit::TestAppContext) {
         for (command, action, selector) in [
             ("goal", "edit", "workflow-edit-goal"),
-            ("goal", "toggle", "workflow-toggle-goal"),
+            ("goal", "pause", "workflow-toggle-goal"),
+            ("goal", "resume", "workflow-toggle-goal"),
             ("mission", "edit", "workflow-edit-mission"),
-            ("mission", "toggle", "workflow-toggle-mission"),
+            ("mission", "pause", "workflow-toggle-mission"),
+            ("mission", "resume", "workflow-toggle-mission"),
         ] {
             for changed in [false, true] {
                 check_workflow_click(cx, command, action, selector, changed);
@@ -492,7 +494,8 @@ mod tests {
         use gpui_kit::VisualTestContext;
         use serde_json::json;
         let (window, chat) = open_chat(cx);
-        let status = |label: &str| json!({"type":"extension_ui_request", "id":"s", "method":"setStatus", "statusKey":command, "statusText":format!("{command}: {label}")});
+        let paused = if action == "resume" { " paused" } else { "" };
+        let status = |label: &str| json!({"type":"extension_ui_request", "id":"s", "method":"setStatus", "statusKey":command, "statusText":format!("{command}{paused}: {label}")});
         chat.update(cx, |chat, cx| {
             chat.links.clear();
             chat.apply_rpc(status("first objective"), cx);
@@ -529,10 +532,13 @@ mod tests {
             .take_outbox(0)
             .into_iter()
             .filter(|f| f["command"]["type"] == "prompt")
-            .map(|f| f["command"]["message"].clone())
+            .map(|frame| {
+                let command = &frame["command"];
+                (command["message"].clone(), command["automatic"].clone())
+            })
             .collect();
-        let expected = if !changed && action == "toggle" {
-            vec![json!(format!("/{command} pause"))]
+        let expected = if !changed && action != "edit" {
+            vec![(json!(format!("/{command} {action}")), json!(true))]
         } else {
             vec![]
         };
