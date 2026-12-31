@@ -150,6 +150,7 @@ struct Panel {
     implementation: bool,
     request_scroll: ScrollHandle,
     expanded: Option<String>,
+    work_requested: Option<String>,
     asking: std::collections::HashSet<String>,
     fill_requests: HashMap<String, Vec<api::Request>>,
     blockers: blockers::Blockers,
@@ -269,6 +270,7 @@ impl Panel {
             self.request_scroll.scroll_to_top_of_item(index);
         }
         self.expanded = id;
+        self.work_requested = None;
         self.task_walk = None;
         self.refresh_task_walk(cx);
         self.load_comments(cx);

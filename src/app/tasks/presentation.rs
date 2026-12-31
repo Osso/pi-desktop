@@ -15,6 +15,7 @@ pub(super) enum Action {
     Open(Request, String),
     Ask(Request),
     AskTask(api::Item),
+    Work(api::Item),
     Fill,
 }
 impl EventEmitter<Action> for Panel {}
@@ -72,6 +73,19 @@ impl ChatView {
             }
             Action::Ask(request) => {
                 self.ask_for_walkthrough(panel, owner, Ask::Request(request.clone()), cx)
+            }
+            Action::Work(task) => {
+                if !self.tasks.deliveries.awaiting_work(&owner, &task.id) {
+                    self.deliver_task_message(
+                        owner,
+                        Message::RequestWork {
+                            id: task.id.clone(),
+                            title: task.title.clone(),
+                            details: task.description.clone(),
+                        },
+                        cx,
+                    );
+                }
             }
             Action::AskTask(task) => {
                 let linked = panel

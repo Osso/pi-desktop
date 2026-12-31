@@ -21,6 +21,11 @@ pub(in crate::app) enum Message {
         title: String,
         details: String,
     },
+    RequestWork {
+        id: String,
+        title: String,
+        details: String,
+    },
     Ask {
         title: String,
         request_id: String,
@@ -54,6 +59,7 @@ impl Message {
     fn title(&self) -> &str {
         match self {
             Self::Added { title, .. }
+            | Self::RequestWork { title, .. }
             | Self::Ask { title, .. }
             | Self::AskTask { title, .. }
             | Self::Correction { title, .. } => title,
@@ -64,9 +70,11 @@ impl Message {
 
     fn prompt(&self) -> String {
         match self {
-            Self::Added { id, title, details } => format!(
-                "Alessio asks you to start work on the existing task below. Use the task ID; do not create a duplicate task.\n\nTask ID: {id}\nTitle: {title}\nDetails:\n{details}"
-            ),
+            Self::Added { id, title, details } | Self::RequestWork { id, title, details } => {
+                format!(
+                    "Alessio asks you to start work on the existing task below. Use the task ID; do not create a duplicate task.\n\nTask ID: {id}\nTitle: {title}\nDetails:\n{details}"
+                )
+            }
             Self::Ask { title, request_id } => walkthrough_prompt("request", request_id, title),
             Self::AskTask { title, task_id } => walkthrough_prompt("task", task_id, title),
             Self::Fill { project } => format!(
@@ -127,7 +135,10 @@ impl Issue {
             Message::Ask { .. }
             | Message::Change { .. }
             | Message::Correction { stored: true, .. } => "Tracker saved. ",
-            Message::AskTask { .. } | Message::Fill { .. } | Message::Correction { .. } => "",
+            Message::RequestWork { .. }
+            | Message::AskTask { .. }
+            | Message::Fill { .. }
+            | Message::Correction { .. } => "",
         };
         match self {
             Self::Failed(reason) => format!("{prefix}Session message failed: {reason}"),
@@ -159,6 +170,10 @@ pub(in crate::app) struct Deliveries {
 }
 
 impl Deliveries {
+    pub(super) fn awaiting_work(&self, owner: &Selected, task: &str) -> bool {
+        self.items.iter().any(|d| &d.owner == owner && matches!(&d.message, Message::RequestWork { id, .. } | Message::Added { id, .. } if id == task))
+    }
+
     fn add(&mut self, owner: Selected, message: Message, issue: Option<Issue>) -> &mut Delivery {
         self.next_id += 1;
         let id = format!("task-delivery-{}", self.next_id);
@@ -229,7 +244,12 @@ impl ChatView {
         self.deliver_task_message(delivery.owner, delivery.message, cx);
     }
 
-    pub(in crate::app) fn on_task_delivery_response(&mut self, host: usize, event: &Value) -> bool {
+    pub(in crate::app) fn on_task_delivery_response(
+        &mut self,
+        host: usize,
+        event: &Value,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if event["type"] != "response" || event["command"] != "prompt" {
             return false;
         }
@@ -242,7 +262,16 @@ impl ChatView {
         };
         match event["success"].as_bool() {
             Some(true) => {
-                deliveries.remove(index);
+                let sent = deliveries.remove(index);
+                if let Message::RequestWork { id, .. } = sent.message
+                    && let Some(panel) = &self.tasks.panel
+                    && panel.read(cx).expanded.as_ref() == Some(&id)
+                {
+                    panel.update(cx, |p, cx| {
+                        p.work_requested = Some(id);
+                        cx.notify();
+                    });
+                }
             }
             Some(false) => {
                 let reason = event["error"]
@@ -367,6 +396,73 @@ mod tests {
             .try_into()
             .expect("one session RPC");
         frame
+    }
+
+    #[gpui_kit::test]
+    fn request_work_click_sends_existing_task_and_retries_only_the_message(
+        cx: &mut TestAppContext,
+    ) {
+        use super::super::api::{Board, Item};
+        use crate::app::tests::{click, draw};
+        use gpui_kit::Task;
+        let (window, chat) = open_chat(cx);
+        let panel = chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.hosts.take_outbox(0);
+            let key = chat.selected_session().unwrap().cwd.clone();
+            let panel = chat.ensure_tasks(cx);
+            panel.update(cx, |p, _| {
+                p.project_key = key;
+                p.poll = Some(Task::ready(()));
+                p.implementation = true;
+                p.expanded = Some("lt-42".into());
+                p.board = Some(Board {
+                    project: "p".into(),
+                    tasks: vec![Item {
+                        id: "lt-42".into(),
+                        title: "Export reports".into(),
+                        description: "Keep totals".into(),
+                        status: "pending".into(),
+                    }],
+                    ..Default::default()
+                });
+            });
+            chat.tasks.open = true;
+            cx.notify();
+            panel
+        });
+        draw(cx, window);
+        click(cx, window, "request-work");
+        click(cx, window, "request-work");
+        let sent = chat.update(cx, |chat, _| {
+            let [frame]: [Value; 1] = chat.hosts.take_outbox(0).try_into().expect("one prompt");
+            frame
+        });
+        assert_eq!(sent["sessionId"], "s1");
+        assert_eq!(sent["command"]["streamingBehavior"], "steer");
+        assert!(
+            sent["command"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Task ID: lt-42\nTitle: Export reports\nDetails:\nKeep totals")
+        );
+        apply_frame(&chat, cx, prompt_receipt(&sent, false));
+        let retried = chat.update(cx, |chat, cx| {
+            let delivery = &chat.tasks.deliveries.items[0];
+            assert_eq!(
+                delivery.issue.as_ref().unwrap().status(&delivery.message),
+                "Session message failed: busy"
+            );
+            let id = delivery.id.clone();
+            chat.retry_task_message(&id, cx);
+            let [frame]: [Value; 1] = chat.hosts.take_outbox(0).try_into().unwrap();
+            frame
+        });
+        assert_eq!(sent["command"]["message"], retried["command"]["message"]);
+        apply_frame(&chat, cx, prompt_receipt(&retried, true));
+        panel.read_with(cx, |p, _| {
+            assert_eq!(p.work_requested.as_deref(), Some("lt-42"))
+        });
     }
 
     #[gpui_kit::test]
@@ -608,6 +704,7 @@ mod tests {
                     owner.host,
                     &json!({"type":"response", "command":"prompt", "id":frame["command"]["id"],
                         "success":false, "error":"busy"}),
+                    cx,
                 ));
                 let delivery = chat.tasks.deliveries.items.last().unwrap();
                 let issue = delivery.issue.as_ref().expect("missing failure status");
