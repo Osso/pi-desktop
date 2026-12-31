@@ -233,14 +233,30 @@ impl ChatView {
     }
 
     fn retry_task_message(&mut self, id: &str, cx: &mut Context<Self>) {
-        let deliveries = &mut self.tasks.deliveries.items;
+        let deliveries = &self.tasks.deliveries.items;
         let Some(index) = deliveries
             .iter()
             .position(|d| d.id == id && d.issue.is_some())
         else {
             return;
         };
-        let delivery = deliveries.remove(index);
+        if let Message::RequestWork { id, .. } = &deliveries[index].message {
+            let valid = self
+                .selected_session()
+                .zip(self.tasks.panel.as_ref())
+                .is_some_and(|(session, panel)| {
+                    let key = super::api::project_key(&session.session_id, &session.cwd);
+                    panel.read(cx).work_message(key, id).is_some()
+                });
+            if !valid {
+                self.tasks.deliveries.items[index].issue = Some(Issue::Failed(
+                    "Open the unfinished task in its own project before retrying.".into(),
+                ));
+                cx.notify();
+                return;
+            }
+        }
+        let delivery = self.tasks.deliveries.items.remove(index);
         self.deliver_task_message(delivery.owner, delivery.message, cx);
     }
 
@@ -454,6 +470,10 @@ mod tests {
                 "Session message failed: busy"
             );
             let id = delivery.id.clone();
+            panel.update(cx, |p, _| p.board.as_mut().unwrap().other_project = true);
+            chat.retry_task_message(&id, cx);
+            assert!(chat.hosts.take_outbox(0).is_empty());
+            panel.update(cx, |p, _| p.board.as_mut().unwrap().other_project = false);
             chat.retry_task_message(&id, cx);
             let [frame]: [Value; 1] = chat.hosts.take_outbox(0).try_into().unwrap();
             frame
