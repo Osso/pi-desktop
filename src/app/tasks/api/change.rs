@@ -8,7 +8,7 @@ use super::walkthrough::ASK_COMMENT;
 use super::{Api, Request, Result, check_status, text};
 use anyhow::Context as _;
 use chrono::{DateTime, Local, NaiveDate};
-use reqwest::{Method, StatusCode};
+use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt;
@@ -138,10 +138,7 @@ impl Api {
         };
         let what = format!("{method} /{path}");
         let response = self.send_raw(method, &path, &[], Some(&payload));
-        let refused = response.as_ref().is_ok_and(|response| {
-            let status = response.status();
-            status.is_client_error() && status != StatusCode::REQUEST_TIMEOUT
-        });
+        let refused = super::refused(&response);
         let written = response.and_then(|response| check_status(response, &what));
         let failure = match written {
             Err(error) if refused => return Err(error),

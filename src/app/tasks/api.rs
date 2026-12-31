@@ -177,10 +177,7 @@ impl Api {
             "description": description,
         });
         let response = self.send_raw(Method::POST, "tasks", &[], Some(&payload));
-        if response.as_ref().is_ok_and(|response| {
-            let status = response.status();
-            status.is_client_error() && status != StatusCode::REQUEST_TIMEOUT
-        }) {
+        if refused(&response) {
             return read_created_task(response?);
         }
         let post_error = match response.and_then(read_created_task) {
@@ -296,6 +293,13 @@ fn backoff(attempt: u32) -> Duration {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |now| u64::from(now.subsec_millis() % 100));
     Duration::from_millis((100 << attempt) + jitter)
+}
+
+fn refused(reply: &Result<Response>) -> bool {
+    reply.as_ref().is_ok_and(|response| {
+        let status = response.status();
+        status.is_client_error() && status != StatusCode::REQUEST_TIMEOUT
+    })
 }
 
 fn check_status(response: Response, what: &str) -> Result<Response> {

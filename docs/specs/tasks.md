@@ -91,7 +91,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 - [x] An opened task shows **Blocked by** below its description and dated changes: the ID, title and status of each task that blocks it, or **No blockers**. The ID opens that task, also in another project. Read the blockers when the task opens and at each poll. If the read fails, show the reason and **Try Again**.
 - [x] **Add Blocker** opens a search field with the uncompleted tasks of the project that match by ID or title. It leaves out the task itself and its present blockers. A full task ID adds a task of another project or a completed task. A click adds a task, **Enter** adds the first one, and **Escape** closes the search.
 - [x] **X** beside a blocker removes it without a confirmation.
-- [x] After each change, show the blockers that the tracker has stored. If the change is not stored, show the tracker's reason, for example for a cycle. Do not repeat the change automatically.
+- [x] After each change, show the blockers that the tracker has stored. If the tracker refuses a change, show its reason, including for a duplicate or a cycle. Do not repeat the change automatically.
 - API, relative to the Tasks address:
   - `GET /tasks/{id}/dependencies`: the `depends_on` task IDs; `GET /tasks/{id}` reads a blocker that is not in the loaded project
   - `POST /tasks/{id}/dependencies`: `depends_on`

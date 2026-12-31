@@ -49,18 +49,23 @@ impl Api {
         known: &[Item],
     ) -> Result<Vec<Item>> {
         let path = format!("tasks/{task_id}/dependencies");
-        let sent = match change {
-            Change::Add => {
-                let payload = serde_json::json!({"depends_on": blocker_id});
-                self.send(Method::POST, &path, &[], Some(&payload))
-            }
-            Change::Remove => {
-                let path = format!("{path}/{blocker_id}");
-                self.send(Method::DELETE, &path, &[], None)
-            }
+        let (method, path, payload) = match change {
+            Change::Add => (
+                Method::POST,
+                path,
+                Some(serde_json::json!({"depends_on": blocker_id})),
+            ),
+            Change::Remove => (Method::DELETE, format!("{path}/{blocker_id}"), None),
+        };
+        let what = format!("{method} /{path}");
+        let reply = self.send_raw(method, &path, &[], payload.as_ref());
+        let rejected = refused(&reply);
+        let error = match reply.and_then(|response| check_status(response, &what)) {
+            Ok(_) => return self.load_blockers(task_id, known),
+            Err(error) if rejected => return Err(error),
+            Err(error) => error,
         };
         let stored = self.load_blockers(task_id, known);
-        let Err(error) = sent else { return stored };
         // The answer can be lost after the server saved the change.
         let wanted = change == Change::Add;
         match stored {
@@ -126,10 +131,9 @@ mod tests {
     }
 
     #[test]
-    fn a_blocker_that_is_already_stored_is_shown_and_not_sent_again() {
-        let duplicate = br#"{"error":"already a blocker"}"#;
+    fn a_blocker_saved_before_a_lost_reply_is_not_sent_again() {
         let api = serve(vec![
-            add("409 Conflict", duplicate),
+            add("502 Bad Gateway", b""),
             Exchange::new(LIST, "200 OK", STORED),
         ]);
         let stored = api.change_blocker("lt-a", "lt-b", Change::Add, &known());
@@ -138,10 +142,10 @@ mod tests {
 
     #[test]
     fn a_refused_blocker_reports_the_reason() {
-        let api = serve(vec![
-            add("409 Conflict", br#"{"error":"dependency cycle"}"#),
-            Exchange::new(LIST, "200 OK", b"[]"),
-        ]);
+        let api = serve(vec![add(
+            "409 Conflict",
+            br#"{"error":"dependency cycle"}"#,
+        )]);
         let error = api
             .change_blocker("lt-a", "lt-b", Change::Add, &[])
             .unwrap_err();
