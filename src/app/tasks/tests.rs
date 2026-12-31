@@ -38,6 +38,59 @@ fn fill_tasks_stays_asked_until_the_projects_requests_change(cx: &mut TestAppCon
     });
 }
 
+#[gpui_kit::test]
+fn tracker_link_opens_another_board_until_the_panel_closes(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    let panel = chat.update(cx, |chat, cx| {
+        chat.open_tracker_link("req-other".into(), false, cx);
+        let panel = chat.ensure_tasks(cx);
+        panel.update(cx, |panel, cx| {
+            panel.poll = Some(Task::ready(()));
+            let mut linked = board();
+            linked.project = "other".into();
+            linked.requests[0].id = "req-other".into();
+            panel.loaded(Ok(linked.clone()), cx);
+            panel.loaded(Ok(linked), cx);
+        });
+        panel
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert!(visual.debug_bounds("ask-walk").is_some());
+    panel.read_with(&visual, |p, _| {
+        assert_eq!(p.board.as_ref().unwrap().project, "other");
+        assert_eq!(p.expanded.as_deref(), Some("req-other"));
+        assert!(!p.implementation);
+    });
+    chat.update(cx, |chat, cx| {
+        assert!(chat.is_open(0, "s1"));
+        chat.toggle_tasks(cx);
+    });
+    draw(cx, window);
+    panel.read_with(cx, |p, _| {
+        assert!(p.board.is_none() && p.pending_link.is_none())
+    });
+}
+
+#[test]
+fn walkthrough_links_use_the_exact_task_or_first_request_walkthrough() {
+    use super::presentation::Action;
+    let mut b = board();
+    b.tasks.push(api::Item {
+        id: "lt-a".into(),
+        title: "Inspect".into(),
+        ..Default::default()
+    });
+    assert!(b.walkthrough_action("r1").is_none());
+    b.requests[0].walkthroughs = vec!["lt-b".into(), "lt-a".into()];
+    assert!(
+        matches!(b.walkthrough_action("r1"), Some(Action::Open(r, id)) if r.id == "r1" && id == "lt-b")
+    );
+    assert!(
+        matches!(b.walkthrough_action("lt-a"), Some(Action::Open(r, id)) if r.title == "Inspect" && id == "lt-a")
+    );
+}
+
 fn board() -> api::Board {
     api::Board {
         project: "pi-desktop".into(),

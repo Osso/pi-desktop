@@ -209,13 +209,7 @@ impl Panel {
                 )
                 .into_any_element(),
             Some(Ok(TaskWalk::Ready)) => {
-                let request = Request {
-                    id: t.id.clone(),
-                    title: t.title.clone(),
-                    description: t.description.clone(),
-                    walkthroughs: vec![t.id.clone()],
-                    ..Default::default()
-                };
+                let request = t.walkthrough_request();
                 self.walk_buttons(h_flex(), &request, cx).into_any_element()
             }
             Some(Ok(state)) => self

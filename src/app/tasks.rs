@@ -8,6 +8,7 @@ mod walkthrough;
 pub(super) use add::AdditionDrafts;
 pub(super) use presentation::Notes;
 pub(super) use walkthrough::Walkthrough;
+mod deep_link;
 mod editor;
 mod links;
 mod media;
@@ -120,6 +121,7 @@ impl ChatView {
                 if panel.read(cx).poll.is_some() {
                     panel.update(cx, |p, cx| {
                         p.poll = None;
+                        p.pending_link = None;
                         p.board = None;
                         p.select(false, None, cx);
                     });
@@ -141,6 +143,7 @@ impl EventEmitter<Close> for Panel {}
 struct Panel {
     chat: Option<WeakEntity<ChatView>>,
     project_key: String,
+    pending_link: Option<deep_link::Target>,
     board: Option<api::Board>,
     poll: Option<Task<()>>,
     error: Option<String>,
@@ -167,19 +170,17 @@ impl Panel {
             self.board = None;
             self.error = None;
             self.project_key = key.clone();
+            self.pending_link = None;
             self.select(false, None, cx);
         }
         self.poll = Some(cx.spawn(async move |this, cx| {
-            loop {
-                let project = key.clone();
-                let result = cx
-                    .background_executor()
-                    .spawn(async move { api::load(&project) })
-                    .await;
-                if this
-                    .update(cx, |panel, cx| panel.loaded(result, cx))
-                    .is_err()
-                {
+            while let Ok(load) = this.read_with(cx, |panel, _| panel.board_load()) {
+                let result = cx.background_executor().spawn(async move { load() }).await;
+                let keep_polling = this.update(cx, |panel, cx| {
+                    panel.loaded(result, cx);
+                    panel.pending_link.is_none()
+                });
+                if !matches!(keep_polling, Ok(true)) {
                     break;
                 }
                 cx.background_executor()
@@ -188,6 +189,18 @@ impl Panel {
             }
         }));
         cx.notify();
+    }
+    fn board_load(&self) -> impl FnOnce() -> anyhow::Result<api::Board> + Send + 'static {
+        let link = self.pending_link.clone();
+        let key = self
+            .board
+            .as_ref()
+            .map_or(&self.project_key, |b| &b.project)
+            .clone();
+        move || match link {
+            Some(target) => api::linked_board(&target.id),
+            None => api::load(&key),
+        }
     }
     fn loaded(&mut self, result: anyhow::Result<api::Board>, cx: &mut Context<Self>) {
         match result {
@@ -199,7 +212,9 @@ impl Panel {
                 self.board = Some(board);
                 self.refresh_task_walk(cx);
                 self.error = None;
-                if restored.is_some() {
+                if let Some(target) = self.pending_link.take() {
+                    self.show_target(target, cx);
+                } else if restored.is_some() {
                     self.select(false, restored, cx);
                 }
             }
@@ -221,7 +236,21 @@ impl Panel {
         (old.task_ids != new.task_ids).then(|| id.clone())
     }
     fn open_task(&mut self, id: String, cx: &mut Context<Self>) {
-        self.select(true, Some(id), cx);
+        if self
+            .board
+            .as_ref()
+            .is_some_and(|b| b.tasks.iter().any(|t| t.id == id))
+        {
+            self.select(true, Some(id), cx);
+        } else {
+            self.follow_link(
+                deep_link::Target {
+                    id,
+                    walkthrough: false,
+                },
+                cx,
+            );
+        }
     }
     fn select(&mut self, implementation: bool, id: Option<String>, cx: &mut Context<Self>) {
         self.implementation = implementation;
