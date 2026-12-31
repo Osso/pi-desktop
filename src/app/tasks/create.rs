@@ -13,7 +13,9 @@ impl Panel {
     }
 
     pub(super) fn submit_task(&mut self, cx: &mut Context<Self>) {
-        let Some(board) = &self.board else { return };
+        let (Some(owner), Some(board)) = (self.selected_owner(cx), &self.board) else {
+            return;
+        };
         let project = board.project.clone();
         let Some(form) = self.additions.get_mut(&project) else {
             return;
@@ -22,9 +24,6 @@ impl Panel {
         if form.busy || title.is_empty() {
             return;
         }
-        let Some(owner) = self.selected_owner(cx) else {
-            return;
-        };
         if form.known.is_some()
             && form
                 .owner

@@ -19,7 +19,8 @@ pub struct Change {
     pub task: bool,
     pub id: String,
     pub words: String,
-    date: NaiveDate,
+    /// The user's local date, `YYYY-MM-DD`.
+    date: String,
 }
 
 /// A write that was started. Check it before writing the words again.
@@ -58,7 +59,7 @@ impl std::error::Error for Unconfirmed {}
 
 impl Change {
     pub fn new(task: bool, id: String, words: String) -> Self {
-        let date = Local::now().date_naive();
+        let date = Local::now().date_naive().to_string();
         Self {
             task,
             id,
@@ -89,7 +90,7 @@ impl Attempt {
         match item {
             Stored::Request(request) => {
                 let added = request.description.get(self.before..).unwrap_or_default();
-                let entry = dated(self.change.date, words);
+                let entry = dated(&self.change.date, words);
                 format!("\n\n{added}\n\n").contains(&format!("\n\n{entry}\n\n"))
             }
             Stored::Task(comments) => comments
@@ -104,7 +105,7 @@ impl Comment {
     /// `2026-12-31: words`, for a comment the user wrote in Desktop.
     pub fn user_entry(&self) -> Option<String> {
         let by_user = self.actor == "pi-desktop" && self.content != ASK_COMMENT;
-        by_user.then(|| dated(self.date, &self.content))
+        by_user.then(|| dated(&self.date.to_string(), &self.content))
     }
 }
 
@@ -112,8 +113,8 @@ pub fn comments(task_id: &str) -> Result<Vec<Comment>> {
     Api::default().comments(task_id)
 }
 
-fn dated(date: NaiveDate, words: &str) -> String {
-    format!("{}: {words}", date.format("%Y-%m-%d"))
+fn dated(date: &str, words: &str) -> String {
+    format!("{date}: {words}")
 }
 
 impl Api {
@@ -131,7 +132,7 @@ impl Api {
             let path = format!("tasks/{}/comments", change.id);
             (Method::POST, path, json!({"content": change.words}))
         } else {
-            let entry = dated(change.date, &change.words);
+            let entry = dated(&change.date, &change.words);
             let path = format!("requests/{}", change.id);
             (Method::PATCH, path, json!({"add_words": entry}))
         };
@@ -142,16 +143,16 @@ impl Api {
             status.is_client_error() && status != StatusCode::REQUEST_TIMEOUT
         });
         let written = response.and_then(|response| check_status(response, &what));
-        if refused {
-            written?;
-        }
+        let failure = match written {
+            Err(error) if refused => return Err(error),
+            Err(error) => error,
+            Ok(_) => anyhow::anyhow!("{what}: the words are missing"),
+        };
         // The read shows the stored words, also when the answer was lost.
-        match (self.check_change(attempt), written) {
-            (Ok(Some(item)), _) => Ok(item),
-            (_, Err(error)) | (Err(error), Ok(_)) => Err(error.context(Unconfirmed)),
-            (Ok(None), Ok(_)) => {
-                Err(anyhow::anyhow!("{what}: the words are missing").context(Unconfirmed))
-            }
+        match self.check_change(attempt) {
+            Ok(Some(item)) => Ok(item),
+            Ok(None) => Err(failure.context(Unconfirmed)),
+            Err(error) => Err(error.context(Unconfirmed)),
         }
     }
 
@@ -201,7 +202,7 @@ mod tests {
             task,
             id: if task { "lt-1" } else { "req-1" }.into(),
             words: WORDS.into(),
-            date: NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(),
+            date: "2026-12-31".into(),
         }
     }
 

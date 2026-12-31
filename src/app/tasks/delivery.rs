@@ -229,12 +229,7 @@ impl ChatView {
         self.deliver_task_message(delivery.owner, delivery.message, cx);
     }
 
-    pub(in crate::app) fn on_task_delivery_response(
-        &mut self,
-        host: usize,
-        event: &Value,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub(in crate::app) fn on_task_delivery_response(&mut self, host: usize, event: &Value) -> bool {
         if event["type"] != "response" || event["command"] != "prompt" {
             return false;
         }
