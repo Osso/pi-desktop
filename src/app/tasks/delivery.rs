@@ -81,6 +81,17 @@ impl Message {
         }
     }
 
+    fn automatic(&self) -> bool {
+        match self {
+            Self::Added { .. } | Self::Change { .. } | Self::Correction { .. } => false,
+            Self::RequestWork { .. }
+            | Self::ContinueRequest { .. }
+            | Self::Ask { .. }
+            | Self::AskTask { .. }
+            | Self::Fill { .. } => true,
+        }
+    }
+
     fn prompt(&self) -> String {
         match self {
             Self::Added { id, title, details } | Self::RequestWork { id, title, details } => {
@@ -244,6 +255,9 @@ impl ChatView {
             return;
         }
         let mut command = prompt_command(&delivery.message.prompt(), Vec::new(), "steer");
+        if delivery.message.automatic() {
+            command["automatic"] = Value::Bool(true);
+        }
         command["id"] = Value::String(delivery.id.clone());
         let owner = &delivery.owner;
         if let Err(reason) = self
@@ -435,6 +449,7 @@ mod tests {
             .take_outbox(0)
             .try_into()
             .expect("one session RPC");
+        assert!(frame["command"].get("automatic").is_none());
         frame
     }
 
@@ -525,6 +540,7 @@ mod tests {
         assert_eq!(sent["sessionId"], "s1");
         assert_eq!(sent["command"]["type"], "prompt");
         assert_eq!(sent["command"]["streamingBehavior"], "steer");
+        assert_eq!(sent["command"]["automatic"], true);
         assert_eq!(sent["command"]["message"], prompt);
         apply_frame(&chat, cx, prompt_receipt(&sent, false));
         let retried = chat.update(cx, |chat, cx| {
@@ -545,6 +561,7 @@ mod tests {
         assert_eq!(retried["type"], "session_rpc");
         assert_eq!(retried["sessionId"], sent["sessionId"]);
         assert_eq!(retried["command"]["type"], "prompt");
+        assert_eq!(retried["command"]["automatic"], true);
         assert_eq!(retried["command"]["message"], prompt);
         assert_ne!(retried["command"]["id"], sent["command"]["id"]);
         apply_frame(&chat, cx, prompt_receipt(&retried, true));
@@ -712,6 +729,7 @@ mod tests {
             frames.into_iter().next().unwrap()
         });
         assert_eq!(sent["sessionId"], "s1");
+        assert!(sent["command"].get("automatic").is_none());
         assert_eq!(sent["command"]["streamingBehavior"], "steer");
         assert_eq!(
             sent["command"]["message"],
