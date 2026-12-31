@@ -124,7 +124,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 - `src/app/tasks/view.rs` checks fulfillment badges with and without walkthroughs and that an opened request scrolls its actions to the top.
 - `src/app/tasks/tests.rs` checks when **Fill Tasks** can be used again, stopping the poll, keeping the text after a failed refresh or task comment, and restoring serialized change drafts.
 - `src/app/tasks/api/change.rs` checks repeated words, lost answers and refusals; `src/app/tasks/editor.rs` checks a saved change and an unconfirmed one after a restart.
-- `src/app/tasks/api/blockers.rs` checks blockers of another project, the stored list after a change, a duplicate and a refusal; `src/app/tasks/blockers.rs` checks the offered tasks, the controls and a late result.
+- `src/app/tasks/api/blockers.rs` checks blockers of another project, the stored list after a change, a lost reply and a refusal; `src/app/tasks/blockers.rs` checks the offered tasks, the controls and a late result.
 - `src/app/tasks/api/walkthrough.rs` checks the walkthrough and comment calls and invalid steps.
 - `src/app/tasks/walkthrough/picture.rs` checks that marked areas follow the picture size and accept clicks; `src/app/tasks/walkthrough/tests.rs` checks restoring step notes.
 - `src/app/tasks/delivery.rs` checks the receiving session, message text, steering, keeping a change pending until its receipt, retry and no automatic resend; `src/app/restart/tests.rs` checks that undelivered messages survive a restart.
