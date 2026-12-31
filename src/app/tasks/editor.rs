@@ -375,6 +375,7 @@ mod tests {
             window.dispatch_keystroke(shortcut.clone(), cx);
             window.dispatch_keystroke(shortcut, cx);
         });
+        visual.run_until_parked();
         draw(&mut visual, window);
         panel.read_with(&visual, |panel, _| {
             let board = panel.board.as_ref().unwrap();
