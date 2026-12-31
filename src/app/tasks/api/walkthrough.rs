@@ -344,7 +344,7 @@ mod tests {
             Exchange::new("GET /tasks?project=demo", "200 OK", b"[]"),
         ]);
 
-        let board = api.load("/home/osso/demo/src").unwrap();
+        let board = api.load("/home/osso/demo/src", None).unwrap();
         assert_eq!(board.requests.len(), 2);
         assert_eq!(board.requests[0].walkthroughs, Vec::<String>::new());
         assert!(!board.requests[0].walkthrough_asked);
