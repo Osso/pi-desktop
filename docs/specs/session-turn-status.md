@@ -42,6 +42,13 @@ The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to
 
 - [x] Run the ChatView one-second clock only while it has a live timer to refresh: work in the shown main or child transcript, a visible background job with a start time, a Supervisor review countdown, a hub retry countdown, or the elapsed time for a new session that is starting. Start it when one of these needs updates and stop it when none do. A settled `Worked for` line or an idle transcript alone must not keep the clock running.
 
+### Prompt origin
+
+- [ ] Mark prompts that Desktop authors as automatic. A user action that starts a Desktop workflow does not make the prompt text that Desktop writes user-authored.
+- [ ] Do not mark a prompt that the user types as automatic, even when Desktop adds context to it.
+- [x] Show extension prompt text as an `Incoming` transcript row, not as a user prompt. Apply this to live messages and saved history.
+- [ ] Do not use extension prompts to derive the session title.
+
 ## How it works
 
 - [Pi server protocol design](../pi-server-design.md#4-minimal-api-contract-and-desktop-slice)
@@ -54,6 +61,8 @@ The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to
 - `src/app/sidebar.rs`, `src/app/sessions_view.rs`: session row details.
 - `src/app/hosts.rs`: the attached client's turn state.
 - `src/footer.rs` and `src/app/reply_speeds.rs`: live measurement and saved rates.
+- `src/app/paste.rs`: builds composer prompt commands and adds attachment context.
+- `src/transcript/events.rs`: classifies live and saved extension prompt text as `Incoming`.
 
 ## Tests asserting this spec
 
@@ -61,6 +70,7 @@ The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to
 - `src/app/composer_card/tests/working_line.rs`: `reply_speed_appears_beside_the_live_and_settled_timers` and `measured_speed_follows_its_session_across_switches_and_restarts`. `src/app/tests/child_activity.rs` checks that a child does not inherit the parent's reading.
 - `src/app/submission_tests/pending.rs`: `a_message_to_a_child_stays_visible_until_its_transcript_has_it`, `a_pending_message_to_a_child_shows_only_in_that_childs_view` `a_child_that_ends_without_reading_a_message_returns_its_text` and `a_refused_message_to_a_child_keeps_its_text_and_reports_the_reason`.
 - `src/app/tests/transcript.rs`: Thinking row duration and block speeds in live and restored headers.
+- `src/transcript/tests/mailbox.rs`: extension prompt rows in live messages and saved history.
 - `src/app/inbox/tests.rs`: `early_child_updates_drive_idle_status_before_the_full_list` covers early live updates, unmatched summary children, and the switch to the full list.
 - `src/server/tests/session_lists.rs`: `an_unload_is_sent_once_and_its_refusal_names_the_session_and_reason`. `src/app/row_menu/tests.rs`: `an_unloading_row_says_so_and_does_not_offer_unload_again`.
 - `src/server/tests.rs`, and `src/app/sidebar/tests.rs`, `src/app/sessions_view/tests.rs` and the tests in `src/picker.rs`.
