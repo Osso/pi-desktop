@@ -190,7 +190,7 @@ impl Panel {
         }));
         cx.notify();
     }
-    fn board_load(&self) -> impl FnOnce() -> anyhow::Result<api::Board> + Send + 'static {
+    fn board_load(&self) -> impl FnOnce() -> anyhow::Result<api::Board> + use<> {
         let link = self.pending_link.clone();
         let key = self
             .board
