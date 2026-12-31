@@ -196,6 +196,13 @@ impl Panel {
         if self.project_key != key || board.other_project {
             return None;
         }
+        if let Some(request) = board.requests.iter().find(|r| r.id == id) {
+            return (request.fulfillment != "fulfilled").then(|| Message::ContinueRequest {
+                id: request.id.clone(),
+                title: request.title.clone(),
+                tasks: request.task_ids.clone(),
+            });
+        }
         let task = board
             .tasks
             .iter()

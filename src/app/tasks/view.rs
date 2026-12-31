@@ -166,13 +166,17 @@ impl Panel {
                     .children(self.comment_rows(cx))
                     .child(self.blocker_section(task, cx))
                     .into_any_element();
-                rows.push(self.detail(
-                    &task.id,
-                    &task.title,
-                    description,
-                    self.task_actions(b, task, cx),
-                    cx,
-                ));
+                rows.push(
+                    self.detail(
+                        &task.id,
+                        &task.title,
+                        description,
+                        self.work_actions(b, &task.id, task.status != "completed", cx)
+                            .child(self.task_action(task, cx))
+                            .into_any_element(),
+                        cx,
+                    ),
+                );
             }
         }
         rows
@@ -186,15 +190,15 @@ impl Panel {
                     &r.id,
                     &r.title,
                     self.request(r, b, cx),
-                    self.request_actions(r, cx),
+                    self.request_actions(b, r, cx),
                     cx,
                 ));
             }
         }
         rows
     }
-    fn request_actions(&self, r: &Request, cx: &mut Context<Self>) -> AnyElement {
-        let actions = h_flex().gap_2().flex_wrap();
+    fn request_actions(&self, b: &Board, r: &Request, cx: &mut Context<Self>) -> AnyElement {
+        let actions = self.work_actions(b, &r.id, r.fulfillment != "fulfilled", cx);
         let actions = if r.walkthroughs.is_empty() {
             actions.child(self.ask_button(&r.id, r.walkthrough_asked, Action::Ask(r.clone()), cx))
         } else {
@@ -202,12 +206,12 @@ impl Panel {
         };
         actions.into_any_element()
     }
-    fn task_actions(&self, board: &Board, task: &Item, cx: &Context<Self>) -> AnyElement {
-        if task.status == "completed" {
-            return self.task_action(task, cx);
-        }
+    fn work_actions(&self, board: &Board, id: &str, unfinished: bool, cx: &Context<Self>) -> Div {
         let actions = h_flex().gap_2().flex_wrap();
-        let actions = if board.other_project {
+        if !unfinished {
+            return actions;
+        }
+        if board.other_project {
             let hint = format!("Open the {} project to request work.", board.project);
             actions.child(
                 div()
@@ -215,9 +219,10 @@ impl Panel {
                     .debug_selector(move || hint.clone()),
             )
         } else {
-            let requested = self.work_requested.as_deref() == Some(&task.id);
-            let id = task.id.clone();
+            let requested = self.work_requested.as_deref() == Some(id);
+            let id = id.to_owned();
             let work = Button::new("request-work")
+                .primary()
                 .debug_selector(|| "request-work".into())
                 .small()
                 .label(if requested {
@@ -228,8 +233,7 @@ impl Panel {
                 .disabled(requested)
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(Action::Work(id.clone()))));
             actions.child(work)
-        };
-        actions.child(self.task_action(task, cx)).into_any_element()
+        }
     }
     fn task_action(&self, t: &Item, cx: &Context<Self>) -> AnyElement {
         match &self.task_walk {
