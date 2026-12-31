@@ -466,22 +466,25 @@ impl ChatView {
                 let sessions = &self.hosts.list[host].sessions;
                 sessions
                     .iter()
-                    .filter(|session| shown_session(session))
+                    .filter(|session| {
+                        self.is_open(host, &session.session_id) && shown_session(session)
+                    })
                     .any(|session| {
-                        let live = self
-                            .is_open(host, &session.session_id)
-                            .then_some(&self.agents);
-                        thread_rows::visible_agents(session, live, selected)
+                        thread_rows::visible_agents(session, Some(&self.agents), selected)
                             .any(crate::agents::Agent::has_background_timer)
                     })
             })
     }
 
     pub(super) fn is_open(&self, host: usize, session_id: &str) -> bool {
+        self.open_session_owner(host, session_id).is_some()
+    }
+
+    fn open_session_owner(&self, host: usize, session_id: &str) -> Option<&super::hosts::Selected> {
         self.session
             .selected
             .as_ref()
-            .is_some_and(|s| s.host == host && s.session_id == session_id)
+            .filter(|s| s.host == host && s.session_id == session_id)
     }
 }
 

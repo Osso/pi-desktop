@@ -183,19 +183,15 @@ impl ChatView {
 
     pub(super) fn render_agent_rows(
         &self,
-        host: usize,
+        owner: &super::super::hosts::Selected,
         session: &SessionSummary,
-        open: bool,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        let owner = self.session.selected.as_ref().filter(|_| open);
+        let host = owner.host;
         let selected = self.session.child.as_ref().map(|c| c.id.as_str());
-        let live = open.then_some(&self.agents);
-        let agents = agent_rows(session, live, selected);
+        let agents = agent_rows(session, Some(&self.agents), selected);
         let render = |agent: &Agent, depth, detail| {
-            if let Some(owner) = owner
-                && self.agents.get(&agent.id).is_some()
-            {
+            if self.agents.get(&agent.id).is_some() {
                 return self.live_agent_row(owner, agent, depth, detail, cx);
             }
             summary_agent_row(host, &session.session_id, agent, depth, detail, cx)

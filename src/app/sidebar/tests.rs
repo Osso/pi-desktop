@@ -448,8 +448,43 @@ fn sidebar_groups_background_jobs_after_the_model_tree(cx: &mut gpui_kit::TestAp
     });
 }
 
+#[gpui_kit::test]
+fn sidebar_expands_only_the_selected_session(cx: &mut gpui_kit::TestAppContext) {
+    use crate::app::tests::{draw, open_chat};
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let sessions = &mut chat.hosts.list[0].sessions;
+        sessions[0].agents = [
+            json!({"id":"a", "agentType":"implement", "lifecycle":"running"}),
+            json!({"id":"j", "agentType":"background", "lifecycle":"running", "createdAt":"2026-12-30T10:30:05Z"}),
+        ].iter().map(|a| crate::agents::Agent::from_summary(a).unwrap()).collect();
+        let mut second = sessions[0].clone();
+        second.session_id = "s2".into();
+        second.agents.truncate(1);
+        sessions.push(second);
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert_rows_in_order(&mut visual, ["agent:0:s1:a", "agent:0:s1:j"]);
+    assert!(visual.debug_bounds("agent:0:s2:a").is_none());
+    chat.update(cx, |chat, cx| chat.open_session(0, "s2", cx));
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert!(visual.debug_bounds("agent:0:s2:a").is_some());
+    for row in [
+        "agent:0:s1:a",
+        "agent:0:s1:j",
+        "background-jobs:0:s1:1 background job",
+    ] {
+        assert!(visual.debug_bounds(row).is_none());
+    }
+    chat.read_with(&visual, |chat, _| assert!(!chat.sidebar_has_job_timer()));
+}
+
 #[test]
-fn agents_show_under_running_sessions_that_are_not_open() {
+fn live_agents_replace_summary_rows_as_the_list_loads() {
     let session = |id: &str, status: &str| {
         SessionSummary::from_value(&json!({"sessionId": id, "cwd": "/p", "owner": "server",
         "status": status, "runtimeInstanceId": "rt-1", "agents": [
