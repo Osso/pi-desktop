@@ -41,10 +41,10 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Request Work
 
-- [ ] Show **Request Work** on an expanded, noncompleted implementation task.
-- [ ] One click sends a steer message that requests work on the existing task and includes its ID, title and details. Do not create a task or write to the tracker.
-- [ ] If the message fails or its receipt is unconfirmed, show the reason and **Retry message**. Retry sends only the steer message.
-- [ ] When the receipt is confirmed, show **Work requested** while that task stays expanded.
+- [x] Show **Request Work** on an expanded, noncompleted implementation task only in a session for the task's own project. In another project's session, show which project to open instead of the button. Do not send a work request from that session.
+- [x] One click sends a steer message that requests work on the existing task and includes its ID, title and details. Do not create a task or write to the tracker.
+- [x] If the message fails or its receipt is unconfirmed, show the reason and **Retry message**. Retry sends only the steer message and is subject to the same project rule.
+- [x] When the receipt is confirmed, show **Work requested** while that task stays expanded.
 
 ### Walkthroughs
 
