@@ -1,10 +1,17 @@
 //! A task write belongs to the project displayed when Add was pressed.
 use super::{Panel, api, delivery::Message, presentation::Deliver};
+use crate::app::hosts::Selected;
 
 impl EventEmitter<Deliver> for Panel {}
 use gpui_kit::*;
 
 impl Panel {
+    /// The session that a message from the panel goes to.
+    pub(super) fn selected_owner(&self, cx: &App) -> Option<Selected> {
+        let chat = self.chat.as_ref()?.upgrade()?;
+        chat.read(cx).session.selected.clone()
+    }
+
     pub(super) fn submit_task(&mut self, cx: &mut Context<Self>) {
         let Some(board) = &self.board else { return };
         let project = board.project.clone();
@@ -15,12 +22,7 @@ impl Panel {
         if form.busy || title.is_empty() {
             return;
         }
-        let Some(owner) = self
-            .chat
-            .as_ref()
-            .and_then(WeakEntity::upgrade)
-            .and_then(|chat| chat.read(cx).session.selected.clone())
-        else {
+        let Some(owner) = self.selected_owner(cx) else {
             return;
         };
         if form.known.is_some()

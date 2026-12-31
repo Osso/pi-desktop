@@ -199,27 +199,24 @@ fn restart_checks_an_unconfirmed_add_before_allowing_another_write(cx: &mut Test
 fn correction() -> editor::Edits {
     editor::Edits {
         text: "Gate opens.\nNo sound.".into(),
+        attempt: None,
     }
 }
 
 #[gpui_kit::test]
-fn a_failed_task_comment_keeps_the_change(cx: &mut TestAppContext) {
+fn a_failed_save_keeps_the_change(cx: &mut TestAppContext) {
     let (window, panel) = open_test_window(cx, |_, cx| cx.new(|_| Panel::default()));
     cx.update_window(window, |_, window, cx| {
         panel.update(cx, |panel, cx| {
             panel.edit("lt-1".into(), correction(), window, cx);
-            assert!(!panel.comment_result(
-                "lt-1".into(),
-                Err(anyhow::anyhow!("server offline")),
-                cx
-            ));
+            assert!(!panel.change_saved("lt-1", Err(anyhow::anyhow!("server offline")), cx));
             assert_eq!(
                 panel.editors["lt-1"].read(cx).value().to_string(),
                 correction().text
             );
             assert_eq!(
                 panel.failures["lt-1"],
-                "Could not save comment: server offline"
+                "Could not save the change: server offline"
             );
         })
     })

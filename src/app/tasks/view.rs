@@ -160,7 +160,11 @@ impl Panel {
             let title = format!("{}  {}", task.id, task.title);
             rows.push(self.row(&task.id, &title, &task.status, cx));
             if self.is_expanded(&task.id) {
-                let description = links::description(&task.description, cx);
+                let description = v_flex()
+                    .gap_2()
+                    .child(links::description(&task.description, cx))
+                    .children(self.comment_rows(cx))
+                    .into_any_element();
                 rows.push(self.detail(
                     &task.id,
                     &task.title,

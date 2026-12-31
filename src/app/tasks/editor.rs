@@ -1,10 +1,13 @@
-//! A change is a message to the project, not a manual rewrite of its evidence.
+//! A change stores the user's dated words, then tells the project session.
 use super::{
-    ChatView, Panel, api,
+    Panel,
+    api::change::{Attempt, Change, Comment, Stored, Unconfirmed, comments},
     delivery::Message,
-    presentation::{Action, note_input},
+    links,
+    presentation::{Deliver, note_input},
 };
 use crate::app::field::field;
+use anyhow::Result;
 use gpui_kit::{
     component::{
         input::{Textarea, TextareaState},
@@ -19,6 +22,9 @@ use serde::{Deserialize, Serialize};
 pub struct Edits {
     #[serde(rename = "evidence")]
     pub text: String,
+    /// A write of the text that is not confirmed.
+    #[serde(default)]
+    pub attempt: Option<Attempt>,
 }
 pub type Editor = TextareaState;
 
@@ -68,6 +74,11 @@ impl Panel {
     ) {
         let input = note_input(window, cx);
         input.update(cx, |i, cx| i.set_value(edits.text, window, cx));
+        if let Some(attempt) = edits.attempt {
+            self.attempts.insert(id.clone(), attempt);
+            let unknown = "The result was not confirmed before restart. Select Check.";
+            self.failures.insert(id.clone(), unknown.into());
+        }
         self.editors.insert(id, input);
         cx.notify();
     }
@@ -79,11 +90,11 @@ impl Panel {
             .small()
             .on_click(cx.listener(move |p, _, window, cx| {
                 if !p.editors.contains_key(&key) {
-                    p.sent.remove(&key);
                     p.edit(
                         key.clone(),
                         Edits {
                             text: String::new(),
+                            attempt: None,
                         },
                         window,
                         cx,
@@ -94,129 +105,204 @@ impl Panel {
     }
     pub(super) fn change_form(&self, id: &str, title: &str, cx: &Context<Self>) -> Div {
         let Some(input) = self.editors.get(id) else {
-            return div().children(self.sent.get(id).map(|text| format!("Sent: {text}")));
+            return div();
         };
         let (key, title) = (id.to_owned(), title.to_owned());
+        let unconfirmed = self.attempts.contains_key(id);
+        let busy = self.sending.contains(id);
         let send = Button::new("send-change")
             .debug_selector(|| "send-change".into())
-            .label("Send");
-        let form = send_note_form(
-            "change-note",
-            input,
-            self.correction_busy(id, cx),
-            send,
-            move |panel, cx| panel.send_change(&key, &title, cx),
-            cx,
-        );
+            .label(match (busy, unconfirmed) {
+                (true, _) => "Saving…",
+                (false, true) => "Check",
+                (false, false) => "Send",
+            });
+        let submit = move |panel: &mut Self, cx: &mut Context<Self>| {
+            panel.send_change(&key, &title, cx);
+        };
+        let form = if unconfirmed && !busy {
+            let text = div().w_full().child(input.read(cx).value().to_string());
+            let check = send.on_click(cx.listener(move |panel, _, _, cx| submit(panel, cx)));
+            v_flex()
+                .w_full()
+                .gap_2()
+                .items_end()
+                .child(text)
+                .child(check)
+        } else {
+            send_note_form("change-note", input, busy, send, submit, cx)
+        };
         v_flex()
             .gap_1()
             .child(form)
             .children(self.failures.get(id).cloned())
     }
-    fn correction_busy(&self, id: &str, cx: &App) -> bool {
-        self.sending.contains(id)
-            || self
-                .chat
-                .as_ref()
-                .and_then(WeakEntity::upgrade)
-                .is_some_and(|chat| chat.read(cx).tasks.deliveries.correction_pending(id))
-    }
+
+    /// Store the words, or check an earlier write of them; then tell the session.
     fn send_change(&mut self, id: &str, title: &str, cx: &mut Context<Self>) {
-        if self.correction_busy(id, cx) {
+        if self.sending.contains(id) {
             return;
         }
-        let Some(input) = self.editors.get(id) else {
+        let (Some(owner), Some(input)) = (self.selected_owner(cx), self.editors.get(id)) else {
             return;
         };
-        let text = input.read(cx).value().to_string();
-        if text.trim().is_empty() {
+        let words = input.read(cx).value().to_string();
+        cx.notify();
+        if words.trim().is_empty() {
             self.failures
                 .insert(id.into(), "Enter a change before sending.".into());
-            cx.notify();
             return;
         }
         self.failures.remove(id);
+        self.sending.insert(id.into());
+        let earlier = self.attempts.get(id).cloned();
+        let change = match &earlier {
+            Some(attempt) => attempt.change.clone(),
+            None => Change::new(self.implementation, id.into(), words),
+        };
         let message = Message::Correction {
-            task: self.implementation,
+            task: change.task,
             id: id.into(),
             title: title.into(),
-            text,
+            text: change.words.clone(),
+            stored: true,
         };
-        cx.emit(Action::Change(message));
-    }
-}
-impl ChatView {
-    pub(super) fn send_correction(
-        &mut self,
-        panel: Entity<Panel>,
-        message: Message,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(owner) = self.session.selected.clone() else {
-            return;
-        };
-        let Message::Correction { task, id, text, .. } = &message else {
-            return;
-        };
-        if self.tasks.deliveries.correction_pending(id) {
-            return;
-        }
-        if !task {
-            return self.deliver_task_message(owner, message, cx);
-        }
-        let (key, body) = (id.clone(), text.clone());
-        if !panel.update(cx, |p, cx| {
-            cx.notify();
-            p.sending.insert(key.clone())
-        }) {
-            return;
-        }
-        cx.spawn(async move |chat, cx| {
-            let id = key.clone();
-            let result = cx
-                .background_executor()
-                .spawn(async move { api::walkthrough::comment(&id, &body) })
-                .await;
-            let _ = chat.update(cx, |chat, cx| {
-                let ok = panel.update(cx, |p, cx| p.comment_result(key, result, cx));
-                if ok {
-                    chat.deliver_task_message(owner, message, cx);
+        cx.spawn(async move |this, cx| {
+            let id = change.id.clone();
+            let result = match earlier {
+                Some(attempt) => cx.background_spawn(async move { attempt.check() }).await,
+                None => write_change(&this, change, cx).await.map(Some),
+            };
+            let _ = this.update(cx, |panel, cx| {
+                if panel.change_saved(&id, result, cx) {
+                    cx.emit(Deliver(owner, message));
                 }
             });
         })
         .detach();
     }
-    pub(super) fn correction_sent(&mut self, id: String, text: String, cx: &mut Context<Self>) {
-        self.ensure_tasks(cx).update(cx, |p, cx| {
-            p.editors.remove(&id);
-            p.sent.insert(id, text);
-            cx.notify();
-        });
-    }
-}
-impl Panel {
-    pub(super) fn comment_result(
+
+    /// Show the stored words, or keep the form with the reason.
+    pub(super) fn change_saved(
         &mut self,
-        id: String,
-        result: anyhow::Result<()>,
+        id: &str,
+        result: Result<Option<Stored>>,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.sending.remove(&id);
+        self.sending.remove(id);
         cx.notify();
-        if let Err(error) = result {
-            self.failures
-                .insert(id, format!("Could not save comment: {error:#}"));
-            return false;
-        }
-        true
+        let failure = match result {
+            Ok(Some(stored)) => {
+                self.attempts.remove(id);
+                self.editors.remove(id);
+                self.show_stored(id, stored, cx);
+                return true;
+            }
+            Ok(None) => {
+                self.attempts.remove(id);
+                "The change was not stored. Select Send to try again.".to_owned()
+            }
+            Err(error) => {
+                if !error.is::<Unconfirmed>() {
+                    self.attempts.remove(id);
+                }
+                format!("Could not save the change: {error:#}")
+            }
+        };
+        self.failures.insert(id.into(), failure);
+        false
     }
+
+    fn show_stored(&mut self, id: &str, stored: Stored, cx: &mut Context<Self>) {
+        match stored {
+            Stored::Task(comments) => {
+                if self.expanded.as_deref() == Some(id) {
+                    self.comment_lookup = None;
+                    self.comment_error = None;
+                    self.comments = comments;
+                }
+            }
+            Stored::Request(saved) => {
+                let requests = self.board.iter_mut().flat_map(|b| &mut b.requests);
+                let Some(row) = requests.into_iter().find(|r| r.id == id) else {
+                    return;
+                };
+                *row = saved;
+                // Cancel any read started before the write so it cannot hide the words.
+                if self.poll.is_some() {
+                    self.start(self.project_key.clone(), cx);
+                }
+            }
+        }
+    }
+
+    pub(super) fn load_comments(&mut self, cx: &mut Context<Self>) {
+        self.comments.clear();
+        self.comment_error = None;
+        self.comment_lookup = None;
+        let Some(id) = self.expanded.clone().filter(|_| self.implementation) else {
+            return;
+        };
+        self.comment_lookup = Some(cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move { comments(&id) }).await;
+            let _ = this.update(cx, |panel, cx| {
+                match result {
+                    Ok(comments) => panel.comments = comments,
+                    Err(error) => {
+                        panel.comment_error = Some(format!("Could not load changes: {error:#}"));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// The user's own words on the opened task, dated.
+    pub(super) fn comment_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let entries = self.comments.iter().filter_map(Comment::user_entry);
+        let mut rows: Vec<_> = entries
+            .enumerate()
+            .map(|(i, entry)| {
+                // Equal words can occur twice; the index keeps their links apart.
+                div()
+                    .id(("task-comment", i))
+                    .debug_selector(move || format!("task-comment-{i}"))
+                    .child(links::description(&entry, cx))
+                    .into_any_element()
+            })
+            .collect();
+        rows.extend(
+            self.comment_error
+                .clone()
+                .map(IntoElement::into_any_element),
+        );
+        rows
+    }
+}
+
+/// Keep the attempt in the panel before the write, so a restart can check it.
+async fn write_change(
+    panel: &WeakEntity<Panel>,
+    change: Change,
+    cx: &mut AsyncApp,
+) -> Result<Stored> {
+    let attempt = cx.background_spawn(async move { change.prepare() }).await?;
+    panel.update(cx, |panel, _| {
+        let id = attempt.change.id.clone();
+        panel.attempts.insert(id, attempt.clone());
+    })?;
+    cx.background_spawn(async move { attempt.write() }).await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ChatView, Panel, api};
+    use super::super::{
+        ChatView, Drafts, Panel, api,
+        api::tests::{Exchange, serve_ui},
+    };
     use crate::app::tests::{click, draw, open_chat};
     use gpui_kit::{AnyWindowHandle, Entity, Keystroke, Task, TestAppContext, VisualTestContext};
+    use serde_json::json;
 
     const REQUEST_ID: &str = "req-change";
 
@@ -224,17 +310,18 @@ mod tests {
         let (window, chat) = open_chat(cx);
         let panel = chat.update(cx, |chat, cx| {
             chat.links.clear();
-            let project = chat.selected_session().unwrap().cwd.clone();
+            let key = chat.selected_session().unwrap().cwd.clone();
             let panel = chat.ensure_tasks(cx);
             panel.update(cx, |panel, cx| {
-                panel.project_key = project.clone();
+                panel.project_key = key;
                 panel.poll = Some(Task::ready(()));
                 panel.loaded(
                     Ok(api::Board {
-                        project,
+                        project: "demo".into(),
                         requests: vec![api::Request {
                             id: REQUEST_ID.into(),
                             title: "Open the gate".into(),
+                            description: "First".into(),
                             ..Default::default()
                         }],
                         ..Default::default()
@@ -269,6 +356,17 @@ mod tests {
         click(&mut visual, window, "send-change");
         assert!(chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0).is_empty()));
 
+        let entry = dated_today("First line\nSecond line");
+        let saved = format!("First\n\n{entry}");
+        serve_ui(vec![
+            requests("First"),
+            Exchange::new("PATCH /requests/req-change", "200 OK", b"{}")
+                .with_payload(json!({"add_words": entry})),
+            requests(&saved),
+            // The refresh after the save.
+            requests(&saved),
+            Exchange::new("GET /tasks?project=demo", "200 OK", b"[]"),
+        ]);
         visual.simulate_input("First line");
         visual.simulate_keystrokes("enter");
         visual.simulate_input("Second line");
@@ -277,7 +375,13 @@ mod tests {
             window.dispatch_keystroke(shortcut.clone(), cx);
             window.dispatch_keystroke(shortcut, cx);
         });
-        click(&mut visual, window, "send-change");
+        draw(&mut visual, window);
+        panel.read_with(&visual, |panel, _| {
+            let board = panel.board.as_ref().unwrap();
+            assert_eq!(board.requests[0].description, saved);
+            assert_eq!(panel.error, None);
+            assert!(panel.editors.is_empty() && panel.attempts.is_empty());
+        });
         let outbox = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
         let [prompt] = outbox.as_slice() else {
             panic!("expected one prompt, got {outbox:?}")
@@ -287,7 +391,65 @@ mod tests {
             prompt["command"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("\n\n\nFirst line\nSecond line\n\nAdd his words")
+                .contains("\n\nFirst line\nSecond line\n\nDesktop already stored")
         );
+    }
+
+    #[gpui_kit::test]
+    fn an_unconfirmed_change_is_checked_after_a_restart(cx: &mut TestAppContext) {
+        let (window, chat, panel) = open_request(cx);
+        serve_ui(vec![
+            requests("First"),
+            Exchange::new("PATCH /requests/req-change", "502 Bad Gateway", b"")
+                .with_payload(json!({"add_words": dated_today("Fix it")})),
+            requests("First"),
+        ]);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_input("Fix it");
+        click(&mut visual, window, "send-change");
+        draw(&mut visual, window);
+        assert!(
+            visual.debug_bounds("change-note").is_none(),
+            "words are locked"
+        );
+        let saved = chat.read_with(&visual, |chat, cx| {
+            serde_json::to_string(&chat.tasks.drafts(cx)).unwrap()
+        });
+        visual.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.attempts.clear();
+                panel.editors.clear();
+                let drafts: Drafts = serde_json::from_str(&saved).unwrap();
+                for (id, edits) in drafts {
+                    panel.edit(id, edits, window, cx);
+                }
+            });
+        });
+        let entry = dated_today("Fix it");
+        let found = format!("First\n\n{entry}");
+        serve_ui(vec![
+            requests(&found),
+            requests(&found),
+            Exchange::new("GET /tasks?project=demo", "200 OK", b"[]"),
+        ]);
+        click(&mut visual, window, "send-change");
+        draw(&mut visual, window);
+        panel.read_with(&visual, |panel, _| {
+            assert_eq!(panel.board.as_ref().unwrap().requests[0].description, found);
+            assert!(panel.editors.is_empty());
+        });
+        let outbox = chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0));
+        assert_eq!(outbox.len(), 1);
+    }
+
+    fn dated_today(words: &str) -> String {
+        format!("{}: {words}", chrono::Local::now().format("%Y-%m-%d"))
+    }
+
+    fn requests(description: &str) -> Exchange {
+        let list = json!([{"id": REQUEST_ID, "project": "demo", "title": "Open the gate",
+            "description": description, "fulfillment": "partial", "evidence": "",
+            "task_ids": []}]);
+        Exchange::new("GET /requests", "200 OK", list.to_string().as_bytes())
     }
 }

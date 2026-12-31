@@ -51,17 +51,16 @@ impl Tasks {
         let Some(panel) = &self.panel else {
             return Drafts::new();
         };
+        let panel = panel.read(cx);
         panel
-            .read(cx)
             .editors
             .iter()
             .map(|(id, e)| {
-                (
-                    id.clone(),
-                    editor::Edits {
-                        text: e.read(cx).value().to_string(),
-                    },
-                )
+                let edits = editor::Edits {
+                    text: e.read(cx).value().to_string(),
+                    attempt: panel.attempts.get(id).cloned(),
+                };
+                (id.clone(), edits)
             })
             .collect()
     }
@@ -158,7 +157,10 @@ struct Panel {
     additions: HashMap<String, add::Form>,
     failures: HashMap<String, String>,
     sending: std::collections::HashSet<String>,
-    sent: HashMap<String, String>,
+    attempts: HashMap<String, api::change::Attempt>,
+    comments: Vec<api::change::Comment>,
+    comment_lookup: Option<Task<()>>,
+    comment_error: Option<String>,
     attachments: Vec<Entity<Media>>,
     loading: Option<Task<()>>,
     media_error: Option<String>,
@@ -266,6 +268,7 @@ impl Panel {
         self.expanded = id;
         self.task_walk = None;
         self.refresh_task_walk(cx);
+        self.load_comments(cx);
         self.loading = None;
         self.attachments.clear();
         self.media_error = None;

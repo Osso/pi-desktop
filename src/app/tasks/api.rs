@@ -8,6 +8,7 @@ use std::{
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+pub mod change;
 mod lt;
 use lt::Response;
 pub mod walkthrough;
@@ -97,10 +98,17 @@ pub fn media(task_id: &str) -> Result<Vec<(Vec<u8>, String)>> {
     Api::default().media(task_id)
 }
 
-#[derive(Default)]
 struct Api {
     #[cfg(test)]
     fixture: Option<std::net::SocketAddr>,
+}
+impl Default for Api {
+    fn default() -> Self {
+        Self {
+            #[cfg(test)]
+            fixture: tests::FIXTURE.get(),
+        }
+    }
 }
 impl Api {
     fn load(&self, key: &str) -> Result<Board> {
@@ -396,13 +404,24 @@ fn managed_slug(cwd: &str) -> Option<&str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::{
+        cell::Cell,
         io::{BufRead as _, BufReader, Read as _, Write as _},
         net::{TcpListener, TcpStream},
     };
 
     use super::*;
+
+    thread_local! {
+        /// The tracker of [`Api::default`] in a UI test, set by [`serve_ui`].
+        pub(super) static FIXTURE: Cell<Option<std::net::SocketAddr>> = const { Cell::new(None) };
+    }
+
+    /// Answer the panel's own calls, which run on the test's thread.
+    pub(in crate::app::tasks) fn serve_ui(exchanges: Vec<Exchange>) {
+        FIXTURE.set(serve(exchanges).fixture);
+    }
 
     #[test]
     fn shared_checkout_keeps_engine_and_game_requests_separate() {
@@ -446,14 +465,14 @@ mod tests {
         assert!(project_slug(std::iter::empty(), "/").is_err());
     }
 
-    pub(super) struct Exchange {
+    pub(in crate::app::tasks) struct Exchange {
         request: &'static str,
         payload: Option<Value>,
         response: Vec<u8>,
     }
 
     impl Exchange {
-        pub(super) fn new(request: &'static str, status: &str, body: &[u8]) -> Self {
+        pub(in crate::app::tasks) fn new(request: &'static str, status: &str, body: &[u8]) -> Self {
             let len = body.len();
             let headers =
                 format!("HTTP/1.1 {status}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n");
@@ -466,7 +485,7 @@ mod tests {
             }
         }
 
-        pub(super) fn with_payload(mut self, payload: Value) -> Self {
+        pub(in crate::app::tasks) fn with_payload(mut self, payload: Value) -> Self {
             self.payload = Some(payload);
             self
         }

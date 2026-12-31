@@ -12,7 +12,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Panel
 
-- [ ] The checklist button in the session header opens and closes the panel. While open, it takes the place of the diff panel. It uses at most 34% of the window width to leave room for the conversation.
+- [ ] The checklist button in the session header, or Ctrl+T, opens and closes the panel. While open, it takes the place of the diff panel. It uses at most 34% of the window width to leave room for the conversation.
 - [ ] The panel starts closed, even if it was open when Desktop closed or Desktop restores unsent drafts.
 - [ ] **Original requests** lists `partial` and `missing` requests first. Opening an entry scrolls its title and actions to the top without reordering requests. **Implementation tasks** hides completed tasks whose title starts with `Pictures: `; their media shows under the linked request.
 - [x] Web addresses open in the browser; `lt-` ids open the task in the panel.
@@ -54,11 +54,12 @@ Shows the open session's project requests and implementation tasks beside the tr
 - Show **Real picture**, **Drawing** or **Not shown**. A step without a picture explains why. Selecting a step or pressing a marked picture area opens that step.
 - **Right** saves immediately. **Change It** takes a nonblank note. A refused save keeps the note and offers **Send Again**. Unsent notes survive a normal restart.
 - After a saved change, send the request title, task ID, step title, answer ID and exact note to the session that opened the walkthrough. **Right** sends no session message. No answer requires approval or blocks the work.
-- Except for **Fill Tasks** and changes to a request, which have no tracker write, send session messages only after the tracker write succeeds. If the message fails, or its receipt is not confirmed, show the reason and **Retry message** in that session. Retry sends only the message, not the tracker write. After an unconfirmed receipt, warn that a retry may send a duplicate.
+- Except for **Fill Tasks**, which has no tracker write, send session messages only after the tracker write succeeds. If the message fails, or its receipt is not confirmed, show the reason and **Retry message** in that session. Retry sends only the message, not the tracker write. After an unconfirmed receipt, warn that a retry may send a duplicate.
 - Keep undelivered messages through a normal restart. A message that was still being sent returns as unconfirmed. Do not resend automatically.
 - API, relative to the Tasks address:
   - `GET /tasks/{id}/walkthrough`: steps and answers; `404` means the task has no walkthrough
-  - `GET /tasks/{id}/comments`: finds an earlier ask on an unlinked task by its exact `content`
+  - `GET /tasks/{id}/comments`: finds an earlier ask on an unlinked task by its exact `content`; shows and checks requested task changes
+  - `PATCH /requests/{id}`: `add_words`; appends a dated change to the request after an empty line
   - `POST /tasks/{id}/comments`: `content`; saves an ask on an unlinked task or a requested task change and returns `201`
   - `POST /tasks/{id}/walkthrough/answers`: `step_id`, `verdict` (`right` or `change`) and, for a change, `note`; returns `201` and the updated walkthrough
   - `POST /requests/{id}/walkthrough/ask`: no body; returns `200` and the updated request
@@ -77,10 +78,12 @@ Shows the open session's project requests and implementation tasks beside the tr
 ### Request a Change
 
 - [x] **Request a Change** in an opened request or task opens an empty **What should change?** field. **Send** needs nonblank text. Fulfillment, evidence and linked tasks are read-only in the panel; the project session updates them.
-- [x] For a task, first save the exact text as a task comment. If that fails, send no session message, show the reason and keep the text. A request has no comment step.
-- [x] Then steer the selected project session with the item type, ID, title and text, and instructions to record the user's words, update state and evidence, and make the correction.
+- [x] **Send** first stores the exact words. On a request, append `YYYY-MM-DD: <words>` with the user's local date below the earlier entries. On a task, save a comment. If the save fails, send no session message, show the reason and keep the text (user report 2026-12-31).
+- [x] Then close the field and show the stored entry at once: in the request, or below the task's description as `YYYY-MM-DD: <words>`. An opened task shows all changes the user requested in Desktop, not the comments of agents.
+- [x] If the tracker does not confirm the save, lock the words and offer **Check**. It looks for words added since **Send** and never writes. If they are missing, **Send** is available again. This state survives a restart. Words the user sends twice are stored twice.
+- [x] Then steer the selected project session with the item type, ID, title and text, and the statement that the dated words are already stored, and instructions to update state and evidence, and make the correction.
 - [x] In the steering message for a request or task, start the user's exact words on a separate line from the surrounding instructions. Preserve whitespace and line breaks, and add no punctuation to the user's text.
-- [x] Keep the text in the disabled field until the session accepts the message. Then close the field and show **Sent:** with the text. A failed or unconfirmed message keeps the text and offers **Retry message**, which does not repeat the comment.
+- [x] A failed or unconfirmed session message shows **Tracker saved** with the reason and **Retry message**. Retry does not store the words again.
 - [ ] Unsent text survives a normal Desktop close and restart in the window snapshot. When the user opens the panel manually, the restored drafts are available and the first listed request with a draft expands. Drafts are not sent until **Send**.
 
 ## Implementation inventory
@@ -88,12 +91,13 @@ Shows the open session's project requests and implementation tasks beside the tr
 - `src/app/tasks.rs`: panel state, polling and drafts
 - `src/app/tasks/api.rs`: tracker calls and project mapping
 - `src/app/tasks/api/lt.rs`: run `lt`, limit request time and interpret status and `Retry-After`
+- `src/app/tasks/api/change.rs`: store and check requested changes
 - `src/app/tasks/api/walkthrough.rs`: walkthrough data and calls
 - `src/app/tasks/presentation.rs`: opens and asks for walkthroughs; keeps step notes
 - `src/app/tasks/walkthrough.rs`, `src/app/tasks/walkthrough/`: walkthrough page and pictures
 - `src/app/tasks/delivery.rs`: session messages and retry
 - `src/app/tasks/view.rs`: tabs, rows and details
-- `src/app/tasks/editor.rs`: **Request a Change** form and task comment
+- `src/app/tasks/editor.rs`: **Request a Change** form and dated task changes
 - `src/app/tasks/links.rs`: links in descriptions
 - `src/app/tasks/media.rs`: pictures and video
 - `src/app/tasks/zoom.rs`, `src/app/image_view.rs`: zoom controls and the picture viewer
@@ -107,6 +111,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 - `src/app/tasks/view.rs` checks fulfillment badges with and without walkthroughs and that an opened request scrolls its actions to the top.
 - `src/app/tasks/tests.rs` checks when **Fill Tasks** can be used again, stopping the poll, keeping the text after a failed refresh or task comment, and restoring serialized change drafts.
+- `src/app/tasks/api/change.rs` checks repeated words, lost answers and refusals; `src/app/tasks/editor.rs` checks a saved change and an unconfirmed one after a restart.
 - `src/app/tasks/api/walkthrough.rs` checks the walkthrough and comment calls and invalid steps.
 - `src/app/tasks/walkthrough/picture.rs` checks that marked areas follow the picture size and accept clicks; `src/app/tasks/walkthrough/tests.rs` checks restoring step notes.
 - `src/app/tasks/delivery.rs` checks the receiving session, message text, steering, keeping a change pending until its receipt, retry and no automatic resend; `src/app/restart/tests.rs` checks that undelivered messages survive a restart.

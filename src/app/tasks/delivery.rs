@@ -44,6 +44,9 @@ pub(in crate::app) enum Message {
         id: String,
         title: String,
         text: String,
+        /// False in a message saved before Desktop stored the words itself.
+        #[serde(default)]
+        stored: bool,
     },
 }
 
@@ -83,10 +86,22 @@ impl Message {
                 id,
                 title,
                 text,
+                stored,
             } => {
-                let kind = if *task { "task" } else { "request" };
+                let (kind, place) = if *task {
+                    ("task", "as a comment on the task")
+                } else {
+                    ("request", "in the request")
+                };
+                let words = if *stored {
+                    format!(
+                        "Desktop already stored his words with the date {place}; do not add them again. Set"
+                    )
+                } else {
+                    "Add his words with the date to the request, set".to_owned()
+                };
                 format!(
-                    "Alessio requests a change to {kind} {id} \"{title}\":\n\n{text}\n\nAdd his words with the date to the request, set the state and evidence to what is true now, then make the correction. {WALKTHROUGH_SKILL}; if a walkthrough exists, update it."
+                    "Alessio requests a change to {kind} {id} \"{title}\":\n\n{text}\n\n{words} the state and evidence to what is true now, then make the correction. {WALKTHROUGH_SKILL}; if a walkthrough exists, update it."
                 )
             }
         }
@@ -109,7 +124,9 @@ impl Issue {
     fn status(&self, message: &Message) -> String {
         let prefix = match message {
             Message::Added { .. } => "Task saved. ",
-            Message::Ask { .. } | Message::Change { .. } => "Tracker saved. ",
+            Message::Ask { .. }
+            | Message::Change { .. }
+            | Message::Correction { stored: true, .. } => "Tracker saved. ",
             Message::AskTask { .. } | Message::Fill { .. } | Message::Correction { .. } => "",
         };
         match self {
@@ -152,12 +169,6 @@ impl Deliveries {
             issue,
         });
         self.items.last_mut().expect("delivery was just added")
-    }
-
-    pub(super) fn correction_pending(&self, id: &str) -> bool {
-        self.items.iter().any(|delivery| {
-            matches!(&delivery.message, Message::Correction { id: pending, .. } if pending == id)
-        })
     }
 
     pub(in crate::app) fn snapshot(&self) -> impl Iterator<Item = (&Selected, SavedDelivery)> {
@@ -236,10 +247,7 @@ impl ChatView {
         };
         match event["success"].as_bool() {
             Some(true) => {
-                let delivery = deliveries.remove(index);
-                if let Message::Correction { id, text, .. } = delivery.message {
-                    self.correction_sent(id, text, cx);
-                }
+                deliveries.remove(index);
             }
             Some(false) => {
                 let reason = event["error"]
@@ -505,47 +513,42 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn task_delivery_waits_for_a_successful_correction_receipt(cx: &mut TestAppContext) {
+    fn a_stored_correction_retries_only_its_message(cx: &mut TestAppContext) {
         let (_, chat) = open_chat(cx);
         let text = "  Keep exact spacing.\nSecond line\n";
-        let (panel, sent) = chat.update(cx, |chat, cx| {
+        let sent = chat.update(cx, |chat, cx| {
             chat.links.clear();
-            let panel = chat.ensure_tasks(cx);
             let owner = chat.session.selected.clone().unwrap();
             let message = Message::Correction {
                 task: false,
                 id: "req-8".into(),
                 title: "Export reports".into(),
                 text: text.into(),
+                stored: true,
             };
             chat.deliver_task_message(owner, message, cx);
-            assert!(chat.tasks.deliveries.correction_pending("req-8"));
-            assert!(!chat.tasks.deliveries.correction_pending("req-9"));
-            assert!(!panel.read(cx).sent.contains_key("req-8"));
             let frames = chat.hosts.take_outbox(0);
             assert_eq!(frames.len(), 1);
-            (panel, frames.into_iter().next().unwrap())
+            frames.into_iter().next().unwrap()
         });
         assert_eq!(sent["sessionId"], "s1");
         assert_eq!(sent["command"]["streamingBehavior"], "steer");
         assert_eq!(
             sent["command"]["message"],
             format!(
-                "Alessio requests a change to request req-8 \"Export reports\":\n\n{text}\n\nAdd his words with the date to the request, set the state and evidence to what is true now, then make the correction. Use the skill walkthrough (~/.config/pi/agent/skills/walkthrough/SKILL.md); if a walkthrough exists, update it."
+                "Alessio requests a change to request req-8 \"Export reports\":\n\n{text}\n\nDesktop already stored his words with the date in the request; do not add them again. Set the state and evidence to what is true now, then make the correction. Use the skill walkthrough (~/.config/pi/agent/skills/walkthrough/SKILL.md); if a walkthrough exists, update it."
             )
         );
 
         apply_frame(&chat, cx, prompt_receipt(&sent, false));
         let retried = chat.update(cx, |chat, cx| {
-            assert!(chat.tasks.deliveries.correction_pending("req-8"));
-            assert!(!panel.read(cx).sent.contains_key("req-8"));
             let [delivery] = &chat.tasks.deliveries.items[..] else {
                 panic!("failed correction not retained")
             };
             let issue = delivery.issue.as_ref().expect("missing failure status");
             assert_eq!(
                 issue.status(&delivery.message),
-                "Session message failed: busy"
+                "Tracker saved. Session message failed: busy"
             );
             let id = delivery.id.clone();
             chat.retry_task_message(&id, cx);
@@ -558,12 +561,8 @@ mod tests {
         assert_eq!(retried["command"]["streamingBehavior"], "steer");
         assert_ne!(retried["command"]["id"], sent["command"]["id"]);
         apply_frame(&chat, cx, prompt_receipt(&retried, true));
-        chat.read_with(cx, |chat, cx| {
-            assert!(!chat.tasks.deliveries.correction_pending("req-8"));
-            assert_eq!(
-                panel.read(cx).sent.get("req-8").map(String::as_str),
-                Some(text)
-            );
+        chat.read_with(cx, |chat, _| {
+            assert!(chat.tasks.deliveries.items.is_empty())
         });
     }
 
@@ -590,6 +589,7 @@ mod tests {
                     id: "lt-42".into(),
                     title: "Export reports".into(),
                     text: "Can you reach the session?".into(),
+                    stored: false,
                 },
                 "Alessio requests a change to task lt-42 \"Export reports\":\n\nCan you reach the session?\n\nAdd his words with the date to the request, set the state and evidence to what is true now, then make the correction. Use the skill walkthrough (~/.config/pi/agent/skills/walkthrough/SKILL.md); if a walkthrough exists, update it.",
             ),

@@ -21,9 +21,10 @@ pub(super) struct Response {
 }
 
 impl Api {
-    fn command(&self) -> Command {
+    fn command(&self) -> Result<Command> {
         #[cfg(test)]
-        if let Some(address) = self.fixture {
+        {
+            let address = self.fixture.context("tests have no tracker")?;
             let mut cmd = Command::new("python3");
             cmd.arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -31,9 +32,10 @@ impl Api {
             ))
             .arg(address.to_string())
             .env("LT_DB", "must be removed");
-            return cmd;
+            Ok(cmd)
         }
-        Command::new("/usr/local/bin/lt")
+        #[cfg(not(test))]
+        Ok(Command::new("/usr/local/bin/lt"))
     }
 
     pub(super) fn call_lt(
@@ -42,7 +44,7 @@ impl Api {
         route: &str,
         body: Option<&Value>,
     ) -> Result<Response> {
-        let mut cmd = self.command();
+        let mut cmd = self.command()?;
         cmd.env_remove("LT_DB")
             .args([
                 "--actor",

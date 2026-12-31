@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Api, Request, Response, check_status, parse_request, read_json, text};
 
-const ASK_COMMENT: &str = "Walkthrough asked by Alessio";
+pub(super) const ASK_COMMENT: &str = "Walkthrough asked by Alessio";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Walkthrough {
@@ -97,14 +97,9 @@ pub fn task_asked(task_id: &str) -> Result<bool> {
     Api::default().task_asked(task_id)
 }
 
-/// Post a comment on the task.
-pub fn comment(task_id: &str, content: &str) -> Result<()> {
-    Api::default().comment(task_id, content)
-}
-
 /// Post the walkthrough request comment on the task.
 pub fn ask_task(task_id: &str) -> Result<()> {
-    comment(task_id, ASK_COMMENT)
+    Api::default().comment(task_id, ASK_COMMENT)
 }
 
 /// Fetch the bytes of a picture by its attachment ID.
@@ -314,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn comment_posts_correction_text_verbatim_without_retry_and_requires_201() {
+    fn comment_posts_text_verbatim_without_retry_and_requires_201() {
         let content = "  Change the label to \"Café\".\nKeep the icon.  ";
         let post = |status, body: &[u8]| {
             Exchange::new(POST_COMMENT, status, body).with_payload(json!({"content": content}))
