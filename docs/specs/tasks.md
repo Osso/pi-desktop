@@ -86,12 +86,24 @@ Shows the open session's project requests and implementation tasks beside the tr
 - [x] A failed or unconfirmed session message shows **Tracker saved** with the reason and **Retry message**. Retry does not store the words again.
 - [ ] Unsent text survives a normal Desktop close and restart in the window snapshot. When the user opens the panel manually, the restored drafts are available and the first listed request with a draft expands. Drafts are not sent until **Send**.
 
+### Blockers
+
+- [x] An opened task shows **Blocked by** below its description and dated changes: the ID, title and status of each task that blocks it, or **No blockers**. The ID opens that task, also in another project. Read the blockers when the task opens and at each poll. If the read fails, show the reason and **Try Again**.
+- [x] **Add Blocker** opens a search field with the uncompleted tasks of the project that match by ID or title. It leaves out the task itself and its present blockers. A full task ID adds a task of another project or a completed task. A click adds a task, **Enter** adds the first one, and **Escape** closes the search.
+- [x] **X** beside a blocker removes it without a confirmation.
+- [x] After each change, show the blockers that the tracker has stored. If the change is not stored, show the tracker's reason, for example for a cycle. Do not repeat the change automatically.
+- API, relative to the Tasks address:
+  - `GET /tasks/{id}/dependencies`: the `depends_on` task IDs; `GET /tasks/{id}` reads a blocker that is not in the loaded project
+  - `POST /tasks/{id}/dependencies`: `depends_on`
+  - `DELETE /tasks/{id}/dependencies/{blocker}`
+
 ## Implementation inventory
 
 - `src/app/tasks.rs`: panel state, polling and drafts
 - `src/app/tasks/api.rs`: tracker calls and project mapping
 - `src/app/tasks/api/lt.rs`: run `lt`, limit request time and interpret status and `Retry-After`
 - `src/app/tasks/api/change.rs`: store and check requested changes
+- `src/app/tasks/blockers.rs`, `src/app/tasks/api/blockers.rs`: show, add and remove blockers
 - `src/app/tasks/api/walkthrough.rs`: walkthrough data and calls
 - `src/app/tasks/presentation.rs`: opens and asks for walkthroughs; keeps step notes
 - `src/app/tasks/walkthrough.rs`, `src/app/tasks/walkthrough/`: walkthrough page and pictures
@@ -112,6 +124,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 - `src/app/tasks/view.rs` checks fulfillment badges with and without walkthroughs and that an opened request scrolls its actions to the top.
 - `src/app/tasks/tests.rs` checks when **Fill Tasks** can be used again, stopping the poll, keeping the text after a failed refresh or task comment, and restoring serialized change drafts.
 - `src/app/tasks/api/change.rs` checks repeated words, lost answers and refusals; `src/app/tasks/editor.rs` checks a saved change and an unconfirmed one after a restart.
+- `src/app/tasks/api/blockers.rs` checks blockers of another project, the stored list after a change, a duplicate and a refusal; `src/app/tasks/blockers.rs` checks the offered tasks, the controls and a late result.
 - `src/app/tasks/api/walkthrough.rs` checks the walkthrough and comment calls and invalid steps.
 - `src/app/tasks/walkthrough/picture.rs` checks that marked areas follow the picture size and accept clicks; `src/app/tasks/walkthrough/tests.rs` checks restoring step notes.
 - `src/app/tasks/delivery.rs` checks the receiving session, message text, steering, keeping a change pending until its receipt, retry and no automatic resend; `src/app/restart/tests.rs` checks that undelivered messages survive a restart.

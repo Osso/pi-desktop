@@ -1,6 +1,7 @@
 //! Project requests and implementation work for the selected session.
 mod add;
 mod api;
+mod blockers;
 mod create;
 pub(super) mod delivery;
 mod presentation;
@@ -151,6 +152,7 @@ struct Panel {
     expanded: Option<String>,
     asking: std::collections::HashSet<String>,
     fill_requests: HashMap<String, Vec<api::Request>>,
+    blockers: blockers::Blockers,
     task_lookup: Option<Task<()>>,
     task_walk: Option<Result<presentation::TaskWalk, String>>,
     editors: HashMap<String, Entity<Editor>>,
@@ -213,6 +215,7 @@ impl Panel {
                 }
                 self.board = Some(board);
                 self.refresh_task_walk(cx);
+                self.refresh_blockers(cx);
                 self.error = None;
                 if let Some(target) = self.pending_link.take() {
                     self.show_target(target, cx);
@@ -269,6 +272,8 @@ impl Panel {
         self.task_walk = None;
         self.refresh_task_walk(cx);
         self.load_comments(cx);
+        self.blockers.clear_opened();
+        self.refresh_blockers(cx);
         self.loading = None;
         self.attachments.clear();
         self.media_error = None;

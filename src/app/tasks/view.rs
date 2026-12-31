@@ -38,7 +38,7 @@ impl Render for Panel {
             })
     }
 }
-fn notice(text: String, cx: &App) -> Div {
+pub(super) fn notice(text: String, cx: &App) -> Div {
     div().p_2().text_color(tokens::error(cx)).child(text)
 }
 impl Panel {
@@ -164,6 +164,7 @@ impl Panel {
                     .gap_2()
                     .child(links::description(&task.description, cx))
                     .children(self.comment_rows(cx))
+                    .child(self.blocker_section(task, cx))
                     .into_any_element();
                 rows.push(self.detail(
                     &task.id,
@@ -340,7 +341,7 @@ fn chevron(expanded: bool) -> Icon {
     };
     Icon::new(name).size(rpx(14.))
 }
-fn status_badge(status: &str, cx: &App) -> Div {
+pub(super) fn status_badge(status: &str, cx: &App) -> Div {
     let theme = cx.theme();
     let color = match status {
         "partial" => theme.warning,
@@ -379,7 +380,7 @@ fn linked_labels(r: &Request, b: &Board) -> Vec<String> {
         })
         .collect()
 }
-fn heading(label: &'static str) -> Div {
+pub(super) fn heading(label: &'static str) -> Div {
     div().font_weight(FontWeight::SEMIBOLD).child(label)
 }
 fn pictures(t: &Item) -> bool {
