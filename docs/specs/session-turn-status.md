@@ -44,10 +44,10 @@ The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to
 
 ### Prompt origin
 
-- [ ] Mark prompts that Desktop authors as automatic. A user action that starts a Desktop workflow does not make the prompt text that Desktop writes user-authored.
-- [ ] Do not mark a prompt that the user types as automatic, even when Desktop adds context to it.
+- [x] Mark prompts that Desktop authors as automatic. A user action that starts a Desktop workflow does not make the prompt text that Desktop writes user-authored.
+- [x] Do not mark a prompt that the user types as automatic, even when Desktop adds context to it.
 - [x] Show extension prompt text as an `Incoming` transcript row, not as a user prompt. Apply this to live messages and saved history.
-- [ ] Do not use extension prompts to derive the session title.
+- [x] Use the session summary's `firstMessage` as the title fallback. Pi excludes extension prompts when it sets `firstMessage`; Desktop does not derive this value from the transcript.
 
 ## How it works
 
@@ -56,7 +56,7 @@ The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to
 ## Implementation inventory
 
 - `src/app.rs`: ChatView clock for live timers and countdowns.
-- `src/server/summary.rs`: session summary parsing.
+- `src/server/summary.rs`: session summary parsing, including `firstMessage`.
 - `src/picker.rs`: turn label and tooltip.
 - `src/app/sidebar.rs`, `src/app/sessions_view.rs`: session row details.
 - `src/app/hosts.rs`: the attached client's turn state.
@@ -71,6 +71,7 @@ The sidebar, Ctrl+L session list, and idle inbox use the session's busy state to
 - `src/app/submission_tests/pending.rs`: `a_message_to_a_child_stays_visible_until_its_transcript_has_it`, `a_pending_message_to_a_child_shows_only_in_that_childs_view` `a_child_that_ends_without_reading_a_message_returns_its_text` and `a_refused_message_to_a_child_keeps_its_text_and_reports_the_reason`.
 - `src/app/tests/transcript.rs`: Thinking row duration and block speeds in live and restored headers.
 - `src/transcript/tests/mailbox.rs`: extension prompt rows in live messages and saved history.
+- `src/app/tasks/delivery.rs`: the `request_work_click_*` tests verify that Desktop-authored prompts carry `automatic: true` on send and retry. `added_task_delivery_steers_the_session_to_the_existing_task` and `a_stored_correction_retries_only_its_message` verify that prompts with typed input omit `automatic`.
 - `src/app/inbox/tests.rs`: `early_child_updates_drive_idle_status_before_the_full_list` covers early live updates, unmatched summary children, and the switch to the full list.
 - `src/server/tests/session_lists.rs`: `an_unload_is_sent_once_and_its_refusal_names_the_session_and_reason`. `src/app/row_menu/tests.rs`: `an_unloading_row_says_so_and_does_not_offer_unload_again`.
 - `src/server/tests.rs`, and `src/app/sidebar/tests.rs`, `src/app/sessions_view/tests.rs` and the tests in `src/picker.rs`.
