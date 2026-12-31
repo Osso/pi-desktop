@@ -16,6 +16,7 @@ pub mod walkthrough;
 /// A project at `<root>/<slug>/src` is named by `<slug>`.
 const MANAGED_ROOT: &str = "/home/osso";
 const ATTEMPTS: u32 = 3;
+const ACTOR: &str = "pi-desktop";
 const LONGEST_RETRY_AFTER: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Default, PartialEq)]

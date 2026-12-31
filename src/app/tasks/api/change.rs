@@ -96,7 +96,7 @@ impl Attempt {
             Stored::Task(comments) => comments
                 .iter()
                 .skip(self.before)
-                .any(|comment| &comment.content == words),
+                .any(|comment| comment.actor == super::ACTOR && &comment.content == words),
         }
     }
 }
@@ -104,7 +104,7 @@ impl Attempt {
 impl Comment {
     /// `2026-12-31: words`, for a comment the user wrote in Desktop.
     pub fn user_entry(&self) -> Option<String> {
-        let by_user = self.actor == "pi-desktop" && self.content != ASK_COMMENT;
+        let by_user = self.actor == super::ACTOR && self.content != ASK_COMMENT;
         by_user.then(|| dated(&self.date.to_string(), &self.content))
     }
 }
@@ -277,6 +277,20 @@ mod tests {
             refused.to_string(),
             "PATCH /requests/req-1: 400 Bad Request: empty"
         );
+    }
+
+    #[test]
+    fn change_by_another_actor_does_not_confirm_a_lost_reply() {
+        let other =
+            json!([{"actor":"worker", "content":WORDS, "created_at":"2026-12-31T12:00:00Z"}]);
+        let api = serve(vec![
+            comments(&[]),
+            Exchange::new("POST /tasks/lt-1/comments", "502 Bad Gateway", b"")
+                .with_payload(json!({"content": WORDS})),
+            Exchange::new(COMMENTS, "200 OK", other.to_string().as_bytes()),
+        ]);
+        let attempt = api.prepare_change(change(true)).unwrap();
+        assert!(api.write_change(&attempt).unwrap_err().is::<Unconfirmed>());
     }
 
     #[test]

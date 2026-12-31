@@ -48,7 +48,7 @@ impl Api {
         cmd.env_remove("LT_DB")
             .args([
                 "--actor",
-                "pi-desktop",
+                super::ACTOR,
                 "api",
                 method.as_str(),
                 route,
