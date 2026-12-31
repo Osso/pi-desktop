@@ -13,13 +13,8 @@ pub fn load(task_id: &str, known: &[Item]) -> Result<Vec<Item>> {
     Api::default().load_blockers(task_id, known)
 }
 
-/// Add or remove one blocker and return the blockers as stored.
-pub fn change(
-    task_id: &str,
-    blocker_id: &str,
-    change: Change,
-    known: &[Item],
-) -> Result<Vec<Item>> {
+/// Write once. If the reply is lost, check the stored relation.
+pub fn change(task_id: &str, blocker_id: &str, change: Change, known: &[Item]) -> Result<()> {
     Api::default().change_blocker(task_id, blocker_id, change, known)
 }
 
@@ -47,7 +42,7 @@ impl Api {
         blocker_id: &str,
         change: Change,
         known: &[Item],
-    ) -> Result<Vec<Item>> {
+    ) -> Result<()> {
         let path = format!("tasks/{task_id}/dependencies");
         let (method, path, payload) = match change {
             Change::Add => (
@@ -61,7 +56,7 @@ impl Api {
         let reply = self.send_raw(method, &path, &[], payload.as_ref());
         let rejected = refused(&reply);
         let error = match reply.and_then(|response| check_status(response, &what)) {
-            Ok(_) => return self.load_blockers(task_id, known),
+            Ok(_) => return Ok(()),
             Err(error) if rejected => return Err(error),
             Err(error) => error,
         };
@@ -69,7 +64,7 @@ impl Api {
         // The answer can be lost after the server saved the change.
         let wanted = change == Change::Add;
         match stored {
-            Ok(list) if list.iter().any(|task| task.id == blocker_id) == wanted => Ok(list),
+            Ok(list) if list.iter().any(|task| task.id == blocker_id) == wanted => Ok(()),
             _ => Err(error),
         }
     }
@@ -82,7 +77,6 @@ mod tests {
 
     const LIST: &str = "GET /tasks/lt-a/dependencies";
     const ADD: &str = "POST /tasks/lt-a/dependencies";
-    const REMOVE: &str = "DELETE /tasks/lt-a/dependencies/lt-b";
     const STORED: &[u8] = br#"[{"task_id":"lt-a","depends_on":"lt-b","dep_type":"blocks"}]"#;
 
     fn known() -> Vec<Item> {
@@ -118,26 +112,13 @@ mod tests {
     }
 
     #[test]
-    fn blocker_changes_return_the_stored_list() {
-        let api = serve(vec![
-            add("204 No Content", b""),
-            Exchange::new(LIST, "200 OK", STORED),
-            Exchange::new(REMOVE, "204 No Content", b""),
-            Exchange::new(LIST, "200 OK", b"[]"),
-        ]);
-        let change = |change| api.change_blocker("lt-a", "lt-b", change, &known());
-        assert_eq!(change(Change::Add).unwrap(), known());
-        assert_eq!(change(Change::Remove).unwrap(), []);
-    }
-
-    #[test]
     fn a_blocker_saved_before_a_lost_reply_is_not_sent_again() {
         let api = serve(vec![
             add("502 Bad Gateway", b""),
             Exchange::new(LIST, "200 OK", STORED),
         ]);
-        let stored = api.change_blocker("lt-a", "lt-b", Change::Add, &known());
-        assert_eq!(stored.unwrap(), known());
+        api.change_blocker("lt-a", "lt-b", Change::Add, &known())
+            .unwrap();
     }
 
     #[test]

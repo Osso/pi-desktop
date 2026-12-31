@@ -111,25 +111,19 @@ impl Panel {
         cx.notify();
     }
 
-    fn blocker_changed(
-        &mut self,
-        id: String,
-        result: anyhow::Result<Vec<Item>>,
-        cx: &mut Context<Self>,
-    ) {
+    fn blocker_changed(&mut self, id: String, result: anyhow::Result<()>, cx: &mut Context<Self>) {
         self.blockers.saving.remove(&id);
-        cx.notify();
-        let list = match result {
-            Ok(list) => list,
-            Err(error) => {
-                let reason = format!("Could not change the blockers: {error:#}");
-                self.blockers.failures.insert(id, reason);
-                return self.refresh_blockers(cx);
-            }
-        };
-        if self.opened_task() == Some(&id) {
+        let open = self.opened_task() == Some(&id);
+        if let Err(error) = result {
+            let reason = format!("Could not change the blockers: {error:#}");
+            self.blockers.failures.insert(id, reason);
+        } else if open {
             self.blockers.search = None;
-            self.show_blockers(Ok(list), cx);
+            self.blockers.list = None;
+        }
+        if open {
+            self.refresh_blockers(cx);
+            cx.notify();
         }
     }
 
@@ -425,13 +419,28 @@ mod tests {
         assert!(visual.debug_bounds("blocker-choice-lt-5b10").is_some());
         assert!(visual.debug_bounds("blocker-choice-lt-39a0").is_none());
 
-        // The result of a save, without the save itself.
-        let changed = vec![task("lt-5b10", "Test the link clicks", "pending")];
-        panel.update(&mut visual, |panel, cx| {
-            panel.blocker_changed("lt-41c2".into(), Ok(changed), cx);
-        });
+        use super::super::api::tests::{Exchange, serve_ui};
+        let list = "GET /tasks/lt-41c2/dependencies";
+        serve_ui(vec![
+            Exchange::new("POST /tasks/lt-41c2/dependencies", "204 No Content", b"")
+                .with_payload(serde_json::json!({"depends_on":"lt-5b10"})),
+            Exchange::new(
+                list,
+                "200 OK",
+                br#"[{"depends_on":"lt-39a0"},{"depends_on":"lt-5b10"}]"#,
+            ),
+            Exchange::new(
+                "DELETE /tasks/lt-41c2/dependencies/lt-39a0",
+                "204 No Content",
+                b"",
+            ),
+            Exchange::new(list, "200 OK", br#"[{"depends_on":"lt-5b10"}]"#),
+        ]);
+        click(&mut visual, "blocker-choice-lt-5b10");
         draw(&mut visual, window);
         assert!(visual.debug_bounds("remove-blocker-lt-5b10").is_some());
+        click(&mut visual, "remove-blocker-lt-39a0");
+        draw(&mut visual, window);
         assert!(visual.debug_bounds("remove-blocker-lt-39a0").is_none());
         assert!(visual.debug_bounds("blocker-choice-lt-39a0").is_none());
 
@@ -453,7 +462,7 @@ mod tests {
         });
         panel.update(cx, |panel, cx| {
             panel.blockers.saving.insert("lt-41c2".into());
-            panel.blocker_changed("lt-41c2".into(), Ok(tasks()), cx);
+            panel.blocker_changed("lt-41c2".into(), Ok(()), cx);
             assert!(panel.blockers.list.is_none());
             assert!(panel.blockers.saving.is_empty());
         });
