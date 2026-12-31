@@ -26,6 +26,11 @@ pub(in crate::app) enum Message {
         title: String,
         details: String,
     },
+    ContinueRequest {
+        id: String,
+        title: String,
+        tasks: Vec<String>,
+    },
     Ask {
         title: String,
         request_id: String,
@@ -60,11 +65,19 @@ impl Message {
         match self {
             Self::Added { title, .. }
             | Self::RequestWork { title, .. }
+            | Self::ContinueRequest { title, .. }
             | Self::Ask { title, .. }
             | Self::AskTask { title, .. }
             | Self::Correction { title, .. } => title,
             Self::Fill { .. } => "Fill Tasks",
             Self::Change { request_title, .. } => request_title,
+        }
+    }
+
+    fn requested_work_id(&self) -> Option<&str> {
+        match self {
+            Self::RequestWork { id, .. } | Self::ContinueRequest { id, .. } => Some(id),
+            _ => None,
         }
     }
 
@@ -75,6 +88,10 @@ impl Message {
                     "Alessio asks you to start work on the existing task below. Use the task ID; do not create a duplicate task.\n\nTask ID: {id}\nTitle: {title}\nDetails:\n{details}"
                 )
             }
+            Self::ContinueRequest { id, title, tasks } => format!(
+                "Alessio asks you to continue work on the existing request below. Check the request and its linked tasks. Do not duplicate work or create duplicate requests or tasks.\n\nRequest ID: {id}\nTitle: {title}\nLinked task IDs: [{}]",
+                tasks.join(", ")
+            ),
             Self::Ask { title, request_id } => walkthrough_prompt("request", request_id, title),
             Self::AskTask { title, task_id } => walkthrough_prompt("task", task_id, title),
             Self::Fill { project } => format!(
@@ -136,6 +153,7 @@ impl Issue {
             | Message::Change { .. }
             | Message::Correction { stored: true, .. } => "Tracker saved. ",
             Message::RequestWork { .. }
+            | Message::ContinueRequest { .. }
             | Message::AskTask { .. }
             | Message::Fill { .. }
             | Message::Correction { .. } => "",
@@ -170,8 +188,12 @@ pub(in crate::app) struct Deliveries {
 }
 
 impl Deliveries {
-    pub(super) fn awaiting_work(&self, owner: &Selected, task: &str) -> bool {
-        self.items.iter().any(|d| &d.owner == owner && matches!(&d.message, Message::RequestWork { id, .. } | Message::Added { id, .. } if id == task))
+    pub(super) fn awaiting_work(&self, owner: &Selected, id: &str) -> bool {
+        self.items.iter().any(|delivery| {
+            &delivery.owner == owner
+                && (delivery.message.requested_work_id() == Some(id)
+                    || matches!(&delivery.message, Message::Added { id: added, .. } if added == id))
+        })
     }
 
     fn add(&mut self, owner: Selected, message: Message, issue: Option<Issue>) -> &mut Delivery {
@@ -240,7 +262,7 @@ impl ChatView {
         else {
             return;
         };
-        if let Message::RequestWork { id, .. } = &deliveries[index].message {
+        if let Some(id) = deliveries[index].message.requested_work_id() {
             let valid = self
                 .selected_session()
                 .zip(self.tasks.panel.as_ref())
@@ -250,7 +272,8 @@ impl ChatView {
                 });
             if !valid {
                 self.tasks.deliveries.items[index].issue = Some(Issue::Failed(
-                    "Open the unfinished task in its own project before retrying.".into(),
+                    "Open the unfinished task or request in its own project before retrying."
+                        .into(),
                 ));
                 cx.notify();
                 return;
@@ -279,12 +302,12 @@ impl ChatView {
         match event["success"].as_bool() {
             Some(true) => {
                 let sent = deliveries.remove(index);
-                if let Message::RequestWork { id, .. } = sent.message
+                if let Some(id) = sent.message.requested_work_id()
                     && let Some(panel) = &self.tasks.panel
-                    && panel.read(cx).expanded.as_ref() == Some(&id)
+                    && panel.read(cx).expanded.as_deref() == Some(id)
                 {
                     panel.update(cx, |p, cx| {
-                        p.work_requested = Some(id);
+                        p.work_requested = Some(id.to_owned());
                         cx.notify();
                     });
                 }
@@ -368,12 +391,13 @@ impl Delivery {
 
 #[cfg(test)]
 mod tests {
+    use super::super::api::{self, Board, Item, Request};
     use super::{Issue, Message};
     use crate::app::{
         ChatView,
-        tests::{apply_frame, build_attach_reply, ok, open_chat},
+        tests::{apply_frame, build_attach_reply, click, ok, open_chat},
     };
-    use gpui_kit::{AppContext as _, Context, TestAppContext};
+    use gpui_kit::{AppContext as _, Context, Task, TestAppContext};
     use serde_json::{Value, json};
 
     fn ask() -> Message {
@@ -418,50 +442,90 @@ mod tests {
     fn request_work_click_sends_existing_task_and_retries_only_the_message(
         cx: &mut TestAppContext,
     ) {
-        use super::super::api::{Board, Item};
-        use crate::app::tests::{click, draw};
-        use gpui_kit::Task;
+        assert_request_work_click(
+            cx,
+            "lt-42",
+            Board {
+                project: "p".into(),
+                tasks: vec![Item {
+                    id: "lt-42".into(),
+                    title: "Export reports".into(),
+                    description: "Keep totals".into(),
+                    status: "pending".into(),
+                }],
+                ..Default::default()
+            },
+            "Alessio asks you to start work on the existing task below. Use the task ID; do not create a duplicate task.\n\nTask ID: lt-42\nTitle: Export reports\nDetails:\nKeep totals",
+        );
+    }
+
+    #[gpui_kit::test]
+    fn request_work_click_continues_an_original_request_and_retries_only_the_message(
+        cx: &mut TestAppContext,
+    ) {
+        assert_request_work_click(
+            cx,
+            "req-8",
+            Board {
+                project: "p".into(),
+                requests: vec![Request {
+                    id: "req-8".into(),
+                    project: "p".into(),
+                    title: "Export reports".into(),
+                    fulfillment: "partial".into(),
+                    task_ids: vec!["lt-42".into(), "lt-43".into()],
+                    ..Default::default()
+                }],
+                tasks: vec![
+                    Item {
+                        id: "lt-42".into(),
+                        title: "Export totals".into(),
+                        status: "completed".into(),
+                        ..Default::default()
+                    },
+                    Item {
+                        id: "lt-43".into(),
+                        title: "Keep headers".into(),
+                        status: "pending".into(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            "Alessio asks you to continue work on the existing request below. Check the request and its linked tasks. Do not duplicate work or create duplicate requests or tasks.\n\nRequest ID: req-8\nTitle: Export reports\nLinked task IDs: [lt-42, lt-43]",
+        );
+    }
+
+    fn assert_request_work_click(cx: &mut TestAppContext, id: &str, board: Board, prompt: &str) {
         let (window, chat) = open_chat(cx);
         let panel = chat.update(cx, |chat, cx| {
             chat.links.clear();
             chat.hosts.take_outbox(0);
-            let key = chat.selected_session().unwrap().cwd.clone();
+            let session = chat.selected_session().unwrap();
+            let key = api::project_key(&session.session_id, &session.cwd).to_owned();
             let panel = chat.ensure_tasks(cx);
             panel.update(cx, |p, _| {
                 p.project_key = key;
                 p.poll = Some(Task::ready(()));
-                p.implementation = true;
-                p.expanded = Some("lt-42".into());
-                p.board = Some(Board {
-                    project: "p".into(),
-                    tasks: vec![Item {
-                        id: "lt-42".into(),
-                        title: "Export reports".into(),
-                        description: "Keep totals".into(),
-                        status: "pending".into(),
-                    }],
-                    ..Default::default()
-                });
+                p.implementation = board.tasks.iter().any(|task| task.id == id);
+                p.expanded = Some(id.into());
+                p.board = Some(board);
             });
             chat.tasks.open = true;
             cx.notify();
             panel
         });
-        draw(cx, window);
         click(cx, window, "request-work");
         click(cx, window, "request-work");
         let sent = chat.update(cx, |chat, _| {
             let [frame]: [Value; 1] = chat.hosts.take_outbox(0).try_into().expect("one prompt");
             frame
         });
+        assert_eq!(sent["type"], "session_rpc");
         assert_eq!(sent["sessionId"], "s1");
+        assert_eq!(sent["command"]["type"], "prompt");
         assert_eq!(sent["command"]["streamingBehavior"], "steer");
-        assert!(
-            sent["command"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("Task ID: lt-42\nTitle: Export reports\nDetails:\nKeep totals")
-        );
+        assert_eq!(sent["command"]["message"], prompt);
         apply_frame(&chat, cx, prompt_receipt(&sent, false));
         let retried = chat.update(cx, |chat, cx| {
             let delivery = &chat.tasks.deliveries.items[0];
@@ -478,10 +542,15 @@ mod tests {
             let [frame]: [Value; 1] = chat.hosts.take_outbox(0).try_into().unwrap();
             frame
         });
-        assert_eq!(sent["command"]["message"], retried["command"]["message"]);
+        assert_eq!(retried["type"], "session_rpc");
+        assert_eq!(retried["sessionId"], sent["sessionId"]);
+        assert_eq!(retried["command"]["type"], "prompt");
+        assert_eq!(retried["command"]["message"], prompt);
+        assert_ne!(retried["command"]["id"], sent["command"]["id"]);
         apply_frame(&chat, cx, prompt_receipt(&retried, true));
-        panel.read_with(cx, |p, _| {
-            assert_eq!(p.work_requested.as_deref(), Some("lt-42"))
+        panel.read_with(cx, |p, _| assert_eq!(p.work_requested.as_deref(), Some(id)));
+        chat.read_with(cx, |chat, _| {
+            assert!(chat.tasks.deliveries.items.is_empty())
         });
     }
 
