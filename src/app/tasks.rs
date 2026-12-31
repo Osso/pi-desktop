@@ -197,14 +197,11 @@ impl Panel {
     }
     fn board_load(&self) -> impl FnOnce() -> anyhow::Result<api::Board> + use<> {
         let link = self.pending_link.clone();
-        let key = self
-            .board
-            .as_ref()
-            .map_or(&self.project_key, |b| &b.project)
-            .clone();
+        let key = self.project_key.clone();
+        let displayed = self.board.as_ref().map(|b| b.project.clone());
         move || match link {
-            Some(target) => api::linked_board(&target.id),
-            None => api::load(&key),
+            Some(target) => api::linked_board(&target.id, &key),
+            None => api::load(&key, displayed),
         }
     }
     fn loaded(&mut self, result: anyhow::Result<api::Board>, cx: &mut Context<Self>) {

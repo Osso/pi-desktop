@@ -72,6 +72,58 @@ fn tracker_link_opens_another_board_until_the_panel_closes(cx: &mut TestAppConte
     });
 }
 
+#[gpui_kit::test]
+fn linked_task_names_its_project_instead_of_requesting_work_after_refresh(cx: &mut TestAppContext) {
+    use api::tests::{Exchange, serve_ui};
+    let (window, chat) = open_chat(cx);
+    let panel = chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        chat.hosts.take_outbox(0);
+        let key = chat.selected_session().unwrap().cwd.clone();
+        let panel = chat.ensure_tasks(cx);
+        panel.update(cx, |p, _| {
+            p.project_key = key;
+            p.poll = Some(Task::ready(()));
+            p.implementation = true;
+            p.expanded = Some("lt-42".into());
+            p.board = Some(api::Board {
+                project: "other".into(),
+                other_project: true,
+                ..Default::default()
+            });
+        });
+        chat.tasks.open = true;
+        cx.notify();
+        panel
+    });
+    serve_ui(vec![
+        Exchange::new("GET /requests", "200 OK", b"[]"),
+        Exchange::new(
+            "GET /tasks?project=other",
+            "200 OK",
+            br#"[{"id":"lt-42","title":"Export","description":null,"status":"pending"}]"#,
+        ),
+    ]);
+    panel.update(cx, |p, cx| {
+        let refresh = p.board_load();
+        p.board = Some(refresh().unwrap());
+        cx.notify();
+    });
+    draw(cx, window);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    assert!(visual.debug_bounds("request-work").is_none());
+    assert!(
+        visual
+            .debug_bounds("Open the other project to request work.")
+            .is_some()
+    );
+    // A click dispatched from the previous frame must not send to the new session.
+    panel.update(cx, |_, cx| {
+        cx.emit(super::presentation::Action::Work("lt-42".into()))
+    });
+    chat.update(cx, |chat, _| assert!(chat.hosts.take_outbox(0).is_empty()));
+}
+
 #[test]
 fn walkthrough_links_use_the_exact_task_or_first_request_walkthrough() {
     use super::presentation::Action;
@@ -94,6 +146,7 @@ fn walkthrough_links_use_the_exact_task_or_first_request_walkthrough() {
 fn board() -> api::Board {
     api::Board {
         project: "pi-desktop".into(),
+        other_project: false,
         requests: vec![api::Request {
             id: "r1".into(),
             title: "Open the gate".into(),

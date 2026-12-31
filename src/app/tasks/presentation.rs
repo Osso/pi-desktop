@@ -15,7 +15,7 @@ pub(super) enum Action {
     Open(Request, String),
     Ask(Request),
     AskTask(api::Item),
-    Work(api::Item),
+    Work(String),
     Fill,
 }
 impl EventEmitter<Action> for Panel {}
@@ -74,17 +74,16 @@ impl ChatView {
             Action::Ask(request) => {
                 self.ask_for_walkthrough(panel, owner, Ask::Request(request.clone()), cx)
             }
-            Action::Work(task) => {
-                if !self.tasks.deliveries.awaiting_work(&owner, &task.id) {
-                    self.deliver_task_message(
-                        owner,
-                        Message::RequestWork {
-                            id: task.id.clone(),
-                            title: task.title.clone(),
-                            details: task.description.clone(),
-                        },
-                        cx,
-                    );
+            Action::Work(id) => {
+                let Some(session) = self.selected_session() else {
+                    return;
+                };
+                let key = api::project_key(&session.session_id, &session.cwd);
+                let Some(message) = panel.read(cx).work_message(key, id) else {
+                    return;
+                };
+                if !self.tasks.deliveries.awaiting_work(&owner, id) {
+                    self.deliver_task_message(owner, message, cx);
                 }
             }
             Action::AskTask(task) => {
@@ -192,6 +191,21 @@ impl TaskWalk {
     }
 }
 impl Panel {
+    pub(super) fn work_message(&self, key: &str, id: &str) -> Option<Message> {
+        let board = self.board.as_ref()?;
+        if self.project_key != key || board.other_project {
+            return None;
+        }
+        let task = board
+            .tasks
+            .iter()
+            .find(|task| task.id == id && task.status != "completed")?;
+        Some(Message::RequestWork {
+            id: task.id.clone(),
+            title: task.title.clone(),
+            details: task.description.clone(),
+        })
+    }
     fn linked_request(&self, id: &str) -> Option<&Request> {
         self.board
             .as_ref()?

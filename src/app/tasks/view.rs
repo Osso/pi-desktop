@@ -170,7 +170,7 @@ impl Panel {
                     &task.id,
                     &task.title,
                     description,
-                    self.task_actions(task, cx),
+                    self.task_actions(b, task, cx),
                     cx,
                 ));
             }
@@ -202,11 +202,21 @@ impl Panel {
         };
         actions.into_any_element()
     }
-    fn task_actions(&self, task: &Item, cx: &Context<Self>) -> AnyElement {
-        let mut actions = h_flex().gap_2().flex_wrap();
-        if task.status != "completed" {
+    fn task_actions(&self, board: &Board, task: &Item, cx: &Context<Self>) -> AnyElement {
+        if task.status == "completed" {
+            return self.task_action(task, cx);
+        }
+        let actions = h_flex().gap_2().flex_wrap();
+        let actions = if board.other_project {
+            let hint = format!("Open the {} project to request work.", board.project);
+            actions.child(
+                div()
+                    .child(hint.clone())
+                    .debug_selector(move || hint.clone()),
+            )
+        } else {
             let requested = self.work_requested.as_deref() == Some(&task.id);
-            let item = task.clone();
+            let id = task.id.clone();
             let work = Button::new("request-work")
                 .debug_selector(|| "request-work".into())
                 .small()
@@ -216,9 +226,9 @@ impl Panel {
                     "Request Work"
                 })
                 .disabled(requested)
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Action::Work(item.clone()))));
-            actions = actions.child(work);
-        }
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Action::Work(id.clone()))));
+            actions.child(work)
+        };
         actions.child(self.task_action(task, cx)).into_any_element()
     }
     fn task_action(&self, t: &Item, cx: &Context<Self>) -> AnyElement {

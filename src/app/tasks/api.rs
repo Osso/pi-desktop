@@ -22,6 +22,7 @@ const LONGEST_RETRY_AFTER: Duration = Duration::from_secs(5);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Board {
     pub project: String,
+    pub other_project: bool,
     /// The `partial` and `missing` ones first, else in the server's order.
     pub requests: Vec<Request>,
     pub tasks: Vec<Item>,
@@ -56,13 +57,13 @@ pub fn project_key<'a>(session: &str, cwd: &'a str) -> &'a str {
     }
 }
 
-pub fn load(key: &str) -> Result<Board> {
-    Api::default().load(key)
+pub fn load(key: &str, displayed: Option<String>) -> Result<Board> {
+    Api::default().load(key, displayed)
 }
 
 /// Load the project board that contains this exact task or request ID.
-pub fn linked_board(id: &str) -> Result<Board> {
-    Api::default().linked_board(id)
+pub fn linked_board(id: &str, key: &str) -> Result<Board> {
+    Api::default().linked_board(id, key)
 }
 
 /// Create a task once. If the response does not confirm the outcome, look for
@@ -113,13 +114,11 @@ impl Default for Api {
     }
 }
 impl Api {
-    fn load(&self, key: &str) -> Result<Board> {
-        let all = self.load_requests()?;
-        let project = project_slug(all.iter().map(|r| r.project.as_str()), key)?;
-        self.load_project(project, all)
+    fn load(&self, key: &str, displayed: Option<String>) -> Result<Board> {
+        self.load_project(key, displayed, self.load_requests()?)
     }
 
-    fn linked_board(&self, id: &str) -> Result<Board> {
+    fn linked_board(&self, id: &str, key: &str) -> Result<Board> {
         ensure!(!id.is_empty(), "missing tracker ID");
         let board = if id.starts_with("req-") {
             let requests = self.load_requests()?;
@@ -127,10 +126,10 @@ impl Api {
                 .iter()
                 .find(|request| request.id == id)
                 .with_context(|| format!("request {id} was not found"))?;
-            self.load_project(request.project.clone(), requests)?
+            self.load_project(key, Some(request.project.clone()), requests)?
         } else {
             let project = self.load_task_project(id)?;
-            self.load(&project)?
+            self.load(key, Some(project))?
         };
         ensure!(
             board.tasks.iter().any(|task| task.id == id)
@@ -154,12 +153,21 @@ impl Api {
             .with_context(|| format!("read GET /{path}"))
     }
 
-    fn load_project(&self, project: String, all: Vec<Request>) -> Result<Board> {
+    fn load_project(
+        &self,
+        key: &str,
+        displayed: Option<String>,
+        all: Vec<Request>,
+    ) -> Result<Board> {
+        let selected = project_slug(all.iter().map(|r| r.project.as_str()), key)?;
+        let other_project = displayed.as_ref().is_some_and(|slug| slug != &selected);
+        let project = displayed.unwrap_or(selected);
         let tasks = self.get_list("tasks", &[("project", &project)], parse_item)?;
         let mut requests: Vec<_> = all.into_iter().filter(|r| r.project == project).collect();
         requests.sort_by_key(|r| !matches!(r.fulfillment.as_str(), "partial" | "missing"));
         Ok(Board {
             project,
+            other_project,
             requests,
             tasks,
         })
@@ -710,7 +718,8 @@ pub(super) mod tests {
     #[test]
     fn linked_board_loads_the_task_project() {
         let api = linked_task_board(&format!("[{LINKED_TASK}]"));
-        let board = api.linked_board("lt-1234").unwrap();
+        let board = api.linked_board("lt-1234", "/home/osso/other/src").unwrap();
+        assert!(board.other_project);
         assert_eq!(board.project, "demo");
         assert_eq!(board.tasks[0].id, "lt-1234");
         assert_eq!(board.requests[0].id, "req-linked");
@@ -721,7 +730,7 @@ pub(super) mod tests {
         let other_task = LINKED_TASK.replace("lt-1234", "lt-12345");
         let api = linked_task_board(&format!("[{other_task}]"));
         assert_eq!(
-            api.linked_board("lt-1234").unwrap_err().to_string(),
+            api.linked_board("lt-1234", "demo").unwrap_err().to_string(),
             "ID lt-1234 was not found on the demo board"
         );
     }
@@ -732,7 +741,10 @@ pub(super) mod tests {
             Exchange::new("GET /requests", "200 OK", LINKED_REQUESTS),
             Exchange::new(PROJECT_TASKS, "200 OK", b"[]"),
         ]);
-        let board = api.linked_board("req-linked").unwrap();
+        let board = api
+            .linked_board("req-linked", "/home/osso/demo/src")
+            .unwrap();
+        assert!(!board.other_project);
         assert_eq!(board.project, "demo");
         assert_eq!(board.requests.len(), 1);
         assert_eq!(board.requests[0].id, "req-linked");
@@ -746,7 +758,9 @@ pub(super) mod tests {
             LINKED_REQUESTS,
         )]);
         assert_eq!(
-            api.linked_board("req-link").unwrap_err().to_string(),
+            api.linked_board("req-link", "demo")
+                .unwrap_err()
+                .to_string(),
             "request req-link was not found"
         );
     }
@@ -758,7 +772,7 @@ pub(super) mod tests {
             "404 Not Found",
             br#"{"error":"Task not found: lt-1234"}"#,
         )]);
-        let message = api.linked_board("lt-1234").unwrap_err().to_string();
+        let message = api.linked_board("lt-1234", "demo").unwrap_err().to_string();
         assert_eq!(
             message,
             "GET /tasks/lt-1234: 404 Not Found: Task not found: lt-1234"
@@ -778,7 +792,7 @@ pub(super) mod tests {
             ),
             Exchange::new("GET /attachments/42", "200 OK", &picture),
         ]);
-        assert_eq!(api.load("a&b c").unwrap().project, "a&b c");
+        assert_eq!(api.load("a&b c", None).unwrap().project, "a&b c");
         assert_eq!(
             api.media("lt-1").unwrap(),
             [(picture.to_vec(), "image/png".into())]
