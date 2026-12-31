@@ -608,7 +608,6 @@ mod tests {
                     owner.host,
                     &json!({"type":"response", "command":"prompt", "id":frame["command"]["id"],
                         "success":false, "error":"busy"}),
-                    cx,
                 ));
                 let delivery = chat.tasks.deliveries.items.last().unwrap();
                 let issue = delivery.issue.as_ref().expect("missing failure status");
