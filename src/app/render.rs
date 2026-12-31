@@ -303,8 +303,10 @@ impl ChatView {
         let root = on(root, cx, |this, _: &picker::ToggleTools, cx| {
             this.toggle_all_tools(cx)
         });
-        let root = on(root, cx, |this, _: &picker::ToggleThinking, cx| {
-            this.toggle_all_thinking(cx)
+        let root = on(root, cx, |this, _: &picker::ToggleTasks, cx| {
+            if this.selected_session().is_some() {
+                this.toggle_tasks(cx);
+            }
         });
         let root = on(root, cx, |this, action: &picker::OpenRunning, cx| {
             this.switch_running(sidebar::RunningTarget::Number(action.0), cx)

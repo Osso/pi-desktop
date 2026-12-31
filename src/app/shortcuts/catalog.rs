@@ -33,6 +33,7 @@ macro_rules! catalog {
     ($($n:literal),*) => { vec![
         entry("toggle_settings", "Window", "Show or hide settings", &["ctrl-,"], CHAT, boxed::<ToggleSettings>),
         entry("toggle_sidebar", "Window", "Show or hide sidebar", &["ctrl-shift-b"], CHAT, boxed::<ToggleSidebar>),
+        entry("toggle_tasks", "Window", "Show or hide Tasks", &["ctrl-t"], CHAT, boxed::<ToggleTasks>),
         entry("toggle_diff", "Window", "Show or hide diff", &["ctrl-d"], CHAT, boxed::<ToggleDiff>),
         entry("zoom_in", "Window", "Increase text size", &["ctrl-=", "ctrl-+"], CHAT, boxed::<ZoomIn>),
         entry("zoom_out", "Window", "Decrease text size", &["ctrl--"], CHAT, boxed::<ZoomOut>),
@@ -56,7 +57,6 @@ macro_rules! catalog {
         entry("next_model", "Composer", "Next model", &["ctrl-p"], CHAT, boxed::<NextModel>),
         entry("previous_model", "Composer", "Previous model", &["ctrl-shift-p"], CHAT, boxed::<PreviousModel>),
         entry("toggle_tools", "Transcript", "Expand or collapse tool output", &["ctrl-o"], CHAT, boxed::<ToggleTools>),
-        entry("toggle_thinking", "Transcript", "Expand or collapse thinking", &["ctrl-t"], CHAT, boxed::<ToggleThinking>),
         entry("session_0", "Running sessions", "Open Supervisor", &["ctrl-0"], CHAT, || Box::new(OpenRunning(0))),
         $(entry(concat!("session_", $n), "Running sessions", concat!("Open session ", $n), &[concat!("ctrl-", $n)], CHAT, || Box::new(OpenRunning($n))),)*
         entry("agent_0", "Agents", "Show main session", &["alt-0"], CHAT, || Box::new(ShowAgent(0))),

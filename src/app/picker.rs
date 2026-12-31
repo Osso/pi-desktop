@@ -61,7 +61,7 @@ actions!(
         NextModel,
         PreviousModel,
         ToggleTools,
-        ToggleThinking
+        ToggleTasks
     ]
 );
 
@@ -246,23 +246,7 @@ impl ChatView {
                 _ => None,
             })
             .collect();
-        self.toggle_all_expanded(ids, cx);
-    }
 
-    pub(super) fn toggle_all_thinking(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<_> = self
-            .shown()
-            .rows()
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| matches!(row, crate::transcript::Row::Thinking(..)))
-            .map(|(ix, _)| format!("thinking:{ix}"))
-            .collect();
-        self.toggle_all_expanded(ids, cx);
-    }
-
-    /// Expand all of `ids`, or collapse them when all are expanded already.
-    fn toggle_all_expanded(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         let expand = ids.iter().any(|id| !self.row_display.expanded.contains(id));
         for id in ids {
             if expand {

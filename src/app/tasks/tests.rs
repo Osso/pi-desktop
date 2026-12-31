@@ -366,8 +366,19 @@ fn add_task_on_empty_board_focuses_title_and_ignores_blank_submit(cx: &mut TestA
 
 /// A counting task stands in for the poll loop, which would call `api::load`.
 #[gpui_kit::test]
-fn closing_the_panel_stops_its_polling(cx: &mut TestAppContext) {
+fn ctrl_t_toggles_tasks_and_stops_polling_without_changing_the_draft(cx: &mut TestAppContext) {
+    use gpui_kit::Focusable as _;
     let (window, chat) = open_chat(cx);
+    cx.update_window(window, |_, window, cx| {
+        chat.read(cx)
+            .input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    })
+    .unwrap();
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "x");
     let polls = Rc::new(Cell::new(0));
     let count = polls.clone();
     chat.update(cx, |chat, cx| {
@@ -383,9 +394,9 @@ fn closing_the_panel_stops_its_polling(cx: &mut TestAppContext) {
                 }
             }));
         });
-        chat.tasks.open = true;
-        cx.notify();
     });
+    cx.simulate_keystrokes(window, "ctrl-t");
+    chat.read_with(cx, |chat, _| assert!(chat.tasks.open));
     let tick = |cx: &mut TestAppContext| {
         cx.run_until_parked();
         cx.executor().advance_clock(Duration::from_secs(20));
@@ -395,7 +406,11 @@ fn closing_the_panel_stops_its_polling(cx: &mut TestAppContext) {
     tick(cx);
     assert_eq!(polls.get(), 1);
 
-    chat.update(cx, |chat, cx| chat.toggle_tasks(cx));
+    cx.simulate_keystrokes(window, "ctrl-t");
+    chat.read_with(cx, |chat, cx| {
+        assert!(!chat.tasks.open);
+        assert_eq!(chat.input.read(cx).value().to_string(), "x");
+    });
     draw(cx, window);
     tick(cx);
     assert_eq!(polls.get(), 1);

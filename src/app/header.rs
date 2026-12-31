@@ -174,7 +174,7 @@ impl ChatView {
                             .icon(Icon::new(Lucide::ListChecks).size(rpx(12.)))
                             .xsmall()
                             .selected(self.tasks.open)
-                            .tooltip("Tasks")
+                            .tooltip(with_key("Tasks", "toggle_tasks", cx))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_tasks(cx))),
                     )
                 },
