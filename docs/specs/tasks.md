@@ -39,6 +39,13 @@ Shows the open session's project requests and implementation tasks beside the tr
 - [ ] If the message fails or its receipt is unconfirmed, show the reason and **Retry message** in the captured session. Retry only the steer message to that session; do not send a second task-creation POST. Warn that retrying an unconfirmed message can send a duplicate message.
 - [ ] If a save fails, show the reason and keep the title and details. If the result is uncertain, check the tracker before allowing a retry. If the tracker confirms that it stored the task, show it without saving again. Allow a retry only after confirming that the task was not stored. If the check cannot confirm either result, keep the draft and do not repeat the save.
 
+### Request Work
+
+- [ ] Show **Request Work** on an expanded, noncompleted implementation task.
+- [ ] One click sends a steer message that requests work on the existing task and includes its ID, title and details. Do not create a task or write to the tracker.
+- [ ] If the message fails or its receipt is unconfirmed, show the reason and **Retry message**. Retry sends only the steer message.
+- [ ] When the receipt is confirmed, show **Work requested** while that task stays expanded.
+
 ### Walkthroughs
 
 - Always show fulfillment in the request row, whether collapsed or expanded. Show walkthrough availability only through **Ask for Walkthrough**, **Asked** or **Walk Through** in the expanded details.
