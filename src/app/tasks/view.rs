@@ -175,14 +175,7 @@ impl Panel {
     fn request_rows(&self, b: &Board, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut rows = Vec::new();
         for r in &b.requests {
-            let status = if !r.walkthroughs.is_empty() {
-                &r.fulfillment
-            } else if r.walkthrough_asked {
-                "asked_for"
-            } else {
-                "no_walkthrough"
-            };
-            rows.push(self.row(&r.id, &r.title, status, cx));
+            rows.push(self.row(&r.id, &r.title, &r.fulfillment, cx));
             if self.is_expanded(&r.id) {
                 rows.push(self.detail(
                     &r.id,
@@ -330,15 +323,7 @@ impl Panel {
             .gap_2()
             .child(links::description(&r.description, cx));
         let linked = linked_labels(r, b);
-        body.when(r.walkthroughs.is_empty(), |el| {
-            el.child(
-                h_flex()
-                    .gap_2()
-                    .child(heading("Fulfillment"))
-                    .child(status_badge(&r.fulfillment, cx)),
-            )
-        })
-        .when(!r.evidence.is_empty(), |el| {
+        body.when(!r.evidence.is_empty(), |el| {
             el.child(heading("Evidence"))
                 .child(links::description(&r.evidence, cx))
         })
@@ -360,12 +345,13 @@ fn chevron(expanded: bool) -> Icon {
 fn status_badge(status: &str, cx: &App) -> Div {
     let theme = cx.theme();
     let color = match status {
-        "partial" | "asked_for" => theme.warning,
-        "missing" | "no_walkthrough" => theme.danger,
+        "partial" => theme.warning,
+        "missing" => theme.danger,
         "fulfilled" | "completed" => theme.success,
         _ => theme.foreground,
     };
     div()
+        .debug_selector(|| format!("status-{status}"))
         .flex_none()
         .rounded_md()
         .px_1()
@@ -418,6 +404,36 @@ mod tests {
         assert_eq!(status_label("in_progress"), "In progress");
         assert_eq!(status_label("éteint"), "Éteint");
         assert_eq!(status_label(""), "");
+    }
+
+    #[gpui_kit::test]
+    fn request_rows_show_fulfillment_regardless_of_walkthrough(cx: &mut TestAppContext) {
+        let requests = ["fulfilled", "partial", "missing"].map(|status| Request {
+            id: status.into(),
+            title: format!("Request {status}"),
+            fulfillment: status.into(),
+            walkthrough_asked: status == "partial",
+            walkthroughs: if status == "missing" {
+                vec!["lt-demo".into()]
+            } else {
+                vec![]
+            },
+            ..Default::default()
+        });
+        let (window, _) = open_test_window(cx, |_, cx| {
+            cx.new(|_| Panel {
+                board: Some(Board {
+                    requests: requests.into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+        });
+        draw(cx, window);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        for badge in ["status-fulfilled", "status-partial", "status-missing"] {
+            assert!(visual.debug_bounds(badge).is_some(), "{badge}");
+        }
     }
 
     #[gpui_kit::test]

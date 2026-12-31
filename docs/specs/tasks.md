@@ -34,7 +34,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Walkthroughs
 
-- A request without a walkthrough shows **No walkthrough** or **Asked for** in its row and its fulfillment in the opened details. A request with a walkthrough shows its fulfillment in the row.
+- Always show fulfillment in the request row, whether collapsed or expanded. Show walkthrough availability only through **Ask for Walkthrough**, **Asked** or **Walk Through** in the expanded details.
 - Put **Walk Through** or **Ask for Walkthrough** above the evidence in each request and task. On a task, check for a walkthrough when the detail opens. Only a 404 means none exists. Save an ask on the linked request or, for an unlinked task, as the exact comment `Walkthrough asked by Alessio`. Show **Asked** after the tracker accepts it.
 - **Fill Tasks** stays in the header, including for empty or new projects. Show **Asked** until the project's request list changes. Do not write a tracker record for this action.
 - Send each ask to the selected project session without confirmation or stopping its turn. Asks and changes steer an active turn; they do not wait for it to finish. Include the walkthrough skill and the requested item type, ID and title, or the project slug and instructions to fill requests and link tasks.
@@ -98,7 +98,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 - Unit tests in `src/app/tasks/api.rs`, `links.rs` and `media.rs`. The API tests use `tests/fixtures/tasks_lt.py` as a test-only `lt` stand-in and a loopback server.
 
-- `src/app/tasks/view.rs` checks that an opened request scrolls its actions to the top.
+- `src/app/tasks/view.rs` checks fulfillment badges with and without walkthroughs and that an opened request scrolls its actions to the top.
 - `src/app/tasks/tests.rs` checks when **Fill Tasks** can be used again, stopping the poll, keeping the text after a failed refresh or task comment, and restoring serialized change drafts.
 - `src/app/tasks/api/walkthrough.rs` checks the walkthrough and comment calls and invalid steps.
 - `src/app/tasks/walkthrough/picture.rs` checks that marked areas follow the picture size and accept clicks; `src/app/tasks/walkthrough/tests.rs` checks restoring step notes.
