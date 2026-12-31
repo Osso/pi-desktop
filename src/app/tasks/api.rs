@@ -57,6 +57,11 @@ pub fn load(key: &str) -> Result<Board> {
     Api::default().load(key)
 }
 
+/// Load the project board that contains this exact task or request ID.
+pub fn linked_board(id: &str) -> Result<Board> {
+    Api::default().linked_board(id)
+}
+
 /// Create a task once. If the response does not confirm the outcome, look for
 /// the task among those whose IDs are not in `known`.
 pub fn create(project: &str, title: &str, description: &str, known: &[String]) -> Result<Item> {
@@ -99,8 +104,47 @@ struct Api {
 }
 impl Api {
     fn load(&self, key: &str) -> Result<Board> {
-        let all = self.get_list("requests", &[], parse_request)?;
+        let all = self.load_requests()?;
         let project = project_slug(all.iter().map(|r| r.project.as_str()), key)?;
+        self.load_project(project, all)
+    }
+
+    fn linked_board(&self, id: &str) -> Result<Board> {
+        ensure!(!id.is_empty(), "missing tracker ID");
+        let board = if id.starts_with("req-") {
+            let requests = self.load_requests()?;
+            let request = requests
+                .iter()
+                .find(|request| request.id == id)
+                .with_context(|| format!("request {id} was not found"))?;
+            self.load_project(request.project.clone(), requests)?
+        } else {
+            let project = self.load_task_project(id)?;
+            self.load(&project)?
+        };
+        ensure!(
+            board.tasks.iter().any(|task| task.id == id)
+                || board.requests.iter().any(|request| request.id == id),
+            "ID {id} was not found on the {} board",
+            board.project
+        );
+        Ok(board)
+    }
+
+    fn load_requests(&self) -> Result<Vec<Request>> {
+        self.get_list("requests", &[], parse_request)
+    }
+
+    fn load_task_project(&self, id: &str) -> Result<String> {
+        let segment: String = form_urlencoded::byte_serialize(id.as_bytes()).collect();
+        let path = format!("tasks/{}", segment.replace('+', "%20"));
+        let response = self.send(Method::GET, &path, &[], None)?;
+        read_json(response)
+            .and_then(|value| text(&value, "project"))
+            .with_context(|| format!("read GET /{path}"))
+    }
+
+    fn load_project(&self, project: String, all: Vec<Request>) -> Result<Board> {
         let tasks = self.get_list("tasks", &[("project", &project)], parse_item)?;
         let mut requests: Vec<_> = all.into_iter().filter(|r| r.project == project).collect();
         requests.sort_by_key(|r| !matches!(r.fulfillment.as_str(), "partial" | "missing"));
@@ -618,6 +662,81 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "POST /tasks: 422 Unprocessable Entity: project rejected"
+        );
+    }
+
+    const LINKED_TASK: &str =
+        r#"{"id":"lt-1234","title":"Task","description":null,"status":"todo","project":"demo"}"#;
+    const LINKED_REQUESTS: &[u8] = br#"[
+        {"id":"req-neighbor","project":"other","title":"Other project","description":"",
+         "fulfillment":"missing","evidence":"","task_ids":[],"walkthroughs":[]},
+        {"id":"req-linked","project":"demo","title":"Request","description":"",
+         "fulfillment":"missing","evidence":"","task_ids":[],"walkthroughs":[]}
+    ]"#;
+
+    fn linked_task_board(tasks: &str) -> Api {
+        serve(vec![
+            Exchange::new("GET /tasks/lt-1234", "200 OK", LINKED_TASK.as_bytes()),
+            Exchange::new("GET /requests", "200 OK", LINKED_REQUESTS),
+            Exchange::new(PROJECT_TASKS, "200 OK", tasks.as_bytes()),
+        ])
+    }
+
+    #[test]
+    fn linked_board_loads_the_task_project() {
+        let api = linked_task_board(&format!("[{LINKED_TASK}]"));
+        let board = api.linked_board("lt-1234").unwrap();
+        assert_eq!(board.project, "demo");
+        assert_eq!(board.tasks[0].id, "lt-1234");
+        assert_eq!(board.requests[0].id, "req-linked");
+    }
+
+    #[test]
+    fn linked_board_reports_a_task_missing_from_the_loaded_board() {
+        let other_task = LINKED_TASK.replace("lt-1234", "lt-12345");
+        let api = linked_task_board(&format!("[{other_task}]"));
+        assert_eq!(
+            api.linked_board("lt-1234").unwrap_err().to_string(),
+            "ID lt-1234 was not found on the demo board"
+        );
+    }
+
+    #[test]
+    fn linked_board_reuses_the_request_list_for_the_board() {
+        let api = serve(vec![
+            Exchange::new("GET /requests", "200 OK", LINKED_REQUESTS),
+            Exchange::new(PROJECT_TASKS, "200 OK", b"[]"),
+        ]);
+        let board = api.linked_board("req-linked").unwrap();
+        assert_eq!(board.project, "demo");
+        assert_eq!(board.requests.len(), 1);
+        assert_eq!(board.requests[0].id, "req-linked");
+    }
+
+    #[test]
+    fn linked_board_reports_a_missing_request_id() {
+        let api = serve(vec![Exchange::new(
+            "GET /requests",
+            "200 OK",
+            LINKED_REQUESTS,
+        )]);
+        assert_eq!(
+            api.linked_board("req-link").unwrap_err().to_string(),
+            "request req-link was not found"
+        );
+    }
+
+    #[test]
+    fn linked_board_reports_a_missing_task_id() {
+        let api = serve(vec![Exchange::new(
+            "GET /tasks/lt-1234",
+            "404 Not Found",
+            br#"{"error":"Task not found: lt-1234"}"#,
+        )]);
+        let message = api.linked_board("lt-1234").unwrap_err().to_string();
+        assert_eq!(
+            message,
+            "GET /tasks/lt-1234: 404 Not Found: Task not found: lt-1234"
         );
     }
 
