@@ -356,7 +356,8 @@ mod tests {
         click(&mut visual, window, "send-change");
         assert!(chat.update(&mut visual, |chat, _| chat.hosts.take_outbox(0).is_empty()));
 
-        let entry = dated_today("First line\nSecond line");
+        // The first Enter above is part of the exact words.
+        let entry = dated_today("\nFirst line\nSecond line");
         let saved = format!("First\n\n{entry}");
         serve_ui(vec![
             requests("First"),
