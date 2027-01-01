@@ -93,6 +93,15 @@ mod tests {
         use crate::app::tests::open_chat;
         use gpui_kit::{Focusable as _, Task};
         let (window, chat) = open_chat(cx);
+        cx.update_window(window, |_, window, cx| {
+            chat.read(cx)
+                .input
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx)
+        })
+        .unwrap();
+        draw(cx, window);
         let panel = chat.update(cx, |chat, cx| {
             let cwd = chat.selected_session().unwrap().cwd.clone();
             let panel = chat.ensure_tasks(cx);
@@ -112,15 +121,6 @@ mod tests {
             });
             panel
         });
-        cx.update_window(window, |_, window, cx| {
-            chat.read(cx)
-                .input
-                .read(cx)
-                .focus_handle(cx)
-                .focus(window, cx)
-        })
-        .unwrap();
-        draw(cx, window);
         cx.simulate_keystrokes(window, "ctrl-t");
         draw(cx, window);
         let activate = |cx: &mut TestAppContext| {
@@ -143,6 +143,7 @@ mod tests {
         activate(cx);
         assert!(panel.read_with(cx, |p, _| p.implementation));
         draw(cx, window);
+        assert!(panel.read_with(cx, |p, _| p.board.is_some()));
         serve_ui(vec![
             Exchange::new("PATCH /tasks/lt-test", "403 Forbidden", b"refused")
                 .with_payload(serde_json::json!({"status":"pending","assignee":""})),
