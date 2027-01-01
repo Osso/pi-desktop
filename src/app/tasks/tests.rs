@@ -1,14 +1,14 @@
 //! `api` is never called: results come in through `Panel::loaded` and
 //! `Panel::saved`, and no request here has linked tasks, which would fetch media.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::{AppContext as _, Task, TestAppContext, VisualTestContext, px, size};
 
-use super::{Drafts, Panel, api, editor};
-use crate::app::tests::{draw, open_chat, open_test_window};
+use super::{Drafts, Panel, api, editor, presentation::Action};
+use crate::app::tests::{click, draw, open_chat, open_test_window};
 
 #[gpui_kit::test]
 fn fill_tasks_stays_asked_until_the_projects_requests_change(cx: &mut TestAppContext) {
@@ -56,7 +56,7 @@ fn tracker_link_opens_another_board_until_the_panel_closes(cx: &mut TestAppConte
     });
     draw(cx, window);
     let mut visual = VisualTestContext::from_window(window, cx);
-    assert!(visual.debug_bounds("ask-walk").is_some());
+    assert!(visual.debug_bounds("tasks-more").is_some());
     panel.read_with(&visual, |p, _| {
         assert_eq!(p.board.as_ref().unwrap().project, "other");
         assert_eq!(p.expanded.as_deref(), Some("req-other"));
@@ -124,9 +124,74 @@ fn linked_task_names_its_project_instead_of_requesting_work_after_refresh(cx: &m
     chat.update(cx, |chat, _| assert!(chat.hosts.take_outbox(0).is_empty()));
 }
 
+#[gpui_kit::test]
+fn expanded_rows_put_work_before_more_only_when_unfinished(cx: &mut TestAppContext) {
+    for (implementation, unfinished) in [(false, true), (false, false), (true, true), (true, false)]
+    {
+        let mut board = board();
+        if !unfinished {
+            board.requests[0].fulfillment = "fulfilled".into();
+        }
+        board.tasks.push(api::Item {
+            id: "lt-1".into(),
+            title: "Build the gate".into(),
+            status: if unfinished { "pending" } else { "completed" }.into(),
+            ..Default::default()
+        });
+        let (window, _) = open_test_window(cx, |_, cx| {
+            cx.new(|_| Panel {
+                board: Some(board),
+                expanded: Some(if implementation { "lt-1" } else { "r1" }.into()),
+                implementation,
+                ..Default::default()
+            })
+        });
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_resize(size(px(1107.), px(720.)));
+        draw(&mut visual, window);
+        let more = visual.debug_bounds("tasks-more").unwrap();
+        let work = visual.debug_bounds("request-work");
+        if unfinished {
+            let work = work.unwrap();
+            assert!(work.right() < more.left());
+            assert_eq!(work.center().y, more.center().y);
+        } else {
+            assert!(work.is_none());
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn more_opens_the_selected_walkthrough_for_a_fulfilled_request(cx: &mut TestAppContext) {
+    let mut board = board();
+    board.requests[0].fulfillment = "fulfilled".into();
+    board.requests[0].walkthroughs = vec!["lt-first".into(), "lt-second".into()];
+    let (window, panel) = open_test_window(cx, |_, cx| {
+        cx.new(|_| Panel {
+            board: Some(board),
+            expanded: Some("r1".into()),
+            ..Default::default()
+        })
+    });
+    let opened = Rc::new(RefCell::new(None));
+    let result = opened.clone();
+    cx.update_window(window, |_, _, cx| {
+        cx.subscribe(&panel, move |_, action: &Action, _| {
+            if let Action::Open(request, task) = action {
+                result.replace(Some((request.id.clone(), task.clone())));
+            }
+        })
+        .detach();
+    })
+    .unwrap();
+    click(cx, window, "tasks-more");
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "down down down enter");
+    assert_eq!(opened.take(), Some(("r1".into(), "lt-second".into())));
+}
+
 #[test]
 fn walkthrough_links_use_the_exact_task_or_first_request_walkthrough() {
-    use super::presentation::Action;
     let mut b = board();
     b.tasks.push(api::Item {
         id: "lt-a".into(),

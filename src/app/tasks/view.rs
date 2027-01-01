@@ -7,7 +7,11 @@ use super::{
 use crate::{app::rpx, theme::tokens};
 use gpui_kit::{
     assets::IconName as Lucide,
-    component::{ActiveTheme as _, Icon, h_flex, v_flex},
+    component::{
+        ActiveTheme as _, Icon, h_flex,
+        menu::{DropdownMenu as _, PopupMenuItem},
+        v_flex,
+    },
     prelude::FluentBuilder as _,
     *,
 };
@@ -166,17 +170,13 @@ impl Panel {
                     .children(self.comment_rows(cx))
                     .child(self.blocker_section(task, cx))
                     .into_any_element();
-                rows.push(
-                    self.detail(
-                        &task.id,
-                        &task.title,
-                        description,
-                        self.work_actions(b, &task.id, task.status != "completed", cx)
-                            .child(self.task_action(task, cx))
-                            .into_any_element(),
-                        cx,
-                    ),
-                );
+                rows.push(self.detail(
+                    &task.id,
+                    &task.title,
+                    description,
+                    self.action_row(b, &task.id, task.status != "completed", cx),
+                    cx,
+                ));
             }
         }
         rows
@@ -190,132 +190,166 @@ impl Panel {
                     &r.id,
                     &r.title,
                     self.request(r, b, cx),
-                    self.request_actions(b, r, cx),
+                    self.action_row(b, &r.id, r.fulfillment != "fulfilled", cx),
                     cx,
                 ));
             }
         }
         rows
     }
-    fn request_actions(&self, b: &Board, r: &Request, cx: &mut Context<Self>) -> AnyElement {
-        let actions = self.work_actions(b, &r.id, r.fulfillment != "fulfilled", cx);
-        let actions = if r.walkthroughs.is_empty() {
-            actions.child(self.ask_button(&r.id, r.walkthrough_asked, Action::Ask(r.clone()), cx))
-        } else {
-            self.walk_buttons(actions, r, cx)
-        };
-        actions.into_any_element()
-    }
-    fn work_actions(&self, board: &Board, id: &str, unfinished: bool, cx: &Context<Self>) -> Div {
-        let actions = h_flex().gap_2().flex_wrap();
-        if !unfinished {
-            return actions;
-        }
-        if board.other_project {
-            let hint = format!("Open the {} project to request work.", board.project);
-            actions.child(
-                div()
-                    .child(hint.clone())
-                    .debug_selector(move || hint.clone()),
-            )
-        } else {
-            let requested = self.work_requested.as_deref() == Some(id);
-            let id = id.to_owned();
-            let work = Button::new("request-work")
-                .primary()
-                .debug_selector(|| "request-work".into())
-                .small()
-                .label(if requested {
-                    "Work requested"
-                } else {
-                    "Request Work"
-                })
-                .disabled(requested)
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Action::Work(id.clone()))));
-            actions.child(work)
-        }
-    }
-    fn task_action(&self, t: &Item, cx: &Context<Self>) -> AnyElement {
-        match &self.task_walk {
-            None => div().child("Checking walkthrough…").into_any_element(),
-            Some(Err(error)) => h_flex()
-                .child(notice(error.clone(), cx))
-                .child(
-                    Button::new("retry-walk-check")
-                        .label("Try Again")
-                        .on_click(cx.listener(|p, _, _, cx| p.refresh_task_walk(cx))),
+    fn action_row(&self, board: &Board, id: &str, unfinished: bool, cx: &Context<Self>) -> Div {
+        let actions = h_flex()
+            .gap_2()
+            .when(unfinished && !board.other_project, |row| {
+                row.child(self.request_work_button(id, cx))
+            })
+            .child(Self::more_button(id, cx));
+        v_flex()
+            .gap_2()
+            .child(actions)
+            .when(unfinished && board.other_project, |el| {
+                let hint = format!("Open the {} project to request work.", board.project);
+                el.child(
+                    div()
+                        .child(hint.clone())
+                        .debug_selector(move || hint.clone()),
                 )
-                .into_any_element(),
-            Some(Ok(TaskWalk::Ready)) => {
-                let request = t.walkthrough_request();
-                self.walk_buttons(h_flex(), &request, cx).into_any_element()
-            }
-            Some(Ok(state)) => self
-                .ask_button(
-                    &t.id,
-                    matches!(state, TaskWalk::Asked),
-                    Action::AskTask(t.clone()),
-                    cx,
-                )
-                .into_any_element(),
-        }
+            })
+            .when(self.implementation, |el| match &self.task_walk {
+                None => el.child("Checking walkthrough…"),
+                Some(Err(error)) => el.child(notice(error.clone(), cx)),
+                Some(Ok(_)) => el,
+            })
     }
-    fn ask_button(&self, id: &str, asked: bool, action: Action, cx: &Context<Self>) -> Div {
-        h_flex().child(
-            Button::new("ask-walk")
-                .debug_selector(|| "ask-walk".into())
-                .label(if asked {
-                    "Asked"
-                } else {
-                    "Ask for Walkthrough"
-                })
-                .small()
-                .disabled(asked || self.asking.contains(id))
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(action.clone()))),
-        )
-    }
-    fn walk_buttons(&self, actions: Div, r: &Request, cx: &Context<Self>) -> Div {
-        actions.children(r.walkthroughs.iter().enumerate().map(|(i, id)| {
-            let label = if r.walkthroughs.len() == 1 {
-                "Walk Through".to_owned()
+    fn request_work_button(&self, id: &str, cx: &Context<Self>) -> Button {
+        let requested = self.work_requested.as_deref() == Some(id);
+        let id = id.to_owned();
+        Button::new("request-work")
+            .primary()
+            .debug_selector(|| "request-work".into())
+            .small()
+            .label(if requested {
+                "Work requested"
             } else {
-                format!("Walk Through {id}")
-            };
-            let request = r.clone();
-            let task = id.clone();
-            Button::new(("open-walk", i))
-                .debug_selector(move || format!("open-walk-{i}"))
-                .small()
-                .label(label)
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(Action::Open(request.clone(), task.clone()))
-                }))
-        }))
+                "Request Work"
+            })
+            .disabled(requested)
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Action::Work(id.clone()))))
+    }
+    fn more_button(id: &str, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.weak_entity();
+        let id = id.to_owned();
+        Button::new(format!("tasks-more-{id}"))
+            .debug_selector(|| "tasks-more".into())
+            .small()
+            .label("More")
+            .dropdown_caret(true)
+            .tab_stop(true)
+            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, cx| {
+                let menu = menu.item(Self::change_menu_item(id.clone(), view.clone()));
+                let Some(panel) = view.upgrade() else {
+                    return menu;
+                };
+                panel
+                    .read(cx)
+                    .walkthrough_items(&id, &view)
+                    .into_iter()
+                    .fold(menu, |menu, item| menu.item(item))
+            })
+    }
+    fn walkthrough_items(&self, id: &str, view: &WeakEntity<Self>) -> Vec<PopupMenuItem> {
+        let Some(board) = &self.board else {
+            return vec![];
+        };
+        if self.implementation {
+            return board
+                .tasks
+                .iter()
+                .find(|t| t.id == id)
+                .map_or_else(Vec::new, |task| self.task_walkthrough_items(task, view));
+        }
+        let Some(request) = board.requests.iter().find(|r| r.id == id) else {
+            return vec![];
+        };
+        if request.walkthroughs.is_empty() {
+            vec![self.ask_item(
+                id,
+                request.walkthrough_asked,
+                Action::Ask(request.clone()),
+                view,
+            )]
+        } else {
+            walk_items(request, view)
+        }
+    }
+    fn task_walkthrough_items(&self, task: &Item, view: &WeakEntity<Self>) -> Vec<PopupMenuItem> {
+        match &self.task_walk {
+            None => vec![],
+            Some(Err(_)) => {
+                let view = view.clone();
+                vec![PopupMenuItem::new("Try Again").on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |panel, cx| panel.refresh_task_walk(cx));
+                })]
+            }
+            Some(Ok(TaskWalk::Ready)) => walk_items(&task.walkthrough_request(), view),
+            Some(Ok(state)) => vec![self.ask_item(
+                &task.id,
+                matches!(state, TaskWalk::Asked),
+                Action::AskTask(task.clone()),
+                view,
+            )],
+        }
+    }
+    fn ask_item(
+        &self,
+        id: &str,
+        asked: bool,
+        action: Action,
+        view: &WeakEntity<Self>,
+    ) -> PopupMenuItem {
+        let label = if asked {
+            "Asked"
+        } else {
+            "Ask for Walkthrough"
+        };
+        action_item(label, action, view).disabled(asked || self.asking.contains(id))
     }
     fn row(&self, id: &str, title: &str, status: &str, cx: &Context<Self>) -> AnyElement {
         let expanded = self.is_expanded(id);
         let target = (!expanded).then(|| id.to_owned());
         let theme = cx.theme();
-        h_flex()
+        let heading = h_flex()
             .id(SharedString::from(id.to_owned()))
             .role(Role::Button)
             .aria_label(title.to_owned())
-            .flex_none()
-            .w_full()
+            .flex_1()
+            .min_w_0()
             .gap_2()
-            .px_2()
             .py_2()
-            .border_b_1()
-            .border_color(theme.border)
+            .pl_2()
             .cursor_pointer()
-            .when(expanded, |el| el.bg(theme.accent))
             .hover(|el| el.bg(theme.accent))
             .child(chevron(expanded))
-            .child(div().flex_1().min_w_0().child(title.to_owned()))
+            .child(div().flex_1().min_w_0().truncate().child(title.to_owned()))
             .child(status_badge(status, cx))
             .on_click(cx.listener(move |panel, _, _, cx| {
                 panel.select(panel.implementation, target.clone(), cx)
-            }))
+            }));
+        let row = h_flex()
+            .pr_2()
+            .gap_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .when(expanded, |el| el.bg(theme.accent))
+            .child(heading)
+            .child(self.done_button(id, status, cx));
+        v_flex()
+            .flex_none()
+            .w_full()
+            .child(row)
+            .when_some(self.done_errors.get(id), |el, error| {
+                el.child(notice(error.clone(), cx))
+            })
             .into_any_element()
     }
     fn detail(
@@ -323,7 +357,7 @@ impl Panel {
         id: &str,
         title: &str,
         body: AnyElement,
-        actions: AnyElement,
+        actions: Div,
         cx: &Context<Self>,
     ) -> AnyElement {
         v_flex()
@@ -331,13 +365,7 @@ impl Panel {
             .w_full()
             .p_3()
             .gap_2()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(actions)
-                    .child(self.change_button(id, cx)),
-            )
+            .child(actions)
             .child(self.change_form(id, title, cx))
             .child(body)
             .children(self.attachments.iter().cloned())
@@ -365,6 +393,30 @@ impl Panel {
         })
         .into_any_element()
     }
+}
+fn walk_items(request: &Request, view: &WeakEntity<Panel>) -> Vec<PopupMenuItem> {
+    request
+        .walkthroughs
+        .iter()
+        .map(|id| {
+            let label = if request.walkthroughs.len() == 1 {
+                "Walk Through".to_owned()
+            } else {
+                format!("Walk Through {id}")
+            };
+            action_item(label, Action::Open(request.clone(), id.clone()), view)
+        })
+        .collect()
+}
+fn action_item(
+    label: impl Into<SharedString>,
+    action: Action,
+    view: &WeakEntity<Panel>,
+) -> PopupMenuItem {
+    let view = view.clone();
+    PopupMenuItem::new(label).on_click(move |_, _, cx| {
+        let _ = view.update(cx, |_, cx| cx.emit(action.clone()));
+    })
 }
 fn chevron(expanded: bool) -> Icon {
     let name = if expanded {
@@ -499,8 +551,8 @@ mod tests {
         let id = panel.read_with(cx, |p, _| p.expanded.clone()).unwrap();
         assert!(id[1..].parse::<usize>().unwrap() > 10);
         draw(cx, window);
-        let ask = visual.debug_bounds("ask-walk").unwrap();
-        assert!(ask.bottom() < px(220.), "{ask:?}");
+        let more = visual.debug_bounds("tasks-more").unwrap();
+        assert!(more.bottom() < px(220.), "{more:?}");
         visual.simulate_click(point(px(100.), px(115.)), Modifiers::default());
         assert_eq!(panel.read_with(cx, |p, _| p.expanded.clone()), None);
     }

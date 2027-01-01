@@ -11,6 +11,7 @@ use anyhow::Result;
 use gpui_kit::{
     component::{
         input::{Textarea, TextareaState},
+        menu::PopupMenuItem,
         v_flex,
     },
     *,
@@ -82,26 +83,24 @@ impl Panel {
         self.editors.insert(id, input);
         cx.notify();
     }
-    pub(super) fn change_button(&self, id: &str, cx: &Context<Self>) -> Button {
-        let key = id.to_owned();
-        Button::new("request-change")
-            .debug_selector(|| "request-change".into())
-            .label("Request a Change")
-            .small()
-            .on_click(cx.listener(move |p, _, window, cx| {
-                if !p.editors.contains_key(&key) {
-                    p.edit(
-                        key.clone(),
-                        Edits {
-                            text: String::new(),
-                            attempt: None,
-                        },
-                        window,
-                        cx,
-                    );
-                }
-                p.editors[&key].update(cx, |input, cx| input.focus(window, cx));
-            }))
+    pub(super) fn change_menu_item(id: String, view: WeakEntity<Self>) -> PopupMenuItem {
+        PopupMenuItem::new("Request a Change").on_click(move |_, window, cx| {
+            let _ = view.update(cx, |panel, cx| panel.open_change(&id, window, cx));
+        })
+    }
+    fn open_change(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editors.contains_key(id) {
+            self.edit(
+                id.to_owned(),
+                Edits {
+                    text: String::new(),
+                    attempt: None,
+                },
+                window,
+                cx,
+            );
+        }
+        self.editors[id].update(cx, |input, cx| input.focus(window, cx));
     }
     pub(super) fn change_form(&self, id: &str, title: &str, cx: &Context<Self>) -> Div {
         let Some(input) = self.editors.get(id) else {
@@ -334,7 +333,9 @@ mod tests {
             cx.notify();
             panel
         });
-        click(cx, window, "request-change");
+        click(cx, window, "tasks-more");
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "down enter");
         (window, chat, panel)
     }
 
