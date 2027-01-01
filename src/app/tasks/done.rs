@@ -91,7 +91,7 @@ mod tests {
     #[gpui_kit::test]
     fn tab_from_empty_composer_reaches_the_folded_task_tick(cx: &mut TestAppContext) {
         use crate::app::tests::open_chat;
-        use gpui_kit::{Focusable as _, Task};
+        use gpui_kit::Focusable as _;
         let (window, chat) = open_chat(cx);
         cx.update_window(window, |_, window, cx| {
             chat.read(cx)
@@ -102,27 +102,17 @@ mod tests {
         })
         .unwrap();
         draw(cx, window);
-        let panel = chat.update(cx, |chat, cx| {
-            let cwd = chat.selected_session().unwrap().cwd.clone();
-            let panel = chat.ensure_tasks(cx);
-            panel.update(cx, |p, _| {
-                p.project_key = cwd;
-                p.poll = Some(Task::ready(()));
-                p.board = Some(api::Board {
-                    project: "demo".into(),
-                    tasks: vec![api::Item {
-                        id: "lt-test".into(),
-                        title: "Example".into(),
-                        status: "completed".into(),
-                        ..Default::default()
-                    }],
-                    ..Default::default()
-                });
-            });
-            panel
-        });
+        // The session opened by open_chat has cwd /p and tracker project p.
+        let mut exchanges = Vec::from(refresh("GET /tasks?project=p", "completed"));
+        exchanges.push(
+            Exchange::new("PATCH /tasks/lt-test", "403 Forbidden", b"refused")
+                .with_payload(serde_json::json!({"status":"pending","assignee":""})),
+        );
+        serve_ui(exchanges);
         cx.simulate_keystrokes(window, "ctrl-t");
         draw(cx, window);
+        cx.run_until_parked();
+        let panel = chat.read_with(cx, |chat, _| chat.tasks.panel.clone().unwrap());
         let activate = |cx: &mut TestAppContext| {
             for _ in 0..2 {
                 cx.simulate_keystrokes(window, "tab");
@@ -144,33 +134,23 @@ mod tests {
         assert!(panel.read_with(cx, |p, _| p.implementation));
         draw(cx, window);
         assert!(panel.read_with(cx, |p, _| p.board.is_some()));
-        serve_ui(vec![
-            Exchange::new("PATCH /tasks/lt-test", "403 Forbidden", b"refused")
-                .with_payload(serde_json::json!({"status":"pending","assignee":""})),
-        ]);
         activate(cx);
         cx.run_until_parked();
         panel.read_with(cx, |p, _| {
             assert!(p.expanded.is_none());
-            assert!(
-                p.done_errors.contains_key("lt-test"),
-                "errors {:?}, saving {:?}, board error {:?}",
-                p.done_errors,
-                p.saving_done,
-                p.error
+            assert_eq!(
+                p.done_errors.get("lt-test").map(String::as_str),
+                Some("PATCH /tasks/lt-test: 403 Forbidden: refused")
             );
+            assert_eq!(p.board.as_ref().unwrap().tasks[0].status, "completed");
         });
     }
 
-    fn refresh(status: &str) -> [Exchange; 2] {
+    fn refresh(project_tasks: &'static str, status: &str) -> [Exchange; 2] {
         let items = serde_json::json!([{"id":"lt-test", "title":"Example", "status":status}]);
         [
             Exchange::new("GET /requests", "200 OK", b"[]"),
-            Exchange::new(
-                "GET /tasks?project=demo",
-                "200 OK",
-                items.to_string().as_bytes(),
-            ),
+            Exchange::new(project_tasks, "200 OK", items.to_string().as_bytes()),
         ]
     }
 
@@ -201,12 +181,12 @@ mod tests {
             ),
             Exchange::new("POST /tasks/lt-test/close", "204 No Content", b""),
         ];
-        exchanges.extend(refresh("completed"));
+        exchanges.extend(refresh("GET /tasks?project=demo", "completed"));
         exchanges.push(
             Exchange::new("PATCH /tasks/lt-test", "204 No Content", b"")
                 .with_payload(serde_json::json!({"status":"pending","assignee":""})),
         );
-        exchanges.extend(refresh("pending"));
+        exchanges.extend(refresh("GET /tasks?project=demo", "pending"));
         serve_ui(exchanges);
         let mut visual = VisualTestContext::from_window(window, cx);
         for (expected, refused) in [("pending", true), ("completed", false), ("pending", false)] {
