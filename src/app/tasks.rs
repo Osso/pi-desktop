@@ -10,6 +10,7 @@ pub(super) use add::AdditionDrafts;
 pub(super) use presentation::Notes;
 pub(super) use walkthrough::Walkthrough;
 mod deep_link;
+mod done;
 mod editor;
 mod links;
 mod media;
@@ -151,6 +152,8 @@ struct Panel {
     request_scroll: ScrollHandle,
     expanded: Option<String>,
     work_requested: Option<String>,
+    saving_done: std::collections::HashSet<String>,
+    done_errors: HashMap<String, String>,
     asking: std::collections::HashSet<String>,
     fill_requests: HashMap<String, Vec<api::Request>>,
     blockers: blockers::Blockers,
