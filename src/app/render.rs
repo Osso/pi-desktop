@@ -304,7 +304,7 @@ impl ChatView {
             this.toggle_all_tools(cx)
         });
         let root = on(root, cx, |this, _: &picker::ToggleTasks, cx| {
-            if this.selected_session().is_some() {
+            if !this.subscriptions_shown() && this.selected_session().is_some() {
                 this.toggle_tasks(cx);
             }
         });

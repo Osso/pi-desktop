@@ -31,6 +31,7 @@ impl ChatView {
             self.view = View::Transcript;
         } else {
             self.leave_new_session_start();
+            self.tasks.open = false;
             self.view = View::Subscriptions(Timeline::default());
             self.refresh_subscriptions(cx);
         }
