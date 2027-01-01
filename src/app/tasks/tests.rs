@@ -138,7 +138,7 @@ fn expanded_rows_put_work_before_more_only_when_unfinished(cx: &mut TestAppConte
             status: if unfinished { "pending" } else { "completed" }.into(),
             ..Default::default()
         });
-        let (window, _) = open_test_window(cx, |_, cx| {
+        let (window, _) = open_test_window(cx, move |_, cx| {
             cx.new(|_| Panel {
                 board: Some(board),
                 expanded: Some(if implementation { "lt-1" } else { "r1" }.into()),
