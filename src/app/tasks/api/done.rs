@@ -21,7 +21,7 @@ impl Api {
                 Method::PATCH,
                 &path,
                 &[],
-                Some(&json!({"status": "pending"})),
+                Some(&json!({"status": "pending", "assignee": ""})),
             )?;
         }
         Ok(())
@@ -93,7 +93,7 @@ mod tests {
     fn set_done_reopens_a_task_as_pending() {
         let api = serve(vec![
             Exchange::new("PATCH /tasks/lt-target", "204 No Content", b"")
-                .with_payload(json!({"status": "pending"})),
+                .with_payload(json!({"status": "pending", "assignee": ""})),
         ]);
         api.set_done("lt-target", true, false, date()).unwrap();
     }

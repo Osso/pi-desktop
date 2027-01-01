@@ -128,7 +128,7 @@ mod tests {
         draw(cx, window);
         serve_ui(vec![
             Exchange::new("PATCH /tasks/lt-test", "403 Forbidden", b"refused")
-                .with_payload(serde_json::json!({"status":"pending"})),
+                .with_payload(serde_json::json!({"status":"pending","assignee":""})),
         ]);
         cx.simulate_keystrokes(window, "tab tab enter");
         cx.run_until_parked();
@@ -180,7 +180,7 @@ mod tests {
         exchanges.extend(refresh("completed"));
         exchanges.push(
             Exchange::new("PATCH /tasks/lt-test", "204 No Content", b"")
-                .with_payload(serde_json::json!({"status":"pending"})),
+                .with_payload(serde_json::json!({"status":"pending","assignee":""})),
         );
         exchanges.extend(refresh("pending"));
         serve_ui(exchanges);
