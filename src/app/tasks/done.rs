@@ -124,9 +124,13 @@ mod tests {
         cx.simulate_keystrokes(window, "ctrl-t");
         draw(cx, window);
         let activate = |cx: &mut TestAppContext| {
-            cx.simulate_keystrokes(window, "tab tab enter");
+            for _ in 0..2 {
+                cx.simulate_keystrokes(window, "tab");
+                draw(cx, window);
+            }
             // GPUI activates a focused button on key release.
             cx.update_window(window, |_, window, cx| {
+                window.dispatch_keystroke(gpui_kit::Keystroke::parse("enter").unwrap(), cx);
                 window.dispatch_event(
                     gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent {
                         keystroke: gpui_kit::Keystroke::parse("enter").unwrap(),
@@ -147,7 +151,13 @@ mod tests {
         cx.run_until_parked();
         panel.read_with(cx, |p, _| {
             assert!(p.expanded.is_none());
-            assert!(p.done_errors.contains_key("lt-test"));
+            assert!(
+                p.done_errors.contains_key("lt-test"),
+                "errors {:?}, saving {:?}, board error {:?}",
+                p.done_errors,
+                p.saving_done,
+                p.error
+            );
         });
     }
 
