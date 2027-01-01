@@ -533,3 +533,63 @@ fn ctrl_t_toggles_tasks_and_stops_polling_without_changing_the_draft(cx: &mut Te
     tick(cx);
     assert_eq!(polls.get(), 1);
 }
+
+#[gpui_kit::test]
+fn subscription_usage_closes_tasks(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(1107.), px(720.)));
+    let shown = |cx: &mut TestAppContext, selector| {
+        draw(cx, window);
+        VisualTestContext::from_window(window, cx)
+            .debug_bounds(selector)
+            .is_some()
+    };
+    // Wait for cancellation without making a tracker request.
+    let (poll, pending) = futures::channel::oneshot::channel::<()>();
+    let composer_draft = "Keep this prompt";
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.links.clear();
+            chat.input.update(cx, |input, cx| {
+                input.set_value(composer_draft, window, cx);
+            });
+            let cwd = chat.selected_session().unwrap().cwd.clone();
+            chat.ensure_tasks(cx).update(cx, |panel, cx| {
+                panel.project_key = cwd;
+                panel.poll = Some(cx.spawn(async move |_, _| {
+                    let _ = pending.await;
+                }));
+                panel.loaded(Ok(board()), cx);
+                panel.edit("r1".into(), correction(), window, cx);
+            });
+            chat.toggle_tasks(cx);
+        });
+    })
+    .unwrap();
+    assert!(shown(cx, "tasks-panel"));
+    cx.run_until_parked();
+    assert!(!poll.is_canceled());
+
+    click(cx, window, "sidebar-subscriptions");
+    assert!(shown(cx, "subscription-usage"));
+    assert!(!shown(cx, "tasks-panel"), "Tasks must close on entry");
+    cx.run_until_parked();
+    assert!(poll.is_canceled(), "closing Tasks must stop its poll");
+
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |chat, cx| window.focus(&chat.root_focus, cx));
+    })
+    .unwrap();
+    cx.simulate_keystrokes(window, "ctrl-t");
+    chat.read_with(cx, |chat, _| assert!(!chat.tasks.open));
+    assert!(!shown(cx, "tasks-panel"), "Ctrl+T must not reopen Tasks");
+
+    click(cx, window, "sidebar-subscriptions");
+    assert!(!shown(cx, "tasks-panel"));
+    chat.read_with(cx, |chat, cx| {
+        assert!(matches!(chat.view, crate::app::View::Transcript));
+        assert!(!chat.tasks.open);
+        assert_eq!(chat.input.read(cx).value(), composer_draft);
+        assert_eq!(chat.tasks.drafts(cx)["r1"].text, correction().text);
+    });
+}
