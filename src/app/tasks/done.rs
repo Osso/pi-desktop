@@ -105,8 +105,12 @@ mod tests {
         // The session opened by open_chat has cwd /p and tracker project p.
         let mut exchanges = Vec::from(refresh("GET /tasks?project=p", "completed"));
         exchanges.push(
-            Exchange::new("PATCH /tasks/lt-test", "403 Forbidden", b"refused")
-                .with_payload(serde_json::json!({"status":"pending","assignee":""})),
+            Exchange::new(
+                "PATCH /tasks/lt-test",
+                "403 Forbidden",
+                br#"{"error":"refused"}"#,
+            )
+            .with_payload(serde_json::json!({"status":"pending","assignee":""})),
         );
         serve_ui(exchanges);
         cx.simulate_keystrokes(window, "ctrl-t");
@@ -177,7 +181,7 @@ mod tests {
             Exchange::new(
                 "POST /tasks/lt-test/close",
                 "403 Forbidden",
-                b"not permitted",
+                br#"{"error":"not permitted"}"#,
             ),
             Exchange::new("POST /tasks/lt-test/close", "204 No Content", b""),
         ];
@@ -196,7 +200,10 @@ mod tests {
             visual.run_until_parked();
             panel.read_with(&visual, |panel, _| {
                 assert!(panel.expanded.is_none());
-                assert_eq!(panel.done_errors.contains_key("lt-test"), refused);
+                assert_eq!(
+                    panel.done_errors.get("lt-test").map(String::as_str),
+                    refused.then_some("POST /tasks/lt-test/close: 403 Forbidden: not permitted")
+                );
                 assert_eq!(panel.board.as_ref().unwrap().tasks[0].status, expected);
                 assert!(panel.error.is_none(), "{:?}", panel.error);
             });
