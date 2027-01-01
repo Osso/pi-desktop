@@ -83,9 +83,10 @@ impl Panel {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Panel, api};
     use crate::app::tests::{draw, open_test_window};
     use api::tests::{Exchange, serve_ui};
+    use gpui_kit::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
 
     fn refresh(status: &str) -> [Exchange; 2] {
         let items = serde_json::json!([{"id":"lt-test", "title":"Example", "status":status}]);
