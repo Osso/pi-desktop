@@ -123,14 +123,27 @@ mod tests {
         draw(cx, window);
         cx.simulate_keystrokes(window, "ctrl-t");
         draw(cx, window);
-        cx.simulate_keystrokes(window, "tab tab enter");
+        let activate = |cx: &mut TestAppContext| {
+            cx.simulate_keystrokes(window, "tab tab enter");
+            // GPUI activates a focused button on key release.
+            cx.update_window(window, |_, window, cx| {
+                window.dispatch_event(
+                    gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent {
+                        keystroke: gpui_kit::Keystroke::parse("enter").unwrap(),
+                    }),
+                    cx,
+                );
+            })
+            .unwrap();
+        };
+        activate(cx);
         assert!(panel.read_with(cx, |p, _| p.implementation));
         draw(cx, window);
         serve_ui(vec![
             Exchange::new("PATCH /tasks/lt-test", "403 Forbidden", b"refused")
                 .with_payload(serde_json::json!({"status":"pending","assignee":""})),
         ]);
-        cx.simulate_keystrokes(window, "tab tab enter");
+        activate(cx);
         cx.run_until_parked();
         panel.read_with(cx, |p, _| {
             assert!(p.expanded.is_none());

@@ -19,7 +19,8 @@ use gpui_widgets::Button;
 
 impl Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.tabs_focus.get_or_insert_with(|| cx.focus_handle());
+        self.tabs_focus
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
         v_flex()
             .debug_selector(|| "tasks-panel".to_owned())
             .w(rpx(520.))
@@ -101,7 +102,6 @@ impl Panel {
             .flex_none()
             .px_3()
             .gap_3()
-            .track_focus(self.tabs_focus.as_ref().unwrap())
             .child(self.tab(false, "Original requests", cx))
             .child(self.tab(true, "Implementation tasks", cx))
     }
@@ -119,6 +119,10 @@ impl Panel {
             .aria_selected(selected)
             .focusable()
             .tab_stop(true)
+            .when_some(
+                self.tabs_focus.as_ref().filter(|_| !implementation),
+                |tab, focus| tab.track_focus(focus),
+            )
             .focus_visible(|el| el.bg(cx.theme().accent))
             .cursor_pointer()
             .py_2()

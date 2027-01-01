@@ -40,11 +40,10 @@ impl Tasks {
         let Some(panel) = self.panel.as_ref().filter(|_| self.open) else {
             return false;
         };
-        let Some(tabs) = &panel.read(cx).tabs_focus else {
+        let Some(tabs) = panel.read(cx).tabs_focus.clone() else {
             return false;
         };
-        window.focus(&tabs.clone(), cx);
-        window.focus_next(cx);
+        tabs.focus(window, cx);
         true
     }
     pub fn focused(&self, window: &Window, cx: &App) -> bool {
