@@ -7,6 +7,9 @@ The sessions of the computer that runs Pi Desktop work while the hub is off (use
 - [x] Link directly to the pi server of this computer (`pi server --stdio`) from launch on, also while the hub is up. There is no direct link when the primary hub is this computer.
 - [x] List, open, read and write this computer's sessions, and answer their questions and approvals, only through the direct link. Ignore what the hub reports about this computer, so no session or question shows twice. Take only its load and disk space from the hub.
 - [x] While the hub is off, keep the sessions, questions and drafts of the other machines, and show these machines as **Offline**.
+- [ ] When the hub announces a clean stop and disconnects, show a quiet grey **Updating** status instead of hub and machine errors. Apply the same rule to manual clean stops and restarts. Clear **Updating** when the hub reconnects. If it is still disconnected 10 seconds after the disconnect, show the normal hub and machine errors.
+- [ ] If the hub disconnects without a clean-stop announcement, show the normal hub and machine errors immediately.
+- [ ] **Updating** changes only what the window shows. Reconnect and send messages as usual.
 - [x] When a server returns, reconnect without an app restart: 2 s after the loss, then at intervals that double to 60 s. Link to the local server at once when its [check](local-server-startup.md) succeeds again.
 - [x] If the Supervisor of this computer's sessions runs on the hub, show questions that wait for its review in the Inbox while the hub is off. Hide them again when the hub returns.
 - [x] Never wait for a server in the window: an SSH time-out or a stalled connection does not block it.
