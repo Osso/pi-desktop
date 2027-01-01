@@ -564,6 +564,40 @@ fn announced_stop_is_quiet_until_timeout_or_hello(cx: &mut gpui_kit::TestAppCont
 }
 
 #[gpui_kit::test]
+fn direct_hello_clears_probe_failure_during_restart(cx: &mut gpui_kit::TestAppContext) {
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        let ix = chat.hosts.add_direct("elsewhere");
+        chat.links = vec![Link::default(), Link::default()];
+        chat.hosts.connected(ix);
+        let hello = chat.hosts.take_outbox(ix).remove(0);
+        chat.links[ix].stopping_at = Some(crate::app::sidebar::unix_now());
+        chat.local_server_checked(Err(anyhow::anyhow!("connection refused")), cx);
+        assert_eq!(chat.visible_local_error(), None);
+        let reply = serde_json::json!({"type":"response","id":hello["id"],"success":true,
+            "data":{"hostId":"elsewhere","version":hello["version"]}});
+        chat.receive(ix, 0, vec![super::Incoming::Event(reply)], cx);
+        assert!(chat.hosts.accounts[ix].is_online());
+        assert_eq!(chat.visible_local_error(), None);
+    });
+}
+
+#[gpui_kit::test]
+fn announced_machine_restart_does_not_leave_a_transcript_error(cx: &mut gpui_kit::TestAppContext) {
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        let rows = chat.shown().rows().len();
+        let frame = serde_json::json!({"type":"machine_updated", "machine":{
+            "hostId":"agent-server", "status":"offline", "stoppingAt":crate::app::sidebar::unix_now_ms()}});
+        for event in chat.hosts.receive(0, frame) {
+            chat.on_hub_event(0, event, cx);
+        }
+        assert!(chat.machine_updating(0, crate::app::sidebar::unix_now()));
+        assert_eq!(chat.shown().rows().len(), rows);
+    });
+}
+
+#[gpui_kit::test]
 fn a_hub_that_never_answers_hello_is_tried_again(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::open_chat;
     let (_, chat) = open_chat(cx);

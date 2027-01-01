@@ -202,6 +202,9 @@ impl ChatView {
             Event::HubOnline => {
                 self.links[account].retries = 0;
                 self.links[account].stopping_at = None;
+                if self.hosts.accounts[account].direct {
+                    self.local_server_error = None;
+                }
             }
             Event::Rejected(reason) => self.connection_lost(account, reason, cx),
             Event::Changed | Event::MachinesListed => {
@@ -224,6 +227,10 @@ impl ChatView {
             return;
         }
         self.end_turn_display();
+        if self.machine_updating(ix, super::sidebar::unix_now()) {
+            self.session.loading = false;
+            return;
+        }
         self.notice(
             format!(
                 "{name} lost its link to the hub. The session keeps running there and reopens when {name} is back."

@@ -6,24 +6,30 @@ impl ChatView {
     pub(super) fn render_hub_status(&self, account: usize, cx: &App) -> Option<AnyElement> {
         let acc = &self.hosts.accounts[account];
         let hub = &acc.hub;
-        let reason = match &acc.status {
-            HostStatus::Online => return None,
-            HostStatus::Unknown if !self.hosts.list.iter().any(|h| h.account == account) => {
-                return Some(
-                    div()
-                        .h(rpx(24.))
-                        .px_2()
-                        .flex()
-                        .items_center()
-                        .text_size(rems(0.75))
-                        .text_color(tokens::muted_text(cx).opacity(0.8))
-                        .child(format!("Connecting to {hub}…"))
-                        .into_any_element(),
-                );
-            }
-            HostStatus::Unknown | HostStatus::Offline(_) => self.link_error(account)?,
+        if let Some(reason) = self.link_error(account) {
+            return Some(self.render_sidebar_hub_error(account, hub, reason, cx));
+        }
+        if self.hosts.list.iter().any(|h| h.account == account) {
+            return None;
+        }
+        let label = if self.hub_updating(account, unix_now()) {
+            format!("{hub} · Updating")
+        } else if acc.status == HostStatus::Unknown {
+            format!("Connecting to {hub}…")
+        } else {
+            return None;
         };
-        Some(self.render_sidebar_hub_error(account, hub, reason, cx))
+        Some(
+            div()
+                .h(rpx(24.))
+                .px_2()
+                .flex()
+                .items_center()
+                .text_size(rems(0.75))
+                .text_color(tokens::muted_text(cx).opacity(0.8))
+                .child(label)
+                .into_any_element(),
+        )
     }
 
     fn render_sidebar_hub_error(
