@@ -1,6 +1,46 @@
 use serde_json::json;
 
-use super::{Queue, history_step, queued_text, switch_draft};
+use super::{Pending, Queue, history_step, queued_text, switch_draft};
+
+#[test]
+fn queue_sent_times_follow_original_message_indices() {
+    let queue = Queue::from_update(&json!({
+        "type": "queue_update",
+        "steering": ["repeat", false, "repeat", "untimed", "invalid time", "missing time"],
+        "steeringSentAtMs": [
+            1_700_000_000_001_i64, 1_700_000_000_002_i64, 1_700_000_000_003_i64, null, "1700000000005"
+        ],
+        "followUp": ["repeat", null, "later", "fractional time"],
+        "followUpSentAtMs": [1_700_000_000_010_i64, null, 1_700_000_000_012_i64, 1.5],
+    }));
+    assert_eq!(
+        queue.pending().collect::<Vec<_>>(),
+        [
+            (Pending::Steer, "repeat".to_owned(), Some(1_700_000_000_001)),
+            (Pending::Steer, "repeat".to_owned(), Some(1_700_000_000_003)),
+            (Pending::Steer, "untimed".to_owned(), None),
+            (Pending::Steer, "invalid time".to_owned(), None),
+            (Pending::Steer, "missing time".to_owned(), None),
+            (
+                Pending::FollowUp,
+                "repeat".to_owned(),
+                Some(1_700_000_000_010)
+            ),
+            (
+                Pending::FollowUp,
+                "later".to_owned(),
+                Some(1_700_000_000_012)
+            ),
+            (Pending::FollowUp, "fractional time".to_owned(), None),
+        ]
+    );
+
+    let without_times = Queue::from_update(&json!({"followUp": ["later"]}));
+    assert_eq!(
+        without_times.pending().collect::<Vec<_>>(),
+        [(Pending::FollowUp, "later".to_owned(), None)]
+    );
+}
 
 #[test]
 fn queue_updates_report_only_excess_copies_in_each_delivery_mode() {
@@ -9,7 +49,9 @@ fn queue_updates_report_only_excess_copies_in_each_delivery_mode() {
     }));
     let next = Queue::from_update(&json!({
         "steering": ["build", "review", "review", "review", "check", "check"],
-        "followUp": ["review", "publish"]
+        "steeringSentAtMs": [1, 2, 3, 4, 5, 6],
+        "followUp": ["review", "publish"],
+        "followUpSentAtMs": [7, 8],
     }));
     assert_eq!(
         next.additions(&previous),

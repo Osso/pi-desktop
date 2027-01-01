@@ -29,28 +29,40 @@ pub(super) enum Pending {
     FollowUp,
 }
 
+#[derive(Debug)]
+struct QueuedMessage {
+    text: String,
+    sent_at_ms: Option<i64>,
+}
+
 /// Messages pi holds until the agent can take them (`queue_update`).
 #[derive(Debug, Default)]
 pub(super) struct Queue {
-    steering: Vec<String>,
-    follow_up: Vec<String>,
+    steering: Vec<QueuedMessage>,
+    follow_up: Vec<QueuedMessage>,
 }
 
 impl Queue {
-    /// Every held message, in the order the agent takes them.
-    pub(super) fn pending(&self) -> impl Iterator<Item = (Pending, String)> {
-        let steering = self.steering.iter().map(|text| (Pending::Steer, text));
-        let follow_up = self.follow_up.iter().map(|text| (Pending::FollowUp, text));
+    /// Every held message, in delivery order, with its optional Unix send time in milliseconds.
+    pub(super) fn pending(&self) -> impl Iterator<Item = (Pending, String, Option<i64>)> {
+        let steering = self
+            .steering
+            .iter()
+            .map(|message| (Pending::Steer, message));
+        let follow_up = self
+            .follow_up
+            .iter()
+            .map(|message| (Pending::FollowUp, message));
         steering
             .chain(follow_up)
-            .map(|(kind, text)| (kind, text.clone()))
+            .map(|(kind, message)| (kind, message.text.clone(), message.sent_at_ms))
     }
 
     /// The queue a `queue_update` event reports.
     fn from_update(event: &Value) -> Self {
         Self {
-            steering: queue_texts(&event["steering"]).map(str::to_owned).collect(),
-            follow_up: queue_texts(&event["followUp"]).map(str::to_owned).collect(),
+            steering: parse_queue(&event["steering"], &event["steeringSentAtMs"]),
+            follow_up: parse_queue(&event["followUp"], &event["followUpSentAtMs"]),
         }
     }
 
@@ -66,13 +78,14 @@ impl Queue {
             (true, &previous.follow_up, &self.follow_up),
         ] {
             let mut counts = std::collections::HashMap::new();
-            for text in old {
-                *counts.entry(text.as_str()).or_insert(0usize) += 1;
+            for message in old {
+                *counts.entry(message.text.as_str()).or_insert(0usize) += 1;
             }
-            for text in new {
-                match counts.get_mut(text.as_str()) {
+            for message in new {
+                let text = message.text.as_str();
+                match counts.get_mut(text) {
                     Some(remaining) if *remaining > 0 => *remaining -= 1,
-                    _ => added.push((follow_up, text.as_str())),
+                    _ => added.push((follow_up, text)),
                 }
             }
         }
@@ -89,6 +102,21 @@ impl Queue {
             .chain([json!({"type": "abort"})])
             .collect()
     }
+}
+
+fn parse_queue(items: &Value, sent_times: &Value) -> Vec<QueuedMessage> {
+    let Some(items) = items.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let text = item.as_str()?.to_owned();
+            let sent_at_ms = sent_times.get(index).and_then(Value::as_i64);
+            Some(QueuedMessage { text, sent_at_ms })
+        })
+        .collect()
 }
 
 fn queue_texts(items: &Value) -> impl Iterator<Item = &str> {
