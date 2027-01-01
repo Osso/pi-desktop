@@ -549,8 +549,23 @@ fn user_bubble(content: AnyElement, cx: &App) -> Div {
         .child(content)
 }
 
+fn queued_time(ix: usize, ms: Option<i64>) -> Option<Div> {
+    let local = chrono::DateTime::from_timestamp_millis(ms?)?.with_timezone(&chrono::Local);
+    Some(
+        div()
+            .debug_selector(move || format!("queued-time-{ix}"))
+            .child(format!("· Queued {}", local.format("%Y-%m-%d %H:%M"))),
+    )
+}
+
 /// A sent message that the transcript does not show yet. A long one scrolls.
-pub(super) fn pending_bubble(ix: usize, kind: Pending, text: String, cx: &App) -> AnyElement {
+pub(super) fn pending_bubble(
+    ix: usize,
+    kind: Pending,
+    text: String,
+    sent_at_ms: Option<i64>,
+    cx: &App,
+) -> AnyElement {
     let label_text = match kind {
         Pending::Steer => "Waiting for the agent to read it",
         Pending::FollowUp => "Sent when this turn ends",
@@ -563,7 +578,8 @@ pub(super) fn pending_bubble(ix: usize, kind: Pending, text: String, cx: &App) -
         .when(kind == Pending::Steer, |el| {
             el.child(Spinner::new().xsmall())
         })
-        .child(label_text);
+        .child(label_text)
+        .children(queued_time(ix, sent_at_ms));
     let content = div()
         .id(("pending-message", ix))
         .debug_selector(move || format!("pending-message-{ix}"))

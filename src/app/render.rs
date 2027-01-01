@@ -237,7 +237,7 @@ impl ChatView {
         let (name, messages): (_, Vec<_>) = match self.session.child {
             Some(_) => {
                 let steers = self.pending_steers().into_iter();
-                let steers = steers.map(|text| (Pending::Steer, text));
+                let steers = steers.map(|text| (Pending::Steer, text, None));
                 ("pending-steers", steers.collect())
             }
             None => ("queued-messages", self.composer.queue.pending().collect()),
@@ -246,7 +246,9 @@ impl ChatView {
             let bubbles = messages
                 .into_iter()
                 .enumerate()
-                .map(|(ix, (kind, text))| rows::pending_bubble(ix, kind, text, cx));
+                .map(|(ix, (kind, text, sent_at))| {
+                    rows::pending_bubble(ix, kind, text, sent_at, cx)
+                });
             rows::column(
                 v_flex()
                     .id(name)

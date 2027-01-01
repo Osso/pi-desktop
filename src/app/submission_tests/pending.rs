@@ -312,7 +312,8 @@ fn held_messages_of_the_main_session_show_as_bubbles_outside_the_child_view(
         chat.session.main.set_running(true);
         chat.apply_rpc(
             json!({"type": "queue_update", "steering": ["line\n".repeat(60)],
-                "followUp": ["then publish"]}),
+                "followUp": ["then publish"], "steeringSentAtMs": [1798750800000_i64],
+                "followUpSentAtMs": [null]}),
             cx,
         );
         cx.notify();
@@ -323,7 +324,11 @@ fn held_messages_of_the_main_session_show_as_bubbles_outside_the_child_view(
     let follow_up = visual
         .debug_bounds("pending-message-1")
         .expect("the follow-up");
-    assert!(steer.bottom() < follow_up.top());
+    let time = visual
+        .debug_bounds("queued-time-0")
+        .expect("known send time");
+    assert!(time.top() >= steer.bottom() && time.bottom() <= follow_up.top());
+    assert!(visual.debug_bounds("queued-time-1").is_none());
     assert!(steer.size.height > follow_up.size.height * 4.);
     assert!(steer.size.height <= gpui_kit::px(160.), "{steer:?}");
 
