@@ -10,6 +10,7 @@ use std::{
 };
 pub mod blockers;
 pub mod change;
+mod done;
 mod lt;
 use lt::Response;
 pub mod walkthrough;
@@ -96,6 +97,11 @@ impl fmt::Display for Uncertain {
 
 impl std::error::Error for Uncertain {}
 
+/// Mark only this tracker item as done, or reopen it.
+pub fn set_done(id: &str, task: bool, done: bool) -> Result<()> {
+    Api::default().set_done(id, task, done, chrono::Local::now().date_naive())
+}
+
 /// The images and videos attached to a task, each with its MIME type.
 pub fn media(task_id: &str) -> Result<Vec<(Vec<u8>, String)>> {
     Api::default().media(task_id)
@@ -142,6 +148,13 @@ impl Api {
 
     fn load_requests(&self) -> Result<Vec<Request>> {
         self.get_list("requests", &[], parse_request)
+    }
+
+    fn read_request(&self, id: &str) -> Result<Request> {
+        self.load_requests()?
+            .into_iter()
+            .find(|request| request.id == id)
+            .with_context(|| format!("request {id} was not found"))
     }
 
     fn load_task_project(&self, id: &str) -> Result<String> {
@@ -342,6 +355,10 @@ fn text(value: &Value, field: &str) -> Result<String> {
         .as_str()
         .map(str::to_owned)
         .with_context(|| format!("`{field}` is not a string"))
+}
+
+fn dated(date: &str, words: &str) -> String {
+    format!("{date}: {words}")
 }
 
 fn task_ids(value: &Value, field: &str) -> Result<Vec<String>> {

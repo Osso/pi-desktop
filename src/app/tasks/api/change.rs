@@ -5,7 +5,7 @@
 //! written again, also after a restart.
 
 use super::walkthrough::ASK_COMMENT;
-use super::{Api, Request, Result, check_status, text};
+use super::{Api, Request, Result, check_status, dated, text};
 use anyhow::Context as _;
 use chrono::{DateTime, Local, NaiveDate};
 use reqwest::Method;
@@ -113,10 +113,6 @@ pub fn comments(task_id: &str) -> Result<Vec<Comment>> {
     Api::default().comments(task_id)
 }
 
-fn dated(date: &str, words: &str) -> String {
-    format!("{date}: {words}")
-}
-
 impl Api {
     fn prepare_change(&self, change: Change) -> Result<Attempt> {
         let before = match self.read_item(&change)? {
@@ -162,11 +158,7 @@ impl Api {
         if change.task {
             return self.comments(&change.id).map(Stored::Task);
         }
-        self.load_requests()?
-            .into_iter()
-            .find(|request| request.id == change.id)
-            .map(Stored::Request)
-            .with_context(|| format!("request {} was not found", change.id))
+        self.read_request(&change.id).map(Stored::Request)
     }
 
     fn comments(&self, task_id: &str) -> Result<Vec<Comment>> {
