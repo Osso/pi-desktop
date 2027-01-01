@@ -546,6 +546,10 @@ fn announced_stop_is_quiet_until_timeout_or_hello(cx: &mut gpui_kit::TestAppCont
         let closed = || Incoming::Closed("the connection closed".into());
         chat.receive(0, 0, vec![stopping, closed()], cx);
         assert!(!chat.hosts.list[0].is_online());
+        assert!(chat.links[0].retry_at.is_some());
+        let prompt = serde_json::json!({"type":"prompt", "message":"hello"});
+        assert!(chat.queue_rpc(prompt, cx).is_err());
+        assert!(chat.hosts.take_outbox(0).is_empty());
         assert!(chat.machine_updating(0, unix_now()));
         assert_eq!(chat.link_error(0), None);
         chat.links[0].stopping_at = Some(unix_now() - 10);
@@ -592,7 +596,9 @@ fn announced_machine_restart_does_not_leave_a_transcript_error(cx: &mut gpui_kit
         for event in chat.hosts.receive(0, frame) {
             chat.on_hub_event(0, event, cx);
         }
-        assert!(chat.machine_updating(0, crate::app::sidebar::unix_now()));
+        let now = crate::app::sidebar::unix_now();
+        assert!(chat.machine_updating(0, now));
+        assert!(!chat.machine_updating(0, now + 10));
         assert_eq!(chat.shown().rows().len(), rows);
     });
 }
