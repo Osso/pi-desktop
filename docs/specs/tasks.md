@@ -14,6 +14,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 - [ ] The checklist button in the session header, or Ctrl+T, opens and closes the panel. While open, it takes the place of the diff panel. It uses at most 34% of the window width to leave room for the conversation.
 - [ ] The panel starts closed, even if it was open when Desktop closed or Desktop restores unsent drafts.
+- [ ] Open the **Subscriptions** usage view to close the project **Tasks** panel if it is open (`req-7817e468`).
 - [ ] **Original requests** lists `partial` and `missing` requests first. Opening an entry scrolls its title and actions to the top without reordering requests. **Implementation tasks** hides completed tasks whose title starts with `Pictures: `; their media shows under the linked request.
 - [x] Web addresses open in the browser; `lt-` ids open the task in the panel.
 - **Zoom** opens a request, task or walkthrough picture in the viewer. It opens at **Fit**, which never enlarges the picture. **100%** shows actual screen pixels; **−** and **+** step through 100, 125, 150, 200, 300 and 400%. Scroll or press the arrow keys to move around a larger picture. **Close** or Escape returns to the same step. Marked areas still navigate between steps.
