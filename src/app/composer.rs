@@ -684,7 +684,7 @@ impl ChatView {
         let matches = self.composer.commands.suggestions(text.trim_start());
         let count = matches.len();
         if count == 0 {
-            return false;
+            return key == "tab" && text.is_empty() && self.tasks.focus_actions(window, cx);
         }
         let highlighted = self.composer.suggestion.unwrap_or(0).min(count - 1);
         match key {

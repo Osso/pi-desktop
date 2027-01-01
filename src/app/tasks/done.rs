@@ -88,6 +88,56 @@ mod tests {
     use api::tests::{Exchange, serve_ui};
     use gpui_kit::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
 
+    #[gpui_kit::test]
+    fn tab_from_empty_composer_reaches_the_folded_task_tick(cx: &mut TestAppContext) {
+        use crate::app::tests::open_chat;
+        use gpui_kit::{Focusable as _, Task};
+        let (window, chat) = open_chat(cx);
+        let panel = chat.update(cx, |chat, cx| {
+            let cwd = chat.selected_session().unwrap().cwd.clone();
+            let panel = chat.ensure_tasks(cx);
+            panel.update(cx, |p, _| {
+                p.project_key = cwd;
+                p.poll = Some(Task::ready(()));
+                p.board = Some(api::Board {
+                    project: "demo".into(),
+                    tasks: vec![api::Item {
+                        id: "lt-test".into(),
+                        title: "Example".into(),
+                        status: "completed".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                });
+            });
+            panel
+        });
+        cx.update_window(window, |_, window, cx| {
+            chat.read(cx)
+                .input
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx)
+        })
+        .unwrap();
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "ctrl-t");
+        draw(cx, window);
+        cx.simulate_keystrokes(window, "tab tab enter");
+        assert!(panel.read_with(cx, |p, _| p.implementation));
+        draw(cx, window);
+        serve_ui(vec![
+            Exchange::new("PATCH /tasks/lt-test", "403 Forbidden", b"refused")
+                .with_payload(serde_json::json!({"status":"pending"})),
+        ]);
+        cx.simulate_keystrokes(window, "tab tab enter");
+        cx.run_until_parked();
+        panel.read_with(cx, |p, _| {
+            assert!(p.expanded.is_none());
+            assert!(p.done_errors.contains_key("lt-test"));
+        });
+    }
+
     fn refresh(status: &str) -> [Exchange; 2] {
         let items = serde_json::json!([{"id":"lt-test", "title":"Example", "status":status}]);
         [

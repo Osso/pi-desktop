@@ -41,7 +41,8 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Row actions and completion
 
-- [ ] On both tabs, put a round tick button immediately to the right of the item's state. The button works when the row is collapsed or expanded. Its accessible label is **Mark Done** for unfinished items and **Reopen** for completed tasks or fulfilled requests.
+- [x] With Tasks open, Tab from an empty composer reaches the panel tabs, then the row titles and ticks. Enter activates the focused control.
+- [x] On both tabs, put a round tick button immediately to the right of the item's state. The button works when the row is collapsed or expanded. Its accessible label is **Mark Done** for unfinished items and **Reopen** for completed tasks or fulfilled requests.
 - [ ] On an original request, **Mark Done** sets fulfillment to `fulfilled`; **Reopen** sets it to `partial`. Append dated evidence of each change without replacing earlier evidence.
 - [ ] On an implementation task, **Mark Done** closes the task; **Reopen** returns it to `pending`.
 - [ ] These actions change only the selected item. Do not change linked requests or tasks, and do not send a session message. Show the new state only after the tracker confirms the save. If the save fails, show the reason and keep the displayed state and available action unchanged.

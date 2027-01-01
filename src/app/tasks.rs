@@ -36,6 +36,17 @@ pub(super) struct Tasks {
 }
 
 impl Tasks {
+    pub(super) fn focus_actions(&self, window: &mut Window, cx: &mut App) -> bool {
+        let Some(panel) = self.panel.as_ref().filter(|_| self.open) else {
+            return false;
+        };
+        let Some(tabs) = &panel.read(cx).tabs_focus else {
+            return false;
+        };
+        window.focus(&tabs.clone(), cx);
+        window.focus_next(cx);
+        true
+    }
     pub fn focused(&self, window: &Window, cx: &App) -> bool {
         self.open
             && self.panel.as_ref().is_some_and(|panel| {
@@ -149,6 +160,7 @@ struct Panel {
     poll: Option<Task<()>>,
     error: Option<String>,
     implementation: bool,
+    tabs_focus: Option<FocusHandle>,
     request_scroll: ScrollHandle,
     expanded: Option<String>,
     work_requested: Option<String>,
