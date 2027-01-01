@@ -21,8 +21,7 @@ impl ChatView {
                         .into_any_element(),
                 );
             }
-            HostStatus::Unknown => return None,
-            HostStatus::Offline(_) => self.link_error(account)?,
+            HostStatus::Unknown | HostStatus::Offline(_) => self.link_error(account)?,
         };
         Some(self.render_sidebar_hub_error(account, hub, reason, cx))
     }
@@ -176,7 +175,11 @@ impl ChatView {
     }
 
     fn render_machine_status(&self, ix: usize, host: &Host, cx: &App) -> Stateful<Div> {
-        let (status, color, tip) = machine_status(host, self.hosts.link_lost(ix), cx);
+        let (status, color, tip) = if self.machine_updating(ix, unix_now()) {
+            ("Updating".to_owned(), tokens::muted_text(cx), None)
+        } else {
+            machine_status(host, self.hosts.link_lost(ix), cx)
+        };
         h_flex()
             .id(("machine-status", ix))
             .flex_none()

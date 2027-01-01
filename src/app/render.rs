@@ -385,7 +385,8 @@ impl ChatView {
                 .shown_agent()
                 .is_some_and(|job| job.has_background_timer()))
             || (sidebar_shown && self.sidebar_has_job_timer());
-        if page_timer || job_timer || self.hub_retry_counting_down(sidebar_shown) {
+        let update_timer = (0..self.hosts.list.len()).any(|ix| self.machine_updating(ix, now));
+        if page_timer || job_timer || update_timer || self.hub_retry_counting_down(sidebar_shown) {
             self.schedule_tick(now, cx);
         } else {
             self.render_tick = None;

@@ -134,17 +134,22 @@ impl ChatView {
                 header.children(self.render_sandbox_status(cx))
             })
             .children(hub_error)
-            .when_some(self.local_server_error.clone(), |header, reason| {
-                header.child(
-                    div()
-                        .id("local-server-error")
-                        .debug_selector(|| "local-server-error".into())
-                        .text_xs()
-                        .text_color(tokens::error(cx))
-                        .child("Local server unavailable")
-                        .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx)),
-                )
-            })
+            .when_some(
+                self.visible_local_error().map(str::to_owned),
+                |header, reason| {
+                    header.child(
+                        div()
+                            .id("local-server-error")
+                            .debug_selector(|| "local-server-error".into())
+                            .text_xs()
+                            .text_color(tokens::error(cx))
+                            .child("Local server unavailable")
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(reason.clone()).build(window, cx)
+                            }),
+                    )
+                },
+            )
             .children(
                 body_view
                     .is_none()

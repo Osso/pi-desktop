@@ -536,6 +536,34 @@ fn a_stopped_session_stays_shown_when_its_machine_is_offline(cx: &mut gpui_kit::
 }
 
 #[gpui_kit::test]
+fn announced_stop_is_quiet_until_timeout_or_hello(cx: &mut gpui_kit::TestAppContext) {
+    use super::Incoming;
+    use crate::app::sidebar::unix_now;
+    let (_, chat) = crate::app::tests::open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links = vec![Link::default()];
+        let stopping = Incoming::Event(serde_json::json!({"type":"server_stopping"}));
+        let closed = || Incoming::Closed("the connection closed".into());
+        chat.receive(0, 0, vec![stopping, closed()], cx);
+        assert!(!chat.hosts.list[0].is_online());
+        assert!(chat.machine_updating(0, unix_now()));
+        assert_eq!(chat.link_error(0), None);
+        chat.links[0].stopping_at = Some(unix_now() - 10);
+        assert!(!chat.machine_updating(0, unix_now()));
+        assert_eq!(chat.link_error(0), Some("the connection closed"));
+        chat.links[0].stopping_at = Some(unix_now());
+        chat.hosts.connected(0);
+        assert!(chat.machine_updating(0, unix_now()));
+        let hello = chat.hosts.take_outbox(0).remove(0);
+        let reply = serde_json::json!({"type":"response","id":hello["id"],"success":true,"data":{"hostId":"aso","version":hello["version"]}});
+        chat.receive(0, 1, vec![Incoming::Event(reply)], cx);
+        assert!(!chat.hub_updating(0, unix_now()));
+        chat.receive(0, 1, vec![closed()], cx);
+        assert_eq!(chat.link_error(0), Some("the connection closed"));
+    });
+}
+
+#[gpui_kit::test]
 fn a_hub_that_never_answers_hello_is_tried_again(cx: &mut gpui_kit::TestAppContext) {
     use crate::app::tests::open_chat;
     let (_, chat) = open_chat(cx);

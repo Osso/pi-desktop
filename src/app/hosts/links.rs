@@ -18,7 +18,38 @@ pub(super) fn reconnect_delay(retries: u32) -> Duration {
     base + base.mul_f64(f64::from(nanos % 1000) / 4000.0)
 }
 
+fn updating(stopped: Option<i64>, now: i64) -> bool {
+    stopped.is_some_and(|at| (0..10).contains(&now.saturating_sub(at)))
+}
+
 impl ChatView {
+    pub(in crate::app) fn hub_updating(&self, account: usize, now: i64) -> bool {
+        updating(
+            self.links.get(account).and_then(|link| link.stopping_at),
+            now,
+        )
+    }
+
+    pub(in crate::app) fn machine_updating(&self, ix: usize, now: i64) -> bool {
+        let host = &self.hosts.list[ix];
+        if self.hosts.link_lost(ix) {
+            return self.hub_updating(host.account, now);
+        }
+        updating(host.stopping_at, now)
+    }
+
+    pub(in crate::app) fn visible_local_error(&self) -> Option<&str> {
+        let reason = self.local_server_error.as_deref()?;
+        let now = crate::app::sidebar::unix_now();
+        let restarting = self
+            .hosts
+            .accounts
+            .iter()
+            .enumerate()
+            .any(|(ix, acc)| acc.direct && self.hub_updating(ix, now));
+        (!restarting).then_some(reason)
+    }
+
     /// An open transport whose server never answers `hello` is a lost link.
     pub(super) fn expect_hello(&self, account: usize, generation: u64, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
@@ -64,9 +95,15 @@ impl ChatView {
     /// already reports an outage of the direct link.
     pub(in crate::app) fn link_error(&self, account: usize) -> Option<&str> {
         let acc = &self.hosts.accounts[account];
+        if self.hub_updating(account, crate::app::sidebar::unix_now())
+            || (acc.direct && self.local_server_error.is_some())
+        {
+            return None;
+        }
         match &acc.status {
-            Status::Offline(reason) if !acc.direct || self.local_server_error.is_none() => {
-                Some(reason)
+            Status::Offline(reason) => Some(reason),
+            Status::Unknown if self.links.get(account)?.stopping_at.is_some() => {
+                Some("The server did not return after the update")
             }
             _ => None,
         }
@@ -82,6 +119,7 @@ impl ChatView {
                     secs => format!("Retrying in {secs} s"),
                 }
             }
+            None if self.links[account].conn.is_some() => "Reconnecting…".to_owned(),
             None => "Fix the hub file and restart pi-desktop".to_owned(),
         }
     }

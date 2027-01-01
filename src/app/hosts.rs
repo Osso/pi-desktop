@@ -44,6 +44,7 @@ pub(super) struct Link {
     conn: Option<HostConnection>,
     generation: u64,
     retries: u32,
+    stopping_at: Option<i64>,
     /// When the next connection attempt starts, while the hub is down.
     pub retry_at: Option<Instant>,
 }
@@ -112,6 +113,9 @@ impl ChatView {
                 return;
             }
             match incoming {
+                Incoming::Event(message) if message["type"] == "server_stopping" => {
+                    self.links[account].stopping_at = Some(super::sidebar::unix_now());
+                }
                 Incoming::Event(message) => {
                     let events = self.hosts.receive(account, message);
                     self.flush(cx);
@@ -195,7 +199,10 @@ impl ChatView {
 
     pub(super) fn on_hub_event(&mut self, account: usize, event: Event, cx: &mut Context<Self>) {
         match event {
-            Event::HubOnline => self.links[account].retries = 0,
+            Event::HubOnline => {
+                self.links[account].retries = 0;
+                self.links[account].stopping_at = None;
+            }
             Event::Rejected(reason) => self.connection_lost(account, reason, cx),
             Event::Changed | Event::MachinesListed => {
                 self.sync_directory_listing(cx);
