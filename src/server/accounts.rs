@@ -1107,8 +1107,7 @@ impl Hosts {
         );
     }
 
-    /// Apply one `{hostId, status, lastSeenAt, home?, load?, disk?}` of `list_machines` or
-    /// `machine_updated`.
+    /// Apply a machine record from `list_machines` or `machine_updated`.
     fn apply_machine(&mut self, account: usize, machine: &Value) -> Vec<Event> {
         let Some(host_id) = parse_host_id(&machine["hostId"]) else {
             log::warn!(
@@ -1137,11 +1136,17 @@ impl Hosts {
         }
         host.last_seen_at = unix_seconds_of(&machine["lastSeenAt"]);
         host.home = machine["home"].as_str().map(str::to_owned);
+        if !online {
+            host.stopping_at = unix_seconds_of(&machine["stoppingAt"]);
+        }
         self.update_machine_link(account, ix, online)
     }
 
     fn update_machine_link(&mut self, account: usize, ix: usize, online: bool) -> Vec<Event> {
         let host = &mut self.list[ix];
+        if online {
+            host.stopping_at = None;
+        }
         match (online, &host.status) {
             (true, Status::Online) | (false, Status::Offline(_)) => Vec::new(),
             (true, previous) => {

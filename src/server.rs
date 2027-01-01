@@ -354,6 +354,8 @@ pub struct Host {
     pub home: Option<String>,
     /// Unix seconds, from the hub.
     pub last_seen_at: Option<i64>,
+    /// The reported shutdown time, in Unix seconds, cleared when the link comes online.
+    pub stopping_at: Option<i64>,
     /// CPU and memory use, whole percents, from `list_machines` /
     /// `machine_updated` while online; None offline or from an older pi.
     pub load: Option<Load>,
@@ -414,6 +416,7 @@ impl Host {
             local,
             home: None,
             last_seen_at: None,
+            stopping_at: None,
             load: None,
             disk: None,
             sessions: Vec::new(),

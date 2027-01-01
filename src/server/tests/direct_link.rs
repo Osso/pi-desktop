@@ -132,6 +132,46 @@ fn the_hubs_copy_of_this_computer_is_ignored_in_either_order() {
 }
 
 #[test]
+fn hub_stopping_time_applies_only_to_offline_machines_on_its_link() {
+    let mut hosts = hosts();
+    link_direct(&mut hosts, json!([]));
+    let stopping_at = "2026-11-26T10:30:00.123Z";
+    link_account(
+        &mut hosts,
+        0,
+        "agent-server",
+        json!([
+            {"hostId": "agent-server", "status": "online"},
+            {"hostId": "aso", "status": "offline", "stoppingAt": stopping_at},
+            {"hostId": "travel-laptop", "status": "offline", "stoppingAt": stopping_at}
+        ]),
+        json!([]),
+    );
+    let own = ix(&hosts, "aso");
+    let remote = ix(&hosts, "travel-laptop");
+    assert!(hosts.list[own].is_online());
+    assert_eq!(hosts.list[own].stopping_at, None);
+    assert_eq!(hosts.list[remote].stopping_at, Some(1_795_689_000));
+
+    hosts.receive(
+        0,
+        json!({"type": "machine_updated", "machine": {
+            "hostId": "travel-laptop", "status": "offline", "stoppingAt": 1_795_689_060_999_i64
+        }}),
+    );
+    assert_eq!(hosts.list[remote].stopping_at, Some(1_795_689_060));
+
+    hosts.receive(
+        0,
+        json!({"type": "machine_updated", "machine": {
+            "hostId": "travel-laptop", "status": "online", "stoppingAt": stopping_at
+        }}),
+    );
+    assert!(hosts.list[remote].is_online());
+    assert_eq!(hosts.list[remote].stopping_at, None);
+}
+
+#[test]
 fn losing_the_hub_keeps_the_attached_own_session_and_its_return_adds_nothing() {
     let mut hosts = hosts();
     link_hub(&mut hosts);
