@@ -129,6 +129,7 @@ fn expanded_rows_put_work_before_more_only_when_unfinished(cx: &mut TestAppConte
     for (implementation, unfinished) in [(false, true), (false, false), (true, true), (true, false)]
     {
         let mut board = board();
+        board.requests[0].walkthrough_asked = true;
         if !unfinished {
             board.requests[0].fulfillment = "fulfilled".into();
         }
@@ -142,6 +143,7 @@ fn expanded_rows_put_work_before_more_only_when_unfinished(cx: &mut TestAppConte
             cx.new(|_| Panel {
                 board: Some(board),
                 expanded: Some(if implementation { "lt-1" } else { "r1" }.into()),
+                task_walk: Some(Ok(super::presentation::TaskWalk::Asked)),
                 implementation,
                 ..Default::default()
             })
@@ -149,6 +151,7 @@ fn expanded_rows_put_work_before_more_only_when_unfinished(cx: &mut TestAppConte
         let mut visual = VisualTestContext::from_window(window, cx);
         visual.simulate_resize(size(px(1107.), px(720.)));
         draw(&mut visual, window);
+        assert!(visual.debug_bounds("walkthrough-asked").is_some());
         let more = visual.debug_bounds("tasks-more").unwrap();
         let work = visual.debug_bounds("request-work");
         if unfinished {

@@ -186,13 +186,18 @@ impl Panel {
         for r in &b.requests {
             rows.push(self.row(&r.id, &r.title, &r.fulfillment, cx));
             if self.is_expanded(&r.id) {
-                rows.push(self.detail(
-                    &r.id,
-                    &r.title,
-                    self.request(r, b, cx),
-                    self.action_row(b, &r.id, r.fulfillment != "fulfilled", cx),
-                    cx,
-                ));
+                rows.push(
+                    self.detail(
+                        &r.id,
+                        &r.title,
+                        self.request(r, b, cx),
+                        self.action_row(b, &r.id, r.fulfillment != "fulfilled", cx)
+                            .when(r.walkthrough_asked && r.walkthroughs.is_empty(), |row| {
+                                row.child(asked_label())
+                            }),
+                        cx,
+                    ),
+                );
             }
         }
         rows
@@ -218,6 +223,7 @@ impl Panel {
             .when(self.implementation, |el| match &self.task_walk {
                 None => el.child("Checking walkthrough…"),
                 Some(Err(error)) => el.child(notice(error.clone(), cx)),
+                Some(Ok(TaskWalk::Asked)) => el.child(asked_label()),
                 Some(Ok(_)) => el,
             })
     }
@@ -417,6 +423,11 @@ fn action_item(
     PopupMenuItem::new(label).on_click(move |_, _, cx| {
         let _ = view.update(cx, |_, cx| cx.emit(action.clone()));
     })
+}
+fn asked_label() -> Div {
+    div()
+        .debug_selector(|| "walkthrough-asked".into())
+        .child("Walkthrough requested")
 }
 fn chevron(expanded: bool) -> Icon {
     let name = if expanded {

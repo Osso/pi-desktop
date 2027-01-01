@@ -45,7 +45,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 - [ ] On an original request, **Mark Done** sets fulfillment to `fulfilled`; **Reopen** sets it to `partial`. Append dated evidence of each change without replacing earlier evidence.
 - [ ] On an implementation task, **Mark Done** closes the task; **Reopen** returns it to `pending`.
 - [ ] These actions change only the selected item. Do not change linked requests or tasks, and do not send a session message. Show the new state only after the tracker confirms the save. If the save fails, show the reason and keep the displayed state and available action unchanged.
-- [ ] In expanded rows on both tabs, put **Request a Change** and the available walkthrough actions in **More**. Keep the **Sent** date visible outside **More**.
+- [ ] In expanded rows on both tabs, put **Request a Change** and the available walkthrough actions in **More**. Keep dated changes, comments and **Walkthrough requested** visible outside **More**.
 
 ### Request Work
 
@@ -58,7 +58,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Walkthroughs
 
-- Always show fulfillment in the request row, whether collapsed or expanded. Show walkthrough availability only through **Ask for Walkthrough**, **Asked** or **Walk Through** in the expanded row's **More** menu.
+- Always show fulfillment in the request row, whether collapsed or expanded. Show walkthrough actions through **Ask for Walkthrough**, **Asked** or **Walk Through** in the expanded row's **More** menu.
 - On a task, check for a walkthrough when the detail opens. Only a 404 means none exists. Save an ask on the linked request or, for an unlinked task, as the exact comment `Walkthrough asked by Alessio`. Show **Asked** after the tracker accepts it.
 - **Fill Tasks** stays in the header, including for empty or new projects. Show **Asked** until the project's request list changes. Do not write a tracker record for this action.
 - Send each ask to the selected project session without confirmation or stopping its turn. Asks and changes steer an active turn; they do not wait for it to finish. Include the walkthrough skill and the requested item type, ID and title, or the project slug and instructions to fill requests and link tasks.
