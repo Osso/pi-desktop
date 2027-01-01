@@ -41,10 +41,10 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Row actions and completion
 
-- [x] With Tasks open, Tab from an empty composer reaches the panel tabs, then the row titles and ticks. Enter activates the focused control.
-- [x] On both tabs, put a round tick button immediately to the right of the item's state. The button works when the row is collapsed or expanded. Its accessible label is **Mark Done** for unfinished items and **Reopen** for completed tasks or fulfilled requests.
+- [ ] With Tasks open, Tab from an empty composer moves focus to **Original requests**. Subsequent Tab presses reach **Implementation tasks**, then the visible row titles and tick buttons. Enter activates the focused tab, row title or tick button.
+- [ ] On both tabs, put a round tick button immediately to the right of the item's state. The button works when the row is collapsed or expanded. Its accessible label is **Mark Done** for unfinished items and **Reopen** for completed tasks or fulfilled requests.
 - [ ] On an original request, **Mark Done** sets fulfillment to `fulfilled`; **Reopen** sets it to `partial`. Append dated evidence of each change without replacing earlier evidence.
-- [x] On an implementation task, **Mark Done** closes the task; **Reopen** returns it to `pending` and clears the assignee in the same write.
+- [x] On an implementation task, **Mark Done** closes the task; **Reopen** returns it to `pending` and clears the assignee in the same write to release the prior claim.
 - [ ] These actions change only the selected item. Do not change linked requests or tasks, and do not send a session message. Show the new state only after the tracker confirms the save. If the save fails, show the reason and keep the displayed state and available action unchanged.
 - [ ] In expanded rows on both tabs, put **Request a Change** and the available walkthrough actions in **More**. Keep dated changes, comments and **Walkthrough requested** visible outside **More**.
 
@@ -127,6 +127,8 @@ Shows the open session's project requests and implementation tasks beside the tr
 - `src/app/tasks/walkthrough.rs`, `src/app/tasks/walkthrough/`: walkthrough page and pictures
 - `src/app/tasks/delivery.rs`: session messages and retry
 - `src/app/tasks/view.rs`: tabs, rows and details
+- `src/app/composer.rs`: moves keyboard focus from the empty composer to Tasks
+- `src/app/tasks/done.rs`, `src/app/tasks/api/done.rs`: row completion controls and tracker writes
 - `src/app/tasks/editor.rs`: **Request a Change** form and dated task changes
 - `src/app/tasks/links.rs`: links in descriptions
 - `src/app/tasks/media.rs`: pictures and video
@@ -139,6 +141,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 - Unit tests in `src/app/tasks/api.rs`, `links.rs` and `media.rs`. The API tests use `tests/fixtures/tasks_lt.py` as a test-only `lt` stand-in and a loopback server.
 
+- `src/app/tasks/done.rs` checks Tab and Enter from the empty composer through the tabs to a collapsed implementation task's **Reopen** button. It also checks closing and reopening a collapsed task. `src/app/tasks/api/done.rs` checks that reopen sends `pending` and an empty assignee in one PATCH.
 - `src/app/tasks/view.rs` checks fulfillment badges with and without walkthroughs and that an opened request scrolls its actions to the top.
 - `src/app/tasks/tests.rs` checks when **Fill Tasks** can be used again, stopping the poll, keeping the text after a failed refresh or task comment, and restoring serialized change drafts.
 - `src/app/tasks/api/change.rs` checks repeated words, lost answers and refusals; `src/app/tasks/editor.rs` checks a saved change and an unconfirmed one after a restart.
