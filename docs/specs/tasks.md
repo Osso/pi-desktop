@@ -39,9 +39,17 @@ Shows the open session's project requests and implementation tasks beside the tr
 - [ ] If the message fails or its receipt is unconfirmed, show the reason and **Retry message** in the captured session. Retry only the steer message to that session; do not send a second task-creation POST. Warn that retrying an unconfirmed message can send a duplicate message.
 - [ ] If a save fails, show the reason and keep the title and details. If the result is uncertain, check the tracker before allowing a retry. If the tracker confirms that it stored the task, show it without saving again. Allow a retry only after confirming that the task was not stored. If the check cannot confirm either result, keep the draft and do not repeat the save.
 
+### Row actions and completion
+
+- [ ] On both tabs, put a round tick button immediately to the right of the item's state. The button works when the row is collapsed or expanded. Its accessible label is **Mark Done** for unfinished items and **Reopen** for completed tasks or fulfilled requests.
+- [ ] On an original request, **Mark Done** sets fulfillment to `fulfilled`; **Reopen** sets it to `partial`. Append dated evidence of each change without replacing earlier evidence.
+- [ ] On an implementation task, **Mark Done** closes the task; **Reopen** returns it to `pending`.
+- [ ] These actions change only the selected item. Do not change linked requests or tasks, and do not send a session message. Show the new state only after the tracker confirms the save. If the save fails, show the reason and keep the displayed state and available action unchanged.
+- [ ] In expanded rows on both tabs, put **Request a Change** and the available walkthrough actions in **More**. Keep the **Sent** date visible outside **More**.
+
 ### Request Work
 
-- [ ] On both tabs, use separate raised buttons in the existing expanded action group. Put the blue **Request Work** button first for unfinished implementation tasks and for original requests that are not fulfilled.
+- [ ] In expanded rows, show the blue **Request Work** button as the primary action only for unfinished implementation tasks and original requests that are not fulfilled.
 - [ ] Show **Request Work** only in a session for the item's own project. In another project's session, show which project to open instead of the button. Do not send a work request from that session.
 - [x] For an implementation task, one click sends a steer message that requests work on the existing task and includes its ID, title and details. Do not create a task or write to the tracker.
 - [ ] For an original request, one click sends a steer message that asks the session to continue work on the existing request. Include the request ID, title and linked task IDs. Do not create a task or write to the tracker.
@@ -50,11 +58,11 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Walkthroughs
 
-- Always show fulfillment in the request row, whether collapsed or expanded. Show walkthrough availability only through **Ask for Walkthrough**, **Asked** or **Walk Through** in the expanded details.
-- Put **Walk Through** or **Ask for Walkthrough** above the evidence in each request and task. On a task, check for a walkthrough when the detail opens. Only a 404 means none exists. Save an ask on the linked request or, for an unlinked task, as the exact comment `Walkthrough asked by Alessio`. Show **Asked** after the tracker accepts it.
+- Always show fulfillment in the request row, whether collapsed or expanded. Show walkthrough availability only through **Ask for Walkthrough**, **Asked** or **Walk Through** in the expanded row's **More** menu.
+- On a task, check for a walkthrough when the detail opens. Only a 404 means none exists. Save an ask on the linked request or, for an unlinked task, as the exact comment `Walkthrough asked by Alessio`. Show **Asked** after the tracker accepts it.
 - **Fill Tasks** stays in the header, including for empty or new projects. Show **Asked** until the project's request list changes. Do not write a tracker record for this action.
 - Send each ask to the selected project session without confirmation or stopping its turn. Asks and changes steer an active turn; they do not wait for it to finish. Include the walkthrough skill and the requested item type, ID and title, or the project slug and instructions to fill requests and link tasks.
-- **Walk Through** replaces the conversation with the original words, ordered steps, picture, note and question. The Tasks panel stays open. **Back to Conversation** restores the conversation. A request with several walkthroughs has one button for each, labeled with its task ID.
+- **Walk Through** replaces the conversation with the original words, ordered steps, picture, note and question. The Tasks panel stays open. **Back to Conversation** restores the conversation. A request with several walkthroughs has one **More** menu entry for each, labeled with its task ID.
 - If the steps or a picture do not load, show the reason and **Try Again**.
 - Long request titles, step notes, saved answers and load errors wrap within the page. They do not push the controls or labels beside them out of view.
 - [ ] Show about three lines of a long original request, with a control to expand and collapse the full text.
@@ -86,7 +94,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Request a Change
 
-- [x] **Request a Change** in an opened request or task opens an empty **What should change?** field. **Send** needs nonblank text. Fulfillment, evidence and linked tasks are read-only in the panel; the project session updates them.
+- [x] **Request a Change** in an opened request or task opens an empty **What should change?** field. **Send** needs nonblank text. Apart from the row's **Mark Done** and **Reopen** actions, the panel does not edit fulfillment or evidence. Linked tasks are read-only in request details.
 - [x] **Send** first stores the exact words. On a request, append `YYYY-MM-DD: <words>` with the user's local date below the earlier entries. On a task, save a comment. If the save fails, send no session message, show the reason and keep the text (user report 2026-12-31).
 - [x] Then close the field and show the stored entry at once: in the request, or below the task's description as `YYYY-MM-DD: <words>`. An opened task shows all changes the user requested in Desktop, not the comments of agents.
 - [x] If the tracker does not confirm the save, lock the words and offer **Check**. It looks for words added since **Send** and never writes. If they are missing, **Send** is available again. This state survives a restart. Words the user sends twice are stored twice.
@@ -140,4 +148,4 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ## Out of scope
 
-- Creating original requests and editing existing implementation tasks directly in the panel.
+- Creating original requests and editing implementation task titles or details directly in the panel.
