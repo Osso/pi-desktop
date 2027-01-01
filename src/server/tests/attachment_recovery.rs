@@ -464,6 +464,7 @@ fn a_session_opened_twice_before_its_attach_answers_stays_attached() {
             session_id: "s1".into(),
             read_only: false,
             dialogs: Vec::new(),
+            queue_update: Value::Null,
             history: Value::Null,
             agents: Value::Null,
         },

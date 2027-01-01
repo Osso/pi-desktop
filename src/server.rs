@@ -98,6 +98,7 @@ pub enum HostEvent {
         /// The snapshot's `pending_dialogs`: the `extension_ui_request`
         /// frames of the dialogs open when the client attached.
         dialogs: Vec<Value>,
+        queue_update: Value,
         /// The snapshot's `get_messages` data, including tool start times.
         history: Value,
         /// The snapshot's `get_agents` data, null if omitted.

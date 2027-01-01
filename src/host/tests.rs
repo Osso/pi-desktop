@@ -501,6 +501,7 @@ fn a_spoke_going_offline_keeps_its_stale_lists_and_comes_back() {
             session_id: "live".into(),
             read_only: false,
             dialogs: Vec::new(),
+            queue_update: Value::Null,
             history: json!({"messages": [{"role": "user", "content": [{"type": "text", "text": "earlier on aso"}]}]}),
             agents: Value::Null,
         }

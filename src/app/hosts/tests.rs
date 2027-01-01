@@ -346,14 +346,22 @@ fn a_fallback_list_removes_older_updates_but_accepts_later_children(
 }
 
 #[gpui_kit::test]
-fn reattach_discards_old_queue_labels_until_a_new_queue_update(cx: &mut gpui_kit::TestAppContext) {
+fn reattach_replaces_old_queue_labels_with_snapshot_before_live_updates(
+    cx: &mut gpui_kit::TestAppContext,
+) {
     use serde_json::json;
     let (_, chat) = crate::app::tests::open_chat(cx);
     chat.update(cx, |chat, cx| {
             chat.links.clear();
             chat.apply_rpc(json!({"type":"queue_update","steering":["Check the index"],"followUp":["Publish the report"]}), cx);
             assert!(!chat.composer.queue.is_empty());
-            chat.session_attached(false, &json!({"messages":[]}), json!({"agents":[]}), cx);
+            let attached = |queue_update| crate::server::HostEvent::Attached {
+                session_id: "s1".into(), read_only:false, dialogs: vec![], queue_update,
+                history:json!({"messages":[]}), agents:json!({"agents":[]}),
+            };
+            chat.on_host_event(0, attached(json!({"type":"queue_update","steering":["disk warning"],"steeringSentAtMs":[1234]})), cx);
+            assert_eq!(chat.composer.queue.pending().map(|(_, text, time)| (text,time)).collect::<Vec<_>>(), [("disk warning".to_owned(),Some(1234))]);
+            chat.on_host_event(0, attached(serde_json::Value::Null), cx);
             assert!(chat.composer.queue.is_empty());
             let outgoing = chat.hosts.take_outbox(0);
             assert!(!outgoing.iter().any(|frame| frame["command"]["type"] == "clear_queue"));

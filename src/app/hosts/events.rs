@@ -31,6 +31,7 @@ impl ChatView {
                 session_id,
                 read_only,
                 dialogs,
+                queue_update,
                 history,
                 agents,
             } => {
@@ -38,6 +39,7 @@ impl ChatView {
                     // Dialogs sent before this attachment, e.g. while another
                     // session was open or the link was down.
                     self.session.main.restore_dialogs(&dialogs);
+                    self.composer.queue = crate::app::composer::Queue::from_update(&queue_update);
                     self.session_attached(read_only, &history, agents, cx);
                 }
             }

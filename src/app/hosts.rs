@@ -582,8 +582,6 @@ impl ChatView {
         agents: Value,
         cx: &mut Context<Self>,
     ) {
-        // The snapshot has no queued text. Only queue updates on this attachment are current.
-        self.composer.queue = Default::default();
         // A reattach refreshes the same parent. Resolve its selected child against the new list.
         if !history["messages"].is_array() || self.session.moved_notice.is_some() {
             self.select_main(cx);

@@ -24,6 +24,7 @@ fn session_commands_carry_the_host_id_and_responses_return_by_id() {
                 HostEvent::Attached {
                     session_id: "s1".into(),
                     read_only: false,
+                    queue_update: Value::Null,
                     dialogs: Vec::new(),
                     history: Value::Null,
                     agents: Value::Null,
@@ -237,6 +238,8 @@ fn the_attach_snapshot_s_pending_dialogs_come_with_attached() {
     let aso = ix(&hosts, "aso");
     hosts.attach(aso, "s1").unwrap();
     let request = sent(&mut hosts).remove(0);
+    let queue =
+        json!({"type":"queue_update", "steering":["disk warning"], "steeringSentAtMs":[1234]});
     let dialog = json!({"type": "extension_ui_request", "id": "d1", "method": "input",
             "title": "Ask secret", "secret": true});
     let events = hosts.receive(
@@ -246,7 +249,7 @@ fn the_attach_snapshot_s_pending_dialogs_come_with_attached() {
             "attach_session",
             json!({
             "session": session("s1", "/p", Some("r1")), "runtimeInstanceId": "r1",
-            "firstSequence": 10, "mode": "control", "snapshot": {"pending_dialogs": [dialog]}}),
+            "firstSequence": 10, "mode": "control", "snapshot": {"pending_dialogs": [dialog], "queueUpdate": queue}}),
         ),
     );
     assert_eq!(
@@ -259,6 +262,7 @@ fn the_attach_snapshot_s_pending_dialogs_come_with_attached() {
                     session_id: "s1".into(),
                     read_only: false,
                     dialogs: vec![dialog],
+                    queue_update: queue,
                     history: Value::Null,
                     agents: Value::Null,
                 },
@@ -313,6 +317,7 @@ fn events_before_the_attach_response_are_kept_and_a_busy_controller_falls_back_t
                 HostEvent::Attached {
                     session_id: "s1".into(),
                     read_only: true,
+                    queue_update: Value::Null,
                     dialogs: Vec::new(),
                     history: Value::Null,
                     agents: Value::Null,

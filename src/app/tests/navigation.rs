@@ -484,6 +484,7 @@ fn a_secret_dialog_is_shown_after_a_reattach_and_named_in_the_working_line(
     let attached = || crate::server::HostEvent::Attached {
         session_id: "s1".into(),
         read_only: false,
+        queue_update: Value::Null,
         dialogs: vec![
             json!({"type": "extension_ui_request", "id": "d1", "method": "input",
             "title": "Grid passphrase\nsecond line", "secret": true}),

@@ -59,7 +59,7 @@ impl Queue {
     }
 
     /// The queue a `queue_update` event reports.
-    fn from_update(event: &Value) -> Self {
+    pub(super) fn from_update(event: &Value) -> Self {
         Self {
             steering: parse_queue(&event["steering"], &event["steeringSentAtMs"]),
             follow_up: parse_queue(&event["followUp"], &event["followUpSentAtMs"]),

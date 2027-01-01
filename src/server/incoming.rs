@@ -446,6 +446,7 @@ impl Host {
             HostEvent::Attached {
                 session_id,
                 read_only,
+                queue_update: data["snapshot"]["queueUpdate"].take(),
                 history: data["snapshot"]["get_messages"].take(),
                 agents: data["snapshot"]["get_agents"].take(),
                 dialogs: match data["snapshot"]["pending_dialogs"].take() {
