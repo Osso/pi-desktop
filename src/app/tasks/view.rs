@@ -348,7 +348,14 @@ impl Panel {
             .cursor_pointer()
             .hover(|el| el.bg(theme.accent))
             .child(chevron(expanded))
-            .child(div().flex_1().min_w_0().truncate().child(title.to_owned()))
+            .child(
+                div()
+                    .debug_selector(|| format!("task-title-{id}"))
+                    .flex_1()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .child(title.to_owned()),
+            )
             .child(status_badge(status, cx))
             .on_click(cx.listener(move |panel, _, _, cx| {
                 panel.select(panel.implementation, target.clone(), cx)
@@ -578,6 +585,39 @@ mod tests {
         assert!(more.bottom() < px(220.), "{more:?}");
         visual.simulate_click(point(px(100.), px(115.)), Modifiers::default());
         assert_eq!(panel.read_with(cx, |p, _| p.expanded.clone()), None);
+    }
+
+    #[gpui_kit::test]
+    fn long_task_titles_wrap_before_and_after_opening(cx: &mut TestAppContext) {
+        let task = Item {
+            id: "lt-558e".into(),
+            title: "Transition agent-server Ember defaults at the scheduled expiry".into(),
+            status: "pending".into(),
+            ..Default::default()
+        };
+        let (window, panel) = open_test_window(cx, |_, cx| {
+            cx.new(|_| Panel {
+                board: Some(Board {
+                    tasks: vec![task],
+                    ..Default::default()
+                }),
+                implementation: true,
+                ..Default::default()
+            })
+        });
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_resize(gpui_kit::size(px(376.), px(800.)));
+        for expanded in [None, Some("lt-558e".into())] {
+            panel.update(&mut visual, |p, cx| {
+                p.expanded = expanded;
+                cx.notify();
+            });
+            draw(&mut visual, window);
+            let title = visual.debug_bounds("task-title-lt-558e").unwrap();
+            let status = visual.debug_bounds("status-pending").unwrap();
+            assert!(title.size.height > status.size.height * 1.5, "{title:?}");
+            assert!(title.right() <= status.left() && status.right() < px(376.));
+        }
     }
 
     #[gpui_kit::test]
