@@ -355,6 +355,29 @@ fn option_keys_from_an_empty_focused_other(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn ctrl_enter_sends_the_pick_from_empty_other(cx: &mut TestAppContext) {
+    let (window, chat) = open_chat(cx);
+    chat.update(cx, |chat, cx| {
+        chat.links.clear();
+        let questions = json!([{"question":"Which?", "options":[{"label":"A"}, {"label":"B"}]}]);
+        chat.session
+            .main
+            .apply(&build_question_request("pick", questions));
+        cx.notify();
+    });
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "1");
+    draw(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-enter");
+    let frames = chat.update(cx, |chat, _| chat.hosts.take_outbox(0));
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(
+        frames[0]["command"],
+        json!({"type":"extension_ui_response", "id":"pick", "answers":{"Which?":"A"}})
+    );
+}
+
+#[gpui_kit::test]
 fn up_and_down_move_the_caret_in_a_free_text_question(cx: &mut TestAppContext) {
     let (window, chat) = open_chat(cx);
     chat.update(cx, |chat, cx| {

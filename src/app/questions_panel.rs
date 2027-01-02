@@ -909,7 +909,7 @@ impl QuestionsPanel {
                 this.capture_option_key(qi, "down", window, cx);
             }))
             .capture_action(cx.listener(move |this, enter: &Enter, window, cx| {
-                if !enter.shift {
+                if !enter.shift && !enter.secondary {
                     this.capture_option_key(qi, "enter", window, cx);
                 }
             }))
