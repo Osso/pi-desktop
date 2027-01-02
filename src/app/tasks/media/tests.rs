@@ -116,14 +116,19 @@ fn first_pixel(content: &Content) -> Option<[u8; 4]> {
     video.frame.as_bytes(0)?.get(..4)?.try_into().ok()
 }
 
-#[gpui_kit::test]
-fn seek_bar_updates_video_frames_while_paused_and_playing(cx: &mut TestAppContext) {
+fn open_seek_fixture(cx: &mut TestAppContext) -> (Entity<Media>, &mut VisualTestContext) {
     let colors = "color=red:size=854x480:rate=15:d=1[red];\
                   color=blue:size=854x480:rate=15:d=1[blue];\
                   color=lime:size=854x480:rate=15:d=1[green];\
                   [red][blue][green]concat=n=3:v=1:a=0";
     let (media, cx) = open(cx, fixture(colors, 3, None), "video/x-matroska");
     wait_for(&media, cx, |content| position(content).is_some());
+    (media, cx)
+}
+
+#[gpui_kit::test]
+fn seek_bar_updates_paused_video_frames_through_the_end(cx: &mut TestAppContext) {
+    let (media, cx) = open_seek_fixture(cx);
     media.read_with(cx, |media, _| {
         let Content::Video(video) = &media.content else {
             unreachable!()
@@ -151,9 +156,18 @@ fn seek_bar_updates_video_frames_while_paused_and_playing(cx: &mut TestAppContex
             && first_pixel(content)
                 .is_some_and(|[blue, green, red, _]| green > 240 && blue < 15 && red < 15)
     });
+}
 
+#[gpui_kit::test]
+fn seek_bar_restarts_playback_from_the_requested_frame(cx: &mut TestAppContext) {
+    let (media, cx) = open_seek_fixture(cx);
     click_control(cx, "media-seek");
+    wait_for(&media, cx, |content| {
+        position(content).is_some_and(|(frame, playing)| frame >= 20 && !playing)
+            && first_pixel(content).is_some_and(|[blue, _, red, _]| blue > 240 && red < 15)
+    });
     click_control(cx, "media-play");
+    let bar = cx.debug_bounds("media-seek").unwrap();
     let mut early = bar.center();
     early.x = bar.left() + bar.size.width / 8.;
     cx.simulate_click(early, Modifiers::default());

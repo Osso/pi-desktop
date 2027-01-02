@@ -6,6 +6,7 @@ use std::{
     path::Path,
     process::{Child, ChildStdout, Command, Output, Stdio},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result, bail};
@@ -38,12 +39,16 @@ impl Speed {
         }
     }
 
-    fn rate(self) -> &'static str {
+    fn rate(self) -> f64 {
         match self {
-            Self::Quarter => "0.25",
-            Self::Half => "0.5",
-            Self::Normal => "1",
+            Self::Quarter => 0.25,
+            Self::Half => 0.5,
+            Self::Normal => 1.,
         }
+    }
+
+    fn frame_interval(self) -> Duration {
+        Duration::from_secs_f64(seconds_at(1) / self.rate())
     }
 
     fn audio_filter(self) -> Option<&'static str> {
@@ -79,7 +84,7 @@ impl Video {
 
     fn preview(&mut self, cx: &mut Context<Media>) {
         let mut command =
-            async_process::Command::from(frame_decoder(&self.file, self.position, None));
+            async_process::Command::from(frame_decoder(&self.file, self.position, Frames::Preview));
         let output = command.kill_on_drop(true).output();
         let renderer = cx.svg_renderer();
         let decoded = cx.background_executor().spawn(async move {
@@ -146,6 +151,27 @@ impl Media {
         cx.notify();
     }
 
+    fn show_playback_frame(
+        &mut self,
+        frame: Arc<RenderImage>,
+        position: u32,
+        first: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Content::Video(video) = &mut self.content else {
+            return;
+        };
+        video.position = position;
+        if first {
+            // The sound device paces the tempo-adjusted output. Start it with the first picture.
+            let sound = start_sound(video);
+            if let Some(playback) = &mut video.playback {
+                playback.sound = sound;
+            }
+        }
+        self.show_frame(frame, cx);
+    }
+
     fn show_frame(&mut self, frame: Arc<RenderImage>, cx: &mut Context<Self>) {
         if let Content::Video(video) = &mut self.content {
             self.retired
@@ -199,7 +225,7 @@ pub(super) fn load_video(bytes: &[u8], renderer: SvgRenderer) -> Result<Video> {
     let file = write_private_file(&std::env::temp_dir(), "pi-media-", "video", bytes)?;
     let probe = probe(&file)?;
     let duration = probe.video_duration()?;
-    let poster = frame_decoder(&file, 0, None)
+    let poster = frame_decoder(&file, 0, Frames::Preview)
         .output()
         .context("could not run ffmpeg")?;
     Ok(Video {
@@ -277,13 +303,9 @@ pub(super) fn seconds_at(position: u32) -> f64 {
     f64::from(position) / f64::from(VIDEO_FPS)
 }
 
-fn ffmpeg(file: &Path, position: u32, rate: Option<Speed>) -> Command {
+fn ffmpeg(file: &Path, position: u32) -> Command {
     let mut command = Command::new("ffmpeg");
-    // Avoid decoder frame lookahead behind the input rate limiter after a seek.
-    command.args(["-v", "error", "-nostdin", "-threads:v", "1"]);
-    if let Some(rate) = rate {
-        command.args(["-readrate", rate.rate()]);
-    }
+    command.args(["-v", "error", "-nostdin"]);
     // Container timestamps can round a frame down to a whole millisecond.
     let millis = u64::from(position) * 1000 / u64::from(VIDEO_FPS);
     command
@@ -293,15 +315,21 @@ fn ffmpeg(file: &Path, position: u32, rate: Option<Speed>) -> Command {
     command
 }
 
+enum Frames {
+    Preview,
+    Playback,
+}
+
 /// Writes BMP frames to its output. Each one carries its own size.
-fn frame_decoder(file: &Path, position: u32, speed: Option<Speed>) -> Command {
+fn frame_decoder(file: &Path, position: u32, frames: Frames) -> Command {
     let scale = format!("scale='min({VIDEO_MAX_WIDTH},iw)':-2");
-    let mut command = ffmpeg(file, position, speed);
-    let filter = if speed.is_some() {
-        format!("fps={VIDEO_FPS},{scale}")
-    } else {
-        command.args(["-frames:v", "1"]);
-        scale
+    let mut command = ffmpeg(file, position);
+    let filter = match frames {
+        Frames::Playback => format!("fps={VIDEO_FPS},{scale}"),
+        Frames::Preview => {
+            command.args(["-frames:v", "1"]);
+            scale
+        }
     };
     command.args([
         "-map",
@@ -318,7 +346,7 @@ fn frame_decoder(file: &Path, position: u32, speed: Option<Speed>) -> Command {
 }
 
 pub(super) fn sound_decoder(file: &Path, position: u32, speed: Speed) -> Command {
-    let mut command = ffmpeg(file, position, Some(speed));
+    let mut command = ffmpeg(file, position);
     command.args(["-map", "0:a:0", "-vn"]);
     if let Some(filter) = speed.audio_filter() {
         command.args(["-af", filter]);
@@ -329,17 +357,16 @@ pub(super) fn sound_decoder(file: &Path, position: u32, speed: Speed) -> Command
 fn spawn_playback(video: &Video, cx: &mut Context<Media>) -> Result<Playback> {
     // A file, because nothing drains a pipe while the frames are read.
     let errors = tempfile::tempfile()?;
-    let mut picture = frame_decoder(&video.file, video.position, Some(video.speed))
+    let mut picture = frame_decoder(&video.file, video.position, Frames::Playback)
         .stderr(errors.try_clone()?)
         .stdout(Stdio::piped())
         .spawn()
         .context("could not run ffmpeg")?;
     let output = picture.stdout.take().context("ffmpeg has no output")?;
-    let sound = start_sound(video);
-    let frames = read_frames(output, cx.svg_renderer());
+    let frames = read_frames(output, cx.svg_renderer(), video.speed.frame_interval());
     Ok(Playback {
         picture,
-        sound,
+        sound: None,
         errors,
         _frames: show_frames(frames, video.position, cx),
     })
@@ -365,18 +392,14 @@ fn start_sound(video: &Video) -> Option<Child> {
 
 fn show_frames(
     mut frames: mpsc::Receiver<Result<Arc<RenderImage>>>,
-    mut position: u32,
+    start: u32,
     cx: &mut Context<Media>,
 ) -> Task<()> {
     cx.spawn(async move |media, cx| {
+        let mut position = start;
         while let Some(frame) = frames.next().await {
             let shown = media.update(cx, |media, cx| match frame {
-                Ok(frame) => {
-                    if let Content::Video(video) = &mut media.content {
-                        video.position = position;
-                    }
-                    media.show_frame(frame, cx);
-                }
+                Ok(frame) => media.show_playback_frame(frame, position, position == start, cx),
                 Err(err) => media.fail(err, cx),
             });
             if shown.is_err() {
@@ -388,21 +411,32 @@ fn show_frames(
     })
 }
 
-/// Decode frames on their own thread, which blocks while ffmpeg paces them.
+/// Decode on a thread and deliver frames at their output timestamps, not in ffmpeg input bursts.
 fn read_frames(
     mut output: ChildStdout,
     renderer: SvgRenderer,
+    interval: Duration,
 ) -> mpsc::Receiver<Result<Arc<RenderImage>>> {
     let (mut sender, receiver) = mpsc::channel(1);
     std::thread::spawn(move || {
-        loop {
-            let frame = match read_bmp(&mut output) {
-                Ok(Some(bmp)) => decode_frame(bmp, renderer.clone()),
-                Ok(None) => return,
-                Err(err) => Err(err).context("could not read a video frame"),
+        let mut clock = None;
+        for index in 0.. {
+            let frame = read_bmp(&mut output)
+                .context("could not read a video frame")
+                .and_then(|bmp| {
+                    bmp.map(|bmp| decode_frame(bmp, renderer.clone()))
+                        .transpose()
+                });
+            if frame.is_ok() {
+                let start = *clock.get_or_insert_with(Instant::now);
+                std::thread::sleep(
+                    (start + interval * index).saturating_duration_since(Instant::now()),
+                );
+            }
+            let Some(frame) = frame.transpose() else {
+                return;
             };
             let failed = frame.is_err();
-            // The receiver is gone once playback stops.
             if block_on(sender.send(frame)).is_err() || failed {
                 return;
             }
