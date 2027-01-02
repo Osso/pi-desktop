@@ -179,7 +179,9 @@ fn seek_bar_restarts_playback_from_the_requested_frame(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn speed_buttons_change_video_pace_without_losing_position(cx: &mut TestAppContext) {
-    let bytes = fixture("testsrc=size=854x480:rate=15", 5, None);
+    // Measure the player clock, not debug-mode decoding throughput during a build.
+    // The seek tests exercise the full 854×480 recording size.
+    let bytes = fixture("testsrc=size=320x180:rate=15", 5, None);
     let (media, cx) = open(cx, bytes, "video/x-matroska");
     wait_for(&media, cx, |content| position(content) == Some((0, false)));
     click_control(cx, "media-speed-0.25");
