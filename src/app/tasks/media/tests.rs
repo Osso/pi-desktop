@@ -159,6 +159,23 @@ fn seek_bar_updates_paused_video_frames_through_the_end(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn seeking_inside_the_final_second_of_a_one_fps_video_shows_its_last_frame(
+    cx: &mut TestAppContext,
+) {
+    let colors = "color=red:size=320x180:rate=1,drawbox=color=blue:t=fill:enable='gte(t,1)'";
+    let (media, cx) = open(cx, fixture(colors, 2, None), "video/x-matroska");
+    wait_for(&media, cx, |content| position(content).is_some());
+    let bar = cx.debug_bounds("media-seek").unwrap();
+    let mut end = bar.center();
+    end.x = bar.right() - px(1.);
+    cx.simulate_click(end, Modifiers::default());
+    wait_for(&media, cx, |content| {
+        position(content) == Some((29, false))
+            && first_pixel(content).is_some_and(|[blue, _, red, _]| blue > 240 && red < 15)
+    });
+}
+
+#[gpui_kit::test]
 fn seek_bar_restarts_playback_from_the_requested_frame(cx: &mut TestAppContext) {
     let (media, cx) = open_seek_fixture(cx);
     click_control(cx, "media-seek");

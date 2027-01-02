@@ -303,9 +303,11 @@ pub(super) fn seconds_at(position: u32) -> f64 {
     f64::from(position) / f64::from(VIDEO_FPS)
 }
 
-fn ffmpeg(file: &Path, position: u32) -> Command {
+fn ffmpeg(file: &Path, position: u32, input_options: &[&str]) -> Command {
     let mut command = Command::new("ffmpeg");
-    command.args(["-v", "error", "-nostdin"]);
+    command
+        .args(["-v", "error", "-nostdin"])
+        .args(input_options);
     // Container timestamps can round a frame down to a whole millisecond.
     let millis = u64::from(position) * 1000 / u64::from(VIDEO_FPS);
     command
@@ -322,15 +324,14 @@ enum Frames {
 
 /// Writes BMP frames to its output. Each one carries its own size.
 fn frame_decoder(file: &Path, position: u32, frames: Frames) -> Command {
-    let scale = format!("scale='min({VIDEO_MAX_WIDTH},iw)':-2");
-    let mut command = ffmpeg(file, position);
-    let filter = match frames {
-        Frames::Playback => format!("fps={VIDEO_FPS},{scale}"),
-        Frames::Preview => {
-            command.args(["-frames:v", "1"]);
-            scale
-        }
-    };
+    // Keep the frame that spans the seek point. Discarding earlier timestamps
+    // before resampling leaves no picture when seeking into the final frame.
+    let mut command = ffmpeg(file, position, &["-noaccurate_seek"]);
+    let filter =
+        format!("fps={VIDEO_FPS}:start_time=0:round=up,scale='min({VIDEO_MAX_WIDTH},iw)':-2");
+    if matches!(frames, Frames::Preview) {
+        command.args(["-frames:v", "1"]);
+    }
     command.args([
         "-map",
         "0:v:0",
@@ -346,7 +347,7 @@ fn frame_decoder(file: &Path, position: u32, frames: Frames) -> Command {
 }
 
 pub(super) fn sound_decoder(file: &Path, position: u32, speed: Speed) -> Command {
-    let mut command = ffmpeg(file, position);
+    let mut command = ffmpeg(file, position, &[]);
     command.args(["-map", "0:a:0", "-vn"]);
     if let Some(filter) = speed.audio_filter() {
         command.args(["-af", filter]);
