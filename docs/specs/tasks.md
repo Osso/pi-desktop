@@ -16,6 +16,7 @@ Shows the open session's project requests and implementation tasks beside the tr
 - [ ] The panel starts closed, even if it was open when Desktop closed or Desktop restores unsent drafts.
 - [x] Opening **Subscription usage** closes **Tasks** and stops polling. Ctrl+T cannot reopen Tasks on that page. Returning to the conversation keeps Tasks closed and preserves both drafts.
 - [ ] **Original requests** lists `partial` and `missing` requests first. Opening an entry scrolls its title and actions to the top without reordering requests. **Implementation tasks** hides completed tasks whose title starts with `Pictures: `; their media shows under the linked request.
+- [ ] In open and closed rows, wrap task and request titles to show the full text without truncation and keep the row controls visible.
 - [x] Web addresses open in the browser; `lt-` ids open the task in the panel.
 - **Zoom** opens a request, task or walkthrough picture in the viewer. It opens at **Fit**, which never enlarges the picture. **100%** shows actual screen pixels; **−** and **+** step through 100, 125, 150, 200, 300 and 400%. Scroll or press the arrow keys to move around a larger picture. **Close** or Escape returns to the same step. Marked areas still navigate between steps.
 - [x] Pictures show inline. Videos play, pause, resume and rewind inline. Unreadable videos show the reason.
