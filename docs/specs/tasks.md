@@ -20,6 +20,14 @@ Shows the open session's project requests and implementation tasks beside the tr
 - **Zoom** opens a request, task or walkthrough picture in the viewer. It opens at **Fit**, which never enlarges the picture. **100%** shows actual screen pixels; **−** and **+** step through 100, 125, 150, 200, 300 and 400%. Scroll or press the arrow keys to move around a larger picture. **Close** or Escape returns to the same step. Marked areas still navigate between steps.
 - [x] Pictures show inline. Videos play, pause, resume and rewind inline. Unreadable videos show the reason.
 
+### Video playback (`req-5c7e19d297d763d1e3982fa6570aa392`)
+
+- [ ] Play MP4 and WebM attachments in task details and walkthrough steps in the existing Tasks panel. The tracker allows up to 50 MiB per attachment.
+- [ ] In both places, let the user play, pause and seek, and select a playback speed of 0.25×, 0.5× or 1×.
+- [ ] Click the video frame to open the same video in a full-window player. Keep the playback controls available there. Escape returns to the same task or walkthrough step.
+- [ ] A walkthrough step uses `kind: picture` for a recording of the running product and `kind: drawing` for planned material. The step uses `attachment_id` to identify its video attachment.
+- [ ] Show walkthrough `areas` at their fractional positions on the displayed video frame, inline and in the full-window player. Clicking an area goes to its target step instead of opening the full-window player.
+
 ### Markdown chat links
 
 - [ ] Follow `[Task](pi://task/lt-716d)` or `[Request](pi://request/req-...)` to open the Tasks board for the item's project and show the item. Replace `req-...` with the full request ID.
@@ -64,8 +72,8 @@ Shows the open session's project requests and implementation tasks beside the tr
 - On a task, check for a walkthrough when the detail opens. Only a 404 means none exists. Save an ask on the linked request or, for an unlinked task, as the exact comment `Walkthrough asked by Alessio`. Show **Asked** after the tracker accepts it.
 - **Fill Tasks** stays in the header, including for empty or new projects. Show **Asked** until the project's request list changes. Do not write a tracker record for this action.
 - Send each ask to the selected project session without confirmation or stopping its turn. Asks and changes steer an active turn; they do not wait for it to finish. Include the walkthrough skill and the requested item type, ID and title, or the project slug and instructions to fill requests and link tasks.
-- **Walk Through** replaces the conversation with the original words, ordered steps, picture, note and question. The Tasks panel stays open. **Back to Conversation** restores the conversation. A request with several walkthroughs has one **More** menu entry for each, labeled with its task ID.
-- If the steps or a picture do not load, show the reason and **Try Again**.
+- **Walk Through** replaces the conversation with the original words, ordered steps, picture or video, note and question. The Tasks panel stays open. **Back to Conversation** restores the conversation. A request with several walkthroughs has one **More** menu entry for each, labeled with its task ID.
+- If the steps, a picture or a video do not load, show the reason and **Try Again**.
 - Long request titles, step notes, saved answers and load errors wrap within the page. They do not push the controls or labels beside them out of view.
 - [ ] Show about three lines of a long original request, with a control to expand and collapse the full text.
 - [ ] Pin **Right**, **Change It** and the open note field to the bottom of the page. The content above them scrolls. At 1280×720 neither a long original request nor a tall picture pushes them below the window.
@@ -82,7 +90,7 @@ Shows the open session's project requests and implementation tasks beside the tr
   - `POST /tasks/{id}/comments`: `content`; saves an ask on an unlinked task or a requested task change and returns `201`
   - `POST /tasks/{id}/walkthrough/answers`: `step_id`, `verdict` (`right` or `change`) and, for a change, `note`; returns `201` and the updated walkthrough
   - `POST /requests/{id}/walkthrough/ask`: no body; returns `200` and the updated request
-  - `GET /attachments/{id}`: step picture
+  - `GET /attachments/{id}`: step picture or video, where `{id}` is the step's `attachment_id`
 
 ### Polling
 
