@@ -421,12 +421,7 @@ fn read_frames(
     std::thread::spawn(move || {
         let mut clock = None;
         for index in 0.. {
-            let frame = read_bmp(&mut output)
-                .context("could not read a video frame")
-                .and_then(|bmp| {
-                    bmp.map(|bmp| decode_frame(bmp, renderer.clone()))
-                        .transpose()
-                });
+            let frame = read_frame(&mut output, &renderer);
             if frame.is_ok() {
                 let start = *clock.get_or_insert_with(Instant::now);
                 std::thread::sleep(
@@ -443,6 +438,16 @@ fn read_frames(
         }
     });
     receiver
+}
+
+fn read_frame(
+    output: &mut ChildStdout,
+    renderer: &SvgRenderer,
+) -> Result<Option<Arc<RenderImage>>> {
+    read_bmp(output)
+        .context("could not read a video frame")?
+        .map(|bmp| decode_frame(bmp, renderer.clone()))
+        .transpose()
 }
 
 /// The next BMP file of a stream, or `None` at its end.

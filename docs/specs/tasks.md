@@ -22,11 +22,11 @@ Shows the open session's project requests and implementation tasks beside the tr
 
 ### Video playback (`req-5c7e19d297d763d1e3982fa6570aa392`)
 
-- [ ] Play MP4 and WebM attachments in task details and walkthrough steps in the existing Tasks panel. The tracker allows up to 50 MiB per attachment.
-- [ ] In both places, let the user play, pause and seek, and select a playback speed of 0.25×, 0.5× or 1×.
-- [ ] Click the video frame to open the same video in a full-window player. Keep the playback controls available there. Escape returns to the same task or walkthrough step.
-- [ ] A walkthrough step uses `kind: picture` for a recording of the running product and `kind: drawing` for planned material. The step uses `attachment_id` to identify its video attachment.
-- [ ] Show walkthrough `areas` at their fractional positions on the displayed video frame, inline and in the full-window player. Clicking an area goes to its target step instead of opening the full-window player.
+- [x] Play MP4 and WebM attachments in task details and walkthrough steps in the existing Tasks panel. The tracker allows up to 50 MiB per attachment.
+- [x] In both places, let the user play, pause and seek, and select a playback speed of 0.25×, 0.5× or 1×.
+- [x] Click the video frame to open the same video in a full-window player. Keep the playback controls available there. Escape returns to the same task or walkthrough step.
+- [x] A walkthrough step uses `kind: picture` for a recording of the running product and `kind: drawing` for planned material. The step uses `attachment_id` to identify its video attachment.
+- [x] Show walkthrough `areas` at their fractional positions on the displayed video frame, inline and in the full-window player. Clicking an area goes to its target step instead of opening the full-window player.
 
 ### Markdown chat links
 
