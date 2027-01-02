@@ -228,15 +228,18 @@ impl Api {
         Ok(first)
     }
 
-    fn media(&self, task_id: &str) -> Result<Vec<(Vec<u8>, String)>> {
+    fn attachments(&self, task_id: &str) -> Result<Vec<(i64, String)>> {
         let path = format!("tasks/{task_id}/attachments");
-        let attachments = self.get_list(&path, &[], |attachment| {
+        self.get_list(&path, &[], |attachment| {
             let id = attachment["id"]
                 .as_i64()
                 .context("an attachment without id")?;
             Ok((id, text(attachment, "mime_type")?))
-        })?;
-        attachments
+        })
+    }
+
+    fn media(&self, task_id: &str) -> Result<Vec<(Vec<u8>, String)>> {
+        self.attachments(task_id)?
             .into_iter()
             .filter(|(_, mime)| mime.starts_with("image/") || mime.starts_with("video/"))
             .map(|(id, mime)| Ok((self.fetch_attachment(id)?, mime)))

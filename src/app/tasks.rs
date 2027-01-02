@@ -30,6 +30,7 @@ pub(super) type Drafts = HashMap<String, editor::Edits>;
 #[derive(Default)]
 pub(super) struct Tasks {
     pub open: bool,
+    full_video: Option<Entity<Media>>,
     pub(super) deliveries: delivery::Deliveries,
     inputs: presentation::Inputs,
     panel: Option<Entity<Panel>>,
@@ -79,6 +80,42 @@ impl Tasks {
 }
 
 impl ChatView {
+    fn toggle_task_video(
+        &mut self,
+        video: &Entity<Media>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tasks.full_video.take().is_none() {
+            self.tasks.full_video = Some(video.clone());
+        }
+        self.root_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn full_task_video(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        use gpui_kit::component::ActiveTheme as _;
+        let video = self.tasks.full_video.as_ref()?;
+        Some(
+            div()
+                .id("full-task-video")
+                .debug_selector(|| "full-task-video".into())
+                .size_full()
+                .bg(cx.theme().background)
+                .text_color(cx.theme().foreground)
+                .track_focus(&self.root_focus)
+                .on_key_down(cx.listener(|chat, key: &KeyDownEvent, _, cx| {
+                    if key.keystroke.key == "escape" {
+                        chat.tasks.full_video = None;
+                        cx.notify();
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(video.clone())
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn toggle_tasks(&mut self, cx: &mut Context<Self>) {
         self.diff.open = false;
         self.tasks.open = !self.tasks.open;

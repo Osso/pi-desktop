@@ -19,6 +19,11 @@ use std::sync::Arc;
 pub(super) struct Back;
 impl EventEmitter<Back> for Walkthrough {}
 
+enum Screen {
+    Picture(Arc<RenderImage>),
+    Video(Entity<super::Media>),
+}
+
 pub(in crate::app) struct Walkthrough {
     owner: Selected,
     chat: Option<WeakEntity<super::ChatView>>,
@@ -26,12 +31,48 @@ pub(in crate::app) struct Walkthrough {
     task: String,
     data: Option<api::Walkthrough>,
     current: usize,
-    image: Option<Arc<RenderImage>>,
+    screen: Option<Screen>,
     loading: Option<Task<()>>,
     error: Option<String>,
     notes: Inputs,
     saving: bool,
     failed: Option<Verdict>,
+}
+
+pub(super) fn video_areas(
+    chat: Option<&WeakEntity<super::ChatView>>,
+    cx: &Context<super::Media>,
+) -> Vec<Stateful<Div>> {
+    let Some(chat) = chat.and_then(WeakEntity::upgrade) else {
+        return vec![];
+    };
+    let crate::app::View::Walkthrough(page) = &chat.read(cx).view else {
+        return vec![];
+    };
+    let current = page.read(cx);
+    if !matches!(&current.screen, Some(Screen::Video(player)) if player == &cx.entity()) {
+        return vec![];
+    }
+    let Some(step) = current.step() else {
+        return vec![];
+    };
+    step.areas
+        .iter()
+        .enumerate()
+        .map(|(index, area)| {
+            let page = page.clone();
+            let chat = chat.clone();
+            let to = area.to.clone();
+            picture::area_button(index, area).on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                chat.update(cx, |chat, cx| {
+                    chat.tasks.full_video = None;
+                    cx.notify();
+                });
+                page.update(cx, |page, cx| page.go(&to, cx));
+            })
+        })
+        .collect()
 }
 
 impl Walkthrough {
@@ -50,19 +91,19 @@ impl Walkthrough {
             task,
             data: None,
             current: 0,
-            image: None,
+            screen: None,
             loading: None,
             error: None,
             notes,
             saving: false,
             failed: None,
         };
-        cx.on_release(|page, cx| page.clear_image(cx)).detach();
+        cx.on_release(|page, cx| page.clear_screen(cx)).detach();
         page.load(cx);
         page
     }
-    fn clear_image(&mut self, cx: &mut App) {
-        if let Some(image) = self.image.take() {
+    fn clear_screen(&mut self, cx: &mut App) {
+        if let Some(Screen::Picture(image)) = self.screen.take() {
             cx.drop_image(image, None);
         }
     }
@@ -107,20 +148,43 @@ impl Walkthrough {
         self.failed = None;
         self.error = None;
         self.loading = None;
-        self.clear_image(cx);
+        self.clear_screen(cx);
         cx.notify();
         let Some(id) = self.step().and_then(|s| s.attachment_id) else {
             return;
         };
+        let task = self.task.clone();
+        self.loading = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { api::attachment(&task, id) })
+                .await;
+            let _ = this.update(cx, |page, cx| match result {
+                Ok((bytes, mime)) => page.display_attachment(bytes, mime, cx),
+                Err(e) => {
+                    page.error = Some(format!("{e:#}"));
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn display_attachment(&mut self, bytes: Vec<u8>, mime: String, cx: &mut Context<Self>) {
+        if mime.starts_with("video/") {
+            let player = cx.new(|cx| super::Media::new(bytes, mime, self.chat.clone(), cx));
+            self.screen = Some(Screen::Video(player));
+            cx.notify();
+            return;
+        }
         let renderer = cx.svg_renderer();
         self.loading = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { picture::decode_picture(api::picture(id)?, renderer) })
+                .spawn(async move { picture::decode_picture(bytes, renderer) })
                 .await;
             let _ = this.update(cx, |page, cx| {
                 match result {
-                    Ok(image) => page.image = Some(image),
+                    Ok(image) => page.screen = Some(Screen::Picture(image)),
                     Err(e) => page.error = Some(format!("{e:#}")),
                 }
                 cx.notify();

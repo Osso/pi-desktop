@@ -1,4 +1,4 @@
-use super::{Back, Kind, Step, Verdict, Walkthrough, picture};
+use super::{Back, Kind, Screen, Step, Verdict, Walkthrough, picture};
 use crate::app::tasks::{api::walkthrough::Answer, editor::send_note_form, zoom};
 use crate::theme::tokens;
 use gpui_kit::{
@@ -83,10 +83,10 @@ impl Walkthrough {
             .debug_selector(|| "walk-back".into())
             .label("Back to Conversation")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)));
-        let zoom = self
-            .image
-            .as_ref()
-            .and_then(|image| zoom::button("walk-zoom", image, self.chat.as_ref()));
+        let zoom = match &self.screen {
+            Some(Screen::Picture(image)) => zoom::button("walk-zoom", image, self.chat.as_ref()),
+            _ => None,
+        };
         h_flex().gap_2().child(title).children(zoom).child(back)
     }
     fn request_words(&self, expanded: Entity<bool>, cx: &App) -> Div {
@@ -162,8 +162,9 @@ impl Walkthrough {
         if step.kind == Kind::NotShown {
             return pane.child("No picture");
         }
-        match &self.image {
-            Some(img) => pane.child(picture::picture(img, &step.areas, cx)),
+        match &self.screen {
+            Some(Screen::Picture(img)) => pane.child(picture::picture(img, &step.areas, cx)),
+            Some(Screen::Video(player)) => pane.flex_none().child(player.clone()),
             None if self.error.is_none() => pane.child("Loading…"),
             None => pane,
         }
@@ -171,6 +172,9 @@ impl Walkthrough {
     fn caption(&self, step: &Step, cx: &App) -> Div {
         let theme = cx.theme();
         let (kind, color) = match step.kind {
+            Kind::Picture if matches!(self.screen, Some(Screen::Video(_))) => {
+                ("Video", theme.success)
+            }
             Kind::Picture => ("Real picture", theme.success),
             Kind::Drawing => ("Drawing", theme.warning),
             Kind::NotShown => ("Not shown", theme.danger),

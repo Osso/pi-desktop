@@ -1,4 +1,4 @@
-use super::{Kind, Step, Walkthrough, picture};
+use super::{Kind, Screen, Step, Walkthrough, picture};
 use crate::app::{
     ChatView, View,
     hosts::Selected,
@@ -58,7 +58,7 @@ fn walkthrough(owner: Selected, svg: &[u8], cx: &mut Context<ChatView>) -> Entit
             answers: vec![],
         }),
         current: 1,
-        image: Some(image),
+        screen: Some(Screen::Picture(image)),
         loading: None,
         error: None,
         notes: Default::default(),
@@ -79,11 +79,67 @@ fn open_walkthrough(cx: &mut TestAppContext, svg: &[u8]) -> (AnyWindowHandle, En
 }
 
 #[gpui_kit::test]
+fn walkthrough_video_expands_returns_and_follows_a_marked_area(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (window, page) = open_walkthrough(cx, LANDSCAPE);
+    let clip = std::process::Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=15",
+            "-t",
+            "1",
+            "-c:v",
+            "libvpx",
+            "-f",
+            "webm",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        clip.status.success(),
+        "{}",
+        String::from_utf8_lossy(&clip.stderr)
+    );
+    page.update(cx, |page, cx| {
+        page.clear_screen(cx);
+        page.display_attachment(clip.stdout, "video/webm".into(), cx);
+    });
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(size(px(1000.), px(700.)));
+    visual.run_until_parked();
+    draw(&mut visual, window);
+    assert!(visual.debug_bounds("media-play").is_some());
+    let frame = visual.debug_bounds("media-picture").unwrap();
+    let outside_area = frame.origin + point(px(12.), px(12.));
+    visual.simulate_click(outside_area, Default::default());
+    draw(&mut visual, window);
+    assert!(visual.debug_bounds("full-task-video").is_some());
+    assert!(visual.debug_bounds("walk-right").is_none());
+    visual.simulate_keystrokes("escape");
+    draw(&mut visual, window);
+    assert!(visual.debug_bounds("full-task-video").is_none());
+    assert!(visual.debug_bounds("media-play").is_some());
+    visual.simulate_click(outside_area, Default::default());
+    click(&mut visual, window, "walkthrough-area-0");
+    draw(&mut visual, window);
+    assert!(visual.debug_bounds("full-task-video").is_none());
+    assert!(visual.debug_bounds("media-play").is_none());
+    assert_eq!(page.read_with(&visual, |page, _| page.current), 0);
+}
+
+#[gpui_kit::test]
 fn walkthrough_zoom_reaches_real_pixels_pans_and_returns_to_the_same_step(cx: &mut TestAppContext) {
     let (window, page) = open_walkthrough(cx, LANDSCAPE);
     let natural = cx
         .update_window(window, |_, window, cx| {
-            let image = page.read(cx).image.as_ref().unwrap();
+            let Some(Screen::Picture(image)) = &page.read(cx).screen else {
+                panic!("missing picture")
+            };
             image
                 .size(0)
                 .map(|side| px(side.0 as f32 / window.scale_factor()))

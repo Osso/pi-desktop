@@ -414,6 +414,9 @@ impl ChatView {
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(video) = self.full_task_video(cx) {
+            return video;
+        }
         self.sync_before_render(window, cx);
         let sidebar_shown = self.sidebar.is_shown(window.viewport_size().width);
         self.sync_render_tick(sidebar_shown, cx);

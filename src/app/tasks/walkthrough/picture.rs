@@ -113,7 +113,7 @@ fn fit_picture(width: Pixels, ratio: f32, marked: Div) -> Div {
         )
 }
 
-fn area_button(index: usize, area: &Area) -> Stateful<Div> {
+pub(super) fn area_button(index: usize, area: &Area) -> Stateful<Div> {
     let blue: Hsla = rgb(AREA_BLUE).into();
     div()
         .id(("walkthrough-area", index))

@@ -102,12 +102,21 @@ pub fn ask_task(task_id: &str) -> Result<()> {
     Api::default().comment(task_id, ASK_COMMENT)
 }
 
-/// Fetch the bytes of a picture by its attachment ID.
-pub fn picture(attachment_id: i64) -> Result<Vec<u8>> {
-    Api::default().fetch_attachment(attachment_id)
+/// `lt api` returns the binary body without its Content-Type.
+pub fn attachment(task: &str, id: i64) -> Result<(Vec<u8>, String)> {
+    Api::default().step_attachment(task, id)
 }
 
 impl Api {
+    fn step_attachment(&self, task: &str, id: i64) -> Result<(Vec<u8>, String)> {
+        let (_, mime) = self
+            .attachments(task)?
+            .into_iter()
+            .find(|(key, _)| *key == id)
+            .with_context(|| format!("Task {task} has no attachment {id}"))?;
+        Ok((self.fetch_attachment(id)?, mime))
+    }
+
     fn load_walkthrough(&self, task_id: &str) -> Result<Walkthrough> {
         let path = format!("tasks/{task_id}/walkthrough");
         let response = self.send(Method::GET, &path, &[], None)?;
@@ -358,6 +367,11 @@ mod tests {
         let picture = b"\x89PNG\r\n\x1a\n\xff\x00";
         let api = serve(vec![
             json_exchange(GET, "200 OK", &walkthrough()),
+            Exchange::new(
+                "GET /tasks/lt-demo/attachments",
+                "200 OK",
+                br#"[{"id":41,"mime_type":"video/mp4"},{"id":42,"mime_type":"image/png"}]"#,
+            ),
             Exchange::new("GET /attachments/42", "200 OK", picture),
         ]);
 
@@ -391,7 +405,10 @@ mod tests {
         assert_eq!(loaded.answers[1].step, loaded.steps[0]);
         assert_eq!(loaded.answers[1].created_at, ISO);
         let id = loaded.steps[0].attachment_id.unwrap();
-        assert_eq!(api.fetch_attachment(id).unwrap(), picture);
+        assert_eq!(
+            api.step_attachment("lt-demo", id).unwrap(),
+            (picture.to_vec(), "image/png".into())
+        );
     }
 
     #[test]
