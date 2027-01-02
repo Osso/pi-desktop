@@ -45,11 +45,32 @@ impl Media {
         chat: Option<WeakEntity<ChatView>>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let seek_bar = cx.new(|_| SliderState::new());
+        cx.subscribe(&seek_bar, Self::seek_event).detach();
+        cx.on_release(Self::release_images).detach();
+        Self {
+            content: Content::Loading,
+            chat,
+            seek_bar,
+            scrubbing: false,
+            retired: Vec::new(),
+            _load: Self::load_async(bytes, mime, cx),
+        }
+    }
+
+    pub(super) fn error(&self) -> Option<SharedString> {
+        match &self.content {
+            Content::Failed(message) => Some(message.clone()),
+            _ => None,
+        }
+    }
+
+    fn load_async(bytes: Vec<u8>, mime: String, cx: &mut Context<Self>) -> Task<()> {
         let renderer = cx.svg_renderer();
         let loading = cx
             .background_executor()
             .spawn(async move { load(bytes, &mime, renderer) });
-        let load = cx.spawn(async move |media, cx| {
+        cx.spawn(async move |media, cx| {
             let content = loading
                 .await
                 .unwrap_or_else(|err| Content::Failed(format!("{err:#}").into()));
@@ -58,18 +79,7 @@ impl Media {
                 media.content = content;
                 cx.notify();
             });
-        });
-        cx.on_release(Self::release_images).detach();
-        let seek_bar = cx.new(|_| SliderState::new());
-        cx.subscribe(&seek_bar, Self::seek_event).detach();
-        Self {
-            content: Content::Loading,
-            chat,
-            seek_bar,
-            scrubbing: false,
-            retired: Vec::new(),
-            _load: load,
-        }
+        })
     }
 
     fn release_images(&mut self, cx: &mut App) {

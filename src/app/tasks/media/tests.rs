@@ -40,14 +40,25 @@ fn wait_for(media: &Entity<Media>, cx: &mut VisualTestContext, done: impl Fn(&Co
 
 /// A moving test pattern with a silent sound track.
 fn video(seconds: u32) -> Vec<u8> {
-    fixture("testsrc=size=854x480:rate=15", seconds)
+    fixture("testsrc=size=854x480:rate=15", seconds, Some("anullsrc"))
 }
 
-fn fixture(picture: &str, seconds: u32) -> Vec<u8> {
-    let output = Command::new("ffmpeg")
-        .args(["-v", "error", "-f", "lavfi", "-i", picture])
-        .args(["-f", "lavfi", "-i", "anullsrc", "-t", &seconds.to_string()])
-        .args(["-c:v", "mpeg4", "-c:a", "pcm_s16le", "-f", "matroska", "-"])
+fn fixture(picture: &str, seconds: u32, sound: Option<&str>) -> Vec<u8> {
+    let mut command = Command::new("ffmpeg");
+    command.args(["-v", "error", "-f", "lavfi", "-i", picture]);
+    if let Some(sound) = sound {
+        command.args(["-f", "lavfi", "-i", sound, "-c:a", "pcm_s16le"]);
+    }
+    let output = command
+        .args([
+            "-t",
+            &seconds.to_string(),
+            "-c:v",
+            "mpeg4",
+            "-f",
+            "matroska",
+            "-",
+        ])
         .output()
         .unwrap();
     assert!(
@@ -108,9 +119,10 @@ fn first_pixel(content: &Content) -> Option<[u8; 4]> {
 #[gpui_kit::test]
 fn seek_bar_updates_video_frames_while_paused_and_playing(cx: &mut TestAppContext) {
     let colors = "color=red:size=854x480:rate=15:d=1[red];\
-                  color=blue:size=854x480:rate=15:d=2[blue];\
-                  [red][blue]concat=n=2:v=1:a=0";
-    let (media, cx) = open(cx, fixture(colors, 3), "video/x-matroska");
+                  color=blue:size=854x480:rate=15:d=1[blue];\
+                  color=lime:size=854x480:rate=15:d=1[green];\
+                  [red][blue][green]concat=n=3:v=1:a=0";
+    let (media, cx) = open(cx, fixture(colors, 3, None), "video/x-matroska");
     wait_for(&media, cx, |content| position(content).is_some());
     media.read_with(cx, |media, _| {
         let Content::Video(video) = &media.content else {
@@ -130,8 +142,18 @@ fn seek_bar_updates_video_frames_while_paused_and_playing(cx: &mut TestAppContex
             && first_pixel(content).is_some_and(|[blue, _, red, _]| blue > 240 && red < 15)
     });
 
-    click_control(cx, "media-play");
     let bar = cx.debug_bounds("media-seek").unwrap();
+    let mut end = bar.center();
+    end.x = bar.right() - px(1.);
+    cx.simulate_click(end, Modifiers::default());
+    wait_for(&media, cx, |content| {
+        position(content) == Some((44, false))
+            && first_pixel(content)
+                .is_some_and(|[blue, green, red, _]| green > 240 && blue < 15 && red < 15)
+    });
+
+    click_control(cx, "media-seek");
+    click_control(cx, "media-play");
     let mut early = bar.center();
     early.x = bar.left() + bar.size.width / 8.;
     cx.simulate_click(early, Modifiers::default());
@@ -143,38 +165,44 @@ fn seek_bar_updates_video_frames_while_paused_and_playing(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn speed_buttons_change_video_pace_without_losing_position(cx: &mut TestAppContext) {
-    let (media, cx) = open(cx, video(3), "video/x-matroska");
+    let bytes = fixture("testsrc=size=854x480:rate=15", 5, None);
+    let (media, cx) = open(cx, bytes, "video/x-matroska");
     wait_for(&media, cx, |content| position(content) == Some((0, false)));
     click_control(cx, "media-speed-0.25");
     assert!(media.read_with(cx, |media, _| position(&media.content) == Some((0, false))));
-    let start = Instant::now();
     click_control(cx, "media-play");
-    wait_for(&media, cx, |content| {
-        position(content).is_some_and(|(frame, _)| frame >= 6)
-    });
-    assert!(
-        start.elapsed() >= Duration::from_secs(1),
-        "quarter speed: {:?}",
-        start.elapsed()
-    );
+    let quarter = playback_span(&media, cx, 2);
+    assert_pace("quarter", quarter, 2.4);
 
-    for (selector, max_time) in [("media-speed-0.5", 1.6), ("media-speed-1", 1.0)] {
+    for (selector, seconds) in [("media-speed-0.5", 1.2), ("media-speed-1", 0.6)] {
         let before = media.read_with(cx, |media, _| position(&media.content).unwrap().0);
-        let start = Instant::now();
         click_control(cx, selector);
         assert_eq!(
             media.read_with(cx, |media, _| position(&media.content)),
             Some((before, true))
         );
-        wait_for(&media, cx, |content| {
-            position(content).is_some_and(|(frame, _)| frame >= before + 6)
-        });
-        assert!(
-            start.elapsed() < Duration::from_secs_f64(max_time),
-            "{selector}: {:?}",
-            start.elapsed()
-        );
+        assert_pace(selector, playback_span(&media, cx, before + 2), seconds);
     }
+}
+
+fn playback_span(media: &Entity<Media>, cx: &mut VisualTestContext, first: u32) -> Duration {
+    let wait_for_frame = |cx: &mut VisualTestContext, target| {
+        wait_for(media, cx, |content| {
+            position(content).is_some_and(|(frame, playing)| frame >= target && playing)
+        });
+    };
+    wait_for_frame(cx, first);
+    let started = Instant::now();
+    wait_for_frame(cx, first + 9);
+    started.elapsed()
+}
+
+fn assert_pace(label: &str, elapsed: Duration, seconds: f64) {
+    let actual = elapsed.as_secs_f64();
+    assert!(
+        (seconds * 0.75..seconds * 1.25).contains(&actual),
+        "{label}: {actual:.2}s (expected {seconds:.2}s)"
+    );
 }
 
 #[test]

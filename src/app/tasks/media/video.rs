@@ -69,8 +69,8 @@ pub(super) struct Video {
 }
 
 impl Video {
-    pub(super) fn end_position(&self) -> u32 {
-        ((self.duration * f64::from(VIDEO_FPS)) as u32).max(1)
+    pub(super) fn last_position(&self) -> u32 {
+        (self.duration * f64::from(VIDEO_FPS)).ceil() as u32 - 1
     }
 
     pub(super) fn is_playing(&self) -> bool {
@@ -119,8 +119,7 @@ impl Media {
             return;
         };
         let was_playing = video.playback.take().is_some();
-        // The right edge denotes the end, not a frame past the end of the file.
-        video.position = position.min(video.end_position() - 1);
+        video.position = position.min(video.last_position());
         if was_playing {
             if let Err(err) = video.play(cx) {
                 self.fail(err, cx);
@@ -280,12 +279,15 @@ pub(super) fn seconds_at(position: u32) -> f64 {
 
 fn ffmpeg(file: &Path, position: u32, rate: Option<Speed>) -> Command {
     let mut command = Command::new("ffmpeg");
-    command.args(["-v", "error", "-nostdin"]);
+    // Avoid decoder frame lookahead behind the input rate limiter after a seek.
+    command.args(["-v", "error", "-nostdin", "-threads:v", "1"]);
     if let Some(rate) = rate {
         command.args(["-readrate", rate.rate()]);
     }
+    // Container timestamps can round a frame down to a whole millisecond.
+    let millis = u64::from(position) * 1000 / u64::from(VIDEO_FPS);
     command
-        .args(["-ss", &seconds_at(position).to_string(), "-i"])
+        .args(["-ss", &format!("{millis}ms"), "-i"])
         .arg(file)
         .stdin(Stdio::null());
     command
