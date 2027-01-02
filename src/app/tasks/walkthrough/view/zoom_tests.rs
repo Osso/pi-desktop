@@ -114,7 +114,7 @@ fn walkthrough_video_expands_returns_and_follows_a_marked_area(cx: &mut TestAppC
     visual.run_until_parked();
     draw(&mut visual, window);
     assert!(visual.debug_bounds("media-play").is_some());
-    let frame = visual.debug_bounds("media-picture").unwrap();
+    let frame = visual.debug_bounds("media-video-frame").unwrap();
     let outside_area = frame.origin + point(px(12.), px(12.));
     visual.simulate_click(outside_area, Default::default());
     draw(&mut visual, window);

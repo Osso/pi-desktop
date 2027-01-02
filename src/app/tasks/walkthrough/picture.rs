@@ -59,14 +59,22 @@ pub(super) fn picture(
     areas: &[Area],
     cx: &Context<Walkthrough>,
 ) -> AnyElement {
-    let buttons = areas.iter().enumerate().map(|(index, area)| {
-        let to = area.to.clone();
-        area_button(index, area).on_click(cx.listener(move |walkthrough, _, _, cx| {
-            cx.stop_propagation();
-            walkthrough.go(&to, cx);
-        }))
-    });
-    picture_view(image, buttons).into_any_element()
+    picture_view(image, area_buttons(areas, &cx.entity())).into_any_element()
+}
+
+pub(super) fn area_buttons(areas: &[Area], page: &Entity<Walkthrough>) -> Vec<Stateful<Div>> {
+    areas
+        .iter()
+        .enumerate()
+        .map(|(index, area)| {
+            let page = page.clone();
+            let to = area.to.clone();
+            area_button(index, area).on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                page.update(cx, |page, cx| page.go(&to, cx));
+            })
+        })
+        .collect()
 }
 
 fn picture_view(image: &Arc<RenderImage>, buttons: impl IntoIterator<Item = Stateful<Div>>) -> Div {
@@ -113,7 +121,7 @@ fn fit_picture(width: Pixels, ratio: f32, marked: Div) -> Div {
         )
 }
 
-pub(super) fn area_button(index: usize, area: &Area) -> Stateful<Div> {
+fn area_button(index: usize, area: &Area) -> Stateful<Div> {
     let blue: Hsla = rgb(AREA_BLUE).into();
     div()
         .id(("walkthrough-area", index))

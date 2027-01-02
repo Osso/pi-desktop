@@ -56,23 +56,7 @@ pub(super) fn video_areas(
     let Some(step) = current.step() else {
         return vec![];
     };
-    step.areas
-        .iter()
-        .enumerate()
-        .map(|(index, area)| {
-            let page = page.clone();
-            let chat = chat.clone();
-            let to = area.to.clone();
-            picture::area_button(index, area).on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                chat.update(cx, |chat, cx| {
-                    chat.tasks.full_video = None;
-                    cx.notify();
-                });
-                page.update(cx, |page, cx| page.go(&to, cx));
-            })
-        })
-        .collect()
+    picture::area_buttons(&step.areas, page)
 }
 
 impl Walkthrough {
@@ -140,6 +124,14 @@ impl Walkthrough {
             .as_ref()
             .and_then(|d| d.steps.iter().position(|s| s.id == id))
         {
+            if matches!(self.screen, Some(Screen::Video(_)))
+                && let Some(chat) = self.chat.as_ref().and_then(WeakEntity::upgrade)
+            {
+                chat.update(cx, |chat, cx| {
+                    chat.tasks.full_video = None;
+                    cx.notify();
+                });
+            }
             self.show(index, cx);
         }
     }

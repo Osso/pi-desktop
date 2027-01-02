@@ -431,6 +431,17 @@ impl Render for ChatView {
                 .render_chat_root(None, column, panel, window, cx)
                 .into_any_element();
         }
+        self.render_conversation(sidebar_shown, window, cx)
+    }
+}
+
+impl ChatView {
+    fn render_conversation(
+        &mut self,
+        sidebar_shown: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let questions_visible = self.questions.is_some() && !self.inbox_list_only();
         let show_composer = self.composer_visible();
         self.restore_focus_after_navigation(show_composer, window, cx);
@@ -445,9 +456,7 @@ impl Render for ChatView {
         self.render_chat_root(sidebar, column, side_panel, window, cx)
             .into_any_element()
     }
-}
 
-impl ChatView {
     fn render_chat_root(
         &mut self,
         sidebar: Option<AnyElement>,
