@@ -79,6 +79,24 @@ fn open_walkthrough(cx: &mut TestAppContext, svg: &[u8]) -> (AnyWindowHandle, En
 }
 
 #[gpui_kit::test]
+fn walkthrough_offers_retry_for_unreadable_video(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (window, page) = open_walkthrough(cx, LANDSCAPE);
+    page.update(cx, |page, cx| {
+        page.clear_screen(cx);
+        page.display_attachment(b"not a movie".to_vec(), "video/mp4".into(), cx);
+    });
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.run_until_parked();
+    draw(&mut visual, window);
+    assert!(visual.debug_bounds("retry-walk").is_some());
+    assert!(visual.debug_bounds("media-play").is_none());
+    assert!(page.read_with(&visual, |page, _| {
+        page.error.as_deref().unwrap().contains("ffprobe")
+    }));
+}
+
+#[gpui_kit::test]
 fn walkthrough_video_expands_returns_and_follows_a_marked_area(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let (window, page) = open_walkthrough(cx, LANDSCAPE);

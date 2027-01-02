@@ -129,6 +129,7 @@ impl Walkthrough {
             )
             .child(
                 Button::new("retry-walk")
+                    .debug_selector(|| "retry-walk".into())
                     .label("Try Again")
                     .on_click(cx.listener(|page, _, _, cx| {
                         if page.data.is_some() {

@@ -124,22 +124,30 @@ impl Walkthrough {
             .as_ref()
             .and_then(|d| d.steps.iter().position(|s| s.id == id))
         {
-            if matches!(self.screen, Some(Screen::Video(_)))
-                && let Some(chat) = self.chat.as_ref().and_then(WeakEntity::upgrade)
-            {
-                chat.update(cx, |chat, cx| {
-                    chat.tasks.full_video = None;
-                    cx.notify();
-                });
-            }
             self.show(index, cx);
         }
     }
+    fn close_video(&mut self, cx: &mut App) {
+        let Some(Screen::Video(player)) = &self.screen else {
+            return;
+        };
+        let Some(chat) = self.chat.as_ref().and_then(WeakEntity::upgrade) else {
+            return;
+        };
+        if chat.read(cx).tasks.full_video.as_ref() == Some(player) {
+            chat.update(cx, |chat, cx| {
+                chat.tasks.full_video = None;
+                cx.notify();
+            });
+        }
+    }
+
     fn show(&mut self, index: usize, cx: &mut Context<Self>) {
         self.current = index;
         self.failed = None;
         self.error = None;
         self.loading = None;
+        self.close_video(cx);
         self.clear_screen(cx);
         cx.notify();
         let Some(id) = self.step().and_then(|s| s.attachment_id) else {
@@ -164,6 +172,15 @@ impl Walkthrough {
     fn display_attachment(&mut self, bytes: Vec<u8>, mime: String, cx: &mut Context<Self>) {
         if mime.starts_with("video/") {
             let player = cx.new(|cx| super::Media::new(bytes, mime, self.chat.clone(), cx));
+            cx.observe(&player, |page, player, cx| {
+                if let Some(error) = player.read(cx).error() {
+                    page.close_video(cx);
+                    page.screen = None;
+                    page.error = Some(format!("Could not show video: {error}"));
+                    cx.notify();
+                }
+            })
+            .detach();
             self.screen = Some(Screen::Video(player));
             cx.notify();
             return;
